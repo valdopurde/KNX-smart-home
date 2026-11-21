@@ -74,25 +74,6 @@
     }
   });
 
-  async function setAllMode(home) {
-    const includeVentilation = $("chk-include-vent").checked;
-    const includeComfort = $("chk-include-comfort").checked;
-    try {
-      const res = await apiPost("/api/apartment/all-mode", {
-        home,
-        includeVentilation,
-        includeComfort
-      });
-      const label = home ? "Home" : "Away";
-      toast(`Set ${res.written ? res.written.length : "all"} targets to ${label}`);
-    } catch (e) {
-      toast(e.message, "err");
-    }
-  }
-
-  $("btn-all-home").addEventListener("click", () => setAllMode(true));
-  $("btn-all-away").addEventListener("click", () => setAllMode(false));
-
   $("btn-vent-home").addEventListener("click", async () => {
     try {
       await apiPost("/api/apartment/ventilation", { home: true });
@@ -114,7 +95,7 @@
   $("btn-comfort-on").addEventListener("click", async () => {
     try {
       await apiPost("/api/apartment/comfort", { on: true });
-      toast("Comfort mode ON (5/0/2)");
+      toast("All Rooms set to Home (5/0/2)");
     } catch (e) {
       toast(e.message, "err");
     }
@@ -123,7 +104,7 @@
   $("btn-comfort-off").addEventListener("click", async () => {
     try {
       await apiPost("/api/apartment/comfort", { on: false });
-      toast("Comfort mode OFF (5/0/2)");
+      toast("All Rooms set to Away (5/0/2)");
     } catch (e) {
       toast(e.message, "err");
     }
@@ -176,22 +157,9 @@
   }
 
   function renderApartment(apt) {
-    const summaryEl = $("all-rooms-summary");
-    if (apt.roomsKnownCount === 0) {
-      summaryEl.textContent = "Waiting for room bus status…";
-    } else if (apt.allRoomsHome) {
-      summaryEl.textContent = "All 3 rooms are Home";
-    } else if (apt.allRoomsAway) {
-      summaryEl.textContent = "All 3 rooms are Away";
-    } else {
-      summaryEl.textContent = `${apt.roomsHomeCount}/${apt.roomsKnownCount} rooms Home`;
-    }
-
-    const heatPill = $("any-heating-pill");
-    if (apt.anyHeating) {
-      setPill(heatPill, "pill-heat", "🔥 Heating Active");
-    } else {
-      setPill(heatPill, "pill-idle", "Heating Idle");
+    if (apt.title) {
+      $("app-title").textContent = apt.title;
+      document.title = apt.title;
     }
 
     // Ventilation
@@ -206,16 +174,16 @@
     $("btn-vent-home").className = "seg-btn" + (apt.ventilationHome === true ? " active-home" : "");
     $("btn-vent-away").className = "seg-btn" + (apt.ventilationHome === false ? " active-away" : "");
 
-    // Comfort
+    // All Rooms (Comfort 5/0/2)
     const comfortPill = $("comfort-status-pill");
     if (apt.comfortMode === true) {
-      setPill(comfortPill, "pill-ok", "ON");
+      setPill(comfortPill, "pill-ok", "Home");
     } else if (apt.comfortMode === false) {
-      setPill(comfortPill, "pill-away", "OFF");
+      setPill(comfortPill, "pill-away", "Away");
     } else {
       setPill(comfortPill, "pill-muted", "Unknown");
     }
-    $("btn-comfort-on").className = "seg-btn" + (apt.comfortMode === true ? " active-on" : "");
+    $("btn-comfort-on").className = "seg-btn" + (apt.comfortMode === true ? " active-home" : "");
     $("btn-comfort-off").className = "seg-btn" + (apt.comfortMode === false ? " active-away" : "");
 
     $("apt-flag-val").textContent = apt.statusFlag === null || apt.statusFlag === undefined

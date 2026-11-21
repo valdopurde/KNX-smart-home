@@ -78,6 +78,9 @@ Reference notes for the KNX bus, **KNX IP BAOS 777** (`http://192.168.0.18/`), R
 3. **Existing BAOS Timers & Timezone Note:**
    - Configured cron timers in BAOS (`Vannituba_Day`/`Night` on DP `5`, `Elutuba_Day`/`Night` on DP `8`).
    - Device time mode is `manual` and timezone is currently `Europe/Berlin` (adjustable via REST without ETS).
+4. **BAOS Web UI `"Korter"` Label (ETS Room Metadata):**
+   - The BAOS Web UI's `"Korter"` room/dashboard name comes from Room `1` programmed via ETS, exposed read-only at `GET /rest/structured/views/rooms` (all 5 boxes sit under `room: 1` in `GET /rest/structured/functions`).
+   - It is stored in the ETS parameter bytes (`GET /rest/parameters`, starting with `[1, 75, 111, 114, 116, 101, 114, ...]` = ASCII `"Korter"`) and can only be renamed via ETS.
 
 ---
 

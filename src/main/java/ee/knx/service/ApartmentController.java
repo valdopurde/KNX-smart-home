@@ -98,6 +98,8 @@ public final class ApartmentController implements AutoCloseable {
     private KnxTunnelClient knxTunnel;
     private volatile BaosRestClient.DeviceInfo deviceInfo;
     private volatile List<BaosRestClient.BaosTimer> timers = List.of();
+    private volatile String apartmentTitle = "KNX Apartment";
+    private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
     private volatile boolean baosDiscovered = false;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
@@ -216,6 +218,15 @@ public final class ApartmentController implements AutoCloseable {
             if (!baosDiscovered) {
                 Map<Integer, BaosRestClient.BaosDatapoint> dps = baosClient.discoverDatapoints();
                 updateDiscoveredWriteDps(dps);
+                try {
+                    BaosRestClient.StructuredView view = baosClient.discoverStructuredView();
+                    if (view.apartmentName() != null && !view.apartmentName().isBlank()) {
+                        this.apartmentTitle = view.apartmentName();
+                    }
+                    this.discoveredRoomNames.putAll(view.roomDisplayNames());
+                } catch (IOException ex) {
+                    LOG.log(Level.FINE, "Optional BAOS structured rooms fetch failed: " + ex.getMessage());
+                }
                 baosDiscovered = true;
             }
             Map<Integer, Object> values = baosClient.readAllValues();
@@ -550,6 +561,7 @@ public final class ApartmentController implements AutoCloseable {
                 || Boolean.TRUE.equals(boolVal(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING));
 
         Map<String, Object> m = new LinkedHashMap<>();
+        m.put("title", apartmentTitle);
         m.put("comfortMode", comfort);
         m.put("ventilationHome", ventHome);
         m.put("statusFlag", statusFlag);
@@ -590,7 +602,7 @@ public final class ApartmentController implements AutoCloseable {
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", room.id());
-        m.put("name", room.displayName());
+        m.put("name", discoveredRoomNames.getOrDefault(room.id(), room.displayName()));
         m.put("englishName", room.englishName());
         m.put("controllerPa", room.controllerPa());
         m.put("hasFloorSensor", hasFloorSensor);

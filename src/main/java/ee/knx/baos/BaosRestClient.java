@@ -54,6 +54,14 @@ public final class BaosRestClient implements AutoCloseable {
             Object targetValue
     ) {}
 
+    public record RoomGroup(int id, String name, Integer parentId) {}
+
+    public record StructuredView(
+            String apartmentName,
+            List<RoomGroup> groups,
+            Map<String, String> roomDisplayNames
+    ) {}
+
     private final String baseUrl;
     private final Path secretFile;
     private final HttpClient http;
@@ -121,6 +129,126 @@ public final class BaosRestClient implements AutoCloseable {
             }
         }
         return result;
+    }
+
+    public StructuredView discoverStructuredView() throws IOException {
+        Map<String, Object> roomsResp = getJson("/rest/structured/views/rooms");
+        Map<String, Object> functionsResp = null;
+        try {
+            functionsResp = getJson("/rest/structured/functions");
+        } catch (IOException ignored) {
+        }
+        return extractStructuredView(roomsResp, functionsResp);
+    }
+
+    public static StructuredView extractStructuredView(
+            Map<String, Object> roomsResp,
+            Map<String, Object> functionsResp
+    ) {
+        List<RoomGroup> groups = new ArrayList<>();
+        Map<Integer, String> namesById = new LinkedHashMap<>();
+        List<Object> rawGroups = roomsResp != null ? Json.asList(roomsResp.get("groups")) : null;
+        if (rawGroups != null) {
+            for (Object item : rawGroups) {
+                Map<String, Object> m = Json.asObject(item);
+                if (m == null) continue;
+                Integer id = Json.asInt(m.get("id"));
+                String name = Json.asString(m.get("name"));
+                if (name != null) name = name.trim();
+                Integer parent = m.containsKey("parent") ? Json.asInt(m.get("parent"))
+                        : (m.containsKey("parent_id") ? Json.asInt(m.get("parent_id")) : null);
+                if (id != null && name != null && !name.isEmpty()) {
+                    groups.add(new RoomGroup(id, name, parent));
+                    namesById.put(id, name);
+                }
+            }
+        }
+
+        Map<String, String> roomDisplayNames = new LinkedHashMap<>();
+        Integer apartmentGroupId = null;
+
+        List<Object> rawFunctions = functionsResp != null ? Json.asList(functionsResp.get("functions")) : null;
+        if (rawFunctions != null) {
+            for (Object item : rawFunctions) {
+                Map<String, Object> fn = Json.asObject(item);
+                if (fn == null) continue;
+                Integer roomId = Json.asInt(fn.get("room"));
+                if (roomId == null || !namesById.containsKey(roomId)) continue;
+                List<Object> dps = Json.asList(fn.get("function_datapoints"));
+                if (dps == null) continue;
+                for (Object dpObj : dps) {
+                    Integer dp = Json.asInt(dpObj);
+                    if (dp == null) continue;
+                    String roomName = namesById.get(roomId);
+                    if (dp == 4 || dp == 5) {
+                        roomDisplayNames.putIfAbsent("vannituba", roomName);
+                    } else if (dp == 7 || dp == 8) {
+                        roomDisplayNames.putIfAbsent("elutuba", roomName);
+                    } else if (dp == 10 || dp == 11) {
+                        roomDisplayNames.putIfAbsent("magamistuba", roomName);
+                    } else if ((dp == 1 || dp == 2 || dp == 19 || dp == 20) && apartmentGroupId == null) {
+                        apartmentGroupId = roomId;
+                    }
+                }
+            }
+        }
+
+        String apartmentName = resolveApartmentName(roomsResp, groups, namesById, apartmentGroupId);
+        return new StructuredView(apartmentName, List.copyOf(groups), Map.copyOf(roomDisplayNames));
+    }
+
+    private static String resolveApartmentName(
+            Map<String, Object> roomsResp,
+            List<RoomGroup> groups,
+            Map<Integer, String> namesById,
+            Integer apartmentGroupId
+    ) {
+        if (apartmentGroupId != null) {
+            String candidate = namesById.get(apartmentGroupId);
+            if (candidate != null && !isKnownSpecificRoom(candidate)) {
+                return candidate;
+            }
+        }
+
+        // Check if any group is referenced as a parent by other groups
+        for (RoomGroup g : groups) {
+            if (g.parentId() != null && namesById.containsKey(g.parentId())) {
+                String parentName = namesById.get(g.parentId());
+                if (parentName != null && !isKnownSpecificRoom(parentName)) {
+                    return parentName;
+                }
+            }
+        }
+
+        // Check for an apartment/general group in /rest/structured/views/rooms
+        for (RoomGroup g : groups) {
+            if (!isKnownSpecificRoom(g.name())) {
+                return g.name();
+            }
+        }
+
+        // Top-level name if provided by BAOS structured view
+        if (roomsResp != null) {
+            String topName = Json.asString(roomsResp.get("name"));
+            if (topName != null) {
+                topName = topName.trim();
+                if (!topName.isEmpty() && !"rooms".equalsIgnoreCase(topName)) {
+                    return topName;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean isKnownSpecificRoom(String name) {
+        String lower = name.trim().toLowerCase();
+        return "vannituba".equals(lower)
+                || "bathroom".equals(lower)
+                || "elutuba".equals(lower)
+                || "living room".equals(lower)
+                || "magamistuba".equals(lower)
+                || "bedroom".equals(lower);
     }
 
     private boolean inferWritable(Map<String, Object> desc) {

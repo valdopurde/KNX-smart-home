@@ -18,7 +18,7 @@
           </svg>
         </div>
         <div>
-          <h1>KNX Apartment</h1>
+          <h1 id="app-title">KNX Apartment</h1>
           <div class="subtitle">Weinzierl KNX IP BAOS 777</div>
         </div>
       </div>
@@ -49,37 +49,6 @@
       <!-- DASHBOARD TAB -->
       <section id="tab-dashboard" class="tab-panel active">
         <div class="master-grid">
-          <!-- Whole Apartment Away/Home -->
-          <div class="card master-card">
-            <div class="card-head">
-              <div>
-                <div class="card-label">All Rooms</div>
-                <div id="all-rooms-summary" class="card-sub">Loading…</div>
-              </div>
-              <span id="any-heating-pill" class="pill pill-idle">Heating Idle</span>
-            </div>
-            <div class="btn-row">
-              <button id="btn-all-home" class="action-btn action-home">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>
-                All Home
-              </button>
-              <button id="btn-all-away" class="action-btn action-away">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                All Away
-              </button>
-            </div>
-            <div class="master-options">
-              <label class="chip-check">
-                <input type="checkbox" id="chk-include-vent" checked>
-                <span>Include Ventilation (5/0/3)</span>
-              </label>
-              <label class="chip-check">
-                <input type="checkbox" id="chk-include-comfort">
-                <span>Include Comfort (5/0/2)</span>
-              </label>
-            </div>
-          </div>
-
           <!-- Ventilation -->
           <div class="card master-card">
             <div class="card-head">
@@ -96,18 +65,18 @@
             <div class="card-footnote">Switches ventilation unit between Home and Away profile.</div>
           </div>
 
-          <!-- Comfort Mode -->
+          <!-- All Rooms (Comfort Mode 5/0/2) -->
           <div class="card master-card">
             <div class="card-head">
               <div>
-                <div class="card-label">Mugavusrežiim</div>
+                <div class="card-label">All Rooms</div>
                 <div class="card-sub">Global Comfort · GA 5/0/2 · DP 1/2</div>
               </div>
               <span id="comfort-status-pill" class="pill pill-muted">—</span>
             </div>
-            <div class="segmented" role="group" aria-label="Comfort mode">
-              <button id="btn-comfort-on" class="seg-btn">ON</button>
-              <button id="btn-comfort-off" class="seg-btn">OFF</button>
+            <div class="segmented" role="group" aria-label="All Rooms mode">
+              <button id="btn-comfort-on" class="seg-btn">Home</button>
+              <button id="btn-comfort-off" class="seg-btn">Away</button>
             </div>
             <div class="card-footnote">
               Apartment flag (5/0/1): <strong id="apt-flag-val">—</strong>
