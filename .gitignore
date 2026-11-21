@@ -1,0 +1,5 @@
+target/
+secret.json
+.idea/
+*.iml
+.DS_Store

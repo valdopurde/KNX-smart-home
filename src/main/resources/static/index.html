@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KNX Apartment Control</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9.5z"/>
+            <path d="M9 21v-6h6v6"/>
+          </svg>
+        </div>
+        <div>
+          <h1>KNX Apartment</h1>
+          <div class="subtitle">Weinzierl KNX IP BAOS 777</div>
+        </div>
+      </div>
+
+      <div class="status-strip">
+        <span id="badge-demo" class="pill pill-demo hidden">DEMO</span>
+        <span id="badge-baos" class="pill pill-muted"><span class="dot"></span>BAOS REST</span>
+        <span id="badge-knx" class="pill pill-muted"><span class="dot"></span>KNX Bus</span>
+        <span id="badge-sse" class="pill pill-muted"><span class="dot"></span>Live</span>
+        <button id="btn-refresh" class="icon-btn" title="Refresh all values from BAOS & KNX bus" aria-label="Refresh">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span>Refresh</span>
+        </button>
+        <button id="btn-theme" class="icon-btn" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
+      <button class="tab" data-tab="bus" role="tab" aria-selected="false">KNX Bus &amp; GAs</button>
+      <button class="tab" data-tab="baos" role="tab" aria-selected="false">BAOS Timers &amp; Info</button>
+    </nav>
+
+    <main>
+      <!-- DASHBOARD TAB -->
+      <section id="tab-dashboard" class="tab-panel active">
+        <div class="master-grid">
+          <!-- Whole Apartment Away/Home -->
+          <div class="card master-card">
+            <div class="card-head">
+              <div>
+                <div class="card-label">All Rooms</div>
+                <div id="all-rooms-summary" class="card-sub">Loading…</div>
+              </div>
+              <span id="any-heating-pill" class="pill pill-idle">Heating Idle</span>
+            </div>
+            <div class="btn-row">
+              <button id="btn-all-home" class="action-btn action-home">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>
+                All Home
+              </button>
+              <button id="btn-all-away" class="action-btn action-away">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                All Away
+              </button>
+            </div>
+            <div class="master-options">
+              <label class="chip-check">
+                <input type="checkbox" id="chk-include-vent" checked>
+                <span>Include Ventilation (5/0/3)</span>
+              </label>
+              <label class="chip-check">
+                <input type="checkbox" id="chk-include-comfort">
+                <span>Include Comfort (5/0/2)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Ventilation -->
+          <div class="card master-card">
+            <div class="card-head">
+              <div>
+                <div class="card-label">Ventilatsioon</div>
+                <div class="card-sub">Ventilation · GA 5/0/3 · DP 19/20</div>
+              </div>
+              <span id="vent-status-pill" class="pill pill-muted">—</span>
+            </div>
+            <div class="segmented" role="group" aria-label="Ventilation mode">
+              <button id="btn-vent-home" class="seg-btn">Home</button>
+              <button id="btn-vent-away" class="seg-btn">Away</button>
+            </div>
+            <div class="card-footnote">Switches ventilation unit between Home and Away profile.</div>
+          </div>
+
+          <!-- Comfort Mode -->
+          <div class="card master-card">
+            <div class="card-head">
+              <div>
+                <div class="card-label">Mugavusrežiim</div>
+                <div class="card-sub">Global Comfort · GA 5/0/2 · DP 1/2</div>
+              </div>
+              <span id="comfort-status-pill" class="pill pill-muted">—</span>
+            </div>
+            <div class="segmented" role="group" aria-label="Comfort mode">
+              <button id="btn-comfort-on" class="seg-btn">ON</button>
+              <button id="btn-comfort-off" class="seg-btn">OFF</button>
+            </div>
+            <div class="card-footnote">
+              Apartment flag (5/0/1): <strong id="apt-flag-val">—</strong>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="section-title">Rooms</h2>
+        <div id="rooms-grid" class="rooms-grid"></div>
+      </section>
+
+      <!-- KNX BUS & GROUP ADDRESSES TAB -->
+      <section id="tab-bus" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-label">KNX Group Addresses</div>
+              <div class="card-sub">All 18 apartment group addresses (BAOS REST + KNXnet/IP bus-only)</div>
+            </div>
+            <button id="btn-read-all-ga" class="small-btn">Read All from Bus</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>GA</th>
+                  <th>Name</th>
+                  <th>Room</th>
+                  <th>DPT / DP</th>
+                  <th>Value</th>
+                  <th>Source</th>
+                  <th>Updated</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ga-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card mt-16">
+          <div class="card-head">
+            <div>
+              <div class="card-label">Live KNX Bus Telegrams</div>
+              <div class="card-sub">Real-time cEMI frames over KNXnet/IP Tunnelling (UDP 3671)</div>
+            </div>
+            <div class="btn-group-sm">
+              <button id="btn-pause-log" class="small-btn">Pause</button>
+              <button id="btn-clear-log" class="small-btn">Clear</button>
+            </div>
+          </div>
+          <div id="telegram-log" class="telegram-log"></div>
+        </div>
+      </section>
+
+      <!-- BAOS INFO & TIMERS TAB -->
+      <section id="tab-baos" class="tab-panel">
+        <div class="info-grid">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-label">BAOS 777 REST Gateway</div>
+              <span id="info-baos-badge" class="pill pill-muted">—</span>
+            </div>
+            <dl id="baos-info-dl" class="kv-list"></dl>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="card-label">KNXnet/IP Tunnelling</div>
+              <span id="info-tunnel-badge" class="pill pill-muted">—</span>
+            </div>
+            <dl id="tunnel-info-dl" class="kv-list"></dl>
+          </div>
+        </div>
+
+        <div class="card mt-16">
+          <div class="card-head">
+            <div>
+              <div class="card-label">Configured BAOS Timers</div>
+              <div class="card-sub">Schedules stored inside KNX IP BAOS 777 (/rest/timers)</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Description</th>
+                  <th>Status</th>
+                  <th>Type</th>
+                  <th>Schedule</th>
+                  <th>Target</th>
+                  <th>Value</th>
+                </tr>
+              </thead>
+              <tbody id="timers-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

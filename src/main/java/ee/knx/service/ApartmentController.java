@@ -1,0 +1,871 @@
+package ee.knx.service;
+
+import ee.knx.baos.BaosRestClient;
+import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
+import ee.knx.knx.CemiFrame;
+import ee.knx.knx.DptCodec;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.KnxTunnelClient;
+import ee.knx.model.DptType;
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.GroupAddressSpec;
+import ee.knx.model.RoomId;
+import ee.knx.web.SseHub;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Coordinates BAOS 777 REST API, KNXnet/IP Tunnelling, cached apartment state,
+ * optional demo simulation, and real-time SSE notifications.
+ */
+public final class ApartmentController implements AutoCloseable {
+
+    private static final Logger LOG = Logger.getLogger(ApartmentController.class.getName());
+    private static final int MAX_TELEGRAMS = 100;
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
+            .withZone(ZoneId.systemDefault());
+
+    public static final class GaValueState {
+        volatile Object value;
+        volatile Instant updatedAt;
+        volatile String lastSource;
+        volatile String channel;
+
+        GaValueState() {}
+
+        void update(Object value, String lastSource, String channel) {
+            this.value = value;
+            this.updatedAt = Instant.now();
+            this.lastSource = lastSource;
+            this.channel = channel;
+        }
+    }
+
+    public record TelegramRecord(
+            String time,
+            long epochMs,
+            String kind,
+            String source,
+            String destination,
+            String apci,
+            String decoded,
+            String label
+    ) {
+        Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("time", time);
+            m.put("epochMs", epochMs);
+            m.put("kind", kind);
+            m.put("source", source);
+            m.put("destination", destination);
+            m.put("apci", apci);
+            m.put("decoded", decoded);
+            m.put("label", label);
+            return m;
+        }
+    }
+
+    private final AppConfig config;
+    private final SseHub sseHub;
+    private final Map<String, GaValueState> states = new ConcurrentHashMap<>();
+    private final Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
+    private final Deque<TelegramRecord> telegrams = new ArrayDeque<>(MAX_TELEGRAMS);
+    private final Object telegramLock = new Object();
+
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "knx-scheduler");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private BaosRestClient baosClient;
+    private KnxTunnelClient knxTunnel;
+    private volatile BaosRestClient.DeviceInfo deviceInfo;
+    private volatile List<BaosRestClient.BaosTimer> timers = List.of();
+    private volatile boolean baosDiscovered = false;
+
+    public ApartmentController(AppConfig config, SseHub sseHub) {
+        this.config = config;
+        this.sseHub = sseHub;
+        for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+    }
+
+    public void start() {
+        if (config.demoMode()) {
+            LOG.info("Starting in DEMO mode (simulated KNX bus & BAOS 777 gateway)");
+            initDemoState();
+            scheduler.scheduleAtFixedRate(this::demoTick, 10, 10, TimeUnit.SECONDS);
+            return;
+        }
+
+        this.baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile());
+        this.knxTunnel = new KnxTunnelClient(
+                config.knxHost(),
+                config.knxPort(),
+                this::onKnxFrame,
+                this::onTunnelStatusChanged
+        );
+        this.knxTunnel.start();
+
+        // Initial BAOS poll immediately on background thread, then periodic refresh
+        scheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
+    }
+
+    private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
+        broadcastState();
+        if (status.connected()) {
+            Thread.ofVirtual().name("knx-initial-read").start(() -> {
+                try {
+                    Thread.sleep(350);
+                    readBusGroupAddresses(false);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+    }
+
+    private void onKnxFrame(CemiFrame frame) {
+        String gaStr = frame.destination().toString();
+        GroupAddressSpec spec = GroupAddressRegistry.byGa(gaStr);
+        String label = spec != null ? spec.label() : "";
+
+        Object decoded = null;
+        String decodedText = "";
+        if (frame.apci() != CemiFrame.APCI_GROUP_READ) {
+            if (spec != null) {
+                decoded = decodeForSpec(spec, frame);
+                decodedText = formatValue(spec.dpt(), decoded);
+            } else {
+                decodedText = formatUnknownPayload(frame);
+            }
+        }
+
+        TelegramRecord rec = recordTelegram(
+                frame.kindName(),
+                frame.source().toString(),
+                gaStr,
+                frame.apciName(),
+                decodedText,
+                label
+        );
+        sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+
+        boolean usable = (frame.isIndication() || (frame.isConfirmation() && !frame.confirmError()))
+                && (frame.apci() == CemiFrame.APCI_GROUP_WRITE || frame.apci() == CemiFrame.APCI_GROUP_RESPONSE);
+
+        if (usable && spec != null && decoded != null) {
+            GaValueState st = states.get(gaStr);
+            if (st != null) {
+                st.update(decoded, frame.source().toString(), "KNX_BUS");
+                broadcastState();
+            }
+        }
+    }
+
+    private Object decodeForSpec(GroupAddressSpec spec, CemiFrame frame) {
+        if (spec.dpt() == DptType.DPT_1) {
+            if (frame.payload().length == 0) {
+                return DptCodec.decodeDpt1(frame.apciSmall());
+            }
+            return (frame.payload()[0] & 0x01) != 0;
+        }
+        if (spec.dpt() == DptType.DPT_9_001 && frame.payload().length >= 2) {
+            return DptCodec.decodeDpt9(frame.payload());
+        }
+        return null;
+    }
+
+    private String formatUnknownPayload(CemiFrame frame) {
+        byte[] p = frame.payload();
+        if (p.length == 0) {
+            return String.valueOf(frame.apciSmall());
+        }
+        if (p.length == 2) {
+            return String.format("%.2f (2B)", DptCodec.decodeDpt9(p));
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < p.length; i++) {
+            if (i > 0) sb.append(' ');
+            sb.append(String.format("%02x", p[i] & 0xFF));
+        }
+        return sb.toString();
+    }
+
+    private void pollBaosQuietly() {
+        if (baosClient == null) return;
+        try {
+            if (!baosDiscovered) {
+                Map<Integer, BaosRestClient.BaosDatapoint> dps = baosClient.discoverDatapoints();
+                updateDiscoveredWriteDps(dps);
+                baosDiscovered = true;
+            }
+            Map<Integer, Object> values = baosClient.readAllValues();
+            boolean changed = false;
+            for (Map.Entry<Integer, Object> entry : values.entrySet()) {
+                GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(entry.getKey());
+                if (spec == null || entry.getValue() == null) continue;
+                Object normalized = normalizeValue(spec.dpt(), entry.getValue());
+                if (normalized != null) {
+                    GaValueState st = states.get(spec.ga());
+                    if (st != null && (!normalized.equals(st.value) || st.updatedAt == null)) {
+                        st.update(normalized, "1.1.2 (DP " + entry.getKey() + ")", "BAOS_REST");
+                        changed = true;
+                    }
+                }
+            }
+            try {
+                this.deviceInfo = baosClient.getDeviceInfo();
+                this.timers = baosClient.getTimers();
+            } catch (IOException ex) {
+                LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
+            }
+            if (changed || this.deviceInfo != null) {
+                broadcastState();
+            }
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "BAOS REST poll failed: " + ex.getMessage());
+            broadcastState();
+        }
+    }
+
+    private void updateDiscoveredWriteDps(Map<Integer, BaosRestClient.BaosDatapoint> dps) {
+        Map<String, List<BaosRestClient.BaosDatapoint>> byGa = new LinkedHashMap<>();
+        for (BaosRestClient.BaosDatapoint dp : dps.values()) {
+            for (String ga : dp.addresses()) {
+                byGa.computeIfAbsent(ga, k -> new ArrayList<>()).add(dp);
+            }
+        }
+        for (Map.Entry<String, List<BaosRestClient.BaosDatapoint>> entry : byGa.entrySet()) {
+            GroupAddressSpec spec = GroupAddressRegistry.byGa(entry.getKey());
+            if (spec == null || !spec.writable()) continue;
+            Integer chosen = null;
+            for (BaosRestClient.BaosDatapoint dp : entry.getValue()) {
+                if (dp.writableHint()) {
+                    chosen = dp.id();
+                    break;
+                }
+            }
+            if (chosen == null && !entry.getValue().isEmpty()) {
+                chosen = entry.getValue().stream().mapToInt(BaosRestClient.BaosDatapoint::id).min().orElse(-1);
+            }
+            if (chosen != null && chosen > 0) {
+                discoveredWriteDp.put(entry.getKey(), chosen);
+            }
+        }
+    }
+
+    public void readBusGroupAddresses(boolean includeBaosExposed) {
+        if (config.demoMode()) {
+            demoTick();
+            return;
+        }
+        KnxTunnelClient tunnel = this.knxTunnel;
+        if (tunnel == null || !tunnel.isConnected()) {
+            return;
+        }
+        boolean baosOk = baosClient != null && baosClient.isConnected();
+        for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+            if (!includeBaosExposed && spec.isBaosExposed() && baosOk && states.get(spec.ga()).value != null) {
+                continue;
+            }
+            try {
+                tunnel.sendGroupRead(spec.parsedGa());
+                Thread.sleep(120);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (IOException ex) {
+                LOG.log(Level.WARNING, "KNX GroupValueRead failed for " + spec.ga() + ": " + ex.getMessage());
+                if (!tunnel.isConnected()) {
+                    return;
+                }
+            }
+        }
+    }
+
+    public void refreshAll() throws IOException {
+        if (config.demoMode()) {
+            demoTick();
+            broadcastState();
+            return;
+        }
+        Thread.ofVirtual().name("knx-refresh-all").start(() -> {
+            pollBaosQuietly();
+            readBusGroupAddresses(true);
+        });
+    }
+
+    public void readSingleGroupAddress(String ga) throws IOException {
+        GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
+        if (spec == null) {
+            throw new IllegalArgumentException("Unknown group address: " + ga);
+        }
+        if (config.demoMode()) {
+            GaValueState st = states.get(ga);
+            TelegramRecord rec = recordTelegram("IND", spec.room().controllerPa(), ga,
+                    "GroupValueResponse", formatValue(spec.dpt(), st.value), spec.label());
+            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+            broadcastState();
+            return;
+        }
+        if (knxTunnel != null && knxTunnel.isConnected()) {
+            knxTunnel.sendGroupRead(spec.parsedGa());
+            TelegramRecord rec = recordTelegram("TX", localSourceLabel(), ga, "GroupValueRead", "", spec.label());
+            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+            return;
+        }
+        if (spec.isBaosExposed() && baosClient != null) {
+            baosClient.requestBusRead(spec.baosDps().get(0));
+            pollBaosQuietly();
+            return;
+        }
+        throw new IOException("KNX tunnel is not connected");
+    }
+
+    public void setRoomSetpoint(RoomId room, double setpoint) throws IOException {
+        if (Double.isNaN(setpoint) || setpoint < 5.0 || setpoint > 35.0) {
+            throw new IllegalArgumentException("Setpoint must be between 5.0 and 35.0 °C");
+        }
+        double rounded = Math.round(setpoint * 10.0) / 10.0;
+        writeGroupAddress(GroupAddressRegistry.roomSetpointGa(room), rounded);
+    }
+
+    public void setRoomMode(RoomId room, boolean home) throws IOException {
+        writeGroupAddress(GroupAddressRegistry.roomHomeGa(room), home);
+    }
+
+    public void setVentilation(boolean home) throws IOException {
+        writeGroupAddress(GroupAddressRegistry.GA_VENTILATION, home);
+    }
+
+    public void setComfortMode(boolean on) throws IOException {
+        writeGroupAddress(GroupAddressRegistry.GA_COMFORT_MODE, on);
+    }
+
+    public List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
+        List<String> targets = new ArrayList<>();
+        targets.add(GroupAddressRegistry.GA_VANNITUBA_HOME);
+        targets.add(GroupAddressRegistry.GA_ELUTUBA_HOME);
+        targets.add(GroupAddressRegistry.GA_MAGAMISTUBA_HOME);
+        if (includeVentilation) {
+            targets.add(GroupAddressRegistry.GA_VENTILATION);
+        }
+        if (includeComfort) {
+            targets.add(GroupAddressRegistry.GA_COMFORT_MODE);
+        }
+
+        List<String> written = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        for (int i = 0; i < targets.size(); i++) {
+            String ga = targets.get(i);
+            try {
+                writeGroupAddress(ga, home);
+                written.add(ga);
+                if (i + 1 < targets.size() && !config.demoMode()) {
+                    Thread.sleep(100);
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted during batch write", ie);
+            } catch (Exception ex) {
+                errors.add(ga + ": " + ex.getMessage());
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new IOException("Some writes failed: " + String.join("; ", errors));
+        }
+        return written;
+    }
+
+    public void writeGroupAddress(String ga, Object rawValue) throws IOException {
+        GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
+        if (spec == null) {
+            throw new IllegalArgumentException("Unknown group address: " + ga);
+        }
+        if (!spec.writable()) {
+            throw new IllegalArgumentException("Group address is read-only: " + ga);
+        }
+        Object normalized = normalizeValue(spec.dpt(), rawValue);
+        if (normalized == null) {
+            throw new IllegalArgumentException("Invalid value for " + ga + ": " + rawValue);
+        }
+        if (spec.dpt() == DptType.DPT_9_001) {
+            double v = (Double) normalized;
+            if (v < 5.0 || v > 35.0) {
+                throw new IllegalArgumentException("Temperature out of safe range (5.0..35.0 °C): " + v);
+            }
+        }
+
+        if (config.demoMode()) {
+            applyDemoWrite(spec, normalized);
+            return;
+        }
+
+        boolean writtenViaBaos = false;
+        IOException baosErr = null;
+        if (spec.isBaosExposed() && baosClient != null) {
+            Integer dpId = discoveredWriteDp.getOrDefault(ga, spec.defaultWriteDp());
+            if (dpId != null) {
+                try {
+                    baosClient.writeDatapoint(dpId, normalized);
+                    writtenViaBaos = true;
+                    states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
+                    TelegramRecord rec = recordTelegram("TX", "BAOS DP " + dpId, ga,
+                            "GroupValueWrite", formatValue(spec.dpt(), normalized), spec.label());
+                    sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+                } catch (IOException ex) {
+                    baosErr = ex;
+                    LOG.log(Level.WARNING, "BAOS REST write failed for " + ga + ", falling back to KNX tunnel: " + ex.getMessage());
+                }
+            }
+        }
+
+        if (!writtenViaBaos) {
+            if (knxTunnel == null || !knxTunnel.isConnected()) {
+                String msg = baosErr != null
+                        ? "BAOS REST failed (" + baosErr.getMessage() + ") and KNX tunnel is disconnected"
+                        : "KNXnet/IP tunnel is not connected";
+                throw new IOException(msg);
+            }
+            GroupAddress parsed = spec.parsedGa();
+            if (spec.dpt() == DptType.DPT_1) {
+                knxTunnel.sendGroupWriteBit(parsed, (Boolean) normalized);
+            } else {
+                knxTunnel.sendGroupWriteDpt9(parsed, (Double) normalized);
+            }
+            states.get(ga).update(normalized, localSourceLabel(), "KNX_BUS");
+            TelegramRecord rec = recordTelegram("TX", localSourceLabel(), ga,
+                    "GroupValueWrite", formatValue(spec.dpt(), normalized), spec.label());
+            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+        }
+
+        broadcastState();
+    }
+
+    public Map<String, Object> snapshot() {
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("mode", config.demoMode() ? "demo" : "live");
+        root.put("timestamp", Instant.now().toString());
+        root.put("connections", buildConnectionsSnapshot());
+        root.put("apartment", buildApartmentSnapshot());
+        root.put("rooms", List.of(
+                buildRoomSnapshot(RoomId.VANNITUBA, true),
+                buildRoomSnapshot(RoomId.ELUTUBA, false),
+                buildRoomSnapshot(RoomId.MAGAMISTUBA, false)
+        ));
+        root.put("groupAddresses", buildGroupAddressList());
+        root.put("timers", buildTimersList());
+        root.put("telegrams", getRecentTelegrams());
+        return root;
+    }
+
+    private Map<String, Object> buildConnectionsSnapshot() {
+        Map<String, Object> baos = new LinkedHashMap<>();
+        if (config.demoMode()) {
+            baos.put("connected", true);
+            baos.put("host", config.baosBaseUrl() + " (simulated)");
+            baos.put("error", null);
+        } else {
+            baos.put("connected", baosClient != null && baosClient.isConnected());
+            baos.put("host", config.baosBaseUrl());
+            baos.put("error", baosClient != null ? baosClient.lastError() : null);
+        }
+        BaosRestClient.DeviceInfo info = this.deviceInfo;
+        if (info != null) {
+            baos.put("deviceName", info.name());
+            baos.put("buildVersion", info.buildVersion());
+            baos.put("systemTime", info.systemTime());
+            baos.put("timeMode", info.timeMode());
+            baos.put("timezone", info.timezone());
+            baos.put("busConnected", info.busConnected());
+            baos.put("configuredDatapoints", info.configuredDatapoints());
+            baos.put("maxDatapoints", info.maxDatapoints());
+        }
+
+        Map<String, Object> tunnel = new LinkedHashMap<>();
+        if (config.demoMode()) {
+            tunnel.put("connected", true);
+            tunnel.put("host", config.knxHost());
+            tunnel.put("port", config.knxPort());
+            tunnel.put("channelId", 1);
+            tunnel.put("tunnelAddress", "1.1.250");
+            tunnel.put("error", null);
+        } else if (knxTunnel != null) {
+            KnxTunnelClient.TunnelStatus st = knxTunnel.status();
+            tunnel.put("connected", st.connected());
+            tunnel.put("host", st.host());
+            tunnel.put("port", st.port());
+            tunnel.put("channelId", st.channelId());
+            tunnel.put("tunnelAddress", st.tunnelAddress());
+            tunnel.put("error", st.lastError());
+        } else {
+            tunnel.put("connected", false);
+            tunnel.put("host", config.knxHost());
+            tunnel.put("port", config.knxPort());
+        }
+
+        Map<String, Object> connections = new LinkedHashMap<>();
+        connections.put("baosRest", baos);
+        connections.put("knxTunnel", tunnel);
+        return connections;
+    }
+
+    private Map<String, Object> buildApartmentSnapshot() {
+        Boolean vHome = boolVal(GroupAddressRegistry.GA_VANNITUBA_HOME);
+        Boolean eHome = boolVal(GroupAddressRegistry.GA_ELUTUBA_HOME);
+        Boolean mHome = boolVal(GroupAddressRegistry.GA_MAGAMISTUBA_HOME);
+        Boolean ventHome = boolVal(GroupAddressRegistry.GA_VENTILATION);
+        Boolean comfort = boolVal(GroupAddressRegistry.GA_COMFORT_MODE);
+        Boolean statusFlag = boolVal(GroupAddressRegistry.GA_APARTMENT_STATUS);
+
+        int homeCount = 0;
+        int knownRooms = 0;
+        for (Boolean b : new Boolean[] {vHome, eHome, mHome}) {
+            if (b != null) {
+                knownRooms++;
+                if (b) homeCount++;
+            }
+        }
+        boolean anyHeating = Boolean.TRUE.equals(boolVal(GroupAddressRegistry.GA_VANNITUBA_HEATING))
+                || Boolean.TRUE.equals(boolVal(GroupAddressRegistry.GA_ELUTUBA_HEATING))
+                || Boolean.TRUE.equals(boolVal(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING));
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("comfortMode", comfort);
+        m.put("ventilationHome", ventHome);
+        m.put("statusFlag", statusFlag);
+        m.put("roomsHomeCount", homeCount);
+        m.put("roomsKnownCount", knownRooms);
+        m.put("allRoomsHome", knownRooms == 3 && homeCount == 3);
+        m.put("allRoomsAway", knownRooms == 3 && homeCount == 0);
+        m.put("anyHeating", anyHeating);
+        return m;
+    }
+
+    private Map<String, Object> buildRoomSnapshot(RoomId room, boolean hasFloorSensor) {
+        String airGa;
+        String setpointGa;
+        String homeGa;
+        String heatingGa;
+        switch (room) {
+            case VANNITUBA -> {
+                airGa = GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP;
+                setpointGa = GroupAddressRegistry.GA_VANNITUBA_SETPOINT;
+                homeGa = GroupAddressRegistry.GA_VANNITUBA_HOME;
+                heatingGa = GroupAddressRegistry.GA_VANNITUBA_HEATING;
+            }
+            case ELUTUBA -> {
+                airGa = GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP;
+                setpointGa = GroupAddressRegistry.GA_ELUTUBA_SETPOINT;
+                homeGa = GroupAddressRegistry.GA_ELUTUBA_HOME;
+                heatingGa = GroupAddressRegistry.GA_ELUTUBA_HEATING;
+            }
+            case MAGAMISTUBA -> {
+                airGa = GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP;
+                setpointGa = GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT;
+                homeGa = GroupAddressRegistry.GA_MAGAMISTUBA_HOME;
+                heatingGa = GroupAddressRegistry.GA_MAGAMISTUBA_HEATING;
+            }
+            default -> throw new IllegalArgumentException("Not a room: " + room);
+        }
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", room.id());
+        m.put("name", room.displayName());
+        m.put("englishName", room.englishName());
+        m.put("controllerPa", room.controllerPa());
+        m.put("hasFloorSensor", hasFloorSensor);
+        m.put("airTemp", doubleVal(airGa));
+        m.put("setpoint", doubleVal(setpointGa));
+        m.put("home", boolVal(homeGa));
+        m.put("heating", boolVal(heatingGa));
+
+        Map<String, Object> gas = new LinkedHashMap<>();
+        gas.put("airTemp", airGa);
+        gas.put("setpoint", setpointGa);
+        gas.put("home", homeGa);
+        gas.put("heating", heatingGa);
+
+        if (hasFloorSensor) {
+            m.put("floorTemp", doubleVal(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP));
+            m.put("floorUpdatedAt", updatedIso(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP));
+            m.put("setpointMirror", doubleVal(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR));
+            m.put("controllerStatus", boolVal(GroupAddressRegistry.GA_VANNITUBA_STATUS));
+            gas.put("floorTemp", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
+            gas.put("setpointMirror", GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR);
+            gas.put("status", GroupAddressRegistry.GA_VANNITUBA_STATUS);
+        }
+        m.put("gas", gas);
+        m.put("updatedAt", latestUpdatedIso(airGa, setpointGa, homeGa, heatingGa));
+        return m;
+    }
+
+    private List<Map<String, Object>> buildGroupAddressList() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+            GaValueState st = states.get(spec.ga());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("ga", spec.ga());
+            m.put("key", spec.key());
+            m.put("room", spec.room().id());
+            m.put("roomName", spec.room().displayName());
+            m.put("dpt", spec.dpt().code());
+            m.put("unit", spec.dpt().unit());
+            m.put("baosDps", spec.baosDps());
+            m.put("writable", spec.writable());
+            m.put("label", spec.label());
+            m.put("notes", spec.notes());
+            m.put("value", st.value);
+            m.put("formattedValue", formatValue(spec.dpt(), st.value));
+            m.put("lastSource", st.lastSource);
+            m.put("channel", st.channel);
+            m.put("updatedAt", st.updatedAt != null ? st.updatedAt.toString() : null);
+            list.add(m);
+        }
+        return list;
+    }
+
+    private List<Map<String, Object>> buildTimersList() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (BaosRestClient.BaosTimer t : timers) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", t.id());
+            m.put("description", t.description());
+            m.put("enabled", t.enabled());
+            m.put("triggerType", t.triggerType());
+            m.put("schedule", t.schedule());
+            m.put("targetDpId", t.targetDpId());
+            m.put("targetValue", t.targetValue());
+            GroupAddressSpec spec = t.targetDpId() != null ? GroupAddressRegistry.byBaosDp(t.targetDpId()) : null;
+            m.put("targetLabel", spec != null ? spec.label() : (t.targetDpId() != null ? "DP " + t.targetDpId() : "-"));
+            m.put("targetGa", spec != null ? spec.ga() : null);
+            list.add(m);
+        }
+        return list;
+    }
+
+    private List<Map<String, Object>> getRecentTelegrams() {
+        synchronized (telegramLock) {
+            List<Map<String, Object>> list = new ArrayList<>(telegrams.size());
+            for (TelegramRecord r : telegrams) {
+                list.add(r.toMap());
+            }
+            return list;
+        }
+    }
+
+    private TelegramRecord recordTelegram(
+            String kind,
+            String source,
+            String destination,
+            String apci,
+            String decoded,
+            String label
+    ) {
+        Instant now = Instant.now();
+        TelegramRecord rec = new TelegramRecord(
+                TIME_FMT.format(now),
+                now.toEpochMilli(),
+                kind,
+                source,
+                destination,
+                apci,
+                decoded,
+                label
+        );
+        synchronized (telegramLock) {
+            telegrams.addFirst(rec);
+            while (telegrams.size() > MAX_TELEGRAMS) {
+                telegrams.removeLast();
+            }
+        }
+        return rec;
+    }
+
+    private void broadcastState() {
+        sseHub.broadcast("state", Json.stringify(snapshot()));
+    }
+
+    private Boolean boolVal(String ga) {
+        Object v = states.get(ga).value;
+        return (v instanceof Boolean b) ? b : null;
+    }
+
+    private Double doubleVal(String ga) {
+        Object v = states.get(ga).value;
+        return (v instanceof Number n) ? n.doubleValue() : null;
+    }
+
+    private String updatedIso(String ga) {
+        Instant t = states.get(ga).updatedAt;
+        return t != null ? t.toString() : null;
+    }
+
+    private String latestUpdatedIso(String... gas) {
+        Instant latest = null;
+        for (String ga : gas) {
+            Instant t = states.get(ga).updatedAt;
+            if (t != null && (latest == null || t.isAfter(latest))) {
+                latest = t;
+            }
+        }
+        return latest != null ? latest.toString() : null;
+    }
+
+    private String localSourceLabel() {
+        if (knxTunnel != null && knxTunnel.status().tunnelAddress() != null) {
+            return knxTunnel.status().tunnelAddress();
+        }
+        return "tunnel";
+    }
+
+    private static Object normalizeValue(DptType dpt, Object raw) {
+        if (raw == null) return null;
+        return switch (dpt) {
+            case DPT_1 -> Json.asBoolean(raw);
+            case DPT_9_001 -> {
+                Double d = Json.asDouble(raw);
+                yield d == null ? null : Math.round(d * 100.0) / 100.0;
+            }
+        };
+    }
+
+    private static String formatValue(DptType dpt, Object value) {
+        if (value == null) return "—";
+        return switch (dpt) {
+            case DPT_1 -> Boolean.TRUE.equals(value) ? "1 (ON / Home)" : "0 (OFF / Away)";
+            case DPT_9_001 -> String.format("%.1f °C", ((Number) value).doubleValue());
+        };
+    }
+
+    // --- Demo simulation mode ---
+
+    private void initDemoState() {
+        setDemo(GroupAddressRegistry.GA_APARTMENT_STATUS, true, "1.1.1");
+        setDemo(GroupAddressRegistry.GA_COMFORT_MODE, true, "1.1.2");
+        setDemo(GroupAddressRegistry.GA_VENTILATION, true, "1.1.2");
+
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_HOME, true, "1.1.11");
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 23.1, "1.1.11");
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP, 25.3, "1.1.1");
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_SETPOINT, 24.0, "1.1.11");
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR, 24.0, "1.1.1");
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_HEATING, true, "1.1.1");
+        setDemo(GroupAddressRegistry.GA_VANNITUBA_STATUS, false, "1.1.11");
+
+        setDemo(GroupAddressRegistry.GA_ELUTUBA_HOME, true, "1.1.12");
+        setDemo(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 21.8, "1.1.12");
+        setDemo(GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 21.5, "1.1.12");
+        setDemo(GroupAddressRegistry.GA_ELUTUBA_HEATING, false, "1.1.12");
+
+        setDemo(GroupAddressRegistry.GA_MAGAMISTUBA_HOME, true, "1.1.13");
+        setDemo(GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP, 20.2, "1.1.13");
+        setDemo(GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT, 20.5, "1.1.13");
+        setDemo(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING, true, "1.1.13");
+
+        this.deviceInfo = new BaosRestClient.DeviceInfo(
+                "KNX IP BAOS 777 (Demo)",
+                "demo-v34",
+                Instant.now().toString(),
+                "manual",
+                "Europe/Tallinn",
+                true,
+                10,
+                1200
+        );
+        this.timers = List.of(
+                new BaosRestClient.BaosTimer(1, "Vannituba_Day", true, "cron", "07:00:00 (*)", 5, 24.0),
+                new BaosRestClient.BaosTimer(2, "Vannituba_Night", true, "cron", "23:00:00 (*)", 5, 22.0),
+                new BaosRestClient.BaosTimer(3, "Elutuba_Day", true, "cron", "07:30:00 (*)", 8, 21.5),
+                new BaosRestClient.BaosTimer(4, "Elutuba_Night", true, "cron", "22:30:00 (*)", 8, 20.0)
+        );
+        recordTelegram("IND", "1.1.1", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
+                "GroupValueWrite", "25.3 °C", "Vannituba Floor Temp");
+    }
+
+    private void setDemo(String ga, Object val, String src) {
+        states.get(ga).update(val, src, "SIM");
+    }
+
+    private void applyDemoWrite(GroupAddressSpec spec, Object val) {
+        states.get(spec.ga()).update(val, "1.1.250", "SIM");
+        TelegramRecord tx = recordTelegram("TX", "1.1.250", spec.ga(),
+                "GroupValueWrite", formatValue(spec.dpt(), val), spec.label());
+        sseHub.broadcast("telegram", Json.stringify(tx.toMap()));
+
+        // Mirror Vannituba setpoint on 5/1/0 like real 1.1.1
+        if (GroupAddressRegistry.GA_VANNITUBA_SETPOINT.equals(spec.ga())) {
+            states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR).update(val, "1.1.1", "SIM");
+        }
+        recalcDemoHeating(RoomId.VANNITUBA, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP,
+                GroupAddressRegistry.GA_VANNITUBA_SETPOINT, GroupAddressRegistry.GA_VANNITUBA_HOME,
+                GroupAddressRegistry.GA_VANNITUBA_HEATING, "1.1.1");
+        recalcDemoHeating(RoomId.ELUTUBA, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP,
+                GroupAddressRegistry.GA_ELUTUBA_SETPOINT, GroupAddressRegistry.GA_ELUTUBA_HOME,
+                GroupAddressRegistry.GA_ELUTUBA_HEATING, "1.1.12");
+        recalcDemoHeating(RoomId.MAGAMISTUBA, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP,
+                GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT, GroupAddressRegistry.GA_MAGAMISTUBA_HOME,
+                GroupAddressRegistry.GA_MAGAMISTUBA_HEATING, "1.1.13");
+        broadcastState();
+    }
+
+    private void recalcDemoHeating(RoomId room, String airGa, String spGa, String homeGa, String heatGa, String src) {
+        Double air = doubleVal(airGa);
+        Double sp = doubleVal(spGa);
+        Boolean home = boolVal(homeGa);
+        if (air == null || sp == null || home == null) return;
+        double effectiveSp = home ? sp : (sp - 2.0);
+        boolean shouldHeat = air < effectiveSp;
+        Boolean current = boolVal(heatGa);
+        if (current == null || current != shouldHeat) {
+            states.get(heatGa).update(shouldHeat, src, "SIM");
+            GroupAddressSpec heatSpec = GroupAddressRegistry.byGa(heatGa);
+            TelegramRecord rec = recordTelegram("IND", src, heatGa, "GroupValueWrite",
+                    formatValue(DptType.DPT_1, shouldHeat), heatSpec.label());
+            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+        }
+    }
+
+    private void demoTick() {
+        Double floor = doubleVal(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
+        if (floor == null) floor = 25.3;
+        boolean heating = Boolean.TRUE.equals(boolVal(GroupAddressRegistry.GA_VANNITUBA_HEATING));
+        double delta = heating ? 0.1 : -0.1;
+        double next = Math.round(Math.max(21.5, Math.min(27.5, floor + delta)) * 10.0) / 10.0;
+        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(next, "1.1.1", "SIM");
+        TelegramRecord rec = recordTelegram("IND", "1.1.1", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
+                "GroupValueWrite", formatValue(DptType.DPT_9_001, next), "Vannituba Floor Temp");
+        sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+        broadcastState();
+    }
+
+    @Override
+    public void close() {
+        scheduler.shutdownNow();
+        if (knxTunnel != null) {
+            knxTunnel.close();
+        }
+        if (baosClient != null) {
+            baosClient.close();
+        }
+    }
+}

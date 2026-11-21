@@ -1,0 +1,123 @@
+package ee.knx.config;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public record AppConfig(
+        String knxHost,
+        int knxPort,
+        String baosBaseUrl,
+        Path secretFile,
+        String httpBind,
+        int httpPort,
+        int pollIntervalSeconds,
+        boolean demoMode
+) {
+    public static AppConfig fromArgsAndEnv(String[] args) {
+        String knxHost = env("KNX_HOST", "192.168.0.18");
+        int knxPort = intEnv("KNX_TUNNEL_PORT", 3671);
+        String baosBaseUrl = System.getenv("KNX_BAOS_URL");
+        Path secretFile = resolveDefaultSecret(System.getenv("KNX_SECRET_FILE"));
+        String httpBind = env("HTTP_BIND", "0.0.0.0");
+        int httpPort = intEnv("HTTP_PORT", 8080);
+        int pollSeconds = intEnv("KNX_POLL_SECONDS", 30);
+        boolean demo = boolEnv("KNX_DEMO", false);
+
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "--host" -> knxHost = nextArg(args, ++i, arg);
+                case "--knx-port" -> knxPort = Integer.parseInt(nextArg(args, ++i, arg));
+                case "--baos-url" -> baosBaseUrl = nextArg(args, ++i, arg);
+                case "--secret" -> secretFile = Path.of(nextArg(args, ++i, arg));
+                case "--bind" -> httpBind = nextArg(args, ++i, arg);
+                case "--port", "--http-port" -> httpPort = Integer.parseInt(nextArg(args, ++i, arg));
+                case "--poll-seconds" -> pollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
+                case "--demo" -> demo = true;
+                case "--help", "-h" -> {
+                    printUsage();
+                    System.exit(0);
+                }
+                default -> throw new IllegalArgumentException("Unknown argument: " + arg + " (use --help)");
+            }
+        }
+
+        if (baosBaseUrl == null || baosBaseUrl.isBlank()) {
+            baosBaseUrl = "http://" + knxHost;
+        }
+        baosBaseUrl = baosBaseUrl.replaceAll("/+$", "");
+
+        if (pollSeconds < 5) {
+            pollSeconds = 5;
+        }
+
+        return new AppConfig(
+                knxHost,
+                knxPort,
+                baosBaseUrl,
+                secretFile,
+                httpBind,
+                httpPort,
+                pollSeconds,
+                demo
+        );
+    }
+
+    private static Path resolveDefaultSecret(String envPath) {
+        if (envPath != null && !envPath.isBlank()) {
+            return Path.of(envPath);
+        }
+        Path local = Path.of("secret.json");
+        if (Files.exists(local)) {
+            return local;
+        }
+        Path parent = Path.of("..", "secret.json");
+        if (Files.exists(parent)) {
+            return parent.normalize();
+        }
+        return local;
+    }
+
+    private static String nextArg(String[] args, int idx, String flag) {
+        if (idx >= args.length) {
+            throw new IllegalArgumentException("Missing value for " + flag);
+        }
+        return args[idx];
+    }
+
+    private static String env(String key, String def) {
+        String val = System.getenv(key);
+        return (val == null || val.isBlank()) ? def : val.trim();
+    }
+
+    private static int intEnv(String key, int def) {
+        String val = System.getenv(key);
+        return (val == null || val.isBlank()) ? def : Integer.parseInt(val.trim());
+    }
+
+    private static boolean boolEnv(String key, boolean def) {
+        String val = System.getenv(key);
+        if (val == null || val.isBlank()) {
+            return def;
+        }
+        return val.equalsIgnoreCase("true") || val.equals("1") || val.equalsIgnoreCase("yes");
+    }
+
+    public static void printUsage() {
+        System.out.println("""
+                KNX Apartment Control (Java 21)
+                Usage: java -jar knx-control.jar [options]
+
+                Options:
+                  --host <ip>            BAOS 777 IP address (default: 192.168.0.18, env: KNX_HOST)
+                  --knx-port <port>      KNXnet/IP UDP port (default: 3671, env: KNX_TUNNEL_PORT)
+                  --baos-url <url>       BAOS REST base URL (default: http://<host>, env: KNX_BAOS_URL)
+                  --secret <path>        Path to secret.json (default: ./secret.json, env: KNX_SECRET_FILE)
+                  --bind <ip>            HTTP bind address (default: 0.0.0.0, env: HTTP_BIND)
+                  --port <port>          HTTP UI port (default: 8080, env: HTTP_PORT)
+                  --poll-seconds <sec>   BAOS REST poll interval (default: 30, env: KNX_POLL_SECONDS)
+                  --demo                 Run with simulated KNX bus & BAOS gateway (env: KNX_DEMO=true)
+                  -h, --help             Show this help
+                """);
+    }
+}

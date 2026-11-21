@@ -1,0 +1,103 @@
+package ee.knx.web;
+
+import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
+import ee.knx.service.ApartmentController;
+import org.junit.jupiter.api.Test;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class WebServerIntegrationTest {
+
+    @Test
+    void servesUiAndControlsAllCapabilitiesInDemoMode() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController controller = new ApartmentController(cfg, sse);
+             WebServer server = new WebServer("127.0.0.1", 0, controller, sse)) {
+
+            controller.start();
+            server.start();
+            String base = "http://127.0.0.1:" + server.port();
+            HttpClient http = HttpClient.newHttpClient();
+
+            // 1. Static HTML
+            HttpResponse<String> htmlResp = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, htmlResp.statusCode());
+            assertTrue(htmlResp.body().contains("KNX Apartment"));
+
+            // 2. Initial state includes all 3 rooms, bathroom dual sensors, and all 18 GAs
+            Map<String, Object> state = getJson(http, base + "/api/state");
+            assertEquals("demo", state.get("mode"));
+            List<Object> rooms = Json.asList(state.get("rooms"));
+            assertEquals(3, rooms.size());
+            Map<String, Object> bath = Json.asObject(rooms.get(0));
+            assertEquals("vannituba", bath.get("id"));
+            assertEquals(Boolean.TRUE, bath.get("hasFloorSensor"));
+            assertNotNull(bath.get("airTemp"));
+            assertNotNull(bath.get("floorTemp"));
+            assertEquals(18, Json.asList(state.get("groupAddresses")).size());
+
+            // 3. Update bathroom setpoint -> updates setpoint + mirror 5/1/0
+            HttpResponse<String> spResp = postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":26.5}");
+            assertEquals(200, spResp.statusCode());
+
+            // 4. Set all to Away including ventilation
+            HttpResponse<String> awayResp = postJson(http, base + "/api/apartment/all-mode",
+                    "{\"home\":false,\"includeVentilation\":true,\"includeComfort\":false}");
+            assertEquals(200, awayResp.statusCode());
+
+            // 5. Toggle comfort mode off
+            HttpResponse<String> comfortResp = postJson(http, base + "/api/apartment/comfort", "{\"on\":false}");
+            assertEquals(200, comfortResp.statusCode());
+
+            Map<String, Object> after = getJson(http, base + "/api/state");
+            Map<String, Object> apt = Json.asObject(after.get("apartment"));
+            assertEquals(Boolean.TRUE, apt.get("allRoomsAway"));
+            assertEquals(Boolean.FALSE, apt.get("ventilationHome"));
+            assertEquals(Boolean.FALSE, apt.get("comfortMode"));
+
+            Map<String, Object> bathAfter = Json.asObject(Json.asList(after.get("rooms")).get(0));
+            assertEquals(26.5, Json.asDouble(bathAfter.get("setpoint")), 0.01);
+            assertEquals(26.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
+            assertEquals(Boolean.FALSE, bathAfter.get("home"));
+
+            // 6. Reject out-of-range setpoint and read-only GA writes
+            HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":99.0}");
+            assertEquals(400, badSp.statusCode());
+
+            HttpResponse<String> badRo = postJson(http, base + "/api/ga/write", "{\"ga\":\"5/1/6\",\"value\":25.0}");
+            assertEquals(400, badRo.statusCode());
+        }
+    }
+
+    private static Map<String, Object> getJson(HttpClient http, String url) throws Exception {
+        HttpResponse<String> resp = http.send(
+                HttpRequest.newBuilder(URI.create(url)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, resp.statusCode());
+        return Json.parseObject(resp.body());
+    }
+
+    private static HttpResponse<String> postJson(HttpClient http, String url, String json) throws Exception {
+        return http.send(
+                HttpRequest.newBuilder(URI.create(url))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(json))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+}

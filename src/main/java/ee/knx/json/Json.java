@@ -1,0 +1,353 @@
+package ee.knx.json;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Lightweight, zero-dependency RFC 8259 JSON parser and serializer.
+ */
+public final class Json {
+
+    private Json() {}
+
+    public static Object parse(String text) {
+        if (text == null) {
+            throw new IllegalArgumentException("JSON input is null");
+        }
+        Parser parser = new Parser(text);
+        Object value = parser.parseValue();
+        parser.skipWhitespace();
+        if (!parser.isEnd()) {
+            throw new IllegalArgumentException("Unexpected trailing character at index " + parser.pos);
+        }
+        return value;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> parseObject(String text) {
+        Object parsed = parse(text);
+        if (parsed instanceof Map<?, ?> map) {
+            return (Map<String, Object>) map;
+        }
+        throw new IllegalArgumentException("Expected JSON object");
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<Object> parseArray(String text) {
+        Object parsed = parse(text);
+        if (parsed instanceof List<?> list) {
+            return (List<Object>) list;
+        }
+        throw new IllegalArgumentException("Expected JSON array");
+    }
+
+    public static String stringify(Object value) {
+        StringBuilder sb = new StringBuilder(256);
+        writeValue(sb, value);
+        return sb.toString();
+    }
+
+    public static String asString(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    public static Integer asInt(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.intValue();
+        return Integer.parseInt(v.toString().trim());
+    }
+
+    public static Double asDouble(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.doubleValue();
+        return Double.parseDouble(v.toString().trim());
+    }
+
+    public static Boolean asBoolean(Object v) {
+        if (v == null) return null;
+        if (v instanceof Boolean b) return b;
+        if (v instanceof Number n) return n.intValue() != 0;
+        String s = v.toString().trim().toLowerCase();
+        if ("true".equals(s) || "1".equals(s) || "on".equals(s)) return true;
+        if ("false".equals(s) || "0".equals(s) || "off".equals(s)) return false;
+        throw new IllegalArgumentException("Not a boolean: " + v);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> asObject(Object v) {
+        return (v instanceof Map<?, ?> m) ? (Map<String, Object>) m : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<Object> asList(Object v) {
+        return (v instanceof List<?> l) ? (List<Object>) l : null;
+    }
+
+    private static void writeValue(StringBuilder sb, Object value) {
+        if (value == null) {
+            sb.append("null");
+        } else if (value instanceof Boolean b) {
+            sb.append(b ? "true" : "false");
+        } else if (value instanceof Number n) {
+            if (n instanceof Double d && (d.isNaN() || d.isInfinite())) {
+                sb.append("null");
+            } else if (n instanceof Float f && (f.isNaN() || f.isInfinite())) {
+                sb.append("null");
+            } else {
+                sb.append(n);
+            }
+        } else if (value instanceof CharSequence cs) {
+            writeString(sb, cs.toString());
+        } else if (value instanceof Map<?, ?> map) {
+            sb.append('{');
+            boolean first = true;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (!first) sb.append(',');
+                first = false;
+                writeString(sb, String.valueOf(entry.getKey()));
+                sb.append(':');
+                writeValue(sb, entry.getValue());
+            }
+            sb.append('}');
+        } else if (value instanceof Collection<?> col) {
+            sb.append('[');
+            boolean first = true;
+            for (Object item : col) {
+                if (!first) sb.append(',');
+                first = false;
+                writeValue(sb, item);
+            }
+            sb.append(']');
+        } else if (value instanceof Object[] arr) {
+            sb.append('[');
+            for (int i = 0; i < arr.length; i++) {
+                if (i > 0) sb.append(',');
+                writeValue(sb, arr[i]);
+            }
+            sb.append(']');
+        } else {
+            writeString(sb, value.toString());
+        }
+    }
+
+    private static void writeString(StringBuilder sb, String s) {
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        sb.append('"');
+    }
+
+    private static final class Parser {
+        private final String s;
+        private final int len;
+        private int pos;
+
+        Parser(String s) {
+            this.s = s;
+            this.len = s.length();
+        }
+
+        boolean isEnd() {
+            return pos >= len;
+        }
+
+        void skipWhitespace() {
+            while (pos < len) {
+                char c = s.charAt(pos);
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                    pos++;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        Object parseValue() {
+            skipWhitespace();
+            if (pos >= len) {
+                throw new IllegalArgumentException("Unexpected end of JSON");
+            }
+            char c = s.charAt(pos);
+            return switch (c) {
+                case '{' -> parseObject();
+                case '[' -> parseArray();
+                case '"' -> parseString();
+                case 't' -> parseLiteral("true", Boolean.TRUE);
+                case 'f' -> parseLiteral("false", Boolean.FALSE);
+                case 'n' -> parseLiteral("null", null);
+                default -> {
+                    if (c == '-' || (c >= '0' && c <= '9')) {
+                        yield parseNumber();
+                    }
+                    throw new IllegalArgumentException("Unexpected char '" + c + "' at index " + pos);
+                }
+            };
+        }
+
+        private Map<String, Object> parseObject() {
+            pos++; // '{'
+            Map<String, Object> map = new LinkedHashMap<>();
+            skipWhitespace();
+            if (pos < len && s.charAt(pos) == '}') {
+                pos++;
+                return map;
+            }
+            while (true) {
+                skipWhitespace();
+                if (pos >= len || s.charAt(pos) != '"') {
+                    throw new IllegalArgumentException("Expected string key at index " + pos);
+                }
+                String key = parseString();
+                skipWhitespace();
+                expect(':');
+                Object val = parseValue();
+                map.put(key, val);
+                skipWhitespace();
+                if (pos >= len) {
+                    throw new IllegalArgumentException("Unterminated object");
+                }
+                char next = s.charAt(pos++);
+                if (next == '}') {
+                    return map;
+                }
+                if (next != ',') {
+                    throw new IllegalArgumentException("Expected ',' or '}' at index " + (pos - 1));
+                }
+            }
+        }
+
+        private List<Object> parseArray() {
+            pos++; // '['
+            List<Object> list = new ArrayList<>();
+            skipWhitespace();
+            if (pos < len && s.charAt(pos) == ']') {
+                pos++;
+                return list;
+            }
+            while (true) {
+                list.add(parseValue());
+                skipWhitespace();
+                if (pos >= len) {
+                    throw new IllegalArgumentException("Unterminated array");
+                }
+                char next = s.charAt(pos++);
+                if (next == ']') {
+                    return list;
+                }
+                if (next != ',') {
+                    throw new IllegalArgumentException("Expected ',' or ']' at index " + (pos - 1));
+                }
+            }
+        }
+
+        private String parseString() {
+            expect('"');
+            StringBuilder sb = new StringBuilder();
+            while (pos < len) {
+                char c = s.charAt(pos++);
+                if (c == '"') {
+                    return sb.toString();
+                }
+                if (c == '\\') {
+                    if (pos >= len) {
+                        throw new IllegalArgumentException("Unterminated escape sequence");
+                    }
+                    char esc = s.charAt(pos++);
+                    switch (esc) {
+                        case '"', '\\', '/' -> sb.append(esc);
+                        case 'b' -> sb.append('\b');
+                        case 'f' -> sb.append('\f');
+                        case 'n' -> sb.append('\n');
+                        case 'r' -> sb.append('\r');
+                        case 't' -> sb.append('\t');
+                        case 'u' -> {
+                            if (pos + 4 > len) {
+                                throw new IllegalArgumentException("Incomplete unicode escape");
+                            }
+                            String hex = s.substring(pos, pos + 4);
+                            sb.append((char) Integer.parseInt(hex, 16));
+                            pos += 4;
+                        }
+                        default -> throw new IllegalArgumentException("Invalid escape '\\" + esc + "'");
+                    }
+                } else {
+                    sb.append(c);
+                }
+            }
+            throw new IllegalArgumentException("Unterminated string");
+        }
+
+        private Number parseNumber() {
+            int start = pos;
+            boolean isFloat = false;
+            if (s.charAt(pos) == '-') pos++;
+            if (pos >= len) throw new IllegalArgumentException("Invalid number at " + start);
+            if (s.charAt(pos) == '0') {
+                pos++;
+            } else if (s.charAt(pos) >= '1' && s.charAt(pos) <= '9') {
+                while (pos < len && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+            } else {
+                throw new IllegalArgumentException("Invalid number at " + start);
+            }
+            if (pos < len && s.charAt(pos) == '.') {
+                isFloat = true;
+                pos++;
+                int fracStart = pos;
+                while (pos < len && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+                if (pos == fracStart) throw new IllegalArgumentException("Invalid fraction at " + start);
+            }
+            if (pos < len && (s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
+                isFloat = true;
+                pos++;
+                if (pos < len && (s.charAt(pos) == '+' || s.charAt(pos) == '-')) pos++;
+                int expStart = pos;
+                while (pos < len && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') pos++;
+                if (pos == expStart) throw new IllegalArgumentException("Invalid exponent at " + start);
+            }
+            String numStr = s.substring(start, pos);
+            if (isFloat) {
+                return Double.parseDouble(numStr);
+            }
+            long l = Long.parseLong(numStr);
+            if (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
+                return (int) l;
+            }
+            return l;
+        }
+
+        private Object parseLiteral(String expected, Object value) {
+            if (!s.startsWith(expected, pos)) {
+                throw new IllegalArgumentException("Expected '" + expected + "' at index " + pos);
+            }
+            pos += expected.length();
+            return value;
+        }
+
+        private void expect(char c) {
+            if (pos >= len || s.charAt(pos) != c) {
+                throw new IllegalArgumentException("Expected '" + c + "' at index " + pos);
+            }
+            pos++;
+        }
+    }
+}
