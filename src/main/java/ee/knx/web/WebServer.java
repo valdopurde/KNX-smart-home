@@ -121,6 +121,14 @@ public final class WebServer implements AutoCloseable {
                 handleRoomAction(ex, path);
                 return;
             }
+            if ("/api/timers".equals(path) && "POST".equals(method)) {
+                handleCreateTimer(ex);
+                return;
+            }
+            if (path.startsWith("/api/timers/")) {
+                handleTimerItem(ex, method, path);
+                return;
+            }
             if ("POST".equals(method) && "/api/ga/read".equals(path)) {
                 Map<String, Object> body = readJsonBody(ex);
                 String ga = Json.asString(body.get("ga"));
@@ -189,6 +197,56 @@ public final class WebServer implements AutoCloseable {
             }
             default -> sendError(ex, 404, "Unknown room action: " + action);
         }
+    }
+
+    private void handleCreateTimer(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonBody(ex);
+        String name = Json.asString(body.get("name"));
+        Integer dpId = Json.asInt(body.get("dpId"));
+        Object value = body.get("value");
+        Integer hour = Json.asInt(body.get("hour"));
+        Integer minute = Json.asInt(body.get("minute"));
+        List<Object> rawDays = Json.asList(body.get("days"));
+
+        if (name == null || dpId == null || value == null || hour == null || minute == null || rawDays == null) {
+            sendError(ex, 400, "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required");
+            return;
+        }
+        List<String> days = rawDays.stream().map(String::valueOf).toList();
+        int id = controller.createWeeklyTimer(name, dpId, value, days, hour, minute);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("ok", true);
+        resp.put("id", id);
+        sendJson(ex, 201, resp);
+    }
+
+    private void handleTimerItem(HttpExchange ex, String method, String path) throws IOException {
+        String rest = path.substring("/api/timers/".length());
+        String[] parts = rest.split("/");
+        int timerId;
+        try {
+            timerId = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException nfe) {
+            sendError(ex, 400, "Invalid timer id: " + parts[0]);
+            return;
+        }
+        if (parts.length == 1 && "DELETE".equals(method)) {
+            controller.deleteTimer(timerId);
+            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
+            return;
+        }
+        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
+            Map<String, Object> body = readJsonBody(ex);
+            Boolean enabled = Json.asBoolean(body.get("enabled"));
+            if (enabled == null) {
+                sendError(ex, 400, "Missing boolean field 'enabled'");
+                return;
+            }
+            controller.setTimerEnabled(timerId, enabled);
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
+            return;
+        }
+        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
     }
 
     private void handleSse(HttpExchange ex) throws IOException {

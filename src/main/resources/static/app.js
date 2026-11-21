@@ -55,6 +55,15 @@
     return data;
   }
 
+  async function apiDelete(url) {
+    const resp = await fetch(url, { method: "DELETE" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  }
+
   // Top-level controls
   $("btn-refresh").addEventListener("click", async () => {
     try {
@@ -152,8 +161,9 @@
 
     renderApartment(s.apartment || {});
     renderRooms(s.rooms || []);
+    renderTimers(s.timers || []);
     renderGaTable(s.groupAddresses || []);
-    renderBaosInfo(baos, tunnel, s.timers || []);
+    renderBaosInfo(baos, tunnel);
   }
 
   function renderApartment(apt) {
@@ -278,10 +288,14 @@
 
       <div class="room-meta">
         <span>Mode GA <span class="mono">${room.gas.home}</span> · Valve <span class="mono">${room.gas.heating}</span></span>
-        <span data-field="updated">Updated —</span>
+        <div class="room-meta-actions">
+          <button type="button" class="link-btn" data-action="add-timer">+ Timer</button>
+          <span data-field="updated">Updated —</span>
+        </div>
       </div>
     `;
 
+    card.querySelector('[data-action="add-timer"]').addEventListener("click", () => openAddTimerModal(room.id));
     card.querySelector('[data-action="home"]').addEventListener("click", () => sendRoomMode(room.id, true));
     card.querySelector('[data-action="away"]').addEventListener("click", () => sendRoomMode(room.id, false));
 
@@ -472,8 +486,8 @@
     `).join("");
   }
 
-  // BAOS info & timers
-  function renderBaosInfo(baos, tunnel, timers) {
+  // BAOS gateway info
+  function renderBaosInfo(baos, tunnel) {
     setPill($("info-baos-badge"), baos.connected ? "pill-ok" : "pill-err",
       baos.connected ? "Connected" : "Offline");
     setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok" : "pill-err",
@@ -502,24 +516,355 @@
     $("tunnel-info-dl").innerHTML = tunnelRows
       .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
       .join("");
+  }
 
+  // --- Timers Management ---
+  const ALL_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+  const DAY_LABELS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  let pendingDeleteTimer = null;
+  let addTimerRoomId = "vannituba";
+  let addTimerBoolValue = true;
+
+  function renderTimers(timers) {
+    $("timers-tab-count").textContent = String(timers.length);
     const tbody = $("timers-table-body");
+    tbody.innerHTML = "";
     if (!timers.length) {
-      tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted)">No timers loaded from BAOS.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted)">No timers configured on BAOS 777. Click "+ Add Timer" to create one.</td></tr>`;
       return;
     }
-    tbody.innerHTML = timers.map((t) => `
-      <tr>
-        <td class="mono">${t.id}</td>
-        <td><strong>${escapeHtml(t.description || "—")}</strong></td>
-        <td><span class="pill ${t.enabled ? "pill-ok" : "pill-muted"}">${t.enabled ? "Enabled" : "Disabled"}</span></td>
-        <td>${escapeHtml(t.triggerType || "—")}</td>
-        <td class="mono">${escapeHtml(t.schedule || "—")}</td>
-        <td>${escapeHtml(t.targetLabel || "—")} ${t.targetGa ? `<span class="mono">(${escapeHtml(t.targetGa)})</span>` : ""}</td>
-        <td class="mono">${escapeHtml(t.targetValue != null ? String(t.targetValue) : "—")}</td>
-      </tr>
-    `).join("");
+
+    for (const t of timers) {
+      const tr = document.createElement("tr");
+      if (!t.enabled) tr.classList.add("timer-row-disabled");
+
+      const targetText = t.roomName
+        ? `${t.roomName} · ${t.targetLabel}`
+        : (t.targetLabel || "—");
+      const gaSuffix = t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "";
+
+      tr.innerHTML = `
+        <td>
+          <label class="switch" title="${t.enabled ? "Disable timer" : "Enable timer"}">
+            <input type="checkbox" ${t.enabled ? "checked" : ""} aria-label="Toggle timer ${escapeHtml(t.description || t.id)}">
+            <span class="switch-track"></span>
+          </label>
+        </td>
+        <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
+        <td>${escapeHtml(targetText)}${gaSuffix}</td>
+        <td class="mono"><strong>${escapeHtml(t.formattedValue || String(t.targetValue ?? "—"))}</strong></td>
+        <td class="mono"><strong>${escapeHtml(t.timeFormatted || "—")}</strong></td>
+        <td>${renderDayChips(t.daysOfWeek || [])}</td>
+        <td>
+          <button type="button" class="small-btn btn-danger" data-action="delete">Delete</button>
+        </td>
+      `;
+
+      const toggle = tr.querySelector('input[type="checkbox"]');
+      toggle.addEventListener("change", async () => {
+        const nextEnabled = toggle.checked;
+        toggle.disabled = true;
+        try {
+          await apiPost(`/api/timers/${t.id}/enabled`, { enabled: nextEnabled });
+          toast(`Timer "${t.description || t.id}" ${nextEnabled ? "enabled" : "disabled"}`);
+        } catch (e) {
+          toggle.checked = !nextEnabled;
+          toast(e.message, "err");
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+
+      tr.querySelector('[data-action="delete"]').addEventListener("click", () => {
+        openDeleteTimerModal(t);
+      });
+
+      tbody.appendChild(tr);
+    }
   }
+
+  function renderDayChips(days) {
+    const set = new Set(days.map((d) => String(d).toLowerCase()));
+    if (set.size === 7) {
+      return `<span class="day-chip on">Every day</span>`;
+    }
+    if (set.size === 5 && ["mon", "tue", "wed", "thu", "fri"].every((d) => set.has(d))) {
+      return `<span class="day-chip on">Weekdays</span>`;
+    }
+    if (set.size === 2 && set.has("sat") && set.has("sun")) {
+      return `<span class="day-chip on">Weekends</span>`;
+    }
+    if (set.size === 0) {
+      return `<span class="day-chip">—</span>`;
+    }
+    return `<div class="day-chips">${ALL_DAYS.filter((d) => set.has(d))
+      .map((d) => `<span class="day-chip on">${DAY_LABELS[d]}</span>`)
+      .join("")}</div>`;
+  }
+
+  function getTimerTargets() {
+    if (state && Array.isArray(state.timerTargets) && state.timerTargets.length) {
+      return state.timerTargets;
+    }
+    return [
+      { roomId: "vannituba", name: "Vannituba", englishName: "Bathroom", datapoints: [{ dpId: 5, ga: "5/1/7", label: "Temperature Setpoint", dpt: "9.001" }] },
+      { roomId: "elutuba", name: "Elutuba", englishName: "Living Room", datapoints: [{ dpId: 8, ga: "5/2/2", label: "Temperature Setpoint", dpt: "9.001" }] },
+      { roomId: "magamistuba", name: "Magamistuba", englishName: "Bedroom", datapoints: [{ dpId: 11, ga: "5/3/2", label: "Temperature Setpoint", dpt: "9.001" }] },
+      { roomId: "apartment", name: "Korter", englishName: "Apartment", datapoints: [
+        { dpId: 1, ga: "5/0/2", label: "All Rooms (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" },
+        { dpId: 19, ga: "5/0/3", label: "Ventilatsioon (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" }
+      ] }
+    ];
+  }
+
+  function openAddTimerModal(preferredRoomId) {
+    const targets = getTimerTargets();
+    addTimerRoomId = targets.some((t) => t.roomId === preferredRoomId)
+      ? preferredRoomId
+      : targets[0].roomId;
+
+    $("timer-name").value = "";
+    $("timer-time").value = "07:00";
+    setSelectedDays(ALL_DAYS);
+    renderAddTimerRoomPills();
+    updateAddTimerDatapointUI();
+    $("modal-add-timer").classList.remove("hidden");
+    setTimeout(() => $("timer-name").focus(), 20);
+  }
+
+  function closeAddTimerModal() {
+    $("modal-add-timer").classList.add("hidden");
+  }
+
+  function renderAddTimerRoomPills() {
+    const targets = getTimerTargets();
+    const wrap = $("timer-room-pills");
+    wrap.innerHTML = "";
+    for (const t of targets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "room-pill" + (t.roomId === addTimerRoomId ? " active" : "");
+      btn.textContent = t.name;
+      btn.addEventListener("click", () => {
+        addTimerRoomId = t.roomId;
+        renderAddTimerRoomPills();
+        updateAddTimerDatapointUI();
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
+  function getSelectedTimerTarget() {
+    const targets = getTimerTargets();
+    return targets.find((t) => t.roomId === addTimerRoomId) || targets[0];
+  }
+
+  function getSelectedTimerDatapoint() {
+    const target = getSelectedTimerTarget();
+    const dps = target.datapoints || [];
+    if (dps.length <= 1) {
+      return dps[0] || null;
+    }
+    const selVal = Number($("timer-dp-select").value);
+    return dps.find((d) => d.dpId === selVal) || dps[0];
+  }
+
+  function updateAddTimerDatapointUI() {
+    const target = getSelectedTimerTarget();
+    const dps = target.datapoints || [];
+    const staticEl = $("timer-dp-static");
+    const selectEl = $("timer-dp-select");
+
+    if (dps.length === 1) {
+      // Per-room Away/Home is bus-only (not a BAOS timer datapoint); only Korter exposes Away/Home DPs (5/0/2, 5/0/3).
+      const dp = dps[0];
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--text-muted);font-size:0.78rem">DP ${dp.dpId} · ${escapeHtml(dp.ga)}</span>`;
+      staticEl.classList.remove("hidden");
+      selectEl.classList.add("hidden");
+    } else {
+      staticEl.classList.add("hidden");
+      selectEl.classList.remove("hidden");
+      selectEl.innerHTML = dps
+        .map((dp) => `<option value="${dp.dpId}">${escapeHtml(dp.label)} (DP ${dp.dpId} · ${escapeHtml(dp.ga)})</option>`)
+        .join("");
+    }
+
+    updateAddTimerValueUI();
+  }
+
+  function updateAddTimerValueUI() {
+    const dp = getSelectedTimerDatapoint();
+    if (!dp) return;
+    const tempWrap = $("timer-val-temp-wrap");
+    const boolWrap = $("timer-val-bool-wrap");
+
+    if (dp.dpt === "9.001") {
+      tempWrap.classList.remove("hidden");
+      boolWrap.classList.add("hidden");
+      const room = (state?.rooms || []).find((r) => r.id === addTimerRoomId);
+      const defTemp = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
+      $("timer-temp-val").value = defTemp.toFixed(1);
+    } else {
+      tempWrap.classList.add("hidden");
+      boolWrap.classList.remove("hidden");
+      $("btn-timer-bool-true").textContent = dp.trueLabel || "Home";
+      $("btn-timer-bool-false").textContent = dp.falseLabel || "Away";
+      setAddTimerBoolValue(true);
+    }
+  }
+
+  function setAddTimerBoolValue(val) {
+    addTimerBoolValue = val;
+    $("btn-timer-bool-true").className = "seg-btn" + (val ? " active-home" : "");
+    $("btn-timer-bool-false").className = "seg-btn" + (!val ? " active-away" : "");
+  }
+
+  function setSelectedDays(days) {
+    const set = new Set(days);
+    $("timer-days-grid").querySelectorAll(".day-pill").forEach((btn) => {
+      btn.classList.toggle("active", set.has(btn.dataset.day));
+    });
+  }
+
+  function getSelectedDays() {
+    const days = [];
+    $("timer-days-grid").querySelectorAll(".day-pill.active").forEach((btn) => {
+      days.push(btn.dataset.day);
+    });
+    return days;
+  }
+
+  function openDeleteTimerModal(timer) {
+    pendingDeleteTimer = timer;
+    const name = timer.description || ("Timer #" + timer.id);
+    const detail = `${timer.timeFormatted || "—"} · ${timer.formattedValue || timer.targetValue}`;
+    $("delete-timer-msg").innerHTML = `Delete timer <strong>${escapeHtml(name)}</strong> (${escapeHtml(detail)})? This will permanently remove it from KNX IP BAOS 777.`;
+    $("modal-delete-timer").classList.remove("hidden");
+  }
+
+  function closeDeleteTimerModal() {
+    pendingDeleteTimer = null;
+    $("modal-delete-timer").classList.add("hidden");
+  }
+
+  // Timer modal event listeners
+  $("btn-open-add-timer").addEventListener("click", () => openAddTimerModal("vannituba"));
+  $("btn-close-add-timer").addEventListener("click", closeAddTimerModal);
+  $("btn-cancel-add-timer").addEventListener("click", closeAddTimerModal);
+  $("modal-add-timer").addEventListener("click", (e) => {
+    if (e.target === $("modal-add-timer")) closeAddTimerModal();
+  });
+
+  $("timer-dp-select").addEventListener("change", updateAddTimerValueUI);
+  $("btn-timer-bool-true").addEventListener("click", () => setAddTimerBoolValue(true));
+  $("btn-timer-bool-false").addEventListener("click", () => setAddTimerBoolValue(false));
+
+  $("btn-timer-temp-down").addEventListener("click", () => {
+    const inp = $("timer-temp-val");
+    const cur = Number(inp.value) || 21.0;
+    inp.value = Math.max(5, Math.round((cur - 0.5) * 2) / 2).toFixed(1);
+  });
+  $("btn-timer-temp-up").addEventListener("click", () => {
+    const inp = $("timer-temp-val");
+    const cur = Number(inp.value) || 21.0;
+    inp.value = Math.min(35, Math.round((cur + 0.5) * 2) / 2).toFixed(1);
+  });
+
+  $("timer-days-grid").querySelectorAll(".day-pill").forEach((btn) => {
+    btn.addEventListener("click", () => btn.classList.toggle("active"));
+  });
+
+  document.querySelectorAll("[data-day-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.dayPreset;
+      if (p === "all") setSelectedDays(ALL_DAYS);
+      else if (p === "weekdays") setSelectedDays(["mon", "tue", "wed", "thu", "fri"]);
+      else if (p === "weekends") setSelectedDays(["sat", "sun"]);
+    });
+  });
+
+  $("form-add-timer").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("timer-name").value.trim();
+    const days = getSelectedDays();
+    const dp = getSelectedTimerDatapoint();
+    const timeStr = $("timer-time").value || "";
+    const parts = timeStr.split(":");
+    const hour = Number(parts[0]);
+    const minute = Number(parts[1]);
+
+    if (!name) {
+      toast("Please enter a timer name", "err");
+      return;
+    }
+    if (!days.length) {
+      toast("Select at least one day of the week", "err");
+      return;
+    }
+    if (!dp || Number.isNaN(hour) || Number.isNaN(minute)) {
+      toast("Please enter a valid time (HH:MM)", "err");
+      return;
+    }
+
+    let value;
+    if (dp.dpt === "9.001") {
+      value = Number($("timer-temp-val").value);
+      if (Number.isNaN(value) || value < 5 || value > 35) {
+        toast("Temperature must be between 5.0 and 35.0 °C", "err");
+        return;
+      }
+      value = Math.round(value * 10) / 10;
+    } else {
+      value = addTimerBoolValue;
+    }
+
+    const submitBtn = $("btn-submit-add-timer");
+    submitBtn.disabled = true;
+    try {
+      await apiPost("/api/timers", {
+        name,
+        dpId: dp.dpId,
+        value,
+        days,
+        hour,
+        minute
+      });
+      closeAddTimerModal();
+      toast(`Timer "${name}" created`);
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  $("btn-close-delete-timer").addEventListener("click", closeDeleteTimerModal);
+  $("btn-cancel-delete-timer").addEventListener("click", closeDeleteTimerModal);
+  $("modal-delete-timer").addEventListener("click", (e) => {
+    if (e.target === $("modal-delete-timer")) closeDeleteTimerModal();
+  });
+  $("btn-confirm-delete-timer").addEventListener("click", async () => {
+    if (!pendingDeleteTimer) return;
+    const t = pendingDeleteTimer;
+    const btn = $("btn-confirm-delete-timer");
+    btn.disabled = true;
+    try {
+      await apiDelete(`/api/timers/${t.id}`);
+      closeDeleteTimerModal();
+      toast(`Deleted timer "${t.description || t.id}"`);
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeAddTimerModal();
+      closeDeleteTimerModal();
+    }
+  });
 
   function escapeHtml(str) {
     return String(str)

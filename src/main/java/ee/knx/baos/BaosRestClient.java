@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -44,14 +46,22 @@ public final class BaosRestClient implements AutoCloseable {
             boolean writableHint
     ) {}
 
+    private static final DateTimeFormatter ISO_9075 = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
     public record BaosTimer(
             int id,
             String description,
             boolean enabled,
             String triggerType,
             String schedule,
+            List<String> daysOfWeek,
+            Integer hour,
+            Integer minute,
+            Integer second,
+            String startDate,
             Integer targetDpId,
-            Object targetValue
+            Object targetValue,
+            Map<String, Object> rawConfiguration
     ) {}
 
     public record RoomGroup(int id, String name, Integer parentId) {}
@@ -164,7 +174,7 @@ public final class BaosRestClient implements AutoCloseable {
             }
         }
 
-        Map<String, String> roomDisplayNames = new LinkedHashMap<>();
+        Map<String, Integer> roomGroupIds = new LinkedHashMap<>();
         Integer apartmentGroupId = null;
 
         List<Object> rawFunctions = functionsResp != null ? Json.asList(functionsResp.get("functions")) : null;
@@ -179,17 +189,34 @@ public final class BaosRestClient implements AutoCloseable {
                 for (Object dpObj : dps) {
                     Integer dp = Json.asInt(dpObj);
                     if (dp == null) continue;
-                    String roomName = namesById.get(roomId);
                     if (dp == 4 || dp == 5) {
-                        roomDisplayNames.putIfAbsent("vannituba", roomName);
+                        roomGroupIds.putIfAbsent("vannituba", roomId);
                     } else if (dp == 7 || dp == 8) {
-                        roomDisplayNames.putIfAbsent("elutuba", roomName);
+                        roomGroupIds.putIfAbsent("elutuba", roomId);
                     } else if (dp == 10 || dp == 11) {
-                        roomDisplayNames.putIfAbsent("magamistuba", roomName);
+                        roomGroupIds.putIfAbsent("magamistuba", roomId);
                     } else if ((dp == 1 || dp == 2 || dp == 19 || dp == 20) && apartmentGroupId == null) {
                         apartmentGroupId = roomId;
                     }
                 }
+            }
+        }
+
+        // Only use a BAOS group name as a specific room's display name if that group is dedicated
+        // to that single room (not a shared apartment-wide group like "Korter").
+        Map<Integer, Integer> groupUsage = new LinkedHashMap<>();
+        for (Integer gid : roomGroupIds.values()) {
+            groupUsage.merge(gid, 1, Integer::sum);
+        }
+        Map<String, String> roomDisplayNames = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : roomGroupIds.entrySet()) {
+            Integer gid = entry.getValue();
+            if (gid.equals(apartmentGroupId) || groupUsage.getOrDefault(gid, 0) > 1) {
+                continue;
+            }
+            String name = namesById.get(gid);
+            if (name != null && !name.isBlank()) {
+                roomDisplayNames.put(entry.getKey(), name);
             }
         }
 
@@ -350,46 +377,171 @@ public final class BaosRestClient implements AutoCloseable {
         for (Object item : rawTimers) {
             Map<String, Object> t = Json.asObject(item);
             if (t == null) continue;
-            Integer id = Json.asInt(t.get("id"));
-            Boolean enabled = Json.asBoolean(t.get("enabled"));
-            Map<String, Object> cfg = Json.asObject(t.get("configuration"));
-            String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
-            Map<String, Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
-            String trigType = trig != null ? Json.asString(trig.get("type")) : "";
-            Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
-            String schedule = "";
-            if (tp != null) {
-                Integer h = Json.asInt(tp.get("hour"));
-                Integer m = Json.asInt(tp.get("minute"));
-                Integer s = Json.asInt(tp.get("second"));
-                String dow = Json.asString(tp.get("day_of_week"));
-                schedule = String.format("%02d:%02d:%02d (%s)",
-                        h != null ? h : 0,
-                        m != null ? m : 0,
-                        s != null ? s : 0,
-                        dow != null ? dow : "*");
-            }
-            Map<String, Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
-            Map<String, Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
-            Integer targetDp = jp != null ? Json.asInt(jp.get("id")) : null;
-            Object targetVal = jp != null ? jp.get("value") : null;
-
-            timers.add(new BaosTimer(
-                    id != null ? id : 0,
-                    desc != null ? desc : "",
-                    Boolean.TRUE.equals(enabled),
-                    trigType != null ? trigType : "",
-                    schedule,
-                    targetDp,
-                    targetVal
-            ));
+            timers.add(parseTimer(t));
         }
         timers.sort(Comparator.comparingInt(BaosTimer::id));
         return timers;
     }
 
+    public static BaosTimer parseTimer(Map<String, Object> t) {
+        Integer id = Json.asInt(t.get("id"));
+        Boolean enabled = Json.asBoolean(t.get("enabled"));
+        Map<String, Object> cfg = Json.asObject(t.get("configuration"));
+        String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
+        Map<String, Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
+        String trigType = trig != null ? Json.asString(trig.get("type")) : "";
+        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+
+        Integer h = null;
+        Integer m = null;
+        Integer s = null;
+        String startDate = null;
+        List<String> days = List.of();
+        String schedule = "";
+        if (tp != null) {
+            h = Json.asInt(tp.get("hour"));
+            m = Json.asInt(tp.get("minute"));
+            s = Json.asInt(tp.get("second"));
+            startDate = Json.asString(tp.get("start_date"));
+            String dow = Json.asString(tp.get("day_of_week"));
+            if (dow != null && !dow.isBlank()) {
+                List<String> parsedDays = new ArrayList<>();
+                for (String part : dow.split(",")) {
+                    String clean = part.trim().toLowerCase();
+                    if (!clean.isEmpty()) parsedDays.add(clean);
+                }
+                days = List.copyOf(parsedDays);
+            }
+            schedule = String.format("%02d:%02d:%02d (%s)",
+                    h != null ? h : 0,
+                    m != null ? m : 0,
+                    s != null ? s : 0,
+                    dow != null && !dow.isBlank() ? dow : "*");
+        }
+        Map<String, Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
+        Map<String, Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
+        Integer targetDp = jp != null ? Json.asInt(jp.get("id")) : null;
+        Object targetVal = jp != null ? jp.get("value") : null;
+
+        return new BaosTimer(
+                id != null ? id : 0,
+                desc != null ? desc : "",
+                Boolean.TRUE.equals(enabled),
+                trigType != null ? trigType : "",
+                schedule,
+                days,
+                h,
+                m,
+                s,
+                startDate,
+                targetDp,
+                targetVal,
+                cfg
+        );
+    }
+
+    /**
+     * Build the exact BAOS 777 POST /rest/timers payload for a weekly (cron) static-time timer.
+     * Active is always true, start_date is now (ISO 9075), end_date is empty, second is always 0.
+     */
+    public static Map<String, Object> buildWeeklyTimerPayload(
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute,
+            LocalDateTime startDateTime
+    ) {
+        Map<String, Object> trigParams = new LinkedHashMap<>();
+        trigParams.put("day_of_week", String.join(",", daysOfWeek));
+        trigParams.put("start_date", startDateTime.format(ISO_9075));
+        trigParams.put("end_date", "");
+        trigParams.put("hour", hour);
+        trigParams.put("minute", minute);
+        trigParams.put("second", 0);
+
+        Map<String, Object> trigger = new LinkedHashMap<>();
+        trigger.put("type", "cron");
+        trigger.put("parameters", trigParams);
+
+        Map<String, Object> jobParams = new LinkedHashMap<>();
+        jobParams.put("id", dpId);
+        jobParams.put("value", targetValue);
+
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("type", "set_datapoint_value");
+        job.put("parameters", jobParams);
+
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        configuration.put("description", description);
+        configuration.put("trigger", trigger);
+        configuration.put("job", job);
+
+        Map<String, Object> timer = new LinkedHashMap<>();
+        timer.put("enabled", true);
+        timer.put("configuration", configuration);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("timers", List.of(timer));
+        return payload;
+    }
+
+    public static Map<String, Object> buildUpdateTimerEnabledPayload(
+            int timerId,
+            boolean enabled,
+            Map<String, Object> configuration
+    ) {
+        Map<String, Object> timer = new LinkedHashMap<>();
+        timer.put("id", timerId);
+        timer.put("enabled", enabled);
+        timer.put("configuration", configuration);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("timers", List.of(timer));
+        return payload;
+    }
+
+    public Integer createWeeklyTimer(
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute
+    ) throws IOException {
+        Map<String, Object> payload = buildWeeklyTimerPayload(
+                description, dpId, targetValue, daysOfWeek, hour, minute, LocalDateTime.now());
+        Map<String, Object> resp = postJson("/rest/timers", payload);
+        List<Object> created = Json.asList(resp.get("timers"));
+        if (created != null && !created.isEmpty()) {
+            Map<String, Object> first = Json.asObject(created.get(0));
+            if (first != null) {
+                return Json.asInt(first.get("id"));
+            }
+        }
+        return null;
+    }
+
+    public void setTimerEnabled(int timerId, boolean enabled) throws IOException {
+        Map<String, Object> existing = getJson("/rest/timers/" + timerId);
+        Map<String, Object> cfg = Json.asObject(existing.get("configuration"));
+        if (cfg == null) {
+            throw new IOException("Timer " + timerId + " has no configuration");
+        }
+        putJson("/rest/timers", buildUpdateTimerEnabledPayload(timerId, enabled, cfg));
+    }
+
+    public void deleteTimer(int timerId) throws IOException {
+        request("DELETE", "/rest/timers/" + timerId, null);
+    }
+
     public Map<String, Object> getJson(String path) throws IOException {
         return request("GET", path, null);
+    }
+
+    public Map<String, Object> postJson(String path, Map<String, Object> payload) throws IOException {
+        return request("POST", path, payload);
     }
 
     public Map<String, Object> putJson(String path, Map<String, Object> payload) throws IOException {

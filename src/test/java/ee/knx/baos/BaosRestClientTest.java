@@ -55,4 +55,30 @@ class BaosRestClientTest {
         BaosRestClient.StructuredView view = BaosRestClient.extractStructuredView(roomsResp, null);
         assertEquals("Tallinn Korter", view.apartmentName());
     }
+
+    @Test
+    void doesNotOverwriteRoomNamesWhenAllFunctionsShareSingleApartmentGroup() {
+        Map<String, Object> roomsResp = Json.parseObject("""
+                {
+                  "groups": [
+                    {"id": 1, "name": "Korter"}
+                  ]
+                }
+                """);
+        Map<String, Object> functionsResp = Json.parseObject("""
+                {
+                  "functions": [
+                    {"id": 1, "name": "Mugavusrežiim", "room": 1, "function_datapoints": [1, 2]},
+                    {"id": 2, "name": "Küte Vannituba", "room": 1, "function_datapoints": [4, 5]},
+                    {"id": 3, "name": "Küte Elutuba", "room": 1, "function_datapoints": [7, 8]},
+                    {"id": 4, "name": "Küte Magamistuba", "room": 1, "function_datapoints": [10, 11]},
+                    {"id": 5, "name": "Ventilatsioon", "room": 1, "function_datapoints": [19, 20]}
+                  ]
+                }
+                """);
+
+        BaosRestClient.StructuredView view = BaosRestClient.extractStructuredView(roomsResp, functionsResp);
+        assertEquals("Korter", view.apartmentName());
+        assertTrue(view.roomDisplayNames().isEmpty());
+    }
 }

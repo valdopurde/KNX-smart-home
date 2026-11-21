@@ -15,14 +15,17 @@ import ee.knx.web.SseHub;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -38,6 +41,8 @@ public final class ApartmentController implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(ApartmentController.class.getName());
     private static final int MAX_TELEGRAMS = 100;
+    private static final List<String> ORDERED_DAYS = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun");
+    private static final Set<String> VALID_DAYS = Set.copyOf(ORDERED_DAYS);
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
             .withZone(ZoneId.systemDefault());
 
@@ -98,6 +103,7 @@ public final class ApartmentController implements AutoCloseable {
     private KnxTunnelClient knxTunnel;
     private volatile BaosRestClient.DeviceInfo deviceInfo;
     private volatile List<BaosRestClient.BaosTimer> timers = List.of();
+    private final Object timerLock = new Object();
     private volatile String apartmentTitle = "KNX Apartment";
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
     private volatile boolean baosDiscovered = false;
@@ -397,6 +403,162 @@ public final class ApartmentController implements AutoCloseable {
         writeGroupAddress(GroupAddressRegistry.GA_COMFORT_MODE, on);
     }
 
+    public int createWeeklyTimer(
+            String rawName,
+            int dpId,
+            Object rawValue,
+            List<String> rawDays,
+            int hour,
+            int minute
+    ) throws IOException {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("Timer name is required");
+        }
+        if (name.length() > 64) {
+            throw new IllegalArgumentException("Timer name must be 64 characters or fewer");
+        }
+        if (hour < 0 || hour > 23) {
+            throw new IllegalArgumentException("Hour must be between 0 and 23");
+        }
+        if (minute < 0 || minute > 59) {
+            throw new IllegalArgumentException("Minute must be between 0 and 59");
+        }
+        List<String> normalizedDays = normalizeDays(rawDays);
+        if (normalizedDays.isEmpty()) {
+            throw new IllegalArgumentException("Select at least one day of the week");
+        }
+
+        GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(dpId);
+        if (spec == null || !spec.writable()) {
+            throw new IllegalArgumentException("Datapoint DP " + dpId + " is not a writable BAOS timer target");
+        }
+        int effectiveDpId = discoveredWriteDp.getOrDefault(spec.ga(),
+                spec.defaultWriteDp() != null ? spec.defaultWriteDp() : dpId);
+
+        Object normalizedVal = normalizeValue(spec.dpt(), rawValue);
+        if (normalizedVal == null) {
+            throw new IllegalArgumentException("Invalid target value: " + rawValue);
+        }
+        if (spec.dpt() == DptType.DPT_9_001) {
+            double v = (Double) normalizedVal;
+            if (v < 5.0 || v > 35.0) {
+                throw new IllegalArgumentException("Target temperature must be between 5.0 and 35.0 °C");
+            }
+        }
+
+        synchronized (timerLock) {
+            if (config.demoMode()) {
+                int nextId = timers.stream().mapToInt(BaosRestClient.BaosTimer::id).max().orElse(-1) + 1;
+                LocalDateTime now = LocalDateTime.now();
+                Map<String, Object> payload = BaosRestClient.buildWeeklyTimerPayload(
+                        name, effectiveDpId, normalizedVal, normalizedDays, hour, minute, now);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> createdMap = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
+                createdMap.put("id", nextId);
+                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers);
+                updated.add(BaosRestClient.parseTimer(createdMap));
+                this.timers = List.copyOf(updated);
+                broadcastState();
+                return nextId;
+            }
+
+            if (baosClient == null) {
+                throw new IOException("BAOS REST client is not initialized");
+            }
+            Integer createdId = baosClient.createWeeklyTimer(
+                    name, effectiveDpId, normalizedVal, normalizedDays, hour, minute);
+            this.timers = baosClient.getTimers();
+            broadcastState();
+            return createdId != null ? createdId : -1;
+        }
+    }
+
+    public void setTimerEnabled(int timerId, boolean enabled) throws IOException {
+        synchronized (timerLock) {
+            if (config.demoMode()) {
+                boolean found = false;
+                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
+                for (BaosRestClient.BaosTimer t : timers) {
+                    if (t.id() == timerId) {
+                        found = true;
+                        updated.add(new BaosRestClient.BaosTimer(
+                                t.id(), t.description(), enabled, t.triggerType(), t.schedule(),
+                                t.daysOfWeek(), t.hour(), t.minute(), t.second(), t.startDate(),
+                                t.targetDpId(), t.targetValue(), t.rawConfiguration()
+                        ));
+                    } else {
+                        updated.add(t);
+                    }
+                }
+                if (!found) {
+                    throw new IllegalArgumentException("Timer not found: " + timerId);
+                }
+                this.timers = List.copyOf(updated);
+                broadcastState();
+                return;
+            }
+
+            if (baosClient == null) {
+                throw new IOException("BAOS REST client is not initialized");
+            }
+            baosClient.setTimerEnabled(timerId, enabled);
+            this.timers = baosClient.getTimers();
+            broadcastState();
+        }
+    }
+
+    public void deleteTimer(int timerId) throws IOException {
+        synchronized (timerLock) {
+            if (config.demoMode()) {
+                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
+                boolean found = false;
+                for (BaosRestClient.BaosTimer t : timers) {
+                    if (t.id() == timerId) {
+                        found = true;
+                    } else {
+                        updated.add(t);
+                    }
+                }
+                if (!found) {
+                    throw new IllegalArgumentException("Timer not found: " + timerId);
+                }
+                this.timers = List.copyOf(updated);
+                broadcastState();
+                return;
+            }
+
+            if (baosClient == null) {
+                throw new IOException("BAOS REST client is not initialized");
+            }
+            baosClient.deleteTimer(timerId);
+            this.timers = baosClient.getTimers();
+            broadcastState();
+        }
+    }
+
+    private static List<String> normalizeDays(List<String> rawDays) {
+        if (rawDays == null || rawDays.isEmpty()) {
+            return List.of();
+        }
+        Set<String> selected = new LinkedHashSet<>();
+        for (String d : rawDays) {
+            if (d == null) continue;
+            String clean = d.trim().toLowerCase();
+            if (!VALID_DAYS.contains(clean)) {
+                throw new IllegalArgumentException("Invalid day of week: " + d);
+            }
+            selected.add(clean);
+        }
+        List<String> ordered = new ArrayList<>();
+        for (String day : ORDERED_DAYS) {
+            if (selected.contains(day)) {
+                ordered.add(day);
+            }
+        }
+        return List.copyOf(ordered);
+    }
+
     public List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
         List<String> targets = new ArrayList<>();
         targets.add(GroupAddressRegistry.GA_VANNITUBA_HOME);
@@ -510,6 +672,7 @@ public final class ApartmentController implements AutoCloseable {
         ));
         root.put("groupAddresses", buildGroupAddressList());
         root.put("timers", buildTimersList());
+        root.put("timerTargets", buildTimerTargets());
         root.put("telegrams", getRecentTelegrams());
         return root;
     }
@@ -690,14 +853,81 @@ public final class ApartmentController implements AutoCloseable {
             m.put("enabled", t.enabled());
             m.put("triggerType", t.triggerType());
             m.put("schedule", t.schedule());
+            m.put("daysOfWeek", t.daysOfWeek());
+            m.put("hour", t.hour());
+            m.put("minute", t.minute());
+            m.put("second", t.second());
+            m.put("timeFormatted", (t.hour() != null && t.minute() != null)
+                    ? String.format("%02d:%02d", t.hour(), t.minute())
+                    : "—");
             m.put("targetDpId", t.targetDpId());
             m.put("targetValue", t.targetValue());
             GroupAddressSpec spec = t.targetDpId() != null ? GroupAddressRegistry.byBaosDp(t.targetDpId()) : null;
             m.put("targetLabel", spec != null ? spec.label() : (t.targetDpId() != null ? "DP " + t.targetDpId() : "-"));
             m.put("targetGa", spec != null ? spec.ga() : null);
+            m.put("roomId", spec != null ? spec.room().id() : null);
+            m.put("roomName", spec != null ? discoveredRoomNames.getOrDefault(spec.room().id(), spec.room().displayName()) : null);
+            m.put("dpt", spec != null ? spec.dpt().code() : null);
+            m.put("formattedValue", formatTimerValue(spec, t.targetValue()));
             list.add(m);
         }
         return list;
+    }
+
+    private List<Map<String, Object>> buildTimerTargets() {
+        List<Map<String, Object>> rooms = new ArrayList<>();
+        for (RoomId room : List.of(RoomId.VANNITUBA, RoomId.ELUTUBA, RoomId.MAGAMISTUBA, RoomId.APARTMENT)) {
+            List<Map<String, Object>> datapoints = new ArrayList<>();
+            for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+                if (spec.room() != room || !spec.writable() || !spec.isBaosExposed()) {
+                    continue;
+                }
+                int dpId = discoveredWriteDp.getOrDefault(spec.ga(),
+                        spec.defaultWriteDp() != null ? spec.defaultWriteDp() : spec.baosDps().get(0));
+                Map<String, Object> dp = new LinkedHashMap<>();
+                dp.put("dpId", dpId);
+                dp.put("ga", spec.ga());
+                String label;
+                if (spec.dpt() == DptType.DPT_9_001) {
+                    label = "Temperature Setpoint";
+                } else if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) {
+                    label = "All Rooms (Away / Home)";
+                } else if (GroupAddressRegistry.GA_VENTILATION.equals(spec.ga())) {
+                    label = "Ventilatsioon (Away / Home)";
+                } else {
+                    label = spec.label();
+                }
+                dp.put("label", label);
+                dp.put("dpt", spec.dpt().code());
+                dp.put("unit", spec.dpt().unit());
+                if (spec.dpt() == DptType.DPT_1) {
+                    dp.put("trueLabel", "Home");
+                    dp.put("falseLabel", "Away");
+                }
+                datapoints.add(dp);
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("roomId", room.id());
+            entry.put("name", room == RoomId.APARTMENT
+                    ? room.displayName()
+                    : discoveredRoomNames.getOrDefault(room.id(), room.displayName()));
+            entry.put("englishName", room.englishName());
+            entry.put("datapoints", datapoints);
+            rooms.add(entry);
+        }
+        return rooms;
+    }
+
+    private static String formatTimerValue(GroupAddressSpec spec, Object value) {
+        if (value == null) return "—";
+        if (spec != null && spec.dpt() == DptType.DPT_9_001 && value instanceof Number n) {
+            return String.format("%.1f °C", n.doubleValue());
+        }
+        if (spec != null && spec.dpt() == DptType.DPT_1) {
+            boolean b = Boolean.TRUE.equals(Json.asBoolean(value));
+            return b ? "Home" : "Away";
+        }
+        return String.valueOf(value);
     }
 
     private List<Map<String, Object>> getRecentTelegrams() {
@@ -830,13 +1060,26 @@ public final class ApartmentController implements AutoCloseable {
                 1200
         );
         this.timers = List.of(
-                new BaosRestClient.BaosTimer(1, "Vannituba_Day", true, "cron", "07:00:00 (*)", 5, 24.0),
-                new BaosRestClient.BaosTimer(2, "Vannituba_Night", true, "cron", "23:00:00 (*)", 5, 22.0),
-                new BaosRestClient.BaosTimer(3, "Elutuba_Day", true, "cron", "07:30:00 (*)", 8, 21.5),
-                new BaosRestClient.BaosTimer(4, "Elutuba_Night", true, "cron", "22:30:00 (*)", 8, 20.0)
+                demoTimer(0, "Vannituba_Day", true, 5, 23.5, ORDERED_DAYS, 7, 0),
+                demoTimer(1, "Vannituba_Night", true, 5, 22.0, ORDERED_DAYS, 23, 0),
+                demoTimer(2, "Elutuba_Morning", true, 8, 21.0, ORDERED_DAYS, 7, 0),
+                demoTimer(3, "Elutuba_Night", false, 8, 19.0, List.of("mon", "tue", "wed", "thu", "fri"), 22, 30)
         );
         recordTelegram("IND", "1.1.1", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
                 "GroupValueWrite", "25.3 °C", "Vannituba Floor Temp");
+    }
+
+    private static BaosRestClient.BaosTimer demoTimer(
+            int id, String name, boolean enabled, int dpId, Object value,
+            List<String> days, int hour, int minute
+    ) {
+        Map<String, Object> payload = BaosRestClient.buildWeeklyTimerPayload(
+                name, dpId, value, days, hour, minute, LocalDateTime.now());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
+        m.put("id", id);
+        m.put("enabled", enabled);
+        return BaosRestClient.parseTimer(m);
     }
 
     private void setDemo(String ga, Object val, String src) {

@@ -81,6 +81,25 @@ class WebServerIntegrationTest {
 
             HttpResponse<String> badRo = postJson(http, base + "/api/ga/write", "{\"ga\":\"5/1/6\",\"value\":25.0}");
             assertEquals(400, badRo.statusCode());
+
+            // 7. Timer CRUD via REST API
+            HttpResponse<String> createTimer = postJson(http, base + "/api/timers",
+                    "{\"name\":\"Bath Morning\",\"dpId\":5,\"value\":24.5,\"days\":[\"mon\",\"tue\"],\"hour\":6,\"minute\":45}");
+            assertEquals(201, createTimer.statusCode());
+            int createdTimerId = Json.asInt(Json.parseObject(createTimer.body()).get("id"));
+
+            HttpResponse<String> toggleTimer = postJson(http, base + "/api/timers/" + createdTimerId + "/enabled",
+                    "{\"enabled\":false}");
+            assertEquals(200, toggleTimer.statusCode());
+
+            HttpResponse<String> delTimer = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/timers/" + createdTimerId)).DELETE().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, delTimer.statusCode());
+
+            HttpResponse<String> badTimer = postJson(http, base + "/api/timers",
+                    "{\"name\":\"\",\"dpId\":5,\"value\":24.5,\"days\":[\"mon\"],\"hour\":6,\"minute\":45}");
+            assertEquals(400, badTimer.statusCode());
         }
     }
 

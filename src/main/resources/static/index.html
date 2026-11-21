@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,14 +8,16 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/app.css">
 </head>
+
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9.5z"/>
-            <path d="M9 21v-6h6v6"/>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9.5z" />
+            <path d="M9 21v-6h6v6" />
           </svg>
         </div>
         <div>
@@ -29,9 +32,10 @@
         <span id="badge-knx" class="pill pill-muted"><span class="dot"></span>KNX Bus</span>
         <span id="badge-sse" class="pill pill-muted"><span class="dot"></span>Live</span>
         <button id="btn-refresh" class="icon-btn" title="Refresh all values from BAOS & KNX bus" aria-label="Refresh">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
-            <polyline points="21 3 21 9 15 9"/>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
           </svg>
           <span>Refresh</span>
         </button>
@@ -41,8 +45,10 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
+      <button class="tab" data-tab="timers" role="tab" aria-selected="false">Timers <span id="timers-tab-count"
+          class="tab-badge">0</span></button>
       <button class="tab" data-tab="bus" role="tab" aria-selected="false">KNX Bus &amp; GAs</button>
-      <button class="tab" data-tab="baos" role="tab" aria-selected="false">BAOS Timers &amp; Info</button>
+      <button class="tab" data-tab="baos" role="tab" aria-selected="false">Gateway Info</button>
     </nav>
 
     <main>
@@ -86,6 +92,35 @@
 
         <h2 class="section-title">Rooms</h2>
         <div id="rooms-grid" class="rooms-grid"></div>
+      </section>
+
+      <!-- TIMERS TAB -->
+      <section id="tab-timers" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-label">Scheduled Timers</div>
+              <div class="card-sub">Weekly schedules stored on KNX IP BAOS 777 (/rest/timers)</div>
+            </div>
+            <button id="btn-open-add-timer" class="action-btn action-primary-sm">+ Add Timer</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Active</th>
+                  <th>Name</th>
+                  <th>Room / Target</th>
+                  <th>Value</th>
+                  <th>Time</th>
+                  <th>Days</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="timers-table-body"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- KNX BUS & GROUP ADDRESSES TAB -->
@@ -132,7 +167,7 @@
         </div>
       </section>
 
-      <!-- BAOS INFO & TIMERS TAB -->
+      <!-- BAOS GATEWAY INFO TAB -->
       <section id="tab-baos" class="tab-panel">
         <div class="info-grid">
           <div class="card">
@@ -150,36 +185,114 @@
             <dl id="tunnel-info-dl" class="kv-list"></dl>
           </div>
         </div>
-
-        <div class="card mt-16">
-          <div class="card-head">
-            <div>
-              <div class="card-label">Configured BAOS Timers</div>
-              <div class="card-sub">Schedules stored inside KNX IP BAOS 777 (/rest/timers)</div>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Description</th>
-                  <th>Status</th>
-                  <th>Type</th>
-                  <th>Schedule</th>
-                  <th>Target</th>
-                  <th>Value</th>
-                </tr>
-              </thead>
-              <tbody id="timers-table-body"></tbody>
-            </table>
-          </div>
-        </div>
       </section>
     </main>
+  </div>
+
+  <!-- ADD TIMER MODAL -->
+  <div id="modal-add-timer" class="modal-backdrop hidden" role="dialog" aria-modal="true"
+    aria-labelledby="add-timer-title">
+    <div class="modal-card">
+      <div class="card-head">
+        <div>
+          <div id="add-timer-title" class="card-label">Add Weekly Timer</div>
+          <div class="card-sub">Created active · Starts immediately</div>
+        </div>
+        <button id="btn-close-add-timer" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <form id="form-add-timer" class="timer-form">
+        <div class="form-group">
+          <label class="form-label">Room / Target</label>
+          <div id="timer-room-pills" class="room-pills" role="group" aria-label="Select room or apartment"></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="timer-name">Name</label>
+          <input id="timer-name" class="text-input" type="text" maxlength="64" required
+            placeholder="e.g. Vannituba Morning">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Datapoint to Set</label>
+          <!-- Per-room Away/Home is bus-only (not a BAOS timer datapoint); only Korter exposes Away/Home DPs (5/0/2, 5/0/3). -->
+          <div id="timer-dp-static" class="static-field"></div>
+          <select id="timer-dp-select" class="select-input hidden"></select>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="timer-temp-val">Target Value</label>
+            <div id="timer-val-temp-wrap" class="temp-input-row">
+              <button type="button" id="btn-timer-temp-down" class="step-btn step-btn-sm"
+                aria-label="Decrease target temperature">−</button>
+              <div class="temp-input-unit">
+                <input id="timer-temp-val" class="text-input mono" type="number" min="5" max="35" step="0.5"
+                  value="22.0">
+                <span>°C</span>
+              </div>
+              <button type="button" id="btn-timer-temp-up" class="step-btn step-btn-sm"
+                aria-label="Increase target temperature">+</button>
+            </div>
+            <div id="timer-val-bool-wrap" class="segmented hidden" role="group" aria-label="Target boolean value">
+              <button type="button" id="btn-timer-bool-true" class="seg-btn active-home">Home</button>
+              <button type="button" id="btn-timer-bool-false" class="seg-btn">Away</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="timer-time">Time (HH:MM)</label>
+            <!-- Seconds are always rounded to :00 when creating the BAOS cron timer. -->
+            <input id="timer-time" class="text-input mono" type="time" step="60" value="07:00" required>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="form-label-row">
+            <label class="form-label">Days of Week</label>
+            <div class="preset-links">
+              <button type="button" class="link-btn" data-day-preset="all">Every day</button>
+              <button type="button" class="link-btn" data-day-preset="weekdays">Weekdays</button>
+              <button type="button" class="link-btn" data-day-preset="weekends">Weekends</button>
+            </div>
+          </div>
+          <div id="timer-days-grid" class="days-grid">
+            <button type="button" class="day-pill active" data-day="mon">Mon</button>
+            <button type="button" class="day-pill active" data-day="tue">Tue</button>
+            <button type="button" class="day-pill active" data-day="wed">Wed</button>
+            <button type="button" class="day-pill active" data-day="thu">Thu</button>
+            <button type="button" class="day-pill active" data-day="fri">Fri</button>
+            <button type="button" class="day-pill active" data-day="sat">Sat</button>
+            <button type="button" class="day-pill active" data-day="sun">Sun</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="btn-cancel-add-timer" class="small-btn">Cancel</button>
+          <button type="submit" id="btn-submit-add-timer" class="action-btn action-primary-sm">Create Timer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- DELETE TIMER CONFIRMATION MODAL -->
+  <div id="modal-delete-timer" class="modal-backdrop hidden" role="dialog" aria-modal="true"
+    aria-labelledby="delete-timer-title">
+    <div class="modal-card modal-card-sm">
+      <div class="card-head">
+        <div id="delete-timer-title" class="card-label">Delete Timer</div>
+        <button id="btn-close-delete-timer" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <p id="delete-timer-msg" class="confirm-text"></p>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-delete-timer" class="small-btn">Cancel</button>
+        <button type="button" id="btn-confirm-delete-timer" class="action-btn action-danger-sm">Delete Timer</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
   <script src="/app.js"></script>
 </body>
+
 </html>

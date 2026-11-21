@@ -79,4 +79,60 @@ class ApartmentControllerTest {
         assertTrue(ApartmentController.shouldReadOnBus(vent, false, false, null));
         assertTrue(ApartmentController.shouldReadOnBus(bathHome, false, true, true));
     }
+
+    @Test
+    void managesWeeklyTimersAndTargets() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
+
+            ctrl.start();
+
+            // Rooms have 1 writable BAOS DP (Temperature Setpoint); Apartment has 2 (All Rooms 5/0/2, Ventilation 5/0/3)
+            List<Object> timerTargets = Json.asList(ctrl.snapshot().get("timerTargets"));
+            assertEquals(4, timerTargets.size());
+            assertEquals(1, Json.asList(Json.asObject(timerTargets.get(0)).get("datapoints")).size());
+            assertEquals(1, Json.asList(Json.asObject(timerTargets.get(1)).get("datapoints")).size());
+            assertEquals(1, Json.asList(Json.asObject(timerTargets.get(2)).get("datapoints")).size());
+            assertEquals(2, Json.asList(Json.asObject(timerTargets.get(3)).get("datapoints")).size());
+
+            int initialCount = Json.asList(ctrl.snapshot().get("timers")).size();
+            int newId = ctrl.createWeeklyTimer("Bedroom Evening", 11, 19.5, List.of("mon", "wed", "fri"), 21, 15);
+
+            List<Object> afterCreate = Json.asList(ctrl.snapshot().get("timers"));
+            assertEquals(initialCount + 1, afterCreate.size());
+            Map<String, Object> created = afterCreate.stream()
+                    .map(Json::asObject)
+                    .filter(m -> Json.asInt(m.get("id")) == newId)
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals("Bedroom Evening", created.get("description"));
+            assertEquals(Boolean.TRUE, created.get("enabled"));
+            assertEquals("21:15", created.get("timeFormatted"));
+            assertEquals(0, Json.asInt(created.get("second")));
+            assertEquals(List.of("mon", "wed", "fri"), Json.asList(created.get("daysOfWeek")));
+
+            ctrl.setTimerEnabled(newId, false);
+            Map<String, Object> disabled = Json.asList(ctrl.snapshot().get("timers")).stream()
+                    .map(Json::asObject)
+                    .filter(m -> Json.asInt(m.get("id")) == newId)
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(Boolean.FALSE, disabled.get("enabled"));
+
+            ctrl.deleteTimer(newId);
+            assertEquals(initialCount, Json.asList(ctrl.snapshot().get("timers")).size());
+
+            // Validation errors
+            assertThrows(IllegalArgumentException.class,
+                    () -> ctrl.createWeeklyTimer("", 5, 22.0, List.of("mon"), 7, 0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ctrl.createWeeklyTimer("No Days", 5, 22.0, List.of(), 7, 0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ctrl.createWeeklyTimer("ReadOnly DP", 4, 22.0, List.of("mon"), 7, 0));
+        }
+    }
 }
