@@ -174,17 +174,30 @@
     $("btn-vent-home").className = "seg-btn" + (apt.ventilationHome === true ? " active-home" : "");
     $("btn-vent-away").className = "seg-btn" + (apt.ventilationHome === false ? " active-away" : "");
 
-    // All Rooms (Comfort 5/0/2)
+    // All Rooms (Comfort 5/0/2 + per-room mixed state check)
     const comfortPill = $("comfort-status-pill");
-    if (apt.comfortMode === true) {
+    const roomsKnown = apt.roomsKnownCount || 0;
+    const roomsMixed = roomsKnown > 0 && !apt.allRoomsHome && !apt.allRoomsAway;
+    let allRoomsState = null; // true = Home, false = Away, null = Mixed/Unknown
+    if (roomsMixed) {
+      setPill(comfortPill, "pill-muted", "Mixed");
+    } else if (apt.allRoomsHome) {
+      allRoomsState = true;
+      setPill(comfortPill, "pill-ok", "Home");
+    } else if (apt.allRoomsAway) {
+      allRoomsState = false;
+      setPill(comfortPill, "pill-away", "Away");
+    } else if (apt.comfortMode === true) {
+      allRoomsState = true;
       setPill(comfortPill, "pill-ok", "Home");
     } else if (apt.comfortMode === false) {
+      allRoomsState = false;
       setPill(comfortPill, "pill-away", "Away");
     } else {
       setPill(comfortPill, "pill-muted", "Unknown");
     }
-    $("btn-comfort-on").className = "seg-btn" + (apt.comfortMode === true ? " active-home" : "");
-    $("btn-comfort-off").className = "seg-btn" + (apt.comfortMode === false ? " active-away" : "");
+    $("btn-comfort-on").className = "seg-btn" + (allRoomsState === true ? " active-home" : "");
+    $("btn-comfort-off").className = "seg-btn" + (allRoomsState === false ? " active-away" : "");
 
     $("apt-flag-val").textContent = apt.statusFlag === null || apt.statusFlag === undefined
       ? "—"
