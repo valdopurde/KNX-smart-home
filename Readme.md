@@ -1,3 +1,10 @@
+## Quick Start
+
+# Run against your live BAOS 777 at 192.168.0.18 (reads ./secret.json)
+java -Xms16m -Xmx64m -XX:+UseSerialGC -jar target/knx-control.jar
+# Or preview the UI locally with simulated bus traffic
+java -jar target/knx-control.jar --demo --port 8080
+
 # KNX Apartment Setup (`KNX IP BAOS 777`)
 
 Reference notes for the KNX bus, **KNX IP BAOS 777** (`http://192.168.0.18/`), REST API, and KNXnet/IP Tunnelling discovered from the device and live bus captures.
