@@ -136,7 +136,11 @@ public final class ApartmentController implements AutoCloseable {
         if (status.connected()) {
             Thread.ofVirtual().name("knx-initial-read").start(() -> {
                 try {
-                    Thread.sleep(350);
+                    // Give initial BAOS REST poll a moment to populate BAOS-exposed GAs
+                    for (int i = 0; i < 10 && !baosDiscovered; i++) {
+                        Thread.sleep(200);
+                    }
+                    Thread.sleep(200);
                     readBusGroupAddresses(false);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
@@ -295,7 +299,7 @@ public final class ApartmentController implements AutoCloseable {
         }
         boolean baosOk = baosClient != null && baosClient.isConnected();
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
-            if (!includeBaosExposed && spec.isBaosExposed() && baosOk && states.get(spec.ga()).value != null) {
+            if (!shouldReadOnBus(spec, includeBaosExposed, baosOk, states.get(spec.ga()).value)) {
                 continue;
             }
             try {
@@ -313,6 +317,23 @@ public final class ApartmentController implements AutoCloseable {
         }
     }
 
+    static boolean shouldReadOnBus(
+            GroupAddressSpec spec,
+            boolean includeBaosExposed,
+            boolean baosOk,
+            Object cachedValue
+    ) {
+        // Never GroupValueRead 5/0/2 during bulk/startup reads: BAOS's GroupValueResponse on 5/0/2
+        // can overwrite Bathroom (1.1.11) back to Away on the bus.
+        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) {
+            return false;
+        }
+        if (!includeBaosExposed && spec.isBaosExposed() && baosOk && cachedValue != null) {
+            return false;
+        }
+        return true;
+    }
+
     public void refreshAll() throws IOException {
         if (config.demoMode()) {
             demoTick();
@@ -321,7 +342,7 @@ public final class ApartmentController implements AutoCloseable {
         }
         Thread.ofVirtual().name("knx-refresh-all").start(() -> {
             pollBaosQuietly();
-            readBusGroupAddresses(true);
+            readBusGroupAddresses(false);
         });
     }
 
@@ -336,6 +357,10 @@ public final class ApartmentController implements AutoCloseable {
                     "GroupValueResponse", formatValue(spec.dpt(), st.value), spec.label());
             sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
             broadcastState();
+            return;
+        }
+        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(ga) && baosClient != null && baosClient.isConnected()) {
+            pollBaosQuietly();
             return;
         }
         if (knxTunnel != null && knxTunnel.isConnected()) {

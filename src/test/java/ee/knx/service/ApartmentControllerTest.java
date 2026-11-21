@@ -66,4 +66,17 @@ class ApartmentControllerTest {
             assertThrows(IllegalArgumentException.class, () -> ctrl.writeGroupAddress("5/1/6", 25.0));
         }
     }
+
+    @Test
+    void skipsComfort502AndBaosExposedGasDuringBulkBusReads() {
+        var comfort = ee.knx.model.GroupAddressRegistry.byGa("5/0/2");
+        var vent = ee.knx.model.GroupAddressRegistry.byGa("5/0/3");
+        var bathHome = ee.knx.model.GroupAddressRegistry.byGa("5/1/5");
+
+        assertFalse(ApartmentController.shouldReadOnBus(comfort, true, false, null));
+        assertFalse(ApartmentController.shouldReadOnBus(comfort, false, true, false));
+        assertFalse(ApartmentController.shouldReadOnBus(vent, false, true, true));
+        assertTrue(ApartmentController.shouldReadOnBus(vent, false, false, null));
+        assertTrue(ApartmentController.shouldReadOnBus(bathHome, false, true, true));
+    }
 }
