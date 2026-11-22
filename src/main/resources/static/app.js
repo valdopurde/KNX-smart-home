@@ -310,7 +310,7 @@
       <div class="temps-row ${room.hasFloorSensor ? "dual" : ""}">
         <div class="temp-box">
           <div class="temp-label">
-            <span>Air Sensor</span>
+            <span>Air</span>
           </div>
           <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
         </div>
