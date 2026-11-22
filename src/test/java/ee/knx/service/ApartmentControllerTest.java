@@ -124,6 +124,24 @@ class ApartmentControllerTest {
                     .orElseThrow();
             assertEquals(Boolean.FALSE, disabled.get("enabled"));
 
+            // Edit timer: updates name, target DP, value, days, time while preserving enabled=false
+            ctrl.updateWeeklyTimer(newId, "Living Room Night", 8, 20.0, List.of("sat", "sun"), 22, 45);
+            Map<String, Object> edited = Json.asList(ctrl.snapshot().get("timers")).stream()
+                    .map(Json::asObject)
+                    .filter(m -> Json.asInt(m.get("id")) == newId)
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals("Living Room Night", edited.get("description"));
+            assertEquals(Boolean.FALSE, edited.get("enabled"));
+            assertEquals(8, Json.asInt(edited.get("targetDpId")));
+            assertEquals(20.0, Json.asDouble(edited.get("targetValue")), 0.01);
+            assertEquals("22:45", edited.get("timeFormatted"));
+            assertEquals(0, Json.asInt(edited.get("second")));
+            assertEquals(List.of("sat", "sun"), Json.asList(edited.get("daysOfWeek")));
+
+            assertThrows(IllegalArgumentException.class,
+                    () -> ctrl.updateWeeklyTimer(9999, "Missing", 8, 20.0, List.of("mon"), 7, 0));
+
             ctrl.deleteTimer(newId);
             assertEquals(initialCount, Json.asList(ctrl.snapshot().get("timers")).size());
 

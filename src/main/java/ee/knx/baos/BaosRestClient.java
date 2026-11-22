@@ -502,6 +502,49 @@ public final class BaosRestClient implements AutoCloseable {
         return payload;
     }
 
+    public static Map<String, Object> buildUpdateWeeklyTimerPayload(
+            int timerId,
+            boolean enabled,
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute,
+            String startDate
+    ) {
+        String effectiveStart = (startDate != null && !startDate.isBlank())
+                ? startDate
+                : LocalDateTime.now().format(ISO_9075);
+
+        Map<String, Object> trigParams = new LinkedHashMap<>();
+        trigParams.put("day_of_week", String.join(",", daysOfWeek));
+        trigParams.put("start_date", effectiveStart);
+        trigParams.put("end_date", "");
+        trigParams.put("hour", hour);
+        trigParams.put("minute", minute);
+        trigParams.put("second", 0);
+
+        Map<String, Object> trigger = new LinkedHashMap<>();
+        trigger.put("type", "cron");
+        trigger.put("parameters", trigParams);
+
+        Map<String, Object> jobParams = new LinkedHashMap<>();
+        jobParams.put("id", dpId);
+        jobParams.put("value", targetValue);
+
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("type", "set_datapoint_value");
+        job.put("parameters", jobParams);
+
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        configuration.put("description", description);
+        configuration.put("trigger", trigger);
+        configuration.put("job", job);
+
+        return buildUpdateTimerEnabledPayload(timerId, enabled, configuration);
+    }
+
     public Integer createWeeklyTimer(
             String description,
             int dpId,
@@ -521,6 +564,31 @@ public final class BaosRestClient implements AutoCloseable {
             }
         }
         return null;
+    }
+
+    public void updateWeeklyTimer(
+            int timerId,
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute
+    ) throws IOException {
+        Map<String, Object> existing = getJson("/rest/timers/" + timerId);
+        BaosTimer parsed = parseTimer(existing);
+        Map<String, Object> payload = buildUpdateWeeklyTimerPayload(
+                timerId,
+                parsed.enabled(),
+                description,
+                dpId,
+                targetValue,
+                daysOfWeek,
+                hour,
+                minute,
+                parsed.startDate()
+        );
+        putJson("/rest/timers", payload);
     }
 
     public void setTimerEnabled(int timerId, boolean enabled) throws IOException {

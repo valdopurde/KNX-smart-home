@@ -58,6 +58,19 @@
     return data;
   }
 
+  async function apiPut(url, body) {
+    const resp = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  }
+
   async function apiDelete(url) {
     const resp = await fetch(url, { method: "DELETE" });
     const data = await resp.json().catch(() => ({}));
@@ -543,6 +556,7 @@
   const ALL_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   const DAY_LABELS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
   let pendingDeleteTimer = null;
+  let editingTimerId = null;
   let addTimerRoomId = "vannituba";
   let addTimerBoolValue = true;
 
@@ -577,7 +591,10 @@
         <td class="mono"><strong>${escapeHtml(t.timeFormatted || "—")}</strong></td>
         <td>${renderDayChips(t.daysOfWeek || [])}</td>
         <td>
-          <button type="button" class="small-btn btn-danger" data-action="delete">Delete</button>
+          <div class="ga-actions">
+            <button type="button" class="small-btn" data-action="edit">Edit</button>
+            <button type="button" class="small-btn btn-danger" data-action="delete">Delete</button>
+          </div>
         </td>
       `;
 
@@ -594,6 +611,10 @@
         } finally {
           toggle.disabled = false;
         }
+      });
+
+      tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
+        openEditTimerModal(t);
       });
 
       tr.querySelector('[data-action="delete"]').addEventListener("click", () => {
@@ -642,10 +663,14 @@
 
   function openAddTimerModal(preferredRoomId) {
     const targets = getTimerTargets();
+    editingTimerId = null;
     addTimerRoomId = targets.some((t) => t.roomId === preferredRoomId)
       ? preferredRoomId
       : targets[0].roomId;
 
+    $("add-timer-title").textContent = "Add Weekly Timer";
+    $("add-timer-subtitle").textContent = "Created active · Starts immediately";
+    $("btn-submit-add-timer").textContent = "Create Timer";
     $("timer-name").value = "";
     $("timer-time").value = "07:00";
     setSelectedDays(ALL_DAYS);
@@ -655,7 +680,35 @@
     setTimeout(() => $("timer-name").focus(), 20);
   }
 
+  function openEditTimerModal(timer) {
+    const targets = getTimerTargets();
+    editingTimerId = timer.id;
+
+    let matchedTarget = targets.find((t) => t.roomId === timer.roomId);
+    if (!matchedTarget && timer.targetDpId != null) {
+      matchedTarget = targets.find((t) => (t.datapoints || []).some((dp) => dp.dpId === timer.targetDpId));
+    }
+    addTimerRoomId = matchedTarget ? matchedTarget.roomId : targets[0].roomId;
+
+    $("add-timer-title").textContent = "Edit Weekly Timer";
+    $("add-timer-subtitle").textContent = "Weekly schedule";
+    $("btn-submit-add-timer").textContent = "Save Changes";
+    $("timer-name").value = timer.description || "";
+
+    const hh = String(timer.hour != null ? timer.hour : 7).padStart(2, "0");
+    const mm = String(timer.minute != null ? timer.minute : 0).padStart(2, "0");
+    $("timer-time").value = `${hh}:${mm}`;
+
+    const days = Array.isArray(timer.daysOfWeek) && timer.daysOfWeek.length ? timer.daysOfWeek : ALL_DAYS;
+    setSelectedDays(days);
+    renderAddTimerRoomPills();
+    updateAddTimerDatapointUI(timer.targetDpId, timer.targetValue);
+    $("modal-add-timer").classList.remove("hidden");
+    setTimeout(() => $("timer-name").focus(), 20);
+  }
+
   function closeAddTimerModal() {
+    editingTimerId = null;
     $("modal-add-timer").classList.add("hidden");
   }
 
@@ -692,7 +745,7 @@
     return dps.find((d) => d.dpId === selVal) || dps[0];
   }
 
-  function updateAddTimerDatapointUI() {
+  function updateAddTimerDatapointUI(presetDpId = null, presetValue = undefined) {
     const target = getSelectedTimerTarget();
     const dps = target.datapoints || [];
     const staticEl = $("timer-dp-static");
@@ -710,12 +763,15 @@
       selectEl.innerHTML = dps
         .map((dp) => `<option value="${dp.dpId}">${escapeHtml(dp.label)} (DP ${dp.dpId} · ${escapeHtml(dp.ga)})</option>`)
         .join("");
+      if (presetDpId != null && dps.some((dp) => dp.dpId === presetDpId)) {
+        selectEl.value = String(presetDpId);
+      }
     }
 
-    updateAddTimerValueUI();
+    updateAddTimerValueUI(presetValue);
   }
 
-  function updateAddTimerValueUI() {
+  function updateAddTimerValueUI(presetValue = undefined) {
     const dp = getSelectedTimerDatapoint();
     if (!dp) return;
     const tempWrap = $("timer-val-temp-wrap");
@@ -724,16 +780,20 @@
     if (dp.dpt === "9.001") {
       tempWrap.classList.remove("hidden");
       boolWrap.classList.add("hidden");
-      const room = (state?.rooms || []).find((r) => r.id === addTimerRoomId);
-      const rawDef = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
-      const defTemp = Math.min(TEMP_MAX, Math.max(TEMP_MIN, rawDef));
-      $("timer-temp-val").value = defTemp.toFixed(1);
+      let rawVal = typeof presetValue === "number" ? presetValue : Number(presetValue);
+      if (presetValue === undefined || Number.isNaN(rawVal)) {
+        const room = (state?.rooms || []).find((r) => r.id === addTimerRoomId);
+        rawVal = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
+      }
+      const clamped = Math.min(TEMP_MAX, Math.max(TEMP_MIN, rawVal));
+      $("timer-temp-val").value = clamped.toFixed(1);
     } else {
       tempWrap.classList.add("hidden");
       boolWrap.classList.remove("hidden");
       $("btn-timer-bool-true").textContent = dp.trueLabel || "Home";
       $("btn-timer-bool-false").textContent = dp.falseLabel || "Away";
-      setAddTimerBoolValue(true);
+      const boolVal = presetValue === undefined ? true : Boolean(presetValue);
+      setAddTimerBoolValue(boolVal);
     }
   }
 
@@ -779,7 +839,7 @@
     if (e.target === $("modal-add-timer")) closeAddTimerModal();
   });
 
-  $("timer-dp-select").addEventListener("change", updateAddTimerValueUI);
+  $("timer-dp-select").addEventListener("change", () => updateAddTimerValueUI());
   $("btn-timer-bool-true").addEventListener("click", () => setAddTimerBoolValue(true));
   $("btn-timer-bool-false").addEventListener("click", () => setAddTimerBoolValue(false));
 
@@ -844,17 +904,23 @@
 
     const submitBtn = $("btn-submit-add-timer");
     submitBtn.disabled = true;
+    const payload = {
+      name,
+      dpId: dp.dpId,
+      value,
+      days,
+      hour,
+      minute
+    };
+    const isEdit = editingTimerId !== null;
     try {
-      await apiPost("/api/timers", {
-        name,
-        dpId: dp.dpId,
-        value,
-        days,
-        hour,
-        minute
-      });
+      if (isEdit) {
+        await apiPut(`/api/timers/${editingTimerId}`, payload);
+      } else {
+        await apiPost("/api/timers", payload);
+      }
       closeAddTimerModal();
-      toast(`Timer "${name}" created`);
+      toast(isEdit ? `Timer "${name}" updated` : `Timer "${name}" created`);
     } catch (err) {
       toast(err.message, "err");
     } finally {

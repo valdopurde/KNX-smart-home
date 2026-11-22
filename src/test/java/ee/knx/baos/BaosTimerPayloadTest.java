@@ -100,4 +100,38 @@ class BaosTimerPayloadTest {
         assertEquals(Boolean.FALSE, updated.get("enabled"));
         assertEquals("Vannituba_Day", Json.asObject(updated.get("configuration")).get("description"));
     }
+
+    @Test
+    void buildsUpdateWeeklyTimerPayloadPreservingEnabledAndStartDate() {
+        Map<String, Object> payload = BaosRestClient.buildUpdateWeeklyTimerPayload(
+                4,
+                false,
+                "Elutuba_Evening",
+                8,
+                20.5,
+                List.of("mon", "wed", "fri"),
+                19,
+                30,
+                "2026-11-21T16:59:46"
+        );
+        List<Object> timers = Json.asList(payload.get("timers"));
+        assertEquals(1, timers.size());
+        Map<String, Object> timer = Json.asObject(timers.get(0));
+        assertEquals(4, Json.asInt(timer.get("id")));
+        assertEquals(Boolean.FALSE, timer.get("enabled"));
+
+        Map<String, Object> cfg = Json.asObject(timer.get("configuration"));
+        assertEquals("Elutuba_Evening", cfg.get("description"));
+        Map<String, Object> tp = Json.asObject(Json.asObject(cfg.get("trigger")).get("parameters"));
+        assertEquals("mon,wed,fri", tp.get("day_of_week"));
+        assertEquals("2026-11-21T16:59:46", tp.get("start_date"));
+        assertEquals("", tp.get("end_date"));
+        assertEquals(19, Json.asInt(tp.get("hour")));
+        assertEquals(30, Json.asInt(tp.get("minute")));
+        assertEquals(0, Json.asInt(tp.get("second")));
+
+        Map<String, Object> jp = Json.asObject(Json.asObject(cfg.get("job")).get("parameters"));
+        assertEquals(8, Json.asInt(jp.get("id")));
+        assertEquals(20.5, Json.asDouble(jp.get("value")), 0.001);
+    }
 }

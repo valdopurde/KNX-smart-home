@@ -406,14 +406,23 @@ public final class ApartmentController implements AutoCloseable {
         writeGroupAddress(GroupAddressRegistry.GA_COMFORT_MODE, on);
     }
 
-    public int createWeeklyTimer(
+    private record ValidatedWeeklyTimer(
+            String name,
+            int effectiveDpId,
+            Object normalizedValue,
+            List<String> normalizedDays,
+            int hour,
+            int minute
+    ) {}
+
+    private ValidatedWeeklyTimer validateWeeklyTimer(
             String rawName,
             int dpId,
             Object rawValue,
             List<String> rawDays,
             int hour,
             int minute
-    ) throws IOException {
+    ) {
         String name = rawName == null ? "" : rawName.trim();
         if (name.isEmpty()) {
             throw new IllegalArgumentException("Timer name is required");
@@ -449,13 +458,25 @@ public final class ApartmentController implements AutoCloseable {
                 throw new IllegalArgumentException("Target temperature must be between 18.0 and 26.0 °C");
             }
         }
+        return new ValidatedWeeklyTimer(name, effectiveDpId, normalizedVal, normalizedDays, hour, minute);
+    }
+
+    public int createWeeklyTimer(
+            String rawName,
+            int dpId,
+            Object rawValue,
+            List<String> rawDays,
+            int hour,
+            int minute
+    ) throws IOException {
+        ValidatedWeeklyTimer v = validateWeeklyTimer(rawName, dpId, rawValue, rawDays, hour, minute);
 
         synchronized (timerLock) {
             if (config.demoMode()) {
                 int nextId = timers.stream().mapToInt(BaosRestClient.BaosTimer::id).max().orElse(-1) + 1;
                 LocalDateTime now = LocalDateTime.now();
                 Map<String, Object> payload = BaosRestClient.buildWeeklyTimerPayload(
-                        name, effectiveDpId, normalizedVal, normalizedDays, hour, minute, now);
+                        v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(), v.hour(), v.minute(), now);
                 @SuppressWarnings("unchecked")
                 Map<String, Object> createdMap = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
                 createdMap.put("id", nextId);
@@ -470,10 +491,64 @@ public final class ApartmentController implements AutoCloseable {
                 throw new IOException("BAOS REST client is not initialized");
             }
             Integer createdId = baosClient.createWeeklyTimer(
-                    name, effectiveDpId, normalizedVal, normalizedDays, hour, minute);
+                    v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(), v.hour(), v.minute());
             this.timers = baosClient.getTimers();
             broadcastState();
             return createdId != null ? createdId : -1;
+        }
+    }
+
+    public void updateWeeklyTimer(
+            int timerId,
+            String rawName,
+            int dpId,
+            Object rawValue,
+            List<String> rawDays,
+            int hour,
+            int minute
+    ) throws IOException {
+        ValidatedWeeklyTimer v = validateWeeklyTimer(rawName, dpId, rawValue, rawDays, hour, minute);
+
+        synchronized (timerLock) {
+            if (config.demoMode()) {
+                boolean found = false;
+                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
+                for (BaosRestClient.BaosTimer t : timers) {
+                    if (t.id() == timerId) {
+                        found = true;
+                        Map<String, Object> payload = BaosRestClient.buildUpdateWeeklyTimerPayload(
+                                timerId,
+                                t.enabled(),
+                                v.name(),
+                                v.effectiveDpId(),
+                                v.normalizedValue(),
+                                v.normalizedDays(),
+                                v.hour(),
+                                v.minute(),
+                                t.startDate()
+                        );
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> updatedMap = (Map<String, Object>) Json.asList(payload.get("timers")).get(0);
+                        updated.add(BaosRestClient.parseTimer(updatedMap));
+                    } else {
+                        updated.add(t);
+                    }
+                }
+                if (!found) {
+                    throw new IllegalArgumentException("Timer not found: " + timerId);
+                }
+                this.timers = List.copyOf(updated);
+                broadcastState();
+                return;
+            }
+
+            if (baosClient == null) {
+                throw new IOException("BAOS REST client is not initialized");
+            }
+            baosClient.updateWeeklyTimer(
+                    timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(), v.hour(), v.minute());
+            this.timers = baosClient.getTimers();
+            broadcastState();
         }
     }
 

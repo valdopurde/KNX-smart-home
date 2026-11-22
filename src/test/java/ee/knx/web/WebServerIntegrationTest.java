@@ -92,6 +92,26 @@ class WebServerIntegrationTest {
                     "{\"enabled\":false}");
             assertEquals(200, toggleTimer.statusCode());
 
+            HttpResponse<String> editTimer = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/timers/" + createdTimerId))
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(
+                                    "{\"name\":\"Bath Morning Edited\",\"dpId\":5,\"value\":23.0,\"days\":[\"mon\",\"wed\"],\"hour\":7,\"minute\":15}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, editTimer.statusCode());
+
+            Map<String, Object> stateAfterEdit = getJson(http, base + "/api/state");
+            Map<String, Object> editedTimer = Json.asList(stateAfterEdit.get("timers")).stream()
+                    .map(Json::asObject)
+                    .filter(m -> Json.asInt(m.get("id")) == createdTimerId)
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals("Bath Morning Edited", editedTimer.get("description"));
+            assertEquals(23.0, Json.asDouble(editedTimer.get("targetValue")), 0.01);
+            assertEquals("07:15", editedTimer.get("timeFormatted"));
+            assertEquals(Boolean.FALSE, editedTimer.get("enabled"));
+
             HttpResponse<String> delTimer = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/timers/" + createdTimerId)).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString());

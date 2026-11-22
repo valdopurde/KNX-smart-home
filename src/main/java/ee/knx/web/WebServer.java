@@ -230,6 +230,23 @@ public final class WebServer implements AutoCloseable {
             sendError(ex, 400, "Invalid timer id: " + parts[0]);
             return;
         }
+        if (parts.length == 1 && "PUT".equals(method)) {
+            Map<String, Object> body = readJsonBody(ex);
+            String name = Json.asString(body.get("name"));
+            Integer dpId = Json.asInt(body.get("dpId"));
+            Object value = body.get("value");
+            Integer hour = Json.asInt(body.get("hour"));
+            Integer minute = Json.asInt(body.get("minute"));
+            List<Object> rawDays = Json.asList(body.get("days"));
+            if (name == null || dpId == null || value == null || hour == null || minute == null || rawDays == null) {
+                sendError(ex, 400, "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required");
+                return;
+            }
+            List<String> days = rawDays.stream().map(String::valueOf).toList();
+            controller.updateWeeklyTimer(timerId, name, dpId, value, days, hour, minute);
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
+            return;
+        }
         if (parts.length == 1 && "DELETE".equals(method)) {
             controller.deleteTimer(timerId);
             sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
