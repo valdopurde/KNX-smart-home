@@ -275,7 +275,6 @@
       <div class="temp-box floor-box">
         <div class="temp-label">
           <span>Floor</span>
-          <span class="mono">${room.gas.floorTemp}</span>
         </div>
         <div class="temp-val"><span data-field="floorTemp">—</span><span class="unit">°C</span></div>
       </div>
@@ -285,14 +284,13 @@
       <div class="card-head" style="margin-bottom:0">
         <div>
           <div class="room-title">
-            <h3>${room.name}</h3>
-            <span class="room-en">${room.englishName}</span>
+            <h3 data-field="roomName">${escapeHtml(room.name)}</h3>
           </div>
         </div>
         <span data-field="heatingPill" class="pill pill-idle">—</span>
       </div>
 
-      <div class="segmented" role="group" aria-label="${room.name} Away or Home">
+      <div class="segmented" role="group" aria-label="${escapeHtml(room.name)} Away or Home">
         <button class="seg-btn" data-action="home">Home</button>
         <button class="seg-btn" data-action="away">Away</button>
       </div>
@@ -301,7 +299,6 @@
         <div class="temp-box">
           <div class="temp-label">
             <span>Air Sensor</span>
-            <span class="mono">${room.gas.airTemp}</span>
           </div>
           <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
         </div>
@@ -311,7 +308,6 @@
       <div class="setpoint-box">
         <div class="setpoint-head">
           <span class="temp-label">Target Setpoint</span>
-          <span class="mono" style="font-size:0.74rem;color:var(--text-muted)">${room.gas.setpoint}</span>
         </div>
         <div class="setpoint-controls">
           <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
@@ -320,12 +316,11 @@
           </div>
           <button class="step-btn" data-action="step-up" aria-label="Increase setpoint">+</button>
         </div>
-        <input class="sp-slider" type="range" min="18" max="26" step="0.5" value="21" data-field="slider" aria-label="${room.name} temperature setpoint">
+        <input class="sp-slider" type="range" min="18" max="26" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
         <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
       </div>
 
       <div class="room-meta">
-        <span>Mode GA <span class="mono">${room.gas.home}</span> · Valve <span class="mono">${room.gas.heating}</span></span>
         <span data-field="updated">Updated —</span>
       </div>
     `;
@@ -352,6 +347,8 @@
   }
 
   function updateRoomCard(card, room) {
+    card.querySelector('[data-field="roomName"]').textContent = room.name;
+
     const isHeating = room.heating === true;
     card.classList.toggle("heating-on", isHeating);
 
@@ -382,8 +379,11 @@
       }
     }
 
-    card.dataset.updatedAt = room.updatedAt || "";
-    card.querySelector('[data-field="updated"]').textContent = "Updated " + fmtRelativeTime(room.updatedAt);
+    const nextUpdated = room.updatedAt || "";
+    if (card.dataset.updatedAt !== nextUpdated) {
+      card.dataset.updatedAt = nextUpdated;
+      card.querySelector('[data-field="updated"]').textContent = "Updated " + fmtRelativeTime(room.updatedAt);
+    }
   }
 
   async function sendRoomMode(roomId, home) {
@@ -945,7 +945,7 @@
     });
   }
 
-  setInterval(refreshRelativeTimes, 1000);
+  setInterval(refreshRelativeTimes, 60000);
   loadInitial();
   connectSse();
 })();
