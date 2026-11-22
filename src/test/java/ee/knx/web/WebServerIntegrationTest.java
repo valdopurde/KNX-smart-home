@@ -52,7 +52,7 @@ class WebServerIntegrationTest {
             assertEquals(18, Json.asList(state.get("groupAddresses")).size());
 
             // 3. Update bathroom setpoint -> updates setpoint + mirror 5/1/0
-            HttpResponse<String> spResp = postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":26.5}");
+            HttpResponse<String> spResp = postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}");
             assertEquals(200, spResp.statusCode());
 
             // 4. Set all to Away including ventilation
@@ -71,12 +71,12 @@ class WebServerIntegrationTest {
             assertEquals(Boolean.FALSE, apt.get("comfortMode"));
 
             Map<String, Object> bathAfter = Json.asObject(Json.asList(after.get("rooms")).get(0));
-            assertEquals(26.5, Json.asDouble(bathAfter.get("setpoint")), 0.01);
-            assertEquals(26.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
+            assertEquals(25.5, Json.asDouble(bathAfter.get("setpoint")), 0.01);
+            assertEquals(25.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
             assertEquals(Boolean.FALSE, bathAfter.get("home"));
 
-            // 6. Reject out-of-range setpoint and read-only GA writes
-            HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":99.0}");
+            // 6. Reject out-of-range setpoint (18.0..26.0) and read-only GA writes
+            HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":26.5}");
             assertEquals(400, badSp.statusCode());
 
             HttpResponse<String> badRo = postJson(http, base + "/api/ga/write", "{\"ga\":\"5/1/6\",\"value\":25.0}");

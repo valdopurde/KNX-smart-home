@@ -4,7 +4,10 @@
   let state = null;
   let telegrams = [];
   let logPaused = false;
+  let sseLost = false;
   const activeSliders = new Set();
+  const TEMP_MIN = 18.0;
+  const TEMP_MAX = 26.0;
 
   const $ = (id) => document.getElementById(id);
 
@@ -144,6 +147,44 @@
     }
   }
 
+  function fmtRelativeTime(iso) {
+    if (!iso) return "—";
+    const ts = new Date(iso).getTime();
+    if (Number.isNaN(ts)) return "—";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) {
+      return `${diffSec} sec ago`;
+    }
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) {
+      return mins === 1 ? "1 min ago" : `${mins} mins ago`;
+    }
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) {
+      return hrs === 1 ? "1 hr ago" : `${hrs} hrs ago`;
+    }
+    const days = Math.floor(hrs / 24);
+    return days === 1 ? "1 day ago" : `${days} days ago`;
+  }
+
+  function refreshRelativeTimes() {
+    document.querySelectorAll(".room-card").forEach((card) => {
+      const el = card.querySelector('[data-field="updated"]');
+      if (el) {
+        el.textContent = "Updated " + fmtRelativeTime(card.dataset.updatedAt);
+      }
+    });
+  }
+
+  function updateConnectionBadges() {
+    const baos = state?.connections?.baosRest || {};
+    const tunnel = state?.connections?.knxTunnel || {};
+    const baosOk = !sseLost && Boolean(baos.connected);
+    const knxOk = !sseLost && Boolean(tunnel.connected);
+    setPill($("badge-baos"), baosOk ? "pill-ok" : "pill-err", `<span class="dot"></span>BAOS REST`);
+    setPill($("badge-knx"), knxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>KNX Bus`);
+  }
+
   function setPill(el, cls, html) {
     el.className = "pill " + cls;
     el.innerHTML = html;
@@ -156,8 +197,7 @@
     const tunnel = s.connections?.knxTunnel || {};
 
     $("badge-demo").classList.toggle("hidden", s.mode !== "demo");
-    setPill($("badge-baos"), baos.connected ? "pill-ok" : "pill-err", `<span class="dot"></span>BAOS REST`);
-    setPill($("badge-knx"), tunnel.connected ? "pill-ok" : "pill-err", `<span class="dot"></span>KNX Bus`);
+    updateConnectionBadges();
 
     renderApartment(s.apartment || {});
     renderRooms(s.rooms || []);
@@ -234,7 +274,7 @@
     const floorHtml = room.hasFloorSensor ? `
       <div class="temp-box floor-box">
         <div class="temp-label">
-          <span>Floor Sensor</span>
+          <span>Floor</span>
           <span class="mono">${room.gas.floorTemp}</span>
         </div>
         <div class="temp-val"><span data-field="floorTemp">—</span><span class="unit">°C</span></div>
@@ -248,7 +288,6 @@
             <h3>${room.name}</h3>
             <span class="room-en">${room.englishName}</span>
           </div>
-          <div class="card-sub">Controller <span class="mono">${room.controllerPa}</span></div>
         </div>
         <span data-field="heatingPill" class="pill pill-idle">—</span>
       </div>
@@ -278,24 +317,19 @@
           <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
           <div class="setpoint-display">
             <div class="setpoint-num"><span data-field="setpoint">—</span> °C</div>
-            <div class="setpoint-delta" data-field="delta"></div>
           </div>
           <button class="step-btn" data-action="step-up" aria-label="Increase setpoint">+</button>
         </div>
-        <input class="sp-slider" type="range" min="15" max="28" step="0.5" value="21" data-field="slider" aria-label="${room.name} temperature setpoint">
-        <div class="slider-ticks"><span>15°</span><span>21.5°</span><span>28°</span></div>
+        <input class="sp-slider" type="range" min="18" max="26" step="0.5" value="21" data-field="slider" aria-label="${room.name} temperature setpoint">
+        <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
       </div>
 
       <div class="room-meta">
         <span>Mode GA <span class="mono">${room.gas.home}</span> · Valve <span class="mono">${room.gas.heating}</span></span>
-        <div class="room-meta-actions">
-          <button type="button" class="link-btn" data-action="add-timer">+ Timer</button>
-          <span data-field="updated">Updated —</span>
-        </div>
+        <span data-field="updated">Updated —</span>
       </div>
     `;
 
-    card.querySelector('[data-action="add-timer"]').addEventListener("click", () => openAddTimerModal(room.id));
     card.querySelector('[data-action="home"]').addEventListener("click", () => sendRoomMode(room.id, true));
     card.querySelector('[data-action="away"]').addEventListener("click", () => sendRoomMode(room.id, false));
 
@@ -344,24 +378,12 @@
       card.querySelector('[data-field="setpoint"]').textContent = fmtTemp(room.setpoint);
       if (typeof room.setpoint === "number") {
         const slider = card.querySelector('[data-field="slider"]');
-        slider.value = Math.min(28, Math.max(15, room.setpoint));
+        slider.value = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
       }
     }
 
-    const deltaEl = card.querySelector('[data-field="delta"]');
-    if (typeof room.setpoint === "number" && typeof room.airTemp === "number") {
-      const diff = room.setpoint - room.airTemp;
-      const sign = diff > 0 ? "+" : "";
-      let extra = "";
-      if (room.hasFloorSensor && typeof room.setpointMirror === "number" && Math.abs(room.setpointMirror - room.setpoint) > 0.05) {
-        extra = ` · mirror ${room.setpointMirror.toFixed(1)}°`;
-      }
-      deltaEl.textContent = `${sign}${diff.toFixed(1)} °C vs air${extra}`;
-    } else {
-      deltaEl.textContent = "";
-    }
-
-    card.querySelector('[data-field="updated"]').textContent = "Updated " + fmtTime(room.updatedAt);
+    card.dataset.updatedAt = room.updatedAt || "";
+    card.querySelector('[data-field="updated"]').textContent = "Updated " + fmtRelativeTime(room.updatedAt);
   }
 
   async function sendRoomMode(roomId, home) {
@@ -387,7 +409,7 @@
     if (!state) return;
     const room = (state.rooms || []).find((r) => r.id === roomId);
     const current = typeof room?.setpoint === "number" ? room.setpoint : 21.0;
-    const next = Math.min(30, Math.max(10, Math.round((current + delta) * 2) / 2));
+    const next = Math.min(TEMP_MAX, Math.max(TEMP_MIN, Math.round((current + delta) * 2) / 2));
     sendRoomSetpoint(roomId, next);
   }
 
@@ -441,8 +463,8 @@
           const input = document.createElement("input");
           input.type = "number";
           input.step = "0.5";
-          input.min = "5";
-          input.max = "35";
+          input.min = String(TEMP_MIN);
+          input.max = String(TEMP_MAX);
           input.className = "inline-input";
           if (typeof g.value === "number") input.value = g.value.toFixed(1);
           const setBtn = document.createElement("button");
@@ -702,7 +724,8 @@
       tempWrap.classList.remove("hidden");
       boolWrap.classList.add("hidden");
       const room = (state?.rooms || []).find((r) => r.id === addTimerRoomId);
-      const defTemp = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
+      const rawDef = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
+      const defTemp = Math.min(TEMP_MAX, Math.max(TEMP_MIN, rawDef));
       $("timer-temp-val").value = defTemp.toFixed(1);
     } else {
       tempWrap.classList.add("hidden");
@@ -762,12 +785,12 @@
   $("btn-timer-temp-down").addEventListener("click", () => {
     const inp = $("timer-temp-val");
     const cur = Number(inp.value) || 21.0;
-    inp.value = Math.max(5, Math.round((cur - 0.5) * 2) / 2).toFixed(1);
+    inp.value = Math.max(TEMP_MIN, Math.round((cur - 0.5) * 2) / 2).toFixed(1);
   });
   $("btn-timer-temp-up").addEventListener("click", () => {
     const inp = $("timer-temp-val");
     const cur = Number(inp.value) || 21.0;
-    inp.value = Math.min(35, Math.round((cur + 0.5) * 2) / 2).toFixed(1);
+    inp.value = Math.min(TEMP_MAX, Math.round((cur + 0.5) * 2) / 2).toFixed(1);
   });
 
   $("timer-days-grid").querySelectorAll(".day-pill").forEach((btn) => {
@@ -809,8 +832,8 @@
     let value;
     if (dp.dpt === "9.001") {
       value = Number($("timer-temp-val").value);
-      if (Number.isNaN(value) || value < 5 || value > 35) {
-        toast("Temperature must be between 5.0 and 35.0 °C", "err");
+      if (Number.isNaN(value) || value < TEMP_MIN || value > TEMP_MAX) {
+        toast(`Temperature must be between ${TEMP_MIN.toFixed(1)} and ${TEMP_MAX.toFixed(1)} °C`, "err");
         return;
       }
       value = Math.round(value * 10) / 10;
@@ -890,14 +913,17 @@
   function connectSse() {
     const es = new EventSource("/api/events");
     es.onopen = () => {
-      setPill($("badge-sse"), "pill-ok", `<span class="dot"></span>Live`);
+      sseLost = false;
+      updateConnectionBadges();
     };
     es.onerror = () => {
-      setPill($("badge-sse"), "pill-err", `<span class="dot"></span>Reconnecting`);
+      sseLost = true;
+      updateConnectionBadges();
     };
     es.addEventListener("state", (ev) => {
       try {
         const data = JSON.parse(ev.data);
+        sseLost = false;
         if (!telegrams.length && Array.isArray(data.telegrams)) {
           telegrams = data.telegrams;
           renderTelegrams();
@@ -919,6 +945,7 @@
     });
   }
 
+  setInterval(refreshRelativeTimes, 1000);
   loadInitial();
   connectSse();
 })();

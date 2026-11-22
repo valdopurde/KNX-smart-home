@@ -383,9 +383,12 @@ public final class ApartmentController implements AutoCloseable {
         throw new IOException("KNX tunnel is not connected");
     }
 
+    public static final double MIN_SETPOINT_C = 18.0;
+    public static final double MAX_SETPOINT_C = 26.0;
+
     public void setRoomSetpoint(RoomId room, double setpoint) throws IOException {
-        if (Double.isNaN(setpoint) || setpoint < 5.0 || setpoint > 35.0) {
-            throw new IllegalArgumentException("Setpoint must be between 5.0 and 35.0 °C");
+        if (Double.isNaN(setpoint) || setpoint < MIN_SETPOINT_C || setpoint > MAX_SETPOINT_C) {
+            throw new IllegalArgumentException("Setpoint must be between 18.0 and 26.0 °C");
         }
         double rounded = Math.round(setpoint * 10.0) / 10.0;
         writeGroupAddress(GroupAddressRegistry.roomSetpointGa(room), rounded);
@@ -442,8 +445,8 @@ public final class ApartmentController implements AutoCloseable {
         }
         if (spec.dpt() == DptType.DPT_9_001) {
             double v = (Double) normalizedVal;
-            if (v < 5.0 || v > 35.0) {
-                throw new IllegalArgumentException("Target temperature must be between 5.0 and 35.0 °C");
+            if (v < MIN_SETPOINT_C || v > MAX_SETPOINT_C) {
+                throw new IllegalArgumentException("Target temperature must be between 18.0 and 26.0 °C");
             }
         }
 
@@ -608,8 +611,8 @@ public final class ApartmentController implements AutoCloseable {
         }
         if (spec.dpt() == DptType.DPT_9_001) {
             double v = (Double) normalized;
-            if (v < 5.0 || v > 35.0) {
-                throw new IllegalArgumentException("Temperature out of safe range (5.0..35.0 °C): " + v);
+            if (v < MIN_SETPOINT_C || v > MAX_SETPOINT_C) {
+                throw new IllegalArgumentException("Temperature out of safe range (18.0..26.0 °C): " + v);
             }
         }
 

@@ -38,7 +38,7 @@ class ApartmentControllerTest {
             assertEquals(25.3, Json.asDouble(bath.get("floorTemp")), 0.01);
 
             // Set bathroom setpoint -> updates setpoint & mirror 5/1/0
-            ctrl.setRoomSetpoint(RoomId.VANNITUBA, 26.5);
+            ctrl.setRoomSetpoint(RoomId.VANNITUBA, 25.5);
             // Set all rooms + ventilation to Away
             List<String> written = ctrl.setAllMode(false, true, false);
             assertEquals(List.of("5/1/5", "5/2/3", "5/3/3", "5/0/3"), written);
@@ -52,8 +52,8 @@ class ApartmentControllerTest {
             assertEquals(Boolean.FALSE, apt.get("comfortMode"));
 
             Map<String, Object> bathAfter = Json.asObject(Json.asList(after.get("rooms")).get(0));
-            assertEquals(26.5, Json.asDouble(bathAfter.get("setpoint")), 0.01);
-            assertEquals(26.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
+            assertEquals(25.5, Json.asDouble(bathAfter.get("setpoint")), 0.01);
+            assertEquals(25.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
             assertEquals(Boolean.FALSE, bathAfter.get("home"));
 
             // Individual ventilation override to Home
@@ -61,8 +61,9 @@ class ApartmentControllerTest {
             Map<String, Object> afterVent = Json.asObject(ctrl.snapshot().get("apartment"));
             assertEquals(Boolean.TRUE, afterVent.get("ventilationHome"));
 
-            // Validation guards
-            assertThrows(IllegalArgumentException.class, () -> ctrl.setRoomSetpoint(RoomId.ELUTUBA, 99.0));
+            // Validation guards (18.0..26.0 °C)
+            assertThrows(IllegalArgumentException.class, () -> ctrl.setRoomSetpoint(RoomId.ELUTUBA, 17.5));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.setRoomSetpoint(RoomId.ELUTUBA, 26.5));
             assertThrows(IllegalArgumentException.class, () -> ctrl.writeGroupAddress("5/1/6", 25.0));
         }
     }
@@ -133,6 +134,10 @@ class ApartmentControllerTest {
                     () -> ctrl.createWeeklyTimer("No Days", 5, 22.0, List.of(), 7, 0));
             assertThrows(IllegalArgumentException.class,
                     () -> ctrl.createWeeklyTimer("ReadOnly DP", 4, 22.0, List.of("mon"), 7, 0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ctrl.createWeeklyTimer("Too Cold", 5, 17.5, List.of("mon"), 7, 0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ctrl.createWeeklyTimer("Too Hot", 5, 26.5, List.of("mon"), 7, 0));
         }
     }
 }
