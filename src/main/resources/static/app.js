@@ -152,6 +152,9 @@
     const ts = new Date(iso).getTime();
     if (Number.isNaN(ts)) return "—";
     const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec === 0) {
+      return "now";
+    }
     if (diffSec < 60) {
       return `${diffSec} sec ago`;
     }
@@ -307,7 +310,7 @@
 
       <div class="setpoint-box">
         <div class="setpoint-head">
-          <span class="temp-label">Target Setpoint</span>
+          <span class="temp-label">Target</span>
         </div>
         <div class="setpoint-controls">
           <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
@@ -632,10 +635,12 @@
       { roomId: "vannituba", name: "Vannituba", englishName: "Bathroom", datapoints: [{ dpId: 5, ga: "5/1/7", label: "Temperature Setpoint", dpt: "9.001" }] },
       { roomId: "elutuba", name: "Elutuba", englishName: "Living Room", datapoints: [{ dpId: 8, ga: "5/2/2", label: "Temperature Setpoint", dpt: "9.001" }] },
       { roomId: "magamistuba", name: "Magamistuba", englishName: "Bedroom", datapoints: [{ dpId: 11, ga: "5/3/2", label: "Temperature Setpoint", dpt: "9.001" }] },
-      { roomId: "apartment", name: "Korter", englishName: "Apartment", datapoints: [
-        { dpId: 1, ga: "5/0/2", label: "All Rooms (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" },
-        { dpId: 19, ga: "5/0/3", label: "Ventilatsioon (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" }
-      ] }
+      {
+        roomId: "apartment", name: "Korter", englishName: "Apartment", datapoints: [
+          { dpId: 1, ga: "5/0/2", label: "All Rooms (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" },
+          { dpId: 19, ga: "5/0/3", label: "Ventilatsioon (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" }
+        ]
+      }
     ];
   }
 
