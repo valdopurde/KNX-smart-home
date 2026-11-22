@@ -251,10 +251,6 @@
     }
     $("btn-comfort-on").className = "seg-btn" + (allRoomsState === true ? " active-home" : "");
     $("btn-comfort-off").className = "seg-btn" + (allRoomsState === false ? " active-away" : "");
-
-    $("apt-flag-val").textContent = apt.statusFlag === null || apt.statusFlag === undefined
-      ? "—"
-      : (apt.statusFlag ? "1 (Active)" : "0");
   }
 
   function renderRooms(rooms) {
