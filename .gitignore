@@ -1,5 +1,7 @@
 target/
 secret.json
+knx-state.json
+knx-state.json.tmp
 .idea/
 *.iml
 .DS_Store

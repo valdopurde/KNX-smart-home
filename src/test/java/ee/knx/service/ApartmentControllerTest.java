@@ -69,16 +69,65 @@ class ApartmentControllerTest {
     }
 
     @Test
-    void skipsComfort502AndBaosExposedGasDuringBulkBusReads() {
+    void blocksUnsafeBusReadsForBaosAndBathroomControlObjects() throws Exception {
         var comfort = ee.knx.model.GroupAddressRegistry.byGa("5/0/2");
         var vent = ee.knx.model.GroupAddressRegistry.byGa("5/0/3");
+        var bathSetpoint = ee.knx.model.GroupAddressRegistry.byGa("5/1/7");
         var bathHome = ee.knx.model.GroupAddressRegistry.byGa("5/1/5");
+        var bathStatus = ee.knx.model.GroupAddressRegistry.byGa("5/1/1");
+        var livingHome = ee.knx.model.GroupAddressRegistry.byGa("5/2/3");
 
-        assertFalse(ApartmentController.shouldReadOnBus(comfort, true, false, null));
-        assertFalse(ApartmentController.shouldReadOnBus(comfort, false, true, false));
-        assertFalse(ApartmentController.shouldReadOnBus(vent, false, true, true));
-        assertTrue(ApartmentController.shouldReadOnBus(vent, false, false, null));
-        assertTrue(ApartmentController.shouldReadOnBus(bathHome, false, true, true));
+        assertFalse(ApartmentController.isSafeForManualBusRead(comfort));
+        assertFalse(ApartmentController.isSafeForManualBusRead(vent));
+        assertFalse(ApartmentController.isSafeForManualBusRead(bathSetpoint));
+        assertFalse(ApartmentController.isSafeForManualBusRead(bathHome));
+        assertFalse(ApartmentController.isSafeForManualBusRead(bathStatus));
+        assertTrue(ApartmentController.isSafeForManualBusRead(livingHome));
+
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
+            ctrl.start();
+            assertThrows(IllegalArgumentException.class, () -> ctrl.readSingleGroupAddress("5/1/5"));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.readSingleGroupAddress("5/1/1"));
+        }
+    }
+
+    @Test
+    void persistsAndRestoresBusOnlyStatesAcrossRestarts() throws Exception {
+        Path stateFile = java.nio.file.Files.createTempFile("knx-state-test-", ".json");
+        try {
+            java.nio.file.Files.writeString(stateFile, """
+                    {
+                      "savedAt": "2026-11-23T09:00:00Z",
+                      "busOnlyStates": {
+                        "5/1/5": {"value": true, "lastSource": "1.1.11", "updatedAt": "2026-11-23T08:59:00Z"},
+                        "5/2/3": {"value": false, "lastSource": "1.1.12", "updatedAt": "2026-11-23T08:59:00Z"},
+                        "5/0/2": {"value": true, "lastSource": "1.1.2", "updatedAt": "2026-11-23T08:59:00Z"}
+                      }
+                    }
+                    """);
+
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+                ctrl.loadPersistedState();
+                Map<String, Object> snap = ctrl.snapshot();
+                List<Object> rooms = Json.asList(snap.get("rooms"));
+                assertEquals(Boolean.TRUE, Json.asObject(rooms.get(0)).get("home"));
+                assertEquals(Boolean.FALSE, Json.asObject(rooms.get(1)).get("home"));
+                // BAOS-exposed 5/0/2 is never loaded from bus-only cache
+                assertNull(Json.asObject(snap.get("apartment")).get("comfortMode"));
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+        }
     }
 
     @Test

@@ -111,14 +111,17 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     public void sendGroupRead(GroupAddress ga) throws IOException {
+        LOG.info("KNX TX GroupValueRead -> " + ga);
         sendCemi(CemiFrame.buildGroupRead(ga));
     }
 
     public void sendGroupWriteBit(GroupAddress ga, boolean value) throws IOException {
+        LOG.info("KNX TX GroupValueWrite -> " + ga + " = " + (value ? 1 : 0));
         sendCemi(CemiFrame.buildGroupWriteBit(ga, value));
     }
 
     public void sendGroupWriteDpt9(GroupAddress ga, double value) throws IOException {
+        LOG.info("KNX TX GroupValueWrite -> " + ga + " = " + value);
         byte[] payload = DptCodec.encodeDpt9(value);
         sendCemi(CemiFrame.buildGroupWriteBytes(ga, payload));
     }

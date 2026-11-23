@@ -283,6 +283,10 @@ public final class BaosRestClient implements AutoCloseable {
         if (flagsObj == null) flagsObj = desc.get("flags");
         Map<String, Object> flags = Json.asObject(flagsObj);
         if (flags != null) {
+            Boolean isTransmit = Json.asBoolean(flags.get("is_transmit"));
+            if (Boolean.TRUE.equals(isTransmit)) {
+                return true;
+            }
             Boolean transmit = Json.asBoolean(flags.get("transmit"));
             if (Boolean.TRUE.equals(transmit)) {
                 return true;
@@ -309,6 +313,7 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     public void writeDatapoint(int dpId, Object value) throws IOException {
+        LOG.info("BAOS REST WRITE DP " + dpId + " = " + value);
         Map<String, Object> dpEntry = new LinkedHashMap<>();
         dpEntry.put("id", dpId);
         dpEntry.put("value", value);
@@ -316,17 +321,6 @@ public final class BaosRestClient implements AutoCloseable {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("datapoints_values", List.of(dpEntry));
         payload.put("command", 3); // SetValue & SendOnBus
-        putJson("/rest/datapoints/values", payload);
-    }
-
-    public void requestBusRead(int dpId) throws IOException {
-        Map<String, Object> dpEntry = new LinkedHashMap<>();
-        dpEntry.put("id", dpId);
-        dpEntry.put("value", 0);
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("datapoints_values", List.of(dpEntry));
-        payload.put("command", 4); // ReadNewValueViaBus
         putJson("/rest/datapoints/values", payload);
     }
 

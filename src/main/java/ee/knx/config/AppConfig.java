@@ -8,16 +8,33 @@ public record AppConfig(
         int knxPort,
         String baosBaseUrl,
         Path secretFile,
+        Path stateFile,
         String httpBind,
         int httpPort,
         int pollIntervalSeconds,
         boolean demoMode
 ) {
+    public AppConfig(
+            String knxHost,
+            int knxPort,
+            String baosBaseUrl,
+            Path secretFile,
+            String httpBind,
+            int httpPort,
+            int pollIntervalSeconds,
+            boolean demoMode
+    ) {
+        this(knxHost, knxPort, baosBaseUrl, secretFile, defaultStateFile(secretFile),
+                httpBind, httpPort, pollIntervalSeconds, demoMode);
+    }
+
     public static AppConfig fromArgsAndEnv(String[] args) {
         String knxHost = env("KNX_HOST", "192.168.0.18");
         int knxPort = intEnv("KNX_TUNNEL_PORT", 3671);
         String baosBaseUrl = System.getenv("KNX_BAOS_URL");
         Path secretFile = resolveDefaultSecret(System.getenv("KNX_SECRET_FILE"));
+        String stateEnv = System.getenv("KNX_STATE_FILE");
+        Path stateFile = (stateEnv != null && !stateEnv.isBlank()) ? Path.of(stateEnv.trim()) : null;
         String httpBind = env("HTTP_BIND", "0.0.0.0");
         int httpPort = intEnv("HTTP_PORT", 8080);
         int pollSeconds = intEnv("KNX_POLL_SECONDS", 30);
@@ -30,6 +47,7 @@ public record AppConfig(
                 case "--knx-port" -> knxPort = Integer.parseInt(nextArg(args, ++i, arg));
                 case "--baos-url" -> baosBaseUrl = nextArg(args, ++i, arg);
                 case "--secret" -> secretFile = Path.of(nextArg(args, ++i, arg));
+                case "--state-file" -> stateFile = Path.of(nextArg(args, ++i, arg));
                 case "--bind" -> httpBind = nextArg(args, ++i, arg);
                 case "--port", "--http-port" -> httpPort = Integer.parseInt(nextArg(args, ++i, arg));
                 case "--poll-seconds" -> pollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
@@ -47,6 +65,10 @@ public record AppConfig(
         }
         baosBaseUrl = baosBaseUrl.replaceAll("/+$", "");
 
+        if (stateFile == null) {
+            stateFile = defaultStateFile(secretFile);
+        }
+
         if (pollSeconds < 5) {
             pollSeconds = 5;
         }
@@ -56,11 +78,19 @@ public record AppConfig(
                 knxPort,
                 baosBaseUrl,
                 secretFile,
+                stateFile,
                 httpBind,
                 httpPort,
                 pollSeconds,
                 demo
         );
+    }
+
+    private static Path defaultStateFile(Path secretFile) {
+        if (secretFile != null && secretFile.getParent() != null) {
+            return secretFile.getParent().resolve("knx-state.json");
+        }
+        return Path.of("knx-state.json");
     }
 
     private static Path resolveDefaultSecret(String envPath) {
@@ -113,6 +143,7 @@ public record AppConfig(
                   --knx-port <port>      KNXnet/IP UDP port (default: 3671, env: KNX_TUNNEL_PORT)
                   --baos-url <url>       BAOS REST base URL (default: http://<host>, env: KNX_BAOS_URL)
                   --secret <path>        Path to secret.json (default: ./secret.json, env: KNX_SECRET_FILE)
+                  --state-file <path>    Path to persisted bus-only state cache (default: knx-state.json, env: KNX_STATE_FILE)
                   --bind <ip>            HTTP bind address (default: 0.0.0.0, env: HTTP_BIND)
                   --port <port>          HTTP UI port (default: 8080, env: HTTP_PORT)
                   --poll-seconds <sec>   BAOS REST poll interval (default: 30, env: KNX_POLL_SECONDS)

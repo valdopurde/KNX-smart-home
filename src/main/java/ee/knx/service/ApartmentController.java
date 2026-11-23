@@ -14,6 +14,10 @@ import ee.knx.model.RoomId;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -92,6 +96,7 @@ public final class ApartmentController implements AutoCloseable {
     private final Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
     private final Deque<TelegramRecord> telegrams = new ArrayDeque<>(MAX_TELEGRAMS);
     private final Object telegramLock = new Object();
+    private final Object stateFileLock = new Object();
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "knx-scheduler");
@@ -124,6 +129,10 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
 
+        // Restore last known bus-only states (e.g. per-room Away/Home) from local cache so
+        // startup never needs to transmit GroupValueRead telegrams onto the KNX bus.
+        loadPersistedState();
+
         this.baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile());
         this.knxTunnel = new KnxTunnelClient(
                 config.knxHost(),
@@ -133,26 +142,14 @@ public final class ApartmentController implements AutoCloseable {
         );
         this.knxTunnel.start();
 
-        // Initial BAOS poll immediately on background thread, then periodic refresh
+        // Initial BAOS poll immediately on background thread, then periodic refresh (HTTP GET only)
         scheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
     }
 
     private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
+        // Strictly passive on connect/reconnect: never send automatic GroupValueRead frames
+        // on the KNX bus (a GroupValueResponse can overwrite Update-flagged controller objects).
         broadcastState();
-        if (status.connected()) {
-            Thread.ofVirtual().name("knx-initial-read").start(() -> {
-                try {
-                    // Give initial BAOS REST poll a moment to populate BAOS-exposed GAs
-                    for (int i = 0; i < 10 && !baosDiscovered; i++) {
-                        Thread.sleep(200);
-                    }
-                    Thread.sleep(200);
-                    readBusGroupAddresses(false);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-        }
     }
 
     private void onKnxFrame(CemiFrame frame) {
@@ -187,7 +184,11 @@ public final class ApartmentController implements AutoCloseable {
         if (usable && spec != null && decoded != null) {
             GaValueState st = states.get(gaStr);
             if (st != null) {
+                boolean valueChanged = !decoded.equals(st.value);
                 st.update(decoded, frame.source().toString(), "KNX_BUS");
+                if (valueChanged && !spec.isBaosExposed()) {
+                    savePersistedStateAsync();
+                }
                 broadcastState();
             }
         }
@@ -294,49 +295,18 @@ public final class ApartmentController implements AutoCloseable {
         }
     }
 
-    public void readBusGroupAddresses(boolean includeBaosExposed) {
-        if (config.demoMode()) {
-            demoTick();
-            return;
-        }
-        KnxTunnelClient tunnel = this.knxTunnel;
-        if (tunnel == null || !tunnel.isConnected()) {
-            return;
-        }
-        boolean baosOk = baosClient != null && baosClient.isConnected();
-        for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
-            if (!shouldReadOnBus(spec, includeBaosExposed, baosOk, states.get(spec.ga()).value)) {
-                continue;
-            }
-            try {
-                tunnel.sendGroupRead(spec.parsedGa());
-                Thread.sleep(120);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                return;
-            } catch (IOException ex) {
-                LOG.log(Level.WARNING, "KNX GroupValueRead failed for " + spec.ga() + ": " + ex.getMessage());
-                if (!tunnel.isConnected()) {
-                    return;
-                }
-            }
-        }
-    }
-
-    static boolean shouldReadOnBus(
-            GroupAddressSpec spec,
-            boolean includeBaosExposed,
-            boolean baosOk,
-            Object cachedValue
-    ) {
-        // Never GroupValueRead 5/0/2 during bulk/startup reads: BAOS's GroupValueResponse on 5/0/2
-        // can overwrite Bathroom (1.1.11) back to Away on the bus.
-        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) {
-            return false;
-        }
-        if (!includeBaosExposed && spec.isBaosExposed() && baosOk && cachedValue != null) {
-            return false;
-        }
+    /**
+     * Whether an explicit user-initiated GroupValueRead on the KNX bus is safe for this GA.
+     * - All BAOS-exposed GAs (including 5/0/2) are read passively via BAOS REST HTTP GET only.
+     * - Bathroom controller objects 5/1/5 and 5/1/1 are passive-only: a GroupValueRead can trigger
+     *   a GroupValueResponse 0 on the bus that overwrites Bathroom (1.1.11) back to Away.
+     */
+    public static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
+        if (spec == null) return false;
+        if (spec.isBaosExposed()) return false;
+        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) return false;
+        if (GroupAddressRegistry.GA_VANNITUBA_HOME.equals(spec.ga())) return false;
+        if (GroupAddressRegistry.GA_VANNITUBA_STATUS.equals(spec.ga())) return false;
         return true;
     }
 
@@ -346,10 +316,8 @@ public final class ApartmentController implements AutoCloseable {
             broadcastState();
             return;
         }
-        Thread.ofVirtual().name("knx-refresh-all").start(() -> {
-            pollBaosQuietly();
-            readBusGroupAddresses(false);
-        });
+        // Strictly passive refresh: HTTP GET from BAOS REST only; never send bulk GroupValueRead on KNX.
+        Thread.ofVirtual().name("knx-refresh-all").start(this::pollBaosQuietly);
     }
 
     public void readSingleGroupAddress(String ga) throws IOException {
@@ -358,6 +326,9 @@ public final class ApartmentController implements AutoCloseable {
             throw new IllegalArgumentException("Unknown group address: " + ga);
         }
         if (config.demoMode()) {
+            if (!spec.isBaosExposed() && !isSafeForManualBusRead(spec)) {
+                throw new IllegalArgumentException("Bus read disabled for " + ga + " (passive-only to protect Bathroom controller)");
+            }
             GaValueState st = states.get(ga);
             TelegramRecord rec = recordTelegram("IND", spec.room().controllerPa(), ga,
                     "GroupValueResponse", formatValue(spec.dpt(), st.value), spec.label());
@@ -365,9 +336,17 @@ public final class ApartmentController implements AutoCloseable {
             broadcastState();
             return;
         }
-        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(ga) && baosClient != null && baosClient.isConnected()) {
+        // BAOS-exposed GAs (including 5/0/2) ALWAYS refresh via passive BAOS REST HTTP GET, never KNX bus read.
+        if (spec.isBaosExposed()) {
+            if (baosClient == null) {
+                throw new IOException("BAOS REST client is not initialized");
+            }
             pollBaosQuietly();
             return;
+        }
+        if (!isSafeForManualBusRead(spec)) {
+            throw new IllegalArgumentException(
+                    "Bus read disabled for " + ga + " (passive-only to prevent Bathroom controller reset)");
         }
         if (knxTunnel != null && knxTunnel.isConnected()) {
             knxTunnel.sendGroupRead(spec.parsedGa());
@@ -375,12 +354,93 @@ public final class ApartmentController implements AutoCloseable {
             sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
             return;
         }
-        if (spec.isBaosExposed() && baosClient != null) {
-            baosClient.requestBusRead(spec.baosDps().get(0));
-            pollBaosQuietly();
+        throw new IOException("KNX tunnel is not connected");
+    }
+
+    void loadPersistedState() {
+        Path file = config.stateFile();
+        if (config.demoMode() || file == null || !Files.exists(file)) {
             return;
         }
-        throw new IOException("KNX tunnel is not connected");
+        synchronized (stateFileLock) {
+            try {
+                String content = Files.readString(file, StandardCharsets.UTF_8).trim();
+                if (content.isEmpty()) return;
+                Map<String, Object> root = Json.parseObject(content);
+                Map<String, Object> entries = Json.asObject(root.get("busOnlyStates"));
+                if (entries == null) return;
+                int restored = 0;
+                for (Map.Entry<String, Object> e : entries.entrySet()) {
+                    GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
+                    if (spec == null || spec.isBaosExposed()) continue;
+                    Map<String, Object> item = Json.asObject(e.getValue());
+                    if (item == null) continue;
+                    Object normalized = normalizeValue(spec.dpt(), item.get("value"));
+                    if (normalized == null) continue;
+                    GaValueState st = states.get(spec.ga());
+                    if (st != null && st.value == null) {
+                        st.value = normalized;
+                        String ts = Json.asString(item.get("updatedAt"));
+                        try {
+                            st.updatedAt = ts != null ? Instant.parse(ts) : Instant.now();
+                        } catch (Exception ignored) {
+                            st.updatedAt = Instant.now();
+                        }
+                        String src = Json.asString(item.get("lastSource"));
+                        st.lastSource = src != null ? src : "cache";
+                        st.channel = "CACHE";
+                        restored++;
+                    }
+                }
+                if (restored > 0) {
+                    LOG.info("Restored " + restored + " cached bus-only KNX state(s) from " + file);
+                }
+            } catch (Exception ex) {
+                LOG.log(Level.WARNING, "Could not load persisted KNX state from " + file + ": " + ex.getMessage());
+            }
+        }
+    }
+
+    private void savePersistedStateAsync() {
+        if (config.demoMode() || config.stateFile() == null) {
+            return;
+        }
+        Thread.ofVirtual().name("knx-state-save").start(this::savePersistedState);
+    }
+
+    void savePersistedState() {
+        Path file = config.stateFile();
+        if (config.demoMode() || file == null) {
+            return;
+        }
+        synchronized (stateFileLock) {
+            try {
+                Map<String, Object> entries = new LinkedHashMap<>();
+                for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+                    if (spec.isBaosExposed()) continue;
+                    GaValueState st = states.get(spec.ga());
+                    if (st == null || st.value == null) continue;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("value", st.value);
+                    item.put("lastSource", st.lastSource);
+                    item.put("updatedAt", st.updatedAt != null ? st.updatedAt.toString() : null);
+                    entries.put(spec.ga(), item);
+                }
+                Map<String, Object> root = new LinkedHashMap<>();
+                root.put("savedAt", Instant.now().toString());
+                root.put("busOnlyStates", entries);
+
+                Path parent = file.toAbsolutePath().getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                Path tmp = file.resolveSibling(file.getFileName().toString() + ".tmp");
+                Files.writeString(tmp, Json.stringify(root), StandardCharsets.UTF_8);
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception ex) {
+                LOG.log(Level.WARNING, "Could not persist KNX state to " + file + ": " + ex.getMessage());
+            }
+        }
     }
 
     public static final double MIN_SETPOINT_C = 18.0;
@@ -818,6 +878,9 @@ public final class ApartmentController implements AutoCloseable {
                 knxTunnel.sendGroupWriteDpt9(parsed, (Double) normalized);
             }
             states.get(ga).update(normalized, localSourceLabel(), "KNX_BUS");
+            if (!spec.isBaosExposed()) {
+                savePersistedStateAsync();
+            }
             TelegramRecord rec = recordTelegram("TX", localSourceLabel(), ga,
                     "GroupValueWrite", formatValue(spec.dpt(), normalized), spec.label());
             sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
@@ -999,6 +1062,7 @@ public final class ApartmentController implements AutoCloseable {
             m.put("unit", spec.dpt().unit());
             m.put("baosDps", spec.baosDps());
             m.put("writable", spec.writable());
+            m.put("busReadSafe", isSafeForManualBusRead(spec));
             m.put("label", spec.label());
             m.put("notes", spec.notes());
             m.put("value", st.value);

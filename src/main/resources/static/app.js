@@ -85,7 +85,7 @@
   $("btn-refresh").addEventListener("click", async () => {
     try {
       await apiPost("/api/ga/read", {});
-      toast("Requested bus & BAOS refresh");
+      toast("Refreshed BAOS REST state");
     } catch (e) {
       toast(e.message, "err");
     }
@@ -94,7 +94,7 @@
   $("btn-read-all-ga").addEventListener("click", async () => {
     try {
       await apiPost("/api/ga/read", {});
-      toast("Reading all group addresses from KNX bus…");
+      toast("Refreshed BAOS REST state (passive bus)");
     } catch (e) {
       toast(e.message, "err");
     }
@@ -444,18 +444,27 @@
         <td><div class="ga-actions"></div></td>
       `;
       const actions = tr.querySelector(".ga-actions");
-      const readBtn = document.createElement("button");
-      readBtn.className = "small-btn";
-      readBtn.textContent = "Read";
-      readBtn.addEventListener("click", async () => {
-        try {
-          await apiPost("/api/ga/read", { ga: g.ga });
-          toast(`Read requested for ${g.ga}`);
-        } catch (e) {
-          toast(e.message, "err");
-        }
-      });
-      actions.appendChild(readBtn);
+      const isBaos = g.baosDps && g.baosDps.length > 0;
+      if (isBaos || g.busReadSafe) {
+        const readBtn = document.createElement("button");
+        readBtn.className = "small-btn";
+        readBtn.textContent = isBaos ? "Refresh" : "Read";
+        readBtn.addEventListener("click", async () => {
+          try {
+            await apiPost("/api/ga/read", { ga: g.ga });
+            toast(isBaos ? `Refreshed ${g.ga} via BAOS REST` : `Read requested for ${g.ga}`);
+          } catch (e) {
+            toast(e.message, "err");
+          }
+        });
+        actions.appendChild(readBtn);
+      } else {
+        const passiveTag = document.createElement("span");
+        passiveTag.className = "pill pill-muted";
+        passiveTag.textContent = "Passive";
+        passiveTag.setAttribute("data-tooltip", "Bus read disabled to protect Bathroom controller");
+        actions.appendChild(passiveTag);
+      }
 
       if (g.writable) {
         if (g.dpt === "1.xxx") {
