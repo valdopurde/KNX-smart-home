@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -45,6 +46,11 @@ public final class ApartmentController implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(ApartmentController.class.getName());
     private static final int MAX_TELEGRAMS = 100;
+    static final List<String> STARTUP_ROOM_MODE_GAS = List.of(
+            GroupAddressRegistry.GA_VANNITUBA_HOME,
+            GroupAddressRegistry.GA_ELUTUBA_HOME,
+            GroupAddressRegistry.GA_MAGAMISTUBA_HOME
+    );
     private static final List<String> ORDERED_DAYS = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun");
     private static final Set<String> VALID_DAYS = Set.copyOf(ORDERED_DAYS);
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -112,6 +118,7 @@ public final class ApartmentController implements AutoCloseable {
     private volatile String apartmentTitle = "KNX Apartment";
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
     private volatile boolean baosDiscovered = false;
+    private final AtomicBoolean initialRoomModeReadDone = new AtomicBoolean(false);
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this.config = config;
@@ -147,9 +154,42 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
-        // Strictly passive on connect/reconnect: never send automatic GroupValueRead frames
-        // on the KNX bus (a GroupValueResponse can overwrite Update-flagged controller objects).
         broadcastState();
+        // Perform a single one-time GroupValueRead of the 3 per-room Away/Home GAs on startup
+        // to refresh knx-state.json; never repeated on reconnects and never reads 5/0/2 or BAOS GAs.
+        if (status.connected() && initialRoomModeReadDone.compareAndSet(false, true)) {
+            Thread.ofVirtual().name("knx-startup-room-modes").start(this::readRoomModesOnceOnStartup);
+        }
+    }
+
+    private void readRoomModesOnceOnStartup() {
+        KnxTunnelClient tunnel = this.knxTunnel;
+        if (tunnel == null || !tunnel.isConnected()) {
+            return;
+        }
+        try {
+            Thread.sleep(2000);
+            for (int i = 0; i < STARTUP_ROOM_MODE_GAS.size(); i++) {
+                if (!tunnel.isConnected()) {
+                    return;
+                }
+                String ga = STARTUP_ROOM_MODE_GAS.get(i);
+                GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
+                if (spec == null) continue;
+                try {
+                    tunnel.sendGroupRead(spec.parsedGa());
+                    TelegramRecord rec = recordTelegram("TX", localSourceLabel(), ga, "GroupValueRead", "", spec.label());
+                    sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+                } catch (IOException ex) {
+                    LOG.log(Level.WARNING, "Startup room mode read failed for " + ga + ": " + ex.getMessage());
+                }
+                if (i + 1 < STARTUP_ROOM_MODE_GAS.size()) {
+                    Thread.sleep(3000);
+                }
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void onKnxFrame(CemiFrame frame) {
@@ -185,8 +225,9 @@ public final class ApartmentController implements AutoCloseable {
             GaValueState st = states.get(gaStr);
             if (st != null) {
                 boolean valueChanged = !decoded.equals(st.value);
+                boolean wasCached = "CACHE".equals(st.channel);
                 st.update(decoded, frame.source().toString(), "KNX_BUS");
-                if (valueChanged && !spec.isBaosExposed()) {
+                if ((valueChanged || wasCached) && !spec.isBaosExposed()) {
                     savePersistedStateAsync();
                 }
                 broadcastState();
@@ -298,14 +339,12 @@ public final class ApartmentController implements AutoCloseable {
     /**
      * Whether an explicit user-initiated GroupValueRead on the KNX bus is safe for this GA.
      * - All BAOS-exposed GAs (including 5/0/2) are read passively via BAOS REST HTTP GET only.
-     * - Bathroom controller objects 5/1/5 and 5/1/1 are passive-only: a GroupValueRead can trigger
-     *   a GroupValueResponse 0 on the bus that overwrites Bathroom (1.1.11) back to Away.
+     * - Unknown Bathroom status object 5/1/1 remains passive-only.
      */
     public static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
         if (spec == null) return false;
         if (spec.isBaosExposed()) return false;
         if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) return false;
-        if (GroupAddressRegistry.GA_VANNITUBA_HOME.equals(spec.ga())) return false;
         if (GroupAddressRegistry.GA_VANNITUBA_STATUS.equals(spec.ga())) return false;
         return true;
     }
