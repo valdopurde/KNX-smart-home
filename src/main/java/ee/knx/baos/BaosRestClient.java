@@ -442,7 +442,8 @@ public final class BaosRestClient implements AutoCloseable {
 
     /**
      * Build the exact BAOS 777 POST /rest/timers payload for a weekly (cron) static-time timer.
-     * Active is always true, start_date is now (ISO 9075), end_date is empty, second is always 0.
+     * Active is always true, start_date is now (ISO 9075), end_date is omitted (BAOS 777 rejects/ignores empty end_date),
+     * and second is staggered (0..59).
      */
     public static Map<String, Object> buildWeeklyTimerPayload(
             String description,
@@ -451,15 +452,15 @@ public final class BaosRestClient implements AutoCloseable {
             List<String> daysOfWeek,
             int hour,
             int minute,
+            int second,
             LocalDateTime startDateTime
     ) {
         Map<String, Object> trigParams = new LinkedHashMap<>();
         trigParams.put("day_of_week", String.join(",", daysOfWeek));
         trigParams.put("start_date", startDateTime.format(ISO_9075));
-        trigParams.put("end_date", "");
         trigParams.put("hour", hour);
         trigParams.put("minute", minute);
-        trigParams.put("second", 0);
+        trigParams.put("second", Math.floorMod(second, 60));
 
         Map<String, Object> trigger = new LinkedHashMap<>();
         trigger.put("type", "cron");
@@ -492,6 +493,13 @@ public final class BaosRestClient implements AutoCloseable {
             boolean enabled,
             Map<String, Object> configuration
     ) {
+        // Strip empty end_date ("") if present — BAOS 777 does not fire cron timers that contain end_date: "".
+        Map<String, Object> trig = Json.asObject(configuration.get("trigger"));
+        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+        if (tp != null && "".equals(tp.get("end_date"))) {
+            tp.remove("end_date");
+        }
+
         Map<String, Object> timer = new LinkedHashMap<>();
         timer.put("id", timerId);
         timer.put("enabled", enabled);
@@ -511,6 +519,7 @@ public final class BaosRestClient implements AutoCloseable {
             List<String> daysOfWeek,
             int hour,
             int minute,
+            int second,
             String startDate
     ) {
         String effectiveStart = (startDate != null && !startDate.isBlank())
@@ -520,10 +529,9 @@ public final class BaosRestClient implements AutoCloseable {
         Map<String, Object> trigParams = new LinkedHashMap<>();
         trigParams.put("day_of_week", String.join(",", daysOfWeek));
         trigParams.put("start_date", effectiveStart);
-        trigParams.put("end_date", "");
         trigParams.put("hour", hour);
         trigParams.put("minute", minute);
-        trigParams.put("second", 0);
+        trigParams.put("second", Math.floorMod(second, 60));
 
         Map<String, Object> trigger = new LinkedHashMap<>();
         trigger.put("type", "cron");
@@ -551,10 +559,11 @@ public final class BaosRestClient implements AutoCloseable {
             Object targetValue,
             List<String> daysOfWeek,
             int hour,
-            int minute
+            int minute,
+            int second
     ) throws IOException {
         Map<String, Object> payload = buildWeeklyTimerPayload(
-                description, dpId, targetValue, daysOfWeek, hour, minute, LocalDateTime.now());
+                description, dpId, targetValue, daysOfWeek, hour, minute, second, LocalDateTime.now());
         Map<String, Object> resp = postJson("/rest/timers", payload);
         List<Object> created = Json.asList(resp.get("timers"));
         if (created != null && !created.isEmpty()) {
@@ -573,7 +582,8 @@ public final class BaosRestClient implements AutoCloseable {
             Object targetValue,
             List<String> daysOfWeek,
             int hour,
-            int minute
+            int minute,
+            int second
     ) throws IOException {
         Map<String, Object> existing = getJson("/rest/timers/" + timerId);
         BaosTimer parsed = parseTimer(existing);
@@ -586,6 +596,7 @@ public final class BaosRestClient implements AutoCloseable {
                 daysOfWeek,
                 hour,
                 minute,
+                second,
                 parsed.startDate()
         );
         putJson("/rest/timers", payload);

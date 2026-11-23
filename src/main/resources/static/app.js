@@ -578,6 +578,10 @@
         : (t.targetLabel || "—");
       const gaSuffix = t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "";
 
+      const secHtml = typeof t.second === "number"
+        ? `<span style="color:var(--text-muted);font-weight:400">:${String(t.second).padStart(2, "0")}</span>`
+        : "";
+
       tr.innerHTML = `
         <td>
           <label class="switch" title="${t.enabled ? "Disable timer" : "Enable timer"}">
@@ -588,7 +592,7 @@
         <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
         <td>${escapeHtml(targetText)}${gaSuffix}</td>
         <td class="mono"><strong>${escapeHtml(t.formattedValue || String(t.targetValue ?? "—"))}</strong></td>
-        <td class="mono"><strong>${escapeHtml(t.timeFormatted || "—")}</strong></td>
+        <td class="mono"><strong>${escapeHtml(t.timeFormatted || "—")}</strong>${secHtml}</td>
         <td>${renderDayChips(t.daysOfWeek || [])}</td>
         <td>
           <div class="ga-actions">

@@ -408,12 +408,77 @@ public final class ApartmentController implements AutoCloseable {
 
     private record ValidatedWeeklyTimer(
             String name,
+            GroupAddressSpec spec,
             int effectiveDpId,
             Object normalizedValue,
             List<String> normalizedDays,
             int hour,
             int minute
     ) {}
+
+    /**
+     * Deterministic 5-second slot (0..55) derived from the KNX group address so timers targeting
+     * different rooms/devices at the same HH:MM do not collide on the BAOS 777 or KNX TP bus.
+     */
+    public static int baseSecondForGroupAddress(GroupAddress ga) {
+        int slot = Math.floorMod(ga.middle() * 3 + ga.sub() * 5 + ga.main(), 12);
+        return slot * 5;
+    }
+
+    /**
+     * Pick a staggered second (0..59) for a timer at hour:minute, starting from the group address's
+     * deterministic 5-second slot and shifting by +5s if another timer already fires within 5s.
+     */
+    public static int chooseTimerSecond(
+            GroupAddress ga,
+            int hour,
+            int minute,
+            Integer excludeTimerId,
+            List<BaosRestClient.BaosTimer> existingTimers
+    ) {
+        int base = baseSecondForGroupAddress(ga);
+        List<Integer> occupied = new ArrayList<>();
+        if (existingTimers != null) {
+            for (BaosRestClient.BaosTimer t : existingTimers) {
+                if (excludeTimerId != null && t.id() == excludeTimerId) continue;
+                if (t.hour() != null && t.minute() != null && t.hour() == hour && t.minute() == minute) {
+                    occupied.add(t.second() != null ? Math.floorMod(t.second(), 60) : 0);
+                }
+            }
+        }
+        if (occupied.isEmpty()) {
+            return base;
+        }
+        for (int step = 0; step < 12; step++) {
+            int candidate = (base + step * 5) % 60;
+            if (isSeparated(candidate, occupied, 5)) {
+                return candidate;
+            }
+        }
+        // Fallback if 12+ timers exist in the exact same minute: maximize minimum distance.
+        int bestSec = base;
+        int bestDist = -1;
+        for (int s = 0; s < 60; s++) {
+            int minDist = 60;
+            for (int u : occupied) {
+                minDist = Math.min(minDist, Math.abs(s - u));
+            }
+            if (minDist > bestDist) {
+                bestDist = minDist;
+                bestSec = s;
+            }
+        }
+        return bestSec;
+    }
+
+    private static boolean isSeparated(int candidate, List<Integer> occupied, int minGapSeconds) {
+        for (int u : occupied) {
+            if (Math.abs(candidate - u) < minGapSeconds) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     private ValidatedWeeklyTimer validateWeeklyTimer(
             String rawName,
@@ -458,7 +523,7 @@ public final class ApartmentController implements AutoCloseable {
                 throw new IllegalArgumentException("Target temperature must be between 18.0 and 26.0 °C");
             }
         }
-        return new ValidatedWeeklyTimer(name, effectiveDpId, normalizedVal, normalizedDays, hour, minute);
+        return new ValidatedWeeklyTimer(name, spec, effectiveDpId, normalizedVal, normalizedDays, hour, minute);
     }
 
     public int createWeeklyTimer(
@@ -472,11 +537,17 @@ public final class ApartmentController implements AutoCloseable {
         ValidatedWeeklyTimer v = validateWeeklyTimer(rawName, dpId, rawValue, rawDays, hour, minute);
 
         synchronized (timerLock) {
+            List<BaosRestClient.BaosTimer> currentTimers = (!config.demoMode() && baosClient != null)
+                    ? safeFetchTimers()
+                    : this.timers;
+            int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), null, currentTimers);
+
             if (config.demoMode()) {
                 int nextId = timers.stream().mapToInt(BaosRestClient.BaosTimer::id).max().orElse(-1) + 1;
                 LocalDateTime now = LocalDateTime.now();
                 Map<String, Object> payload = BaosRestClient.buildWeeklyTimerPayload(
-                        v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(), v.hour(), v.minute(), now);
+                        v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                        v.hour(), v.minute(), second, now);
                 @SuppressWarnings("unchecked")
                 Map<String, Object> createdMap = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
                 createdMap.put("id", nextId);
@@ -491,7 +562,8 @@ public final class ApartmentController implements AutoCloseable {
                 throw new IOException("BAOS REST client is not initialized");
             }
             Integer createdId = baosClient.createWeeklyTimer(
-                    v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(), v.hour(), v.minute());
+                    v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                    v.hour(), v.minute(), second);
             this.timers = baosClient.getTimers();
             broadcastState();
             return createdId != null ? createdId : -1;
@@ -510,6 +582,11 @@ public final class ApartmentController implements AutoCloseable {
         ValidatedWeeklyTimer v = validateWeeklyTimer(rawName, dpId, rawValue, rawDays, hour, minute);
 
         synchronized (timerLock) {
+            List<BaosRestClient.BaosTimer> currentTimers = (!config.demoMode() && baosClient != null)
+                    ? safeFetchTimers()
+                    : this.timers;
+            int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), timerId, currentTimers);
+
             if (config.demoMode()) {
                 boolean found = false;
                 List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
@@ -525,6 +602,7 @@ public final class ApartmentController implements AutoCloseable {
                                 v.normalizedDays(),
                                 v.hour(),
                                 v.minute(),
+                                second,
                                 t.startDate()
                         );
                         @SuppressWarnings("unchecked")
@@ -546,9 +624,20 @@ public final class ApartmentController implements AutoCloseable {
                 throw new IOException("BAOS REST client is not initialized");
             }
             baosClient.updateWeeklyTimer(
-                    timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(), v.hour(), v.minute());
+                    timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                    v.hour(), v.minute(), second);
             this.timers = baosClient.getTimers();
             broadcastState();
+        }
+    }
+
+    private List<BaosRestClient.BaosTimer> safeFetchTimers() {
+        try {
+            List<BaosRestClient.BaosTimer> fresh = baosClient.getTimers();
+            this.timers = fresh;
+            return fresh;
+        } catch (IOException ex) {
+            return this.timers;
         }
     }
 
@@ -1151,8 +1240,10 @@ public final class ApartmentController implements AutoCloseable {
             int id, String name, boolean enabled, int dpId, Object value,
             List<String> days, int hour, int minute
     ) {
+        GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(dpId);
+        int second = spec != null ? baseSecondForGroupAddress(spec.parsedGa()) : 0;
         Map<String, Object> payload = BaosRestClient.buildWeeklyTimerPayload(
-                name, dpId, value, days, hour, minute, LocalDateTime.now());
+                name, dpId, value, days, hour, minute, second, LocalDateTime.now());
         @SuppressWarnings("unchecked")
         Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
         m.put("id", id);

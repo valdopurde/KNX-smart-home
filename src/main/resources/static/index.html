@@ -235,7 +235,7 @@
 
           <div class="form-group">
             <label class="form-label" for="timer-time">Time (HH:MM)</label>
-            <!-- Seconds are always rounded to :00 when creating the BAOS cron timer. -->
+            <!-- Seconds are auto-staggered from the KNX group address to avoid simultaneous triggers. -->
             <input id="timer-time" class="text-input mono" type="time" step="60" value="07:00" required>
           </div>
         </div>

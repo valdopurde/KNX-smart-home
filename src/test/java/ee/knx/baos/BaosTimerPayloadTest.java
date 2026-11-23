@@ -21,6 +21,7 @@ class BaosTimerPayloadTest {
                 List.of("mon", "tue", "wed", "thu", "fri"),
                 7,
                 30,
+                35,
                 now
         );
 
@@ -42,10 +43,10 @@ class BaosTimerPayloadTest {
         Map<String, Object> tp = Json.asObject(trig.get("parameters"));
         assertEquals("mon,tue,wed,thu,fri", tp.get("day_of_week"));
         assertEquals("2026-11-22 00:45:19", tp.get("start_date"));
-        assertEquals("", tp.get("end_date"));
+        assertFalse(tp.containsKey("end_date"));
         assertEquals(7, Json.asInt(tp.get("hour")));
         assertEquals(30, Json.asInt(tp.get("minute")));
-        assertEquals(0, Json.asInt(tp.get("second")));
+        assertEquals(35, Json.asInt(tp.get("second")));
 
         Map<String, Object> job = Json.asObject(cfg.get("job"));
         assertEquals("set_datapoint_value", job.get("type"));
@@ -112,6 +113,7 @@ class BaosTimerPayloadTest {
                 List.of("mon", "wed", "fri"),
                 19,
                 30,
+                45,
                 "2026-11-21T16:59:46"
         );
         List<Object> timers = Json.asList(payload.get("timers"));
@@ -125,10 +127,10 @@ class BaosTimerPayloadTest {
         Map<String, Object> tp = Json.asObject(Json.asObject(cfg.get("trigger")).get("parameters"));
         assertEquals("mon,wed,fri", tp.get("day_of_week"));
         assertEquals("2026-11-21T16:59:46", tp.get("start_date"));
-        assertEquals("", tp.get("end_date"));
+        assertFalse(tp.containsKey("end_date"));
         assertEquals(19, Json.asInt(tp.get("hour")));
         assertEquals(30, Json.asInt(tp.get("minute")));
-        assertEquals(0, Json.asInt(tp.get("second")));
+        assertEquals(45, Json.asInt(tp.get("second")));
 
         Map<String, Object> jp = Json.asObject(Json.asObject(cfg.get("job")).get("parameters"));
         assertEquals(8, Json.asInt(jp.get("id")));

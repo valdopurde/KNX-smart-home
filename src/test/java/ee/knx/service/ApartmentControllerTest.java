@@ -136,7 +136,7 @@ class ApartmentControllerTest {
             assertEquals(8, Json.asInt(edited.get("targetDpId")));
             assertEquals(20.0, Json.asDouble(edited.get("targetValue")), 0.01);
             assertEquals("22:45", edited.get("timeFormatted"));
-            assertEquals(0, Json.asInt(edited.get("second")));
+            assertEquals(45, Json.asInt(edited.get("second")));
             assertEquals(List.of("sat", "sun"), Json.asList(edited.get("daysOfWeek")));
 
             assertThrows(IllegalArgumentException.class,
@@ -156,6 +156,57 @@ class ApartmentControllerTest {
                     () -> ctrl.createWeeklyTimer("Too Cold", 5, 17.5, List.of("mon"), 7, 0));
             assertThrows(IllegalArgumentException.class,
                     () -> ctrl.createWeeklyTimer("Too Hot", 5, 26.5, List.of("mon"), 7, 0));
+        }
+    }
+
+    @Test
+    void staggersTimerSecondsByGroupAddressAndAvoidsCollisions() throws Exception {
+        // All 5 writable BAOS group addresses produce distinct seconds separated by >= 5s
+        List<String> writableGas = List.of("5/0/2", "5/0/3", "5/1/7", "5/2/2", "5/3/2");
+        List<Integer> baseSeconds = writableGas.stream()
+                .map(ee.knx.knx.GroupAddress::parse)
+                .map(ApartmentController::baseSecondForGroupAddress)
+                .toList();
+        for (int i = 0; i < baseSeconds.size(); i++) {
+            for (int j = i + 1; j < baseSeconds.size(); j++) {
+                assertTrue(Math.abs(baseSeconds.get(i) - baseSeconds.get(j)) >= 5,
+                        "Expected >= 5s gap between " + writableGas.get(i) + " and " + writableGas.get(j)
+                                + ", got " + baseSeconds.get(i) + " and " + baseSeconds.get(j));
+            }
+        }
+
+        // Two timers created at the same 08:00 (even for the same room) are separated by >= 5s
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
+            ctrl.start();
+
+            int id1 = ctrl.createWeeklyTimer("Bath Weekday", 5, 23.0, List.of("mon", "tue"), 8, 0);
+            int id2 = ctrl.createWeeklyTimer("Bath Weekend", 5, 24.0, List.of("sat", "sun"), 8, 0);
+            int id3 = ctrl.createWeeklyTimer("Living Morning", 8, 21.0, List.of("mon", "tue"), 8, 0);
+
+            List<Map<String, Object>> timers = Json.asList(ctrl.snapshot().get("timers")).stream()
+                    .map(Json::asObject)
+                    .toList();
+            int sec1 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id1).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
+            int sec2 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id2).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
+            int sec3 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id3).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
+
+            assertEquals(35, sec1); // 5/1/7 deterministic base slot
+            assertEquals(40, sec2); // shifted +5s away from id1
+            assertEquals(45, sec3); // 5/2/2 deterministic base slot
+
+            // Editing id1 keeps its own slot (:35) rather than shifting away from itself
+            ctrl.updateWeeklyTimer(id1, "Bath Weekday Updated", 5, 23.5, List.of("mon", "tue"), 8, 0);
+            int sec1AfterEdit = Json.asList(ctrl.snapshot().get("timers")).stream()
+                    .map(Json::asObject)
+                    .filter(m -> Json.asInt(m.get("id")) == id1)
+                    .mapToInt(m -> Json.asInt(m.get("second")))
+                    .findFirst().orElseThrow();
+            assertEquals(35, sec1AfterEdit);
         }
     }
 }
