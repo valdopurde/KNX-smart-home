@@ -1,13 +1,41 @@
+# KNX Apartment Control (`KNX IP BAOS 777`)
+
+Lightweight, zero-dependency **Java 21** web control application and KNX bus reference for a **Weinzierl KNX IP BAOS 777** (`192.168.0.18`), built to run on a **Raspberry Pi 3 B** on the apartment LAN.
+
+---
+
 ## Quick Start
 
-# Run against your live BAOS 777 at 192.168.0.18 (reads ./secret.json)
+```bash
+# Build executable JAR (Java 21)
+mvn clean package
+
+# Run against live BAOS 777 at 192.168.0.18 (reads ./secret.json)
 java -Xms16m -Xmx64m -XX:+UseSerialGC -jar target/knx-control.jar
+
 # Or preview the UI locally with simulated bus traffic
 java -jar target/knx-control.jar --demo --port 8080
+```
 
-# KNX Apartment Setup (`KNX IP BAOS 777`)
+Open `http://localhost:8080` (or `http://<raspberry-pi-ip>:8080`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
-Reference notes for the KNX bus, **KNX IP BAOS 777** (`http://192.168.0.18/`), REST API, and KNXnet/IP Tunnelling discovered from the device and live bus captures.
+---
+
+## Web Application Features
+
+- **Dashboard:**
+  - **Ventilatsioon (`5/0/3`)** Home / Away control and **All Rooms / Comfort (`5/0/2`)** Home / Away control (displays `Mixed` when rooms differ).
+  - Per-room cards for **Vannituba**, **Elutuba**, and **Magamistuba** with Away/Home toggle, live **Heating ON / Idle** valve indicator, air temperature, **Vannituba floor sensor (`5/1/6`)**, and setpoint stepper/slider (`18.0–26.0 °C`).
+- **Timers (BAOS 777 `/rest/timers`):**
+  - Enable/disable, add, edit, and delete (with confirmation) weekly (`cron`) timers on BAOS 777.
+  - Supports **Temperature Setpoint** for each room (`DP 5`, `DP 8`, `DP 11`) and **All Rooms (`DP 1`, `5/0/2`)** / **Ventilatsioon (`DP 19`, `5/0/3`)** Away/Home schedules.
+  - **Auto-staggered seconds:** Computes deterministic 5-second slots from the KNX group address (plus collision avoidance within the same `HH:MM`) so simultaneous timers do not collide on the 9600 bps KNX bus. Displays `HH:MM` in the table with full `HH:MM:SS` on hover.
+- **KNX Bus & GAs + Gateway Info:**
+  - Live view of all 18 group addresses, safe manual bus reads/writes, real-time KNX bus telegram stream over Server-Sent Events (`/api/events`), and BAOS/tunnel diagnostics.
+- **Bus Safety & State Caching (`knx-state.json`):**
+  - **Startup:** Restores cached bus-only states from `knx-state.json` (`--state-file` / `KNX_STATE_FILE`), then performs a **one-time** staggered `GroupValueRead` for the 3 per-room Away/Home GAs only (`5/1/5` at +2s, `5/2/3` at +5s, `5/3/3` at +8s) to refresh the cache. Never repeated on reconnects or Refresh.
+  - **Runtime:** Listens passively to KNXnet/IP Tunnelling (`UDP 3671`) and polls BAOS REST via HTTP `GET` every **5 minutes** (`300s` default via `--poll-seconds` / `KNX_POLL_SECONDS`). Automatically updates `knx-state.json` when wall controllers or the UI change bus-only states.
+  - **Protected GAs:** Never sends `GroupValueRead` to `5/0/2` (Comfort mode), BAOS-exposed GAs, or `5/1/1` (Bathroom status object).
 
 ---
 
@@ -45,7 +73,7 @@ Reference notes for the KNX bus, **KNX IP BAOS 777** (`http://192.168.0.18/`), R
 
 | Group Address | BAOS DP | DPT | Meaning | Observed Source | Notes |
 |---|---|---|---|---|---|
-| `5/1/5` | — | 1-bit | **Away / Home** (`0` = Away, `1` = Home) | `1.1.11` | Bus-only; independent of `5/0/2` (responded both `1` and `0` on read—verify by toggling Bathroom alone if needed) |
+| `5/1/5` | — | 1-bit | **Away / Home** (`0` = Away, `1` = Home) | `1.1.11` | Bus-only; independent of `5/0/2` |
 | `5/1/7` | `5` | `9.001` | Temperature setpoint (°C) | `1.1.11` | Exposed in BAOS Web UI & REST |
 | `5/1/9` | `4` | `9.001` | Current room temperature (°C) | `1.1.11` | Exposed in BAOS Web UI & REST |
 | `5/1/0` | — | `9.001` | Setpoint mirror / sync (°C) | `1.1.1` | Bus-only; mirrors `5/1/7` |
@@ -78,12 +106,14 @@ Reference notes for the KNX bus, **KNX IP BAOS 777** (`http://192.168.0.18/`), R
 1. **Per-room Away / Home is independent (`5/1/5`, `5/2/3`, `5/3/3`):**
    - `1` = **Home**, `0` = **Away**.
    - Toggling the wall controllers does **not** trigger `5/0/2` (`Mugavusrežiim`).
+   - **Never send `GroupValueRead` to `5/0/2`:** BAOS's `GroupValueResponse` on `5/0/2` can overwrite Bathroom (`1.1.11`) back to Away if `5/0/2` is stale (`0`). Read `5/0/2` only via BAOS REST (`GET /rest/datapoints/values`).
 2. **BAOS 777 Web UI & REST API vs. ETS:**
    - The BAOS 777 only exposes the **10 ETS-configured datapoints** (`1, 2, 4, 5, 7, 8, 10, 11, 19, 20`) in its Web UI and `/rest/datapoints/values`.
    - Adding new boxes/datapoints to the BAOS 777 Web UI requires **ETS** (the BAOS 777 has `1,200` total datapoint slots across `400` functions, currently `10` used).
-   - **Workaround without ETS:** Because KNXnet/IP Tunnelling (`192.168.0.18:3671`) is enabled, scripts or Home Assistant can read and write **bus-only** addresses (`5/1/5`, `5/2/3`, `5/3/3`, etc.) directly over UDP port `3671`.
-3. **Existing BAOS Timers & Timezone Note:**
-   - Configured cron timers in BAOS (`Vannituba_Day`/`Night` on DP `5`, `Elutuba_Day`/`Night` on DP `8`).
+   - **Workaround without ETS:** Because KNXnet/IP Tunnelling (`192.168.0.18:3671`) is enabled, the Java app and scripts can read and write **bus-only** addresses (`5/1/5`, `5/2/3`, `5/3/3`, etc.) directly over UDP port `3671`.
+3. **BAOS Timers:**
+   - BAOS timers can target any writable BAOS-exposed datapoint (`DP 1`, `DP 5`, `DP 8`, `DP 11`, `DP 19`) via `/rest/timers`.
+   - Two timers firing at the exact same second (or 1 second apart) can drop one telegram on the BAOS 777 / KNX bus, so timer seconds are staggered by ≥ 5 seconds per group address.
    - Device time mode is `manual` and timezone is currently `Europe/Berlin` (adjustable via REST without ETS).
 4. **BAOS Web UI `"Korter"` Label (ETS Room Metadata):**
    - The BAOS Web UI's `"Korter"` room/dashboard name comes from Room `1` programmed via ETS, exposed read-only at `GET /rest/structured/views/rooms` (all 5 boxes sit under `room: 1` in `GET /rest/structured/functions`).
