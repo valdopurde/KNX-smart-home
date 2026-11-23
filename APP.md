@@ -46,7 +46,7 @@ java -jar target/knx-control.jar --demo --port 8080
 | `--secret` | `KNX_SECRET_FILE` | `./secret.json` | Credentials JSON (`username`, `password`) |
 | `--bind` | `HTTP_BIND` | `0.0.0.0` | HTTP server bind address |
 | `--port` | `HTTP_PORT` | `8080` | HTTP web UI port |
-| `--poll-seconds` | `KNX_POLL_SECONDS` | `30` | BAOS REST background refresh interval |
+| `--poll-seconds` | `KNX_POLL_SECONDS` | `300` | BAOS REST background refresh interval |
 | `--demo` | `KNX_DEMO` | `false` | Simulated KNX bus & BAOS gateway |
 
 ## Deploy on Raspberry Pi 3 B

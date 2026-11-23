@@ -37,7 +37,7 @@ public record AppConfig(
         Path stateFile = (stateEnv != null && !stateEnv.isBlank()) ? Path.of(stateEnv.trim()) : null;
         String httpBind = env("HTTP_BIND", "0.0.0.0");
         int httpPort = intEnv("HTTP_PORT", 8080);
-        int pollSeconds = intEnv("KNX_POLL_SECONDS", 30);
+        int pollSeconds = intEnv("KNX_POLL_SECONDS", 300);
         boolean demo = boolEnv("KNX_DEMO", false);
 
         for (int i = 0; i < args.length; i++) {
@@ -146,7 +146,7 @@ public record AppConfig(
                   --state-file <path>    Path to persisted bus-only state cache (default: knx-state.json, env: KNX_STATE_FILE)
                   --bind <ip>            HTTP bind address (default: 0.0.0.0, env: HTTP_BIND)
                   --port <port>          HTTP UI port (default: 8080, env: HTTP_PORT)
-                  --poll-seconds <sec>   BAOS REST poll interval (default: 30, env: KNX_POLL_SECONDS)
+                  --poll-seconds <sec>   BAOS REST poll interval (default: 300, env: KNX_POLL_SECONDS)
                   --demo                 Run with simulated KNX bus & BAOS gateway (env: KNX_DEMO=true)
                   -h, --help             Show this help
                 """);
