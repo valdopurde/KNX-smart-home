@@ -5,6 +5,7 @@
   let telegrams = [];
   let logPaused = false;
   let sseLost = false;
+  let lastTimersJson = null;
   const activeSliders = new Set();
   const TEMP_MIN = 18.0;
   const TEMP_MAX = 26.0;
@@ -562,6 +563,12 @@
 
   function renderTimers(timers) {
     $("timers-tab-count").textContent = String(timers.length);
+    const serialized = JSON.stringify(timers);
+    if (serialized === lastTimersJson) {
+      return;
+    }
+    lastTimersJson = serialized;
+
     const tbody = $("timers-table-body");
     tbody.innerHTML = "";
     if (!timers.length) {
@@ -578,9 +585,10 @@
         : (t.targetLabel || "—");
       const gaSuffix = t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "";
 
-      const secHtml = typeof t.second === "number"
-        ? `<span style="color:var(--text-muted);font-weight:400">:${String(t.second).padStart(2, "0")}</span>`
-        : "";
+      const timeText = t.timeFormatted || "—";
+      const fullTimeTitle = (t.timeFormatted && typeof t.second === "number")
+        ? `${t.timeFormatted}:${String(t.second).padStart(2, "0")}`
+        : timeText;
 
       tr.innerHTML = `
         <td>
@@ -592,7 +600,7 @@
         <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
         <td>${escapeHtml(targetText)}${gaSuffix}</td>
         <td class="mono"><strong>${escapeHtml(t.formattedValue || String(t.targetValue ?? "—"))}</strong></td>
-        <td class="mono"><strong>${escapeHtml(t.timeFormatted || "—")}</strong>${secHtml}</td>
+        <td class="mono"><span class="time-hover" tabindex="0" data-tooltip="${escapeHtml(fullTimeTitle)}" aria-label="${escapeHtml(fullTimeTitle)}">${escapeHtml(timeText)}</span></td>
         <td>${renderDayChips(t.daysOfWeek || [])}</td>
         <td>
           <div class="ga-actions">
@@ -1017,6 +1025,51 @@
   }
 
   setInterval(refreshRelativeTimes, 60000);
+  // Floating instant tooltip for [data-tooltip] elements (never clipped by table scroll containers)
+  const tooltipEl = document.createElement("div");
+  tooltipEl.className = "floating-tooltip hidden";
+  tooltipEl.setAttribute("role", "tooltip");
+  document.body.appendChild(tooltipEl);
+
+  let tooltipTarget = null;
+  function showTooltip(target) {
+    const text = target.getAttribute("data-tooltip");
+    if (!text) return;
+    tooltipTarget = target;
+    tooltipEl.textContent = text;
+    tooltipEl.classList.remove("hidden");
+    const rect = target.getBoundingClientRect();
+    const ttRect = tooltipEl.getBoundingClientRect();
+    const left = Math.max(8, Math.min(window.innerWidth - ttRect.width - 8, rect.left + rect.width / 2 - ttRect.width / 2));
+    const top = rect.top > ttRect.height + 12 ? rect.top - ttRect.height - 8 : rect.bottom + 8;
+    tooltipEl.style.left = `${Math.round(left)}px`;
+    tooltipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideTooltip(target) {
+    if (!target || target === tooltipTarget) {
+      tooltipTarget = null;
+      tooltipEl.classList.add("hidden");
+    }
+  }
+
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target.closest?.("[data-tooltip]");
+    if (el) showTooltip(el);
+  });
+  document.addEventListener("pointerout", (e) => {
+    const el = e.target.closest?.("[data-tooltip]");
+    if (el && !el.contains(e.relatedTarget)) hideTooltip(el);
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.("[data-tooltip]");
+    if (el) showTooltip(el);
+  });
+  document.addEventListener("focusout", (e) => {
+    const el = e.target.closest?.("[data-tooltip]");
+    if (el) hideTooltip(el);
+  });
+
   loadInitial();
   connectSse();
 })();
