@@ -1116,14 +1116,8 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private List<Map<String, Object>> buildTimersList() {
-        List<BaosRestClient.BaosTimer> sorted = new ArrayList<>(timers);
-        sorted.sort(Comparator
-                .comparing((BaosRestClient.BaosTimer t) -> t.description() == null ? "" : t.description(),
-                        String.CASE_INSENSITIVE_ORDER)
-                .thenComparingInt(BaosRestClient.BaosTimer::id));
-
-        List<Map<String, Object>> list = new ArrayList<>(sorted.size());
-        for (BaosRestClient.BaosTimer t : sorted) {
+        List<Map<String, Object>> list = new ArrayList<>(timers.size());
+        for (BaosRestClient.BaosTimer t : timers) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", t.id());
             m.put("description", t.description());
@@ -1148,7 +1142,32 @@ public final class ApartmentController implements AutoCloseable {
             m.put("formattedValue", formatTimerValue(spec, t.targetValue()));
             list.add(m);
         }
+        list.sort(Comparator
+                .comparing(ApartmentController::timerRoomTargetSortKey, String.CASE_INSENSITIVE_ORDER)
+                .thenComparingInt(m -> timerTimeSortSeconds(m))
+                .thenComparing(m -> Json.asString(m.get("description")) != null ? Json.asString(m.get("description")) : "",
+                        String.CASE_INSENSITIVE_ORDER)
+                .thenComparingInt(m -> Json.asInt(m.get("id")) != null ? Json.asInt(m.get("id")) : 0));
         return list;
+    }
+
+    private static String timerRoomTargetSortKey(Map<String, Object> m) {
+        String room = Json.asString(m.get("roomName"));
+        String target = Json.asString(m.get("targetLabel"));
+        if (room != null && !room.isBlank()) {
+            return room + " · " + (target != null ? target : "");
+        }
+        return target != null ? target : "";
+    }
+
+    private static int timerTimeSortSeconds(Map<String, Object> m) {
+        Integer h = Json.asInt(m.get("hour"));
+        Integer min = Json.asInt(m.get("minute"));
+        Integer sec = Json.asInt(m.get("second"));
+        if (h == null || min == null) {
+            return Integer.MAX_VALUE;
+        }
+        return h * 3600 + min * 60 + (sec != null ? sec : 0);
     }
 
     private List<Map<String, Object>> buildTimerTargets() {

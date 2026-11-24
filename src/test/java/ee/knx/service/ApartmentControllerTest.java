@@ -153,14 +153,23 @@ class ApartmentControllerTest {
 
             int initialCount = Json.asList(ctrl.snapshot().get("timers")).size();
             int newId = ctrl.createWeeklyTimer("Bedroom Evening", 11, 19.5, List.of("mon", "wed", "fri"), 21, 15);
+            int earlyElutubaId = ctrl.createWeeklyTimer("Z_Elutuba_Early", 8, 21.5, List.of("mon"), 6, 15);
 
             List<Object> afterCreate = Json.asList(ctrl.snapshot().get("timers"));
-            assertEquals(initialCount + 1, afterCreate.size());
+            assertEquals(initialCount + 2, afterCreate.size());
             List<String> names = afterCreate.stream()
                     .map(Json::asObject)
                     .map(m -> Json.asString(m.get("description")))
                     .toList();
-            assertEquals(List.of("Bedroom Evening", "Elutuba_Morning", "Elutuba_Night", "Vannituba_Day", "Vannituba_Night"), names);
+            assertEquals(List.of(
+                    "Z_Elutuba_Early",
+                    "Elutuba_Morning",
+                    "Elutuba_Night",
+                    "Bedroom Evening",
+                    "Vannituba_Day",
+                    "Vannituba_Night"
+            ), names);
+            ctrl.deleteTimer(earlyElutubaId);
             Map<String, Object> created = afterCreate.stream()
                     .map(Json::asObject)
                     .filter(m -> Json.asInt(m.get("id")) == newId)
