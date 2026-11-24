@@ -156,6 +156,11 @@ class ApartmentControllerTest {
 
             List<Object> afterCreate = Json.asList(ctrl.snapshot().get("timers"));
             assertEquals(initialCount + 1, afterCreate.size());
+            List<String> names = afterCreate.stream()
+                    .map(Json::asObject)
+                    .map(m -> Json.asString(m.get("description")))
+                    .toList();
+            assertEquals(List.of("Bedroom Evening", "Elutuba_Morning", "Elutuba_Night", "Vannituba_Day", "Vannituba_Night"), names);
             Map<String, Object> created = afterCreate.stream()
                     .map(Json::asObject)
                     .filter(m -> Json.asInt(m.get("id")) == newId)

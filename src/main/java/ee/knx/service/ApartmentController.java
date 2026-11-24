@@ -24,6 +24,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1115,8 +1116,14 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private List<Map<String, Object>> buildTimersList() {
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (BaosRestClient.BaosTimer t : timers) {
+        List<BaosRestClient.BaosTimer> sorted = new ArrayList<>(timers);
+        sorted.sort(Comparator
+                .comparing((BaosRestClient.BaosTimer t) -> t.description() == null ? "" : t.description(),
+                        String.CASE_INSENSITIVE_ORDER)
+                .thenComparingInt(BaosRestClient.BaosTimer::id));
+
+        List<Map<String, Object>> list = new ArrayList<>(sorted.size());
+        for (BaosRestClient.BaosTimer t : sorted) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", t.id());
             m.put("description", t.description());
