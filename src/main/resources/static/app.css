@@ -980,6 +980,14 @@ body {
   padding-right: 30px;
   text-align: center;
   font-weight: 700;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.temp-input-unit .text-input::-webkit-outer-spin-button,
+.temp-input-unit .text-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .temp-input-unit span {
