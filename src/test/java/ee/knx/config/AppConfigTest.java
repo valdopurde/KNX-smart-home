@@ -33,6 +33,20 @@ class AppConfigTest {
     }
 
     @Test
+    void supportsEqualsSyntaxForSecretFlagAndRejectsBlankSecret() {
+        AppConfig cfg = AppConfig.fromArgsAndEnv(new String[] {
+                "--secret=/opt/knx/my-secret.json"
+        });
+        assertEquals(Path.of("/opt/knx/my-secret.json"), cfg.secretFile());
+        assertEquals(Path.of("/opt/knx/knx-state.json"), cfg.stateFile());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> AppConfig.fromArgsAndEnv(new String[] { "--secret=" }));
+        assertThrows(IllegalArgumentException.class,
+                () -> AppConfig.fromArgsAndEnv(new String[] { "--secret", "   " }));
+    }
+
+    @Test
     void rejectsUnknownOrIncompleteCliArguments() {
         assertThrows(IllegalArgumentException.class,
                 () -> AppConfig.fromArgsAndEnv(new String[] { "--unknown-flag" }));

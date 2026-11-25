@@ -42,11 +42,15 @@ public record AppConfig(
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
+            if (arg.startsWith("--secret=")) {
+                secretFile = parseSecretPath(arg.substring("--secret=".length()));
+                continue;
+            }
             switch (arg) {
                 case "--host" -> knxHost = nextArg(args, ++i, arg);
                 case "--knx-port" -> knxPort = Integer.parseInt(nextArg(args, ++i, arg));
                 case "--baos-url" -> baosBaseUrl = nextArg(args, ++i, arg);
-                case "--secret" -> secretFile = Path.of(nextArg(args, ++i, arg));
+                case "--secret" -> secretFile = parseSecretPath(nextArg(args, ++i, arg));
                 case "--state-file" -> stateFile = Path.of(nextArg(args, ++i, arg));
                 case "--bind" -> httpBind = nextArg(args, ++i, arg);
                 case "--port", "--http-port" -> httpPort = Integer.parseInt(nextArg(args, ++i, arg));
@@ -106,6 +110,13 @@ public record AppConfig(
             return parent.normalize();
         }
         return local;
+    }
+
+    private static Path parseSecretPath(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("--secret path must not be blank");
+        }
+        return Path.of(raw.trim());
     }
 
     private static String nextArg(String[] args, int idx, String flag) {

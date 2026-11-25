@@ -10,12 +10,21 @@ Lightweight, zero-dependency **Java 21** web control application and KNX bus ref
 # Build executable JAR (Java 21)
 mvn clean package
 
-# Run against live BAOS 777 at 192.168.0.18 (reads ./secret.json)
-java -Xms16m -Xmx64m -XX:+UseSerialGC -jar target/knx-control.jar
+# Run against live BAOS 777 at 192.168.0.18 (Raspberry Pi 3 B / Java 21+)
+java -Xms16m -Xmx64m -XX:+UseSerialGC \
+  -Djava.net.preferIPv4Stack=true \
+  -Djava.awt.headless=true \
+  -jar target/knx-control.jar \
+  --secret secret.json
 
 # Or preview the UI locally with simulated bus traffic
 java -jar target/knx-control.jar --demo --port 8080
 ```
+
+- **Java 21+ required:** Compiled with `--release 21` (`java -version` on the Raspberry Pi must be 21+).
+- **`-Djava.net.preferIPv4Stack=true`:** Avoids dual-stack socket issues for 4-byte IPv4 KNXnet/IP UDP tunnelling addresses.
+- **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
+- **`--secret <path>` (or `--secret=<path>`):** Sets the `secret.json` path explicitly regardless of working directory (recommended under `systemd`). `knx-state.json` defaults to the same directory as `secret.json`, so keep that directory writable by the service user.
 
 Open `http://localhost:8080` (or `http://<raspberry-pi-ip>:8080`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
