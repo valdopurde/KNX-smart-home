@@ -85,6 +85,18 @@
 
         <h2 class="section-title">Rooms</h2>
         <div id="rooms-grid" class="rooms-grid"></div>
+
+        <h2 class="section-title mt-24">Set Temperature Schedule</h2>
+        <div class="card schedule-card">
+          <div class="schedule-head">
+            <div id="schedule-legend" class="schedule-legend" role="group" aria-label="Toggle rooms in temperature graph"></div>
+            <div id="schedule-day-pills" class="schedule-days" role="group" aria-label="Select day of week"></div>
+          </div>
+          <div id="schedule-chart-wrap" class="schedule-chart-wrap">
+            <svg id="schedule-chart" class="schedule-chart" viewBox="0 0 820 260" role="img" aria-label="Set temperature vs time graph for all rooms"></svg>
+            <div id="schedule-tooltip" class="schedule-tooltip hidden"></div>
+          </div>
+        </div>
       </section>
 
       <!-- TIMERS TAB -->
