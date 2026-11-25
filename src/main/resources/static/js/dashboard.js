@@ -1,0 +1,251 @@
+import { apiPost } from "./api.js";
+import { $, escapeHtml, fmtRelativeTime, fmtTemp, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+
+const activeSliders = new Set();
+let getStateRef = () => null;
+
+export function initDashboard(getState) {
+  getStateRef = getState;
+
+  $("btn-vent-home").addEventListener("click", async () => {
+    try {
+      await apiPost("/api/apartment/ventilation", { home: true });
+      toast("Ventilation set to Home (5/0/3)");
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  });
+
+  $("btn-vent-away").addEventListener("click", async () => {
+    try {
+      await apiPost("/api/apartment/ventilation", { home: false });
+      toast("Ventilation set to Away (5/0/3)");
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  });
+
+  $("btn-comfort-on").addEventListener("click", async () => {
+    try {
+      await apiPost("/api/apartment/comfort", { on: true });
+      toast("All Rooms set to Home (5/0/2)");
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  });
+
+  $("btn-comfort-off").addEventListener("click", async () => {
+    try {
+      await apiPost("/api/apartment/comfort", { on: false });
+      toast("All Rooms set to Away (5/0/2)");
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  });
+}
+
+export function renderApartment(apt) {
+  if (apt.title) {
+    $("app-title").textContent = apt.title;
+    document.title = apt.title;
+  }
+
+  const ventPill = $("vent-status-pill");
+  if (apt.ventilationHome === true) {
+    setPill(ventPill, "pill-ok", "Home");
+  } else if (apt.ventilationHome === false) {
+    setPill(ventPill, "pill-away", "Away");
+  } else {
+    setPill(ventPill, "pill-muted", "Unknown");
+  }
+  $("btn-vent-home").className = "seg-btn" + (apt.ventilationHome === true ? " active-home" : "");
+  $("btn-vent-away").className = "seg-btn" + (apt.ventilationHome === false ? " active-away" : "");
+
+  const comfortPill = $("comfort-status-pill");
+  const roomsKnown = apt.roomsKnownCount || 0;
+  const roomsMixed = roomsKnown > 0 && !apt.allRoomsHome && !apt.allRoomsAway;
+  let allRoomsState = null;
+  if (roomsMixed) {
+    setPill(comfortPill, "pill-muted", "Mixed");
+  } else if (apt.allRoomsHome) {
+    allRoomsState = true;
+    setPill(comfortPill, "pill-ok", "Home");
+  } else if (apt.allRoomsAway) {
+    allRoomsState = false;
+    setPill(comfortPill, "pill-away", "Away");
+  } else if (apt.comfortMode === true) {
+    allRoomsState = true;
+    setPill(comfortPill, "pill-ok", "Home");
+  } else if (apt.comfortMode === false) {
+    allRoomsState = false;
+    setPill(comfortPill, "pill-away", "Away");
+  } else {
+    setPill(comfortPill, "pill-muted", "Unknown");
+  }
+  $("btn-comfort-on").className = "seg-btn" + (allRoomsState === true ? " active-home" : "");
+  $("btn-comfort-off").className = "seg-btn" + (allRoomsState === false ? " active-away" : "");
+}
+
+export function renderRooms(rooms) {
+  const grid = $("rooms-grid");
+  for (const room of rooms) {
+    let card = grid.querySelector(`[data-room="${room.id}"]`);
+    if (!card) {
+      card = createRoomCard(room);
+      grid.appendChild(card);
+    }
+    updateRoomCard(card, room);
+  }
+}
+
+export function refreshRelativeTimes() {
+  document.querySelectorAll(".room-card").forEach((card) => {
+    const el = card.querySelector('[data-field="updated"]');
+    if (el) {
+      el.textContent = "Updated " + fmtRelativeTime(card.dataset.updatedAt);
+    }
+  });
+}
+
+function createRoomCard(room) {
+  const card = document.createElement("article");
+  card.className = "card room-card";
+  card.dataset.room = room.id;
+
+  const floorHtml = room.hasFloorSensor ? `
+    <div class="temp-box floor-box">
+      <div class="temp-label"><span>Floor</span></div>
+      <div class="temp-val"><span data-field="floorTemp">—</span><span class="unit">°C</span></div>
+    </div>
+  ` : "";
+
+  card.innerHTML = `
+    <div class="card-head" style="margin-bottom:0">
+      <div>
+        <div class="room-title">
+          <h3 data-field="roomName">${escapeHtml(room.name)}</h3>
+        </div>
+      </div>
+      <span data-field="heatingPill" class="pill pill-idle">—</span>
+    </div>
+
+    <div class="segmented" role="group" aria-label="${escapeHtml(room.name)} Away or Home">
+      <button class="seg-btn" data-action="home">Home</button>
+      <button class="seg-btn" data-action="away">Away</button>
+    </div>
+
+    <div class="temps-row ${room.hasFloorSensor ? "dual" : ""}">
+      <div class="temp-box">
+        <div class="temp-label"><span>Air</span></div>
+        <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
+      </div>
+      ${floorHtml}
+    </div>
+
+    <div class="setpoint-box">
+      <div class="setpoint-head">
+        <span class="temp-label">Target</span>
+      </div>
+      <div class="setpoint-controls">
+        <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
+        <div class="setpoint-display">
+          <div class="setpoint-num"><span data-field="setpoint">—</span> °C</div>
+        </div>
+        <button class="step-btn" data-action="step-up" aria-label="Increase setpoint">+</button>
+      </div>
+      <input class="sp-slider" type="range" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
+      <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
+    </div>
+
+    <div class="room-meta">
+      <span data-field="updated">Updated —</span>
+    </div>
+  `;
+
+  card.querySelector('[data-action="home"]').addEventListener("click", () => sendRoomMode(room.id, true));
+  card.querySelector('[data-action="away"]').addEventListener("click", () => sendRoomMode(room.id, false));
+  card.querySelector('[data-action="step-down"]').addEventListener("click", () => stepSetpoint(room.id, -0.5));
+  card.querySelector('[data-action="step-up"]').addEventListener("click", () => stepSetpoint(room.id, 0.5));
+
+  const slider = card.querySelector('[data-field="slider"]');
+  slider.addEventListener("pointerdown", () => activeSliders.add(room.id));
+  slider.addEventListener("touchstart", () => activeSliders.add(room.id), { passive: true });
+  slider.addEventListener("input", () => {
+    activeSliders.add(room.id);
+    card.querySelector('[data-field="setpoint"]').textContent = Number(slider.value).toFixed(1);
+  });
+  slider.addEventListener("change", () => {
+    activeSliders.delete(room.id);
+    sendRoomSetpoint(room.id, Number(slider.value));
+  });
+
+  return card;
+}
+
+function updateRoomCard(card, room) {
+  card.querySelector('[data-field="roomName"]').textContent = room.name;
+
+  const isHeating = room.heating === true;
+  card.classList.toggle("heating-on", isHeating);
+
+  const heatPill = card.querySelector('[data-field="heatingPill"]');
+  if (room.heating === true) {
+    setPill(heatPill, "pill-heat", "🔥 Heating ON");
+  } else if (room.heating === false) {
+    setPill(heatPill, "pill-idle", "Idle");
+  } else {
+    setPill(heatPill, "pill-muted", "Valve —");
+  }
+
+  const homeBtn = card.querySelector('[data-action="home"]');
+  const awayBtn = card.querySelector('[data-action="away"]');
+  homeBtn.className = "seg-btn" + (room.home === true ? " active-home" : "");
+  awayBtn.className = "seg-btn" + (room.home === false ? " active-away" : "");
+
+  card.querySelector('[data-field="airTemp"]').textContent = fmtTemp(room.airTemp);
+  if (room.hasFloorSensor) {
+    card.querySelector('[data-field="floorTemp"]').textContent = fmtTemp(room.floorTemp);
+  }
+
+  if (!activeSliders.has(room.id)) {
+    card.querySelector('[data-field="setpoint"]').textContent = fmtTemp(room.setpoint);
+    if (typeof room.setpoint === "number") {
+      const slider = card.querySelector('[data-field="slider"]');
+      slider.value = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
+    }
+  }
+
+  const nextUpdated = room.updatedAt || "";
+  if (card.dataset.updatedAt !== nextUpdated) {
+    card.dataset.updatedAt = nextUpdated;
+    card.querySelector('[data-field="updated"]').textContent = "Updated " + fmtRelativeTime(room.updatedAt);
+  }
+}
+
+async function sendRoomMode(roomId, home) {
+  try {
+    await apiPost(`/api/rooms/${roomId}/mode`, { home });
+    toast(`${roomId} set to ${home ? "Home" : "Away"}`);
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
+async function sendRoomSetpoint(roomId, value) {
+  const rounded = Math.round(value * 10) / 10;
+  try {
+    await apiPost(`/api/rooms/${roomId}/setpoint`, { value: rounded });
+    toast(`${roomId} setpoint -> ${rounded.toFixed(1)} °C`);
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
+function stepSetpoint(roomId, delta) {
+  const state = getStateRef();
+  if (!state) return;
+  const room = (state.rooms || []).find((r) => r.id === roomId);
+  const current = typeof room?.setpoint === "number" ? room.setpoint : 21.0;
+  const next = Math.min(TEMP_MAX, Math.max(TEMP_MIN, Math.round((current + delta) * 2) / 2));
+  sendRoomSetpoint(roomId, next);
+}

@@ -108,8 +108,7 @@ public final class WebServer implements AutoCloseable {
                 List<String> written = controller.setAllMode(
                         home,
                         Boolean.TRUE.equals(incVent),
-                        Boolean.TRUE.equals(incComfort)
-                );
+                        Boolean.TRUE.equals(incComfort));
                 Map<String, Object> resp = new LinkedHashMap<>();
                 resp.put("ok", true);
                 resp.put("home", home);
@@ -199,7 +198,16 @@ public final class WebServer implements AutoCloseable {
         }
     }
 
-    private void handleCreateTimer(HttpExchange ex) throws IOException {
+    private record TimerRequest(
+            String name,
+            int dpId,
+            Object value,
+            List<String> days,
+            int hour,
+            int minute) {
+    }
+
+    private static TimerRequest parseTimerRequest(HttpExchange ex) throws IOException {
         Map<String, Object> body = readJsonBody(ex);
         String name = Json.asString(body.get("name"));
         Integer dpId = Json.asInt(body.get("dpId"));
@@ -207,13 +215,18 @@ public final class WebServer implements AutoCloseable {
         Integer hour = Json.asInt(body.get("hour"));
         Integer minute = Json.asInt(body.get("minute"));
         List<Object> rawDays = Json.asList(body.get("days"));
-
         if (name == null || dpId == null || value == null || hour == null || minute == null || rawDays == null) {
-            sendError(ex, 400, "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required");
-            return;
+            throw new IllegalArgumentException(
+                    "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required");
         }
         List<String> days = rawDays.stream().map(String::valueOf).toList();
-        int id = controller.createWeeklyTimer(name, dpId, value, days, hour, minute);
+        return new TimerRequest(name, dpId, value, days, hour, minute);
+    }
+
+    private void handleCreateTimer(HttpExchange ex) throws IOException {
+        TimerRequest req = parseTimerRequest(ex);
+        int id = controller.createWeeklyTimer(req.name(), req.dpId(), req.value(), req.days(), req.hour(),
+                req.minute());
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ok", true);
         resp.put("id", id);
@@ -231,19 +244,9 @@ public final class WebServer implements AutoCloseable {
             return;
         }
         if (parts.length == 1 && "PUT".equals(method)) {
-            Map<String, Object> body = readJsonBody(ex);
-            String name = Json.asString(body.get("name"));
-            Integer dpId = Json.asInt(body.get("dpId"));
-            Object value = body.get("value");
-            Integer hour = Json.asInt(body.get("hour"));
-            Integer minute = Json.asInt(body.get("minute"));
-            List<Object> rawDays = Json.asList(body.get("days"));
-            if (name == null || dpId == null || value == null || hour == null || minute == null || rawDays == null) {
-                sendError(ex, 400, "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required");
-                return;
-            }
-            List<String> days = rawDays.stream().map(String::valueOf).toList();
-            controller.updateWeeklyTimer(timerId, name, dpId, value, days, hour, minute);
+            TimerRequest req = parseTimerRequest(ex);
+            controller.updateWeeklyTimer(timerId, req.name(), req.dpId(), req.value(), req.days(), req.hour(),
+                    req.minute());
             sendJson(ex, 200, Map.of("ok", true, "id", timerId));
             return;
         }
@@ -360,12 +363,18 @@ public final class WebServer implements AutoCloseable {
     }
 
     private static String contentTypeFor(String path) {
-        if (path.endsWith(".html")) return "text/html; charset=utf-8";
-        if (path.endsWith(".css")) return "text/css; charset=utf-8";
-        if (path.endsWith(".js")) return "application/javascript; charset=utf-8";
-        if (path.endsWith(".svg")) return "image/svg+xml";
-        if (path.endsWith(".json")) return "application/json; charset=utf-8";
-        if (path.endsWith(".ico")) return "image/x-icon";
+        if (path.endsWith(".html"))
+            return "text/html; charset=utf-8";
+        if (path.endsWith(".css"))
+            return "text/css; charset=utf-8";
+        if (path.endsWith(".js"))
+            return "application/javascript; charset=utf-8";
+        if (path.endsWith(".svg"))
+            return "image/svg+xml";
+        if (path.endsWith(".json"))
+            return "application/json; charset=utf-8";
+        if (path.endsWith(".ico"))
+            return "image/x-icon";
         return "application/octet-stream";
     }
 

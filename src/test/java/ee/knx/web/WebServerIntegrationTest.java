@@ -32,12 +32,22 @@ class WebServerIntegrationTest {
             String base = "http://127.0.0.1:" + server.port();
             HttpClient http = HttpClient.newHttpClient();
 
-            // 1. Static HTML
+            // 1. Static HTML, CSS, and ES modules
             HttpResponse<String> htmlResp = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, htmlResp.statusCode());
             assertTrue(htmlResp.body().contains("KNX Apartment"));
+            assertTrue(htmlResp.body().contains("/js/main.js"));
+
+            for (String asset : List.of("/css/base.css", "/css/dashboard.css", "/css/views.css",
+                    "/js/main.js", "/js/api.js", "/js/ui.js", "/js/dashboard.js",
+                    "/js/schedule-chart.js", "/js/timers.js", "/js/bus-monitor.js")) {
+                HttpResponse<String> assetResp = http.send(
+                        HttpRequest.newBuilder(URI.create(base + asset)).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, assetResp.statusCode(), "Expected 200 for " + asset);
+            }
 
             // 2. Initial state includes all 3 rooms, bathroom dual sensors, and all 18 GAs
             Map<String, Object> state = getJson(http, base + "/api/state");

@@ -1,0 +1,184 @@
+package ee.knx.baos;
+
+import ee.knx.json.Json;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Parses and builds JSON payloads for the BAOS 777 /rest/timers API.
+ */
+public final class BaosTimerCodec {
+
+    private static final DateTimeFormatter ISO_9075 = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private BaosTimerCodec() {}
+
+    public static BaosRestClient.BaosTimer parseTimer(Map<String, Object> t) {
+        Integer id = Json.asInt(t.get("id"));
+        Boolean enabled = Json.asBoolean(t.get("enabled"));
+        Map<String, Object> cfg = Json.asObject(t.get("configuration"));
+        String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
+        Map<String, Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
+        String trigType = trig != null ? Json.asString(trig.get("type")) : "";
+        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+
+        Integer h = null;
+        Integer m = null;
+        Integer s = null;
+        String startDate = null;
+        List<String> days = List.of();
+        String schedule = "";
+        if (tp != null) {
+            h = Json.asInt(tp.get("hour"));
+            m = Json.asInt(tp.get("minute"));
+            s = Json.asInt(tp.get("second"));
+            startDate = Json.asString(tp.get("start_date"));
+            String dow = Json.asString(tp.get("day_of_week"));
+            if (dow != null && !dow.isBlank()) {
+                List<String> parsedDays = new ArrayList<>();
+                for (String part : dow.split(",")) {
+                    String clean = part.trim().toLowerCase();
+                    if (!clean.isEmpty()) parsedDays.add(clean);
+                }
+                days = List.copyOf(parsedDays);
+            }
+            schedule = String.format("%02d:%02d:%02d (%s)",
+                    h != null ? h : 0,
+                    m != null ? m : 0,
+                    s != null ? s : 0,
+                    dow != null && !dow.isBlank() ? dow : "*");
+        }
+        Map<String, Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
+        Map<String, Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
+        Integer targetDp = jp != null ? Json.asInt(jp.get("id")) : null;
+        Object targetVal = jp != null ? jp.get("value") : null;
+
+        return new BaosRestClient.BaosTimer(
+                id != null ? id : 0,
+                desc != null ? desc : "",
+                Boolean.TRUE.equals(enabled),
+                trigType != null ? trigType : "",
+                schedule,
+                days,
+                h,
+                m,
+                s,
+                startDate,
+                targetDp,
+                targetVal,
+                cfg
+        );
+    }
+
+    /**
+     * Build the exact BAOS 777 POST /rest/timers payload for a weekly (cron) static-time timer.
+     * Active is always true, start_date is ISO 9075, end_date is omitted (BAOS 777 does not fire
+     * cron timers containing end_date: ""), and second is staggered (0..59).
+     */
+    public static Map<String, Object> buildWeeklyTimerPayload(
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute,
+            int second,
+            LocalDateTime startDateTime
+    ) {
+        Map<String, Object> configuration = buildCronConfiguration(
+                description, dpId, targetValue, daysOfWeek, hour, minute, second, startDateTime.format(ISO_9075));
+
+        Map<String, Object> timer = new LinkedHashMap<>();
+        timer.put("enabled", true);
+        timer.put("configuration", configuration);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("timers", List.of(timer));
+        return payload;
+    }
+
+    public static Map<String, Object> buildUpdateTimerEnabledPayload(
+            int timerId,
+            boolean enabled,
+            Map<String, Object> configuration
+    ) {
+        // Strip empty end_date ("") if present — BAOS 777 does not fire cron timers that contain end_date: "".
+        Map<String, Object> trig = Json.asObject(configuration.get("trigger"));
+        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+        if (tp != null && "".equals(tp.get("end_date"))) {
+            tp.remove("end_date");
+        }
+
+        Map<String, Object> timer = new LinkedHashMap<>();
+        timer.put("id", timerId);
+        timer.put("enabled", enabled);
+        timer.put("configuration", configuration);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("timers", List.of(timer));
+        return payload;
+    }
+
+    public static Map<String, Object> buildUpdateWeeklyTimerPayload(
+            int timerId,
+            boolean enabled,
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute,
+            int second,
+            String startDate
+    ) {
+        String effectiveStart = (startDate != null && !startDate.isBlank())
+                ? startDate
+                : LocalDateTime.now().format(ISO_9075);
+
+        Map<String, Object> configuration = buildCronConfiguration(
+                description, dpId, targetValue, daysOfWeek, hour, minute, second, effectiveStart);
+
+        return buildUpdateTimerEnabledPayload(timerId, enabled, configuration);
+    }
+
+    private static Map<String, Object> buildCronConfiguration(
+            String description,
+            int dpId,
+            Object targetValue,
+            List<String> daysOfWeek,
+            int hour,
+            int minute,
+            int second,
+            String startDate
+    ) {
+        Map<String, Object> trigParams = new LinkedHashMap<>();
+        trigParams.put("day_of_week", String.join(",", daysOfWeek));
+        trigParams.put("start_date", startDate);
+        trigParams.put("hour", hour);
+        trigParams.put("minute", minute);
+        trigParams.put("second", Math.floorMod(second, 60));
+
+        Map<String, Object> trigger = new LinkedHashMap<>();
+        trigger.put("type", "cron");
+        trigger.put("parameters", trigParams);
+
+        Map<String, Object> jobParams = new LinkedHashMap<>();
+        jobParams.put("id", dpId);
+        jobParams.put("value", targetValue);
+
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("type", "set_datapoint_value");
+        job.put("parameters", jobParams);
+
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        configuration.put("description", description);
+        configuration.put("trigger", trigger);
+        configuration.put("job", job);
+        return configuration;
+    }
+}

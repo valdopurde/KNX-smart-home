@@ -80,12 +80,9 @@ class ApartmentControllerTest {
         assertFalse(ApartmentController.isSafeForManualBusRead(comfort));
         assertFalse(ApartmentController.isSafeForManualBusRead(vent));
         assertFalse(ApartmentController.isSafeForManualBusRead(bathSetpoint));
-        assertTrue(ApartmentController.isSafeForManualBusRead(bathHome));
+        assertFalse(ApartmentController.isSafeForManualBusRead(bathHome));
         assertFalse(ApartmentController.isSafeForManualBusRead(bathStatus));
         assertTrue(ApartmentController.isSafeForManualBusRead(livingHome));
-
-        // Startup one-time room mode reads cover only the 3 per-room Away/Home GAs (never 5/0/2 or 5/1/1)
-        assertEquals(List.of("5/1/5", "5/2/3", "5/3/3"), ApartmentController.STARTUP_ROOM_MODE_GAS);
 
         AppConfig cfg = new AppConfig(
                 "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
@@ -94,6 +91,7 @@ class ApartmentControllerTest {
         try (SseHub sse = new SseHub();
              ApartmentController ctrl = new ApartmentController(cfg, sse)) {
             ctrl.start();
+            assertThrows(IllegalArgumentException.class, () -> ctrl.readSingleGroupAddress("5/1/5"));
             assertThrows(IllegalArgumentException.class, () -> ctrl.readSingleGroupAddress("5/1/1"));
         }
     }

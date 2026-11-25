@@ -12,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -45,8 +44,6 @@ public final class BaosRestClient implements AutoCloseable {
             List<String> addresses,
             boolean writableHint
     ) {}
-
-    private static final DateTimeFormatter ISO_9075 = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public record BaosTimer(
             int id,
@@ -134,8 +131,7 @@ public final class BaosRestClient implements AutoCloseable {
                 Integer id = Json.asInt(m.get("id"));
                 if (id == null) continue;
                 String dpt = Json.asString(m.get("datapoint_type"));
-                boolean writableHint = inferWritable(m);
-                result.put(id, new BaosDatapoint(id, dpt, addrMap.getOrDefault(id, List.of()), writableHint));
+                result.put(id, new BaosDatapoint(id, dpt, addrMap.getOrDefault(id, List.of()), inferWritable(m)));
             }
         }
         return result;
@@ -148,147 +144,25 @@ public final class BaosRestClient implements AutoCloseable {
             functionsResp = getJson("/rest/structured/functions");
         } catch (IOException ignored) {
         }
-        return extractStructuredView(roomsResp, functionsResp);
+        return BaosStructuredViewParser.extract(roomsResp, functionsResp);
     }
 
     public static StructuredView extractStructuredView(
             Map<String, Object> roomsResp,
             Map<String, Object> functionsResp
     ) {
-        List<RoomGroup> groups = new ArrayList<>();
-        Map<Integer, String> namesById = new LinkedHashMap<>();
-        List<Object> rawGroups = roomsResp != null ? Json.asList(roomsResp.get("groups")) : null;
-        if (rawGroups != null) {
-            for (Object item : rawGroups) {
-                Map<String, Object> m = Json.asObject(item);
-                if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
-                String name = Json.asString(m.get("name"));
-                if (name != null) name = name.trim();
-                Integer parent = m.containsKey("parent") ? Json.asInt(m.get("parent"))
-                        : (m.containsKey("parent_id") ? Json.asInt(m.get("parent_id")) : null);
-                if (id != null && name != null && !name.isEmpty()) {
-                    groups.add(new RoomGroup(id, name, parent));
-                    namesById.put(id, name);
-                }
-            }
-        }
-
-        Map<String, Integer> roomGroupIds = new LinkedHashMap<>();
-        Integer apartmentGroupId = null;
-
-        List<Object> rawFunctions = functionsResp != null ? Json.asList(functionsResp.get("functions")) : null;
-        if (rawFunctions != null) {
-            for (Object item : rawFunctions) {
-                Map<String, Object> fn = Json.asObject(item);
-                if (fn == null) continue;
-                Integer roomId = Json.asInt(fn.get("room"));
-                if (roomId == null || !namesById.containsKey(roomId)) continue;
-                List<Object> dps = Json.asList(fn.get("function_datapoints"));
-                if (dps == null) continue;
-                for (Object dpObj : dps) {
-                    Integer dp = Json.asInt(dpObj);
-                    if (dp == null) continue;
-                    if (dp == 4 || dp == 5) {
-                        roomGroupIds.putIfAbsent("vannituba", roomId);
-                    } else if (dp == 7 || dp == 8) {
-                        roomGroupIds.putIfAbsent("elutuba", roomId);
-                    } else if (dp == 10 || dp == 11) {
-                        roomGroupIds.putIfAbsent("magamistuba", roomId);
-                    } else if ((dp == 1 || dp == 2 || dp == 19 || dp == 20) && apartmentGroupId == null) {
-                        apartmentGroupId = roomId;
-                    }
-                }
-            }
-        }
-
-        // Only use a BAOS group name as a specific room's display name if that group is dedicated
-        // to that single room (not a shared apartment-wide group like "Korter").
-        Map<Integer, Integer> groupUsage = new LinkedHashMap<>();
-        for (Integer gid : roomGroupIds.values()) {
-            groupUsage.merge(gid, 1, Integer::sum);
-        }
-        Map<String, String> roomDisplayNames = new LinkedHashMap<>();
-        for (Map.Entry<String, Integer> entry : roomGroupIds.entrySet()) {
-            Integer gid = entry.getValue();
-            if (gid.equals(apartmentGroupId) || groupUsage.getOrDefault(gid, 0) > 1) {
-                continue;
-            }
-            String name = namesById.get(gid);
-            if (name != null && !name.isBlank()) {
-                roomDisplayNames.put(entry.getKey(), name);
-            }
-        }
-
-        String apartmentName = resolveApartmentName(roomsResp, groups, namesById, apartmentGroupId);
-        return new StructuredView(apartmentName, List.copyOf(groups), Map.copyOf(roomDisplayNames));
+        return BaosStructuredViewParser.extract(roomsResp, functionsResp);
     }
 
-    private static String resolveApartmentName(
-            Map<String, Object> roomsResp,
-            List<RoomGroup> groups,
-            Map<Integer, String> namesById,
-            Integer apartmentGroupId
-    ) {
-        if (apartmentGroupId != null) {
-            String candidate = namesById.get(apartmentGroupId);
-            if (candidate != null && !isKnownSpecificRoom(candidate)) {
-                return candidate;
-            }
-        }
-
-        // Check if any group is referenced as a parent by other groups
-        for (RoomGroup g : groups) {
-            if (g.parentId() != null && namesById.containsKey(g.parentId())) {
-                String parentName = namesById.get(g.parentId());
-                if (parentName != null && !isKnownSpecificRoom(parentName)) {
-                    return parentName;
-                }
-            }
-        }
-
-        // Check for an apartment/general group in /rest/structured/views/rooms
-        for (RoomGroup g : groups) {
-            if (!isKnownSpecificRoom(g.name())) {
-                return g.name();
-            }
-        }
-
-        // Top-level name if provided by BAOS structured view
-        if (roomsResp != null) {
-            String topName = Json.asString(roomsResp.get("name"));
-            if (topName != null) {
-                topName = topName.trim();
-                if (!topName.isEmpty() && !"rooms".equalsIgnoreCase(topName)) {
-                    return topName;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static boolean isKnownSpecificRoom(String name) {
-        String lower = name.trim().toLowerCase();
-        return "vannituba".equals(lower)
-                || "bathroom".equals(lower)
-                || "elutuba".equals(lower)
-                || "living room".equals(lower)
-                || "magamistuba".equals(lower)
-                || "bedroom".equals(lower);
-    }
-
-    private boolean inferWritable(Map<String, Object> desc) {
+    private static boolean inferWritable(Map<String, Object> desc) {
         Object flagsObj = desc.get("communication_flags");
         if (flagsObj == null) flagsObj = desc.get("flags");
         Map<String, Object> flags = Json.asObject(flagsObj);
         if (flags != null) {
-            Boolean isTransmit = Json.asBoolean(flags.get("is_transmit"));
-            if (Boolean.TRUE.equals(isTransmit)) {
+            if (Boolean.TRUE.equals(Json.asBoolean(flags.get("is_transmit")))) {
                 return true;
             }
-            Boolean transmit = Json.asBoolean(flags.get("transmit"));
-            if (Boolean.TRUE.equals(transmit)) {
+            if (Boolean.TRUE.equals(Json.asBoolean(flags.get("transmit")))) {
                 return true;
             }
         }
@@ -371,192 +245,43 @@ public final class BaosRestClient implements AutoCloseable {
         for (Object item : rawTimers) {
             Map<String, Object> t = Json.asObject(item);
             if (t == null) continue;
-            timers.add(parseTimer(t));
+            timers.add(BaosTimerCodec.parseTimer(t));
         }
         timers.sort(Comparator.comparingInt(BaosTimer::id));
         return timers;
     }
 
     public static BaosTimer parseTimer(Map<String, Object> t) {
-        Integer id = Json.asInt(t.get("id"));
-        Boolean enabled = Json.asBoolean(t.get("enabled"));
-        Map<String, Object> cfg = Json.asObject(t.get("configuration"));
-        String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
-        Map<String, Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
-        String trigType = trig != null ? Json.asString(trig.get("type")) : "";
-        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
-
-        Integer h = null;
-        Integer m = null;
-        Integer s = null;
-        String startDate = null;
-        List<String> days = List.of();
-        String schedule = "";
-        if (tp != null) {
-            h = Json.asInt(tp.get("hour"));
-            m = Json.asInt(tp.get("minute"));
-            s = Json.asInt(tp.get("second"));
-            startDate = Json.asString(tp.get("start_date"));
-            String dow = Json.asString(tp.get("day_of_week"));
-            if (dow != null && !dow.isBlank()) {
-                List<String> parsedDays = new ArrayList<>();
-                for (String part : dow.split(",")) {
-                    String clean = part.trim().toLowerCase();
-                    if (!clean.isEmpty()) parsedDays.add(clean);
-                }
-                days = List.copyOf(parsedDays);
-            }
-            schedule = String.format("%02d:%02d:%02d (%s)",
-                    h != null ? h : 0,
-                    m != null ? m : 0,
-                    s != null ? s : 0,
-                    dow != null && !dow.isBlank() ? dow : "*");
-        }
-        Map<String, Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
-        Map<String, Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
-        Integer targetDp = jp != null ? Json.asInt(jp.get("id")) : null;
-        Object targetVal = jp != null ? jp.get("value") : null;
-
-        return new BaosTimer(
-                id != null ? id : 0,
-                desc != null ? desc : "",
-                Boolean.TRUE.equals(enabled),
-                trigType != null ? trigType : "",
-                schedule,
-                days,
-                h,
-                m,
-                s,
-                startDate,
-                targetDp,
-                targetVal,
-                cfg
-        );
+        return BaosTimerCodec.parseTimer(t);
     }
 
-    /**
-     * Build the exact BAOS 777 POST /rest/timers payload for a weekly (cron) static-time timer.
-     * Active is always true, start_date is now (ISO 9075), end_date is omitted (BAOS 777 rejects/ignores empty end_date),
-     * and second is staggered (0..59).
-     */
     public static Map<String, Object> buildWeeklyTimerPayload(
-            String description,
-            int dpId,
-            Object targetValue,
-            List<String> daysOfWeek,
-            int hour,
-            int minute,
-            int second,
-            LocalDateTime startDateTime
+            String description, int dpId, Object targetValue, List<String> daysOfWeek,
+            int hour, int minute, int second, LocalDateTime startDateTime
     ) {
-        Map<String, Object> trigParams = new LinkedHashMap<>();
-        trigParams.put("day_of_week", String.join(",", daysOfWeek));
-        trigParams.put("start_date", startDateTime.format(ISO_9075));
-        trigParams.put("hour", hour);
-        trigParams.put("minute", minute);
-        trigParams.put("second", Math.floorMod(second, 60));
-
-        Map<String, Object> trigger = new LinkedHashMap<>();
-        trigger.put("type", "cron");
-        trigger.put("parameters", trigParams);
-
-        Map<String, Object> jobParams = new LinkedHashMap<>();
-        jobParams.put("id", dpId);
-        jobParams.put("value", targetValue);
-
-        Map<String, Object> job = new LinkedHashMap<>();
-        job.put("type", "set_datapoint_value");
-        job.put("parameters", jobParams);
-
-        Map<String, Object> configuration = new LinkedHashMap<>();
-        configuration.put("description", description);
-        configuration.put("trigger", trigger);
-        configuration.put("job", job);
-
-        Map<String, Object> timer = new LinkedHashMap<>();
-        timer.put("enabled", true);
-        timer.put("configuration", configuration);
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("timers", List.of(timer));
-        return payload;
+        return BaosTimerCodec.buildWeeklyTimerPayload(
+                description, dpId, targetValue, daysOfWeek, hour, minute, second, startDateTime);
     }
 
     public static Map<String, Object> buildUpdateTimerEnabledPayload(
-            int timerId,
-            boolean enabled,
-            Map<String, Object> configuration
+            int timerId, boolean enabled, Map<String, Object> configuration
     ) {
-        // Strip empty end_date ("") if present — BAOS 777 does not fire cron timers that contain end_date: "".
-        Map<String, Object> trig = Json.asObject(configuration.get("trigger"));
-        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
-        if (tp != null && "".equals(tp.get("end_date"))) {
-            tp.remove("end_date");
-        }
-
-        Map<String, Object> timer = new LinkedHashMap<>();
-        timer.put("id", timerId);
-        timer.put("enabled", enabled);
-        timer.put("configuration", configuration);
-
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("timers", List.of(timer));
-        return payload;
+        return BaosTimerCodec.buildUpdateTimerEnabledPayload(timerId, enabled, configuration);
     }
 
     public static Map<String, Object> buildUpdateWeeklyTimerPayload(
-            int timerId,
-            boolean enabled,
-            String description,
-            int dpId,
-            Object targetValue,
-            List<String> daysOfWeek,
-            int hour,
-            int minute,
-            int second,
-            String startDate
+            int timerId, boolean enabled, String description, int dpId, Object targetValue,
+            List<String> daysOfWeek, int hour, int minute, int second, String startDate
     ) {
-        String effectiveStart = (startDate != null && !startDate.isBlank())
-                ? startDate
-                : LocalDateTime.now().format(ISO_9075);
-
-        Map<String, Object> trigParams = new LinkedHashMap<>();
-        trigParams.put("day_of_week", String.join(",", daysOfWeek));
-        trigParams.put("start_date", effectiveStart);
-        trigParams.put("hour", hour);
-        trigParams.put("minute", minute);
-        trigParams.put("second", Math.floorMod(second, 60));
-
-        Map<String, Object> trigger = new LinkedHashMap<>();
-        trigger.put("type", "cron");
-        trigger.put("parameters", trigParams);
-
-        Map<String, Object> jobParams = new LinkedHashMap<>();
-        jobParams.put("id", dpId);
-        jobParams.put("value", targetValue);
-
-        Map<String, Object> job = new LinkedHashMap<>();
-        job.put("type", "set_datapoint_value");
-        job.put("parameters", jobParams);
-
-        Map<String, Object> configuration = new LinkedHashMap<>();
-        configuration.put("description", description);
-        configuration.put("trigger", trigger);
-        configuration.put("job", job);
-
-        return buildUpdateTimerEnabledPayload(timerId, enabled, configuration);
+        return BaosTimerCodec.buildUpdateWeeklyTimerPayload(
+                timerId, enabled, description, dpId, targetValue, daysOfWeek, hour, minute, second, startDate);
     }
 
     public Integer createWeeklyTimer(
-            String description,
-            int dpId,
-            Object targetValue,
-            List<String> daysOfWeek,
-            int hour,
-            int minute,
-            int second
+            String description, int dpId, Object targetValue, List<String> daysOfWeek,
+            int hour, int minute, int second
     ) throws IOException {
-        Map<String, Object> payload = buildWeeklyTimerPayload(
+        Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
                 description, dpId, targetValue, daysOfWeek, hour, minute, second, LocalDateTime.now());
         Map<String, Object> resp = postJson("/rest/timers", payload);
         List<Object> created = Json.asList(resp.get("timers"));
@@ -570,29 +295,14 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     public void updateWeeklyTimer(
-            int timerId,
-            String description,
-            int dpId,
-            Object targetValue,
-            List<String> daysOfWeek,
-            int hour,
-            int minute,
-            int second
+            int timerId, String description, int dpId, Object targetValue, List<String> daysOfWeek,
+            int hour, int minute, int second
     ) throws IOException {
         Map<String, Object> existing = getJson("/rest/timers/" + timerId);
-        BaosTimer parsed = parseTimer(existing);
-        Map<String, Object> payload = buildUpdateWeeklyTimerPayload(
-                timerId,
-                parsed.enabled(),
-                description,
-                dpId,
-                targetValue,
-                daysOfWeek,
-                hour,
-                minute,
-                second,
-                parsed.startDate()
-        );
+        BaosTimer parsed = BaosTimerCodec.parseTimer(existing);
+        Map<String, Object> payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
+                timerId, parsed.enabled(), description, dpId, targetValue,
+                daysOfWeek, hour, minute, second, parsed.startDate());
         putJson("/rest/timers", payload);
     }
 
@@ -602,7 +312,7 @@ public final class BaosRestClient implements AutoCloseable {
         if (cfg == null) {
             throw new IOException("Timer " + timerId + " has no configuration");
         }
-        putJson("/rest/timers", buildUpdateTimerEnabledPayload(timerId, enabled, cfg));
+        putJson("/rest/timers", BaosTimerCodec.buildUpdateTimerEnabledPayload(timerId, enabled, cfg));
     }
 
     public void deleteTimer(int timerId) throws IOException {
@@ -692,7 +402,6 @@ public final class BaosRestClient implements AutoCloseable {
                 throw new IOException(err);
             }
             String secretJson = Files.readString(secretFile, StandardCharsets.UTF_8).trim();
-            // Validate JSON before sending
             Map<String, Object> creds = Json.parseObject(secretJson);
             if (!creds.containsKey("username") || !creds.containsKey("password")) {
                 throw new IOException("secret.json must contain username and password");
