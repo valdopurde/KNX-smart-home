@@ -35,9 +35,9 @@ public final class Main {
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             log.info("Shutting down KNX Apartment Control...");
+            sseHub.close();
             webServer.close();
             controller.close();
-            sseHub.close();
             shutdownLatch.countDown();
         }, "shutdown-hook"));
 
