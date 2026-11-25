@@ -130,6 +130,98 @@ Open `http://localhost:8080` (or `http://<raspberry-pi-ip>:8080`). For full CLI 
 
 ---
 
+## Vallox 096 MV L (`192.168.0.193`) — Architecture & Dev Guide
+
+The apartment's **Vallox 096 MV L** ventilation unit sits on the same LAN (`192.168.0.193`, upgraded to SW **`2.0.14`**).
+
+### 1. Exposed Interfaces & KNX Relationship
+
+- **LAN (`192.168.0.193:80`):** Serves the MyVallox web UI (`http://192.168.0.193/`) and exposes a **binary WebSocket API** at `ws://192.168.0.193:80/`. There is **no** HTTP/JSON REST API and **no** native Modbus TCP (port `502`) over Ethernet.
+- **Serial (Hardware only):** Vallox's documented Modbus interface is **Modbus RTU** only, exposed via the internal RS-485 `X102` screw terminals (`19200` baud, Even parity, `1` stop bit, slave ID `1`).
+- **KNX / BAOS Link (`5/0/3`):**
+  - The only KNX ventilation group address (`5/0/3`, BAOS `DP 19`/`20`) drives **Digital Input 1** (`A_CYC_DIGITAL_INPUT_1_MODE` = `2`, `home_away_switch`).
+  - **Digital Input 2** (`A_CYC_DIGITAL_INPUT_2_MODE` = `0`, `web_none`) is a physical dry-contact terminal on the Vallox board; BAOS 777 is an IP gateway (not a relay actuator), so BAOS cannot trigger Digital Input 2 without a KNX relay channel wired to it.
+- **Programmable Input (`EXTRA` profile):** Setting Digital Input 2 to *Programmable input* maps it to the `EXTRA` registers (`A_CYC_EXTRA_*`), which temporarily override **supply/extract fan %**, **supply air target temperature**, and **duration (`HH:MM`)** when triggered (reverting automatically when `A_CYC_EXTRA_TIMER_ENABLED = 1`, or staying active while closed if disabled). On SW `2.0.14` (`>= 2.0.0`), `vallox_websocket_api` triggers `Profile.EXTRA` via `A_CYC_EXTRA_TIMER` (`4614`), though the built-in web UI only exposes profiles `0–3` (Home, Away, Boost, Fireplace).
+
+### 2. WebSocket Handshake & Transport Notes (Java 21)
+
+- **Use a minimal RFC 6455 handshake:** The embedded HTTP/WebSocket server on port `80` rejects some modern HTTP client defaults (e.g., Node `undici` `fetch`/`WebSocket` failed with `ECONNRESET` / non-101 when sending extra headers or `permessage-deflate`). Send a minimal `Upgrade: websocket` request with `Host`, `Upgrade`, `Connection`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version: 13`, and **no** compression extensions.
+- **Open → single request → close:** The unit's own UI (`bundle.js`) opens a WebSocket, sends one request, parses the binary reply, and closes the socket immediately (`closeSocket()`). Do not hold long-lived idle connections or open concurrent sockets to the unit.
+- **Polling & flash-wear safety:**
+  - Read polling (`READ_TABLES`) is strictly non-destructive; the Vallox UI enforces a **20-second minimum** interval (30–300 s is ideal).
+  - Prefer writing runtime `g_cyclone_sw_state` registers (`4612`–`4614`) for temporary overrides rather than polling writes to `g_cyclone_settings` (`20xxx`), which represent persistent configuration.
+
+### 3. Binary Wire Protocol
+
+All WebSocket payloads are **binary frames** (`opcode = 0x02`) of `uint16` words:
+
+- **Outgoing requests (little-endian `uint16` words):**
+  `[wordCountMinus1, command, ...args, checksum]` where `checksum = sum(words[0..n-2]) & 0xffff`.
+  - **`WS_WEB_UI_COMMAND_READ_TABLES` (`246` / `0xF6`)** — dumps all register tables in one frame. Fixed **8-byte** payload:
+    - Words: `[3, 246, 0, 249]` → bytes `03 00 F6 00 00 00 F9 00`
+  - **`WS_WEB_UI_COMMAND_READ_DATA` (`250` / `0xFA`)** — read specific register addresses:
+    - Words: `[2 + N, 250, addr_0, ..., addr_{N-1}, checksum]`
+  - **`WS_WEB_UI_COMMAND_WRITE_DATA` (`249` / `0xF9`)** — write `(address, value)` pairs:
+    - Words: `[2 + 2*N, 249, addr_0, val_0, ..., addr_{N-1}, val_{N-1}, checksum]`
+- **Incoming `READ_TABLES` response (big-endian `uint16` words):**
+  - Payload is **`1410` bytes (`705` `uint16` words)** decoded as **big-endian** (`ByteOrder.BIG_ENDIAN`).
+  - Short control replies (`<= 4` words) include `WS_WEB_UI_ACK` (`245`), `WS_WEB_UI_DATA_SEND_REPLY` (`248`), and error codes `251`–`255` (checksum / invalid command / boundary / length).
+
+### 4. `READ_TABLES` Offset Mapping (`705`-word buffer)
+
+Each Modbus-style register address maps into the `705`-word response via contiguous table blocks (mirrors `IoGlobal.calculateOffset()` in `bundle.js`):
+
+| Table Block | Addr Range (`start < addr <= end`) | Word Count | `sum` | Formula (`index` in `uint16[705]`) |
+|---|---|---|---|---|
+| `g_cyclone_general_info` | `0 < a <= 35` | `36` | `36` | `a` |
+| `g_typhoon_general_info` | `256 < a <= 282` | `27` | `63` | `(a - 256) + 36` |
+| `g_cyclone_hw_state` | `4352 < a <= 4394` | `43` | `106` | `(a - 4352) + 63` |
+| `g_cyclone_sw_state` | `4608 < a <= 4632` | `25` | `131` | `(a - 4608) + 106` |
+| `g_cyclone_time` | `4848 < a <= 4854` | `7` | `138` | `(a - 4848) + 131` |
+| `g_cyclone_output` | `4864 < a <= 4870` | `7` | `145` | `(a - 4864) + 138` |
+| `g_cyclone_input` | `5120 < a <= 5126` | `7` | `152` | `(a - 5120) + 145` |
+| `g_cyclone_config` | `8192 < a <= 8221` | `30` | `182` | `(a - 8192) + 152` |
+| `g_cyclone_settings` | `20480 < a <= 20555` | `76` | `258` | `(a - 20480) + 182` |
+| `g_typhoon_settings` | `21760 < a <= 21782` | `23` | `281` | `(a - 21760) + 258` |
+| `g_self_test` | `32768 < a <= 32783` | `16` | `297` | `(a - 32768) + 281` |
+| `g_faults` | `36864 < a <= 37063` | `200` | `497` | `(a - 36864) + 297` |
+| `g_cyclone_weekly_schedule` | `40960 < a <= 41128` | `169` | `666` | `(a - 40960) + 497` |
+
+*(Each block starts at the prior block's cumulative `sum`, matching `bundle.js`'s `(addr - rangeStart) + prevSumPlusOne - 1`.)*
+
+### 5. Key Registers & Conversions
+
+- **Temperatures:** Stored as centi-Kelvin (`uint16`). Convert via `°C = (raw / 100.0) - 273.15` (and `raw = Math.round((celsius + 273.15) * 100)`).
+
+| Constant | Register | Type / Units | Notes |
+|---|---|---|---|
+| `A_CYC_APPL_SW_VERSION_1..9` | `2..10` | `uint16` byte-swapped | Swap bytes `((w & 0xff) << 8) \| (w >> 8)`, drop leading `0`s → `"2.0.14"` |
+| `A_CYC_FAN_SPEED` | `4353` | `%` | Current overall fan speed % |
+| `A_CYC_TEMP_EXTRACT_AIR` | `4354` | centi-Kelvin | Extract air temp |
+| `A_CYC_TEMP_EXHAUST_AIR` | `4355` | centi-Kelvin | Exhaust air temp |
+| `A_CYC_TEMP_OUTDOOR_AIR` | `4356` | centi-Kelvin | Outside air temp |
+| `A_CYC_TEMP_SUPPLY_CELL_AIR` | `4357` | centi-Kelvin | Supply air after heat-recovery cell |
+| `A_CYC_TEMP_SUPPLY_AIR` | `4358` | centi-Kelvin | Supply air temp |
+| `A_CYC_EXTR_FAN_SPEED` | `4361` | `RPM` | Extract fan speed |
+| `A_CYC_SUPP_FAN_SPEED` | `4362` | `RPM` | Supply fan speed |
+| `A_CYC_RH_VALUE` | `4363` | `% RH` | Active humidity reading (`A_CYC_ANALOG_SENSOR_INPUT` `4372` holds internal sensor; `4373..4378` = `65535` if no external RS-485 RH sensors) |
+| `A_CYC_CO2_VALUE` | `4364` | `ppm` | Active CO₂ reading (`0` if no CO₂ sensor) |
+| `A_CYC_STATE` | `4609` | `0` = Home, `1` = Away | Controlled by `5/0/3` via Digital Input 1 |
+| `A_CYC_BOOST_TIMER` | `4612` | `minutes` | Remaining Boost timer (`0` = inactive, `65535` = indefinite) |
+| `A_CYC_FIREPLACE_TIMER` | `4613` | `minutes` | Remaining Fireplace timer (`0` = inactive) |
+| `A_CYC_EXTRA_TIMER` | `4614` | `minutes` | Remaining `EXTRA` timer (`0` = inactive) |
+| `A_CYC_CELL_STATE` | `4616` | `0..3` | `0` = Heat recovery, `1` = Cool recovery, `2` = Bypass, `3` = Defrosting |
+| `A_CYC_EXTRA_AIR_TEMP_TARGET` | `20493` | centi-Kelvin | `EXTRA` supply air target temp |
+| `A_CYC_EXTRA_EXTR_FAN` / `SUPP_FAN` | `20494` / `20495` | `%` | `EXTRA` extract / supply fan speed settings |
+| `A_CYC_EXTRA_TIME` | `20496` | `minutes` | Configured `EXTRA` duration (`HH * 60 + MM`) |
+| `A_CYC_AWAY_SPEED_SETTING` / `TEMP` | `20501` / `20502` | `%` / centi-Kelvin | Away profile fan speed & target temp |
+| `A_CYC_HOME_SPEED_SETTING` / `TEMP` | `20507` / `20508` | `%` / centi-Kelvin | Home profile fan speed & target temp |
+| `A_CYC_BOOST_SPEED_SETTING` / `TEMP` | `20513` / `20514` | `%` / centi-Kelvin | Boost profile fan speed & target temp |
+| `A_CYC_DIGITAL_INPUT_1_MODE` / `2` | `20518` / `20519` | enum (`0..8`) | `0` = None, `2` = Home/Away, `8` = Programmable input |
+| `A_CYC_EXTRA_TIMER_ENABLED` | `21772` | `0` / `1` | `1` = use `A_CYC_EXTRA_TIME` countdown |
+
+---
+
 ## Workspace Scripts
 
 - `inspect_baos.py` — Lists BAOS 777 rooms, functions, datapoint IDs, KNX group addresses, DPTs, and current values.
