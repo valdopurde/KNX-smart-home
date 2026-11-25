@@ -24,7 +24,7 @@ function nowMinutes() {
   return d.getHours() * 60 + d.getMinutes();
 }
 
-function fmtMinutes(min) {
+export function fmtMinutes(min) {
   const clamped = Math.max(0, Math.min(1440, Math.round(min)));
   if (clamped === 1440) return "24:00";
   const h = Math.floor(clamped / 60);
@@ -41,7 +41,7 @@ function timerSortKey(t) {
   return (t.hour || 0) * 3600 + (t.minute || 0) * 60 + (typeof t.second === "number" ? t.second : 0);
 }
 
-function buildRoomSchedule(room, allTimers, dayKey, isToday, curMin) {
+export function buildRoomSchedule(room, allTimers, dayKey, isToday, curMin) {
   const roomTimers = (allTimers || []).filter((t) =>
     t.enabled === true &&
     t.roomId === room.id &&
@@ -133,7 +133,7 @@ function buildRoomSchedule(room, allTimers, dayKey, isToday, curMin) {
   };
 }
 
-function stepPathFromSegments(segments, xOf, yOf) {
+export function stepPathFromSegments(segments, xOf, yOf) {
   if (!segments.length) return "";
   let d = `M ${xOf(segments[0].start).toFixed(1)} ${yOf(segments[0].temp).toFixed(1)}`;
   for (let i = 0; i < segments.length; i++) {
@@ -144,7 +144,7 @@ function stepPathFromSegments(segments, xOf, yOf) {
   return d;
 }
 
-function areaPathFromSegments(segments, xOf, yOf, baseY) {
+export function areaPathFromSegments(segments, xOf, yOf, baseY) {
   if (!segments.length) return "";
   const line = stepPathFromSegments(segments, xOf, yOf);
   const lastEnd = xOf(segments[segments.length - 1].end).toFixed(1);
@@ -152,7 +152,7 @@ function areaPathFromSegments(segments, xOf, yOf, baseY) {
   return `${line} L ${lastEnd} ${baseY.toFixed(1)} L ${firstStart} ${baseY.toFixed(1)} Z`;
 }
 
-function valueAtMinute(segments, min) {
+export function valueAtMinute(segments, min) {
   if (!segments.length) return null;
   for (const seg of segments) {
     if (min >= seg.start && min < seg.end) return seg;

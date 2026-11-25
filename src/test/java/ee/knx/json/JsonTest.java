@@ -44,4 +44,20 @@ class JsonTest {
         assertEquals(21.5, Json.asDouble(roundTrip.get("temp")), 0.001);
         assertEquals("a\"b\\c\n", roundTrip.get("text"));
     }
+
+    @Test
+    void handlesEdgeCasePrimitivesAndRejectsMalformedInput() {
+        assertEquals(Map.of(), Json.parseObject("{}"));
+        assertEquals(List.of(), Json.parseArray("[]"));
+        assertEquals(-12.5, Json.asDouble(Json.parse("-1.25e1")), 0.001);
+        assertEquals("null", Json.stringify(Double.NaN));
+
+        assertEquals(Boolean.TRUE, Json.asBoolean("on"));
+        assertEquals(Boolean.FALSE, Json.asBoolean("off"));
+        assertThrows(IllegalArgumentException.class, () -> Json.asBoolean("maybe"));
+        assertThrows(IllegalArgumentException.class, () -> Json.parse(null));
+        assertThrows(IllegalArgumentException.class, () -> Json.parse("{\"a\":1} trailing"));
+        assertThrows(IllegalArgumentException.class, () -> Json.parseObject("[1,2,3]"));
+        assertThrows(IllegalArgumentException.class, () -> Json.parseArray("{\"a\":1}"));
+    }
 }

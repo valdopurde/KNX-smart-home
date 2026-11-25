@@ -136,4 +136,66 @@ class BaosTimerPayloadTest {
         assertEquals(8, Json.asInt(jp.get("id")));
         assertEquals(20.5, Json.asDouble(jp.get("value")), 0.001);
     }
+
+    @Test
+    void stripsEmptyEndDateOnEnableToggle() {
+        String rawJson = """
+                {
+                  "id": 2,
+                  "enabled": false,
+                  "configuration": {
+                    "description": "Legacy_Timer",
+                    "trigger": {
+                      "type": "cron",
+                      "parameters": {
+                        "day_of_week": "mon,tue",
+                        "start_date": "2026-11-21T13:57:01",
+                        "end_date": "",
+                        "hour": 7,
+                        "minute": 0,
+                        "second": 15
+                      }
+                    },
+                    "job": {
+                      "type": "set_datapoint_value",
+                      "parameters": { "id": 5, "value": 24.0 }
+                    }
+                  }
+                }
+                """;
+        BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(Json.parseObject(rawJson));
+        Map<String, Object> payload = BaosTimerCodec.buildUpdateTimerEnabledPayload(
+                parsed.id(), true, parsed.rawConfiguration());
+
+        Map<String, Object> timer = Json.asObject(Json.asList(payload.get("timers")).get(0));
+        assertEquals(Boolean.TRUE, timer.get("enabled"));
+        Map<String, Object> tp = Json.asObject(
+                Json.asObject(Json.asObject(timer.get("configuration")).get("trigger")).get("parameters"));
+        assertFalse(tp.containsKey("end_date"), "Empty end_date must be stripped for BAOS 777 cron execution");
+    }
+
+    @Test
+    void buildsBooleanAwayTimerAndGeneratesStartDateWhenBlankOnUpdate() {
+        LocalDateTime now = LocalDateTime.of(2026, 11, 25, 8, 5, 0);
+        Map<String, Object> createPayload = BaosTimerCodec.buildWeeklyTimerPayload(
+                "All Rooms Away", 1, false, List.of("mon", "fri"), 9, 0, -5, now);
+        Map<String, Object> createdTimer = Json.asObject(Json.asList(createPayload.get("timers")).get(0));
+        Map<String, Object> createdCfg = Json.asObject(createdTimer.get("configuration"));
+        Map<String, Object> createdTp = Json.asObject(Json.asObject(createdCfg.get("trigger")).get("parameters"));
+        Map<String, Object> createdJp = Json.asObject(Json.asObject(createdCfg.get("job")).get("parameters"));
+
+        assertEquals(55, Json.asInt(createdTp.get("second")), "Negative second wraps cleanly with floorMod");
+        assertEquals(1, Json.asInt(createdJp.get("id")));
+        assertEquals(Boolean.FALSE, createdJp.get("value"));
+
+        Map<String, Object> updatePayload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
+                7, true, "Vent Home", 19, true, List.of("sat", "sun"), 10, 30, 125, "   ");
+        Map<String, Object> updatedCfg = Json.asObject(
+                Json.asObject(Json.asList(updatePayload.get("timers")).get(0)).get("configuration"));
+        Map<String, Object> updatedTp = Json.asObject(Json.asObject(updatedCfg.get("trigger")).get("parameters"));
+        String startDate = Json.asString(updatedTp.get("start_date"));
+        assertNotNull(startDate);
+        assertFalse(startDate.isBlank());
+        assertEquals(5, Json.asInt(updatedTp.get("second")));
+    }
 }

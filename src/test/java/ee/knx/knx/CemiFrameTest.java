@@ -74,4 +74,29 @@ class CemiFrameTest {
         assertTrue(parsed.confirmError());
         assertEquals(CemiFrame.APCI_GROUP_READ, parsed.apci());
     }
+
+    @Test
+    void rejectsOutOfRangeGroupAddressesAndInvalidCemiFrames() {
+        assertThrows(IllegalArgumentException.class, () -> GroupAddress.parse("32/0/0"));
+        assertThrows(IllegalArgumentException.class, () -> GroupAddress.parse("5/8/0"));
+        assertThrows(IllegalArgumentException.class, () -> GroupAddress.parse("5/1/256"));
+        assertThrows(IllegalArgumentException.class, () -> GroupAddress.parse("5/1"));
+
+        // Truncated buffer
+        assertNull(CemiFrame.parse(new byte[5], 0, 5));
+
+        // L_DATA_REQ is not an inbound frame -> null
+        byte[] req = CemiFrame.buildGroupRead(GroupAddress.parse("5/1/8"));
+        assertNull(CemiFrame.parse(req, 0, req.length));
+
+        // Non-group destination address (ctrl2 bit 7 cleared) -> null
+        byte[] phys = req.clone();
+        phys[0] = (byte) CemiFrame.L_DATA_IND;
+        phys[3] = 0x60;
+        assertNull(CemiFrame.parse(phys, 0, phys.length));
+
+        // Oversized payload > 14 bytes throws
+        assertThrows(IllegalArgumentException.class,
+                () -> CemiFrame.buildGroupWriteBytes(GroupAddress.parse("5/1/8"), new byte[15]));
+    }
 }

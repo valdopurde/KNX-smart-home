@@ -1,0 +1,97 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+// Provide minimal browser globals so schedule-chart.js can be imported directly under Node.
+globalThis.document ??= {
+  getElementById: () => null,
+  querySelectorAll: () => []
+};
+
+const {
+  areaPathFromSegments,
+  buildRoomSchedule,
+  fmtMinutes,
+  stepPathFromSegments,
+  valueAtMinute
+} = await import("../../main/resources/static/js/schedule-chart.js");
+
+describe("schedule-chart pure scheduling logic", () => {
+  it("returns constant line when a room has no active setpoint timers", () => {
+    const room = { id: "elutuba", name: "Elutuba", setpoint: 21.5 };
+    const timers = [
+      { id: 1, enabled: false, roomId: "elutuba", dpt: "9.001", targetValue: 23.0, hour: 7, minute: 0, second: 0, daysOfWeek: ["mon"] },
+      { id: 2, enabled: true, roomId: "apartment", dpt: "1.xxx", targetValue: false, hour: 9, minute: 0, second: 0, daysOfWeek: ["mon"] }
+    ];
+
+    const sched = buildRoomSchedule(room, timers, "mon", true, 600);
+    assert.equal(sched.timerCount, 0);
+    assert.deepEqual(sched.effectiveSegments, [
+      { start: 0, end: 1440, temp: 21.5, label: "No active timers (constant)", isManual: false }
+    ]);
+  });
+
+  it("carries over previous day timer across midnight and deduplicates same-minute timers", () => {
+    const room = { id: "vannituba", name: "Vannituba", setpoint: 24.0 };
+    const timers = [
+      // Sunday 22:00 -> 21.0°C carries into Monday 00:00..07:00
+      { id: 1, enabled: true, roomId: "vannituba", dpt: "9.001", targetValue: 21.0, hour: 22, minute: 0, second: 10, daysOfWeek: ["sun"], description: "Sunday Night" },
+      // Two Monday 07:00 timers; later second (40) wins over earlier second (35)
+      { id: 2, enabled: true, roomId: "vannituba", dpt: "9.001", targetValue: 23.0, hour: 7, minute: 0, second: 35, daysOfWeek: ["mon"], description: "Old Morning" },
+      { id: 3, enabled: true, roomId: "vannituba", dpt: "9.001", targetValue: 24.0, hour: 7, minute: 0, second: 40, daysOfWeek: ["mon"], description: "Warm Morning" }
+    ];
+
+    const sched = buildRoomSchedule(room, timers, "mon", false, 600);
+    assert.equal(sched.transitions.length, 1);
+    assert.equal(sched.transitions[0].temp, 24.0);
+    assert.equal(sched.scheduledSegments.length, 2);
+    assert.deepEqual(
+      sched.scheduledSegments.map((s) => [s.start, s.end, s.temp]),
+      [
+        [0, 420, 21.0],
+        [420, 1440, 24.0]
+      ]
+    );
+    assert.equal(valueAtMinute(sched.scheduledSegments, 120).temp, 21.0);
+    assert.equal(valueAtMinute(sched.scheduledSegments, 420).temp, 24.0);
+  });
+
+  it("splits active segment for manual override only on today", () => {
+    const room = { id: "magamistuba", name: "Magamistuba", setpoint: 22.5 };
+    const timers = [
+      { id: 1, enabled: true, roomId: "magamistuba", dpt: "9.001", targetValue: 19.5, hour: 7, minute: 0, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Day Eco" },
+      { id: 2, enabled: true, roomId: "magamistuba", dpt: "9.001", targetValue: 20.5, hour: 21, minute: 0, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Evening" }
+    ];
+
+    const todaySched = buildRoomSchedule(room, timers, "tue", true, 12 * 60);
+    assert.equal(todaySched.effectiveSegments.length, 4);
+    assert.deepEqual(
+      todaySched.effectiveSegments.map((s) => [s.start, s.end, s.temp, s.isManual]),
+      [
+        [0, 420, 20.5, false],
+        [420, 720, 19.5, false],
+        [720, 1260, 22.5, true],
+        [1260, 1440, 20.5, false]
+      ]
+    );
+    assert.match(todaySched.effectiveSegments[2].label, /Manual override until 21:00/);
+
+    const futureSched = buildRoomSchedule(room, timers, "wed", false, 12 * 60);
+    assert.equal(futureSched.effectiveSegments.length, 3);
+    assert.ok(futureSched.effectiveSegments.every((s) => !s.isManual));
+  });
+
+  it("formats minutes and generates valid SVG step and area paths", () => {
+    assert.equal(fmtMinutes(0), "00:00");
+    assert.equal(fmtMinutes(455), "07:35");
+    assert.equal(fmtMinutes(1440), "24:00");
+
+    const segs = [
+      { start: 0, end: 720, temp: 20 },
+      { start: 720, end: 1440, temp: 22 }
+    ];
+    const xOf = (m) => m / 10;
+    const yOf = (t) => 100 - t;
+    assert.equal(stepPathFromSegments(segs, xOf, yOf), "M 0.0 80.0 L 72.0 80.0 L 72.0 78.0 L 144.0 78.0");
+    assert.equal(areaPathFromSegments(segs, xOf, yOf, 120), "M 0.0 80.0 L 72.0 80.0 L 72.0 78.0 L 144.0 78.0 L 144.0 120.0 L 0.0 120.0 Z");
+  });
+});

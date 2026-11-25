@@ -98,7 +98,7 @@ public final class ApartmentController implements AutoCloseable {
         broadcastState();
     }
 
-    private void onKnxFrame(CemiFrame frame) {
+    void onKnxFrame(CemiFrame frame) {
         String gaStr = frame.destination().toString();
         GroupAddressSpec spec = GroupAddressRegistry.byGa(gaStr);
         String label = spec != null ? spec.label() : "";

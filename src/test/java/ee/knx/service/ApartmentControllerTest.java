@@ -2,6 +2,10 @@ package ee.knx.service;
 
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
+import ee.knx.knx.CemiFrame;
+import ee.knx.knx.DptCodec;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.RoomId;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
@@ -270,6 +274,62 @@ class ApartmentControllerTest {
                     .mapToInt(m -> Json.asInt(m.get("second")))
                     .findFirst().orElseThrow();
             assertEquals(35, sec1AfterEdit);
+        }
+    }
+
+    @Test
+    void handlesInboundKnxFramesAndIgnoresErrorsAndReads() throws Exception {
+        Path stateFile = java.nio.file.Files.createTempFile("knx-frame-test-", ".json");
+        try {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+                PhysicalAddress bathPa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x0B);
+
+                // 1. Valid GroupValueWrite sets Bathroom mode to Home (true)
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, bathPa, GroupAddress.parse("5/1/5"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                Map<String, Object> bath1 = Json.asObject(Json.asList(ctrl.snapshot().get("rooms")).get(0));
+                assertEquals(Boolean.TRUE, bath1.get("home"));
+
+                // 2. GroupValueRead does NOT mutate state, though it is logged
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, bathPa, GroupAddress.parse("5/1/5"),
+                        CemiFrame.APCI_GROUP_READ, 0, new byte[0]));
+                Map<String, Object> bath2 = Json.asObject(Json.asList(ctrl.snapshot().get("rooms")).get(0));
+                assertEquals(Boolean.TRUE, bath2.get("home"));
+
+                // 3. Negative L_Data.con (confirmError=true) is ignored
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_CON, true, bathPa, GroupAddress.parse("5/1/5"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
+                Map<String, Object> bath3 = Json.asObject(Json.asList(ctrl.snapshot().get("rooms")).get(0));
+                assertEquals(Boolean.TRUE, bath3.get("home"));
+
+                // 4. Positive GroupValueResponse updates DPT 9 air temperature (5/1/9)
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, bathPa, GroupAddress.parse("5/1/9"),
+                        CemiFrame.APCI_GROUP_RESPONSE, 0, DptCodec.encodeDpt9(23.8)));
+                Map<String, Object> bath4 = Json.asObject(Json.asList(ctrl.snapshot().get("rooms")).get(0));
+                assertEquals(23.8, Json.asDouble(bath4.get("airTemp")), 0.05);
+
+                // 5. Telegram ring buffer captures all 5 frames newest-first (and unknown GA doesn't throw)
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, bathPa, GroupAddress.parse("9/0/1"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                List<Object> tgs = Json.asList(ctrl.snapshot().get("telegrams"));
+                assertEquals(5, tgs.size());
+                assertEquals("9/0/1", Json.asObject(tgs.get(0)).get("destination"));
+            }
+            Thread.sleep(50);
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
         }
     }
 }

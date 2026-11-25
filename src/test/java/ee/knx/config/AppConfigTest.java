@@ -1,0 +1,42 @@
+package ee.knx.config;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class AppConfigTest {
+
+    @Test
+    void parsesCliFlagsClampsPollIntervalAndResolvesDefaultStateFile() {
+        AppConfig cfg = AppConfig.fromArgsAndEnv(new String[] {
+                "--host", "10.0.0.10",
+                "--knx-port", "3672",
+                "--baos-url", "http://10.0.0.10:8088///",
+                "--secret", "/etc/knx/secret.json",
+                "--bind", "127.0.0.1",
+                "--port", "9090",
+                "--poll-seconds", "1",
+                "--demo"
+        });
+
+        assertEquals("10.0.0.10", cfg.knxHost());
+        assertEquals(3672, cfg.knxPort());
+        assertEquals("http://10.0.0.10:8088", cfg.baosBaseUrl());
+        assertEquals(Path.of("/etc/knx/secret.json"), cfg.secretFile());
+        assertEquals(Path.of("/etc/knx/knx-state.json"), cfg.stateFile());
+        assertEquals("127.0.0.1", cfg.httpBind());
+        assertEquals(9090, cfg.httpPort());
+        assertEquals(5, cfg.pollIntervalSeconds(), "Poll interval must clamp to minimum 5s");
+        assertTrue(cfg.demoMode());
+    }
+
+    @Test
+    void rejectsUnknownOrIncompleteCliArguments() {
+        assertThrows(IllegalArgumentException.class,
+                () -> AppConfig.fromArgsAndEnv(new String[] { "--unknown-flag" }));
+        assertThrows(IllegalArgumentException.class,
+                () -> AppConfig.fromArgsAndEnv(new String[] { "--host" }));
+    }
+}

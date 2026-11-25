@@ -5,11 +5,17 @@ import ee.knx.json.Json;
 import ee.knx.service.ApartmentController;
 import org.junit.jupiter.api.Test;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -130,7 +136,65 @@ class WebServerIntegrationTest {
             HttpResponse<String> badTimer = postJson(http, base + "/api/timers",
                     "{\"name\":\"\",\"dpId\":5,\"value\":24.5,\"days\":[\"mon\"],\"hour\":6,\"minute\":45}");
             assertEquals(400, badTimer.statusCode());
+
+            // 8. Room mode toggle, passive GA protection, health check, HEAD, error codes
+            HttpResponse<String> health = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, health.statusCode());
+
+            HttpResponse<String> roomMode = postJson(http, base + "/api/rooms/elutuba/mode", "{\"home\":false}");
+            assertEquals(200, roomMode.statusCode());
+            assertEquals(404, postJson(http, base + "/api/rooms/kitchen/mode", "{\"home\":true}").statusCode());
+            assertEquals(404, postJson(http, base + "/api/rooms/elutuba/bogus", "{}").statusCode());
+
+            // Passive-only Bathroom GAs reject manual bus read with 400
+            assertEquals(400, postJson(http, base + "/api/ga/read", "{\"ga\":\"5/1/5\"}").statusCode());
+            assertEquals(400, postJson(http, base + "/api/ga/read", "{\"ga\":\"5/1/1\"}").statusCode());
+            assertEquals(200, postJson(http, base + "/api/ga/read", "{}").statusCode());
+
+            assertEquals(400, postJson(http, base + "/api/timers/notanumber/enabled", "{\"enabled\":true}").statusCode());
+            assertEquals(404, getStatus(http, base + "/api/unknown"));
+            assertEquals(404, getStatus(http, base + "/missing-asset.js"));
+            assertEquals(405, postJson(http, base + "/index.html", "{}").statusCode());
+            assertEquals(200, http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/index.html"))
+                            .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+
+            // 9. Path traversal over raw socket (HttpClient normalizes '..') returns 400
+            try (Socket sock = new Socket("127.0.0.1", server.port())) {
+                OutputStream os = sock.getOutputStream();
+                os.write("GET /../secret.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                String statusLine = new BufferedReader(
+                        new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)).readLine();
+                assertNotNull(statusLine);
+                assertTrue(statusLine.contains("400"), "Expected 400 Bad Request for path traversal, got: " + statusLine);
+            }
+
+            // 10. SSE stream delivers initial state event
+            HttpResponse<java.io.InputStream> sseResp = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/events"))
+                            .timeout(Duration.ofSeconds(3))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            assertEquals(200, sseResp.statusCode());
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(sseResp.body(), StandardCharsets.UTF_8))) {
+                String line1 = reader.readLine();
+                String line2 = reader.readLine();
+                assertEquals("event: state", line1);
+                assertNotNull(line2);
+                assertTrue(line2.startsWith("data: "));
+            }
         }
+    }
+
+    private static int getStatus(HttpClient http, String url) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
     private static Map<String, Object> getJson(HttpClient http, String url) throws Exception {
