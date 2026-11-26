@@ -211,6 +211,7 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 | `A_CYC_FIREPLACE_TIMER` | `4613` | `minutes` | Remaining Fireplace timer (`0` = inactive) |
 | `A_CYC_EXTRA_TIMER` | `4614` | `minutes` | Remaining `EXTRA` timer (`0` = inactive) |
 | `A_CYC_CELL_STATE` | `4616` | `0..3` | `0` = Heat recovery, `1` = Cool recovery, `2` = Bypass, `3` = Defrosting |
+| `A_CYC_IO_HEATER` | `4868` | `uint16` | Live post-heater output state (`g_cyclone_output`; `4869` = extra/pre-heater) |
 | `A_CYC_EXTRA_AIR_TEMP_TARGET` | `20493` | centi-Kelvin | `EXTRA` supply air target temp |
 | `A_CYC_EXTRA_EXTR_FAN` / `SUPP_FAN` | `20494` / `20495` | `%` | `EXTRA` extract / supply fan speed settings |
 | `A_CYC_EXTRA_TIME` | `20496` | `minutes` | Configured `EXTRA` duration (`HH * 60 + MM`) |
@@ -218,6 +219,8 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 | `A_CYC_HOME_SPEED_SETTING` / `TEMP` | `20507` / `20508` | `%` / centi-Kelvin | Home profile fan speed & target temp |
 | `A_CYC_BOOST_SPEED_SETTING` / `TEMP` | `20513` / `20514` | `%` / centi-Kelvin | Boost profile fan speed & target temp |
 | `A_CYC_DIGITAL_INPUT_1_MODE` / `2` | `20518` / `20519` | enum (`0..8`) | `0` = None, `2` = Home/Away, `8` = Programmable input |
+| `A_CYC_PARTIAL_BYPASS` | `20551` | `0` / `1` / `2` | `0` = Off, `1` = On (auto above ~`+3 °C`), `2` = Special premises |
+| `A_CYC_POST_HEATER_WINTER_SETPOINT` | `20554` | centi-Kelvin | Outdoor temp limit (`-20..20 °C`) for post-heater winter activation |
 | `A_CYC_EXTRA_TIMER_ENABLED` | `21772` | `0` / `1` | `1` = use `A_CYC_EXTRA_TIME` countdown |
 
 ---
