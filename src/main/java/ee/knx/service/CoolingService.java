@@ -4,16 +4,22 @@ import ee.knx.json.Json;
 import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
+import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -27,6 +33,9 @@ public final class CoolingService implements AutoCloseable {
 
     public static final int COOLING_DURATION_MINUTES = 25;
     public static final int DEFAULT_FIREPLACE_DURATION_MINUTES = 15;
+    public static final int API_FIREPLACE_DURATION_MINUTES = 59;
+    public static final double SMART_PLUG_POWER_THRESHOLD_W = 100.0;
+    public static final long SMART_PLUG_POLL_INTERVAL_SECONDS = 60L;
     public static final double COOLING_TARGET_TEMP_C = 5.0;
     public static final int COOLING_EXTRACT_FAN_PCT = 54;
     public static final int COOLING_SUPPLY_FAN_PCT = 46;
@@ -60,7 +69,11 @@ public final class CoolingService implements AutoCloseable {
             boolean indefinite,
             int configuredMinutes,
             String buttonLabel,
-            String disabledReason
+            String disabledReason,
+            boolean apiManaged,
+            Double lastPlugWatts,
+            String lastPlugPollAt,
+            String lastPlugError
     ) {
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -70,20 +83,36 @@ public final class CoolingService implements AutoCloseable {
             m.put("configuredMinutes", configuredMinutes);
             m.put("buttonLabel", buttonLabel);
             m.put("disabledReason", disabledReason);
+            m.put("apiManaged", apiManaged);
+            m.put("plugPolling", apiManaged);
+            m.put("lastPlugWatts", lastPlugWatts);
+            m.put("lastPlugPollAt", lastPlugPollAt);
+            m.put("lastPlugError", lastPlugError);
             return m;
         }
     }
 
     private final ValloxClient valloxClient;
+    private final SmartPlugClient smartPlugClient;
     private final Map<String, GaValueState> states;
     private final Map<String, String> discoveredRoomNames;
     private final ValloxEventLog eventLog;
     private final SseHub sseHub;
     private final Runnable onStateChanged;
     private final Object lock = new Object();
+    private final ScheduledExecutorService plugScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "shelly-plug-poller");
+        t.setDaemon(true);
+        return t;
+    });
 
     private volatile ValloxProtocol.ValloxData latestData;
     private volatile Boolean previousProfileHome = null;
+    private volatile boolean apiFireplaceActive = false;
+    private volatile Double lastPlugWatts = null;
+    private volatile Instant lastPlugPollAt = null;
+    private volatile String lastPlugError = null;
+    private ScheduledFuture<?> plugPollFuture = null;
 
     public CoolingService(
             ValloxClient valloxClient,
@@ -91,7 +120,17 @@ public final class CoolingService implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
     ) {
-        this(valloxClient, states, discoveredRoomNames, new ValloxEventLog(), null, onStateChanged);
+        this(valloxClient, null, states, discoveredRoomNames, new ValloxEventLog(), null, onStateChanged);
+    }
+
+    public CoolingService(
+            ValloxClient valloxClient,
+            SmartPlugClient smartPlugClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            Runnable onStateChanged
+    ) {
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, new ValloxEventLog(), null, onStateChanged);
     }
 
     public CoolingService(
@@ -102,12 +141,45 @@ public final class CoolingService implements AutoCloseable {
             SseHub sseHub,
             Runnable onStateChanged
     ) {
+        this(valloxClient, null, states, discoveredRoomNames, eventLog, sseHub, onStateChanged);
+    }
+
+    public CoolingService(
+            ValloxClient valloxClient,
+            SmartPlugClient smartPlugClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            ValloxEventLog eventLog,
+            SseHub sseHub,
+            Runnable onStateChanged
+    ) {
         this.valloxClient = valloxClient;
+        this.smartPlugClient = smartPlugClient;
         this.states = states;
         this.discoveredRoomNames = discoveredRoomNames;
         this.eventLog = eventLog;
         this.sseHub = sseHub;
         this.onStateChanged = onStateChanged;
+    }
+
+    public SmartPlugClient smartPlugClient() {
+        return smartPlugClient;
+    }
+
+    public boolean isApiFireplaceActive() {
+        return apiFireplaceActive;
+    }
+
+    public Double lastPlugWatts() {
+        return lastPlugWatts;
+    }
+
+    public Instant lastPlugPollAt() {
+        return lastPlugPollAt;
+    }
+
+    public String lastPlugError() {
+        return lastPlugError;
     }
 
     public ValloxEventLog eventLog() {
@@ -136,7 +208,7 @@ public final class CoolingService implements AutoCloseable {
             ValloxProtocol.ValloxData next = valloxClient.readTables();
             synchronized (lock) {
                 this.latestData = next;
-                if (next.extraTimerMinutes() == 0) {
+                if (next.extraTimerMinutes() == 0 && !next.isFireplaceActive() && !apiFireplaceActive) {
                     this.previousProfileHome = next.state() == ValloxProtocol.STATE_HOME;
                 }
             }
@@ -216,6 +288,8 @@ public final class CoolingService implements AutoCloseable {
     }
 
     private void executeStartCoolingLocked(int durationMinutes, String sourceLabel) throws IOException {
+        this.apiFireplaceActive = false;
+        stopPlugPollingLocked();
         Boolean knxVentHome = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
         ValloxProtocol.ValloxData data = this.latestData;
         if (data != null) {
@@ -290,6 +364,7 @@ public final class CoolingService implements AutoCloseable {
                         : "Vallox ventilation data is missing");
             }
             ValloxProtocol.ValloxData data = this.latestData;
+            capturePreviousProfileIfIdleLocked(data);
             int duration = resolveFireplaceDuration(data);
             Map<Integer, Integer> writes = new LinkedHashMap<>();
             if (data != null && data.extraTimerMinutes() > 0) {
@@ -318,23 +393,257 @@ public final class CoolingService implements AutoCloseable {
         return evaluateFireplace();
     }
 
+    /**
+     * Activate Vallox Fireplace mode via external API (e.g. Shelly Plug S Gen3) for 59 minutes
+     * and enter 1-minute smart-plug polling mode to verify load stays > 100W and renew if needed.
+     */
+    public FireplaceStatus startFireplaceFromApi() throws IOException {
+        synchronized (lock) {
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data == null) {
+                data = valloxClient.readTables();
+                this.latestData = data;
+                recordReadEvent(data);
+            }
+            capturePreviousProfileIfIdleLocked(data);
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            if (data.extraTimerMinutes() > 0) {
+                writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+            }
+            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, API_FIREPLACE_DURATION_MINUTES);
+            String writeSummary = formatWriteSummary(writes);
+            try {
+                valloxClient.writeRegisters(writes);
+                recordEvent("TX", "WRITE_DATA",
+                        writeSummary,
+                        String.format(Locale.ROOT,
+                                "API: Start Fireplace %dmin (sup=%d%%, ext=%d%%, 1m plug poll)",
+                                API_FIREPLACE_DURATION_MINUTES,
+                                data.fireplaceSupplyFanPct(),
+                                data.fireplaceExtractFanPct()));
+                ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                this.latestData = updated;
+                recordReadEvent(updated);
+            } catch (IOException ex) {
+                recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
+                throw ex;
+            }
+            this.apiFireplaceActive = true;
+            this.lastPlugError = null;
+            startPlugPollingLocked();
+        }
+        onStateChanged.run();
+        return evaluateFireplace();
+    }
+
+    /**
+     * Disable Vallox Fireplace mode via external API (e.g. Shelly Plug S Gen3), exiting 1-minute
+     * smart-plug polling mode and returning Vallox to its previous profile (Home or Away).
+     */
+    public FireplaceStatus stopFireplaceFromApi() throws IOException {
+        return exitApiFireplaceAndRestorePreviousProfile("API OFF");
+    }
+
+    private FireplaceStatus exitApiFireplaceAndRestorePreviousProfile(String reason) throws IOException {
+        synchronized (lock) {
+            this.apiFireplaceActive = false;
+            stopPlugPollingLocked();
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data == null) {
+                try {
+                    data = valloxClient.readTables();
+                    this.latestData = data;
+                } catch (IOException ignored) {
+                    // Proceed below if unavailable
+                }
+            }
+            if (data != null && data.isFireplaceActive()) {
+                boolean restoreHome = resolvePreviousProfileHome(data);
+                int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+                String profileName = restoreHome ? "Home" : "Away";
+                Map<Integer, Integer> writes = new LinkedHashMap<>();
+                writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+                writes.put(ValloxProtocol.A_CYC_STATE, targetState);
+                String writeSummary = formatWriteSummary(writes);
+                try {
+                    LOG.info("Stopping Vallox Fireplace (" + reason + "), restoring profile=" + profileName);
+                    valloxClient.writeRegisters(writes);
+                    recordEvent("TX", "WRITE_DATA",
+                            writeSummary,
+                            "Stop Fireplace (" + reason + ") -> " + profileName);
+                    ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                    this.latestData = updated;
+                    recordReadEvent(updated);
+                } catch (IOException ex) {
+                    recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
+                    throw ex;
+                }
+            }
+        }
+        onStateChanged.run();
+        return evaluateFireplace();
+    }
+
+    /**
+     * Executed every 1 minute while API-triggered Fireplace mode is active.
+     * - Polls Shelly Plug S Gen3 for live wattage (apower).
+     * - If wattage <= 100W, exits Fireplace mode and restores Vallox to its previous profile.
+     * - If wattage > 100W and the 59-minute Vallox Fireplace timer has expired (0), starts a new 59-minute session.
+     */
+    public void pollSmartPlugForFireplace() {
+        if (!apiFireplaceActive || smartPlugClient == null) {
+            return;
+        }
+        SmartPlugClient.PlugStatus plug;
+        try {
+            plug = smartPlugClient.readStatus();
+            this.lastPlugWatts = plug.activePowerWatts();
+            this.lastPlugPollAt = Instant.now();
+            this.lastPlugError = null;
+        } catch (Exception ex) {
+            this.lastPlugError = ex.getMessage();
+            LOG.log(Level.WARNING, "Shelly smart plug poll failed: " + ex.getMessage());
+            recordEvent("ERR", "PLUG_POLL", "Shelly poll failed", ex.getMessage());
+            onStateChanged.run();
+            return;
+        }
+
+        boolean overThreshold = plug.activePowerWatts() > SMART_PLUG_POWER_THRESHOLD_W;
+        recordEvent("RX", "PLUG_POLL",
+                String.format(Locale.ROOT, "Shelly %.1f W (%s)",
+                        plug.activePowerWatts(), overThreshold ? "> 100W" : "<= 100W"),
+                "url=" + smartPlugClient.baseUrl() + " output=" + plug.output());
+
+        if (!overThreshold) {
+            try {
+                exitApiFireplaceAndRestorePreviousProfile(
+                        String.format(Locale.ROOT, "Shelly %.1f W <= 100W", plug.activePowerWatts()));
+            } catch (IOException ex) {
+                LOG.log(Level.WARNING, "Failed stopping Vallox Fireplace on low smart-plug wattage: " + ex.getMessage());
+            }
+            return;
+        }
+
+        synchronized (lock) {
+            if (!apiFireplaceActive) {
+                return;
+            }
+            try {
+                ValloxProtocol.ValloxData current = valloxClient.readTables();
+                this.latestData = current;
+                recordReadEvent(current);
+                if (!current.isFireplaceActive()) {
+                    Map<Integer, Integer> writes = new LinkedHashMap<>();
+                    if (current.extraTimerMinutes() > 0) {
+                        writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+                    }
+                    writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, API_FIREPLACE_DURATION_MINUTES);
+                    String writeSummary = formatWriteSummary(writes);
+                    LOG.info(String.format(Locale.ROOT,
+                            "Vallox Fireplace 59min elapsed while Shelly reads %.1f W (> 100W); starting new %dmin session",
+                            plug.activePowerWatts(), API_FIREPLACE_DURATION_MINUTES));
+                    valloxClient.writeRegisters(writes);
+                    recordEvent("TX", "WRITE_DATA",
+                            writeSummary,
+                            String.format(Locale.ROOT,
+                                    "Renew Fireplace %dmin (Shelly %.1f W > 100W)",
+                                    API_FIREPLACE_DURATION_MINUTES, plug.activePowerWatts()));
+                    ValloxProtocol.ValloxData renewed = valloxClient.readTables();
+                    this.latestData = renewed;
+                    recordReadEvent(renewed);
+                }
+            } catch (IOException ex) {
+                LOG.log(Level.WARNING, "Vallox check/renew during smart plug poll failed: " + ex.getMessage());
+                recordEvent("ERR", "WRITE_DATA", "4613=" + API_FIREPLACE_DURATION_MINUTES, ex.getMessage());
+            }
+        }
+        onStateChanged.run();
+    }
+
+    private void pollSmartPlugForFireplaceQuietly() {
+        try {
+            pollSmartPlugForFireplace();
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Unexpected error in smart plug poller: " + ex.getMessage());
+        }
+    }
+
+    private void startPlugPollingLocked() {
+        stopPlugPollingLocked();
+        if (smartPlugClient == null || plugScheduler.isShutdown()) {
+            return;
+        }
+        plugPollFuture = plugScheduler.scheduleWithFixedDelay(
+                this::pollSmartPlugForFireplaceQuietly,
+                SMART_PLUG_POLL_INTERVAL_SECONDS,
+                SMART_PLUG_POLL_INTERVAL_SECONDS,
+                TimeUnit.SECONDS);
+    }
+
+    private void stopPlugPollingLocked() {
+        if (plugPollFuture != null) {
+            plugPollFuture.cancel(false);
+            plugPollFuture = null;
+        }
+    }
+
+    private void capturePreviousProfileIfIdleLocked(ValloxProtocol.ValloxData data) {
+        if (this.apiFireplaceActive) {
+            return;
+        }
+        if (data != null && data.extraTimerMinutes() == 0 && !data.isFireplaceActive()) {
+            this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+            return;
+        }
+        if (this.previousProfileHome == null) {
+            Boolean knxVentHome = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
+            if (knxVentHome != null) {
+                this.previousProfileHome = knxVentHome;
+            } else if (data != null) {
+                this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+            } else {
+                this.previousProfileHome = Boolean.TRUE;
+            }
+        }
+    }
+
     public FireplaceStatus evaluateFireplace() {
-        return evaluateFireplace(this.latestData, valloxClient.isConnected());
+        return evaluateFireplace(
+                this.latestData,
+                valloxClient.isConnected(),
+                this.apiFireplaceActive,
+                this.lastPlugWatts,
+                this.lastPlugPollAt != null ? this.lastPlugPollAt.toString() : null,
+                this.lastPlugError);
     }
 
     public static FireplaceStatus evaluateFireplace(ValloxProtocol.ValloxData vallox, boolean valloxConnected) {
+        return evaluateFireplace(vallox, valloxConnected, false, null, null, null);
+    }
+
+    public static FireplaceStatus evaluateFireplace(
+            ValloxProtocol.ValloxData vallox,
+            boolean valloxConnected,
+            boolean apiManaged,
+            Double lastPlugWatts,
+            String lastPlugPollAt,
+            String lastPlugError
+    ) {
         int configured = resolveFireplaceDuration(vallox);
         if (vallox != null && vallox.isFireplaceActive()) {
             boolean indefinite = vallox.isFireplaceIndefinite();
             int mins = vallox.fireplaceTimerMinutes();
             String label = indefinite ? "Fireplace" : ("Fireplace " + mins + "min");
-            return new FireplaceStatus(STATE_RUNNING, mins, indefinite, configured, label, null);
+            return new FireplaceStatus(STATE_RUNNING, mins, indefinite, configured, label, null,
+                    apiManaged, lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
         if (!valloxConnected || vallox == null) {
             return new FireplaceStatus(STATE_DISABLED, 0, false, configured, "Fireplace",
-                    "Vallox ventilation data is missing");
+                    "Vallox ventilation data is missing",
+                    apiManaged, lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
-        return new FireplaceStatus(STATE_ENABLED, 0, false, configured, "Fireplace", null);
+        return new FireplaceStatus(STATE_ENABLED, 0, false, configured, "Fireplace", null,
+                apiManaged, lastPlugWatts, lastPlugPollAt, lastPlugError);
     }
 
     private static int resolveFireplaceDuration(ValloxProtocol.ValloxData data) {
@@ -360,6 +669,8 @@ public final class CoolingService implements AutoCloseable {
     public void onVentilationProfileSelected(boolean home) throws IOException {
         synchronized (lock) {
             this.previousProfileHome = home;
+            this.apiFireplaceActive = false;
+            stopPlugPollingLocked();
             ValloxProtocol.ValloxData data = this.latestData;
             boolean stopExtra = data != null && data.extraTimerMinutes() > 0;
             boolean stopFireplace = data != null && data.isFireplaceActive();
@@ -632,6 +943,11 @@ public final class CoolingService implements AutoCloseable {
 
     @Override
     public void close() {
+        synchronized (lock) {
+            this.apiFireplaceActive = false;
+            stopPlugPollingLocked();
+        }
+        plugScheduler.shutdownNow();
         valloxClient.close();
     }
 }

@@ -10,6 +10,9 @@ import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
+import ee.knx.shelly.DemoSmartPlugClient;
+import ee.knx.shelly.ShellyPlugClient;
+import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxWebSocketClient;
@@ -66,12 +69,23 @@ public final class ApartmentController implements AutoCloseable {
     private volatile boolean baosDiscovered = false;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
-        this(config, sseHub, config.demoMode()
-                ? new DemoValloxClient(config.valloxHost(), config.valloxPort())
-                : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort()));
+        this(config, sseHub,
+                config.demoMode()
+                        ? new DemoValloxClient(config.valloxHost(), config.valloxPort())
+                        : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort()),
+                config.demoMode()
+                        ? new DemoSmartPlugClient(config.shellyPlugUrl())
+                        : new ShellyPlugClient(config.shellyPlugUrl()));
     }
 
     public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient) {
+        this(config, sseHub, valloxClient,
+                config.demoMode()
+                        ? new DemoSmartPlugClient(config.shellyPlugUrl())
+                        : new ShellyPlugClient(config.shellyPlugUrl()));
+    }
+
+    public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient, SmartPlugClient smartPlugClient) {
         this.config = config;
         this.sseHub = sseHub;
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
@@ -81,7 +95,7 @@ public final class ApartmentController implements AutoCloseable {
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastState);
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::broadcastState);
         this.valloxClient = valloxClient;
-        this.coolingService = new CoolingService(valloxClient, states, discoveredRoomNames,
+        this.coolingService = new CoolingService(valloxClient, smartPlugClient, states, discoveredRoomNames,
                 valloxEventLog, sseHub, this::broadcastState);
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastState);
     }
@@ -365,6 +379,14 @@ public final class ApartmentController implements AutoCloseable {
 
     public CoolingService.FireplaceStatus startVentilationFireplace() throws IOException {
         return coolingService.startFireplace();
+    }
+
+    public CoolingService.FireplaceStatus enableFireplaceFromApi() throws IOException {
+        return coolingService.startFireplaceFromApi();
+    }
+
+    public CoolingService.FireplaceStatus disableFireplaceFromApi() throws IOException {
+        return coolingService.stopFireplaceFromApi();
     }
 
     public CoolingService coolingService() {

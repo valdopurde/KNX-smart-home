@@ -136,6 +136,12 @@ public final class SnapshotBuilder {
                 vallox.put("fireplaceExtractFanPct", vd.fireplaceExtractFanPct());
                 vallox.put("fireplaceSupplyFanPct", vd.fireplaceSupplyFanPct());
                 vallox.put("fireplaceTimeMinutes", vd.fireplaceTimeMinutes());
+                vallox.put("fireplaceApiManaged", coolingService.isApiFireplaceActive());
+                if (coolingService.smartPlugClient() != null) {
+                    vallox.put("smartPlugUrl", coolingService.smartPlugClient().baseUrl());
+                }
+                vallox.put("smartPlugWatts", coolingService.lastPlugWatts());
+                vallox.put("smartPlugError", coolingService.lastPlugError());
                 vallox.put("cellState", vd.cellState());
                 vallox.put("cellStateLabel", vd.cellStateLabel());
                 vallox.put("ioHeater", vd.ioHeater());

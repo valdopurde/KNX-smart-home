@@ -96,6 +96,44 @@ public final class WebServer implements AutoCloseable {
                 sendJson(ex, 200, resp);
                 return;
             }
+            if (("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method)))) {
+                CoolingService.FireplaceStatus status = controller.enableFireplaceFromApi();
+                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+                resp.put("ok", true);
+                resp.put("durationMinutes", CoolingService.API_FIREPLACE_DURATION_MINUTES);
+                sendJson(ex, 200, resp);
+                return;
+            }
+            if (("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method)))) {
+                CoolingService.FireplaceStatus status = controller.disableFireplaceFromApi();
+                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+                resp.put("ok", true);
+                sendJson(ex, 200, resp);
+                return;
+            }
+            if ("/api/fireplace".equals(path) && "GET".equals(method)) {
+                Map<String, Object> resp = new LinkedHashMap<>(controller.coolingService().evaluateFireplace().toMap());
+                resp.put("ok", true);
+                sendJson(ex, 200, resp);
+                return;
+            }
+            if ("/api/fireplace".equals(path) && "POST".equals(method)) {
+                Map<String, Object> body = readJsonBody(ex);
+                Boolean enabled = body.containsKey("enabled")
+                        ? Json.asBoolean(body.get("enabled"))
+                        : Json.asBoolean(body.get("on"));
+                if (enabled == null) {
+                    sendError(ex, 400, "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
+                    return;
+                }
+                CoolingService.FireplaceStatus status = enabled
+                        ? controller.enableFireplaceFromApi()
+                        : controller.disableFireplaceFromApi();
+                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+                resp.put("ok", true);
+                sendJson(ex, 200, resp);
+                return;
+            }
             if ("POST".equals(method) && "/api/apartment/comfort".equals(path)) {
                 Map<String, Object> body = readJsonBody(ex);
                 Boolean on = Json.asBoolean(body.get("on"));

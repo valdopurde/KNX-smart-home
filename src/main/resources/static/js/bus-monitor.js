@@ -190,6 +190,18 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
     const isFireplace = Boolean(vallox.fireplaceActive);
     const fansSup = isFireplace ? vallox.fireplaceSupplyFanPct : vallox.extraSupplyFanPct;
     const fansExt = isFireplace ? vallox.fireplaceExtractFanPct : vallox.extraExtractFanPct;
+    let plugText = null;
+    if (vallox.fireplaceApiManaged) {
+      if (vallox.smartPlugError) {
+        plugText = `Polling 1m · Error: ${vallox.smartPlugError}`;
+      } else if (typeof vallox.smartPlugWatts === "number") {
+        plugText = `${vallox.smartPlugWatts.toFixed(1)} W (polling 1m)`;
+      } else {
+        plugText = "Polling every 1m (> 100W)";
+      }
+    } else if (typeof vallox.smartPlugWatts === "number") {
+      plugText = `${vallox.smartPlugWatts.toFixed(1)} W (idle)`;
+    }
     const valloxRows = [
       ["Endpoint", `ws://${vallox.host || "192.168.0.193"}:${vallox.port || 80}/`],
       ["Active Profile", vallox.profile || "—"],
@@ -203,6 +215,7 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
       ["Fans", fansSup != null && fansExt != null
         ? `${fansSup}% sup / ${fansExt}% ext`
         : "—"],
+      ...(plugText ? [["Smart Plug", plugText]] : []),
       ["Last Error", vallox.error || "None"]
     ];
     valloxDl.innerHTML = valloxRows

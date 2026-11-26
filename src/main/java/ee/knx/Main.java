@@ -26,6 +26,7 @@ public final class Main {
                 + ", gateway=" + config.knxHost() + ":" + config.knxPort()
                 + ", baos=" + config.baosBaseUrl()
                 + ", vallox=" + config.valloxHost() + ":" + config.valloxPort()
+                + ", shelly=" + config.shellyPlugUrl()
                 + ", secret=" + config.secretFile()
                 + ", http=" + config.httpBind() + ":" + config.httpPort() + ")");
 

@@ -15,8 +15,31 @@ public record AppConfig(
         String valloxHost,
         int valloxPort,
         int valloxPollSeconds,
+        String shellyPlugUrl,
         boolean demoMode
 ) {
+    public static final String DEFAULT_SHELLY_PLUG_URL = "http://192.168.0.190";
+
+    public AppConfig(
+            String knxHost,
+            int knxPort,
+            String baosBaseUrl,
+            Path secretFile,
+            Path stateFile,
+            String httpBind,
+            int httpPort,
+            int pollIntervalSeconds,
+            String valloxHost,
+            int valloxPort,
+            int valloxPollSeconds,
+            boolean demoMode
+    ) {
+        this(knxHost, knxPort, baosBaseUrl, secretFile, stateFile,
+                httpBind, httpPort, pollIntervalSeconds,
+                valloxHost, valloxPort, valloxPollSeconds,
+                DEFAULT_SHELLY_PLUG_URL, demoMode);
+    }
+
     public AppConfig(
             String knxHost,
             int knxPort,
@@ -30,7 +53,7 @@ public record AppConfig(
     ) {
         this(knxHost, knxPort, baosBaseUrl, secretFile, stateFile,
                 httpBind, httpPort, pollIntervalSeconds,
-                "192.168.0.193", 80, 60, demoMode);
+                "192.168.0.193", 80, 60, DEFAULT_SHELLY_PLUG_URL, demoMode);
     }
 
     public AppConfig(
@@ -60,6 +83,7 @@ public record AppConfig(
         String valloxHost = env("VALLOX_HOST", "192.168.0.193");
         int valloxPort = intEnv("VALLOX_PORT", 80);
         int valloxPollSeconds = intEnv("VALLOX_POLL_SECONDS", 60);
+        String shellyPlugUrl = env("SHELLY_PLUG_URL", DEFAULT_SHELLY_PLUG_URL);
         boolean demo = boolEnv("KNX_DEMO", false);
 
         for (int i = 0; i < args.length; i++) {
@@ -80,6 +104,7 @@ public record AppConfig(
                 case "--vallox-host" -> valloxHost = nextArg(args, ++i, arg);
                 case "--vallox-port" -> valloxPort = Integer.parseInt(nextArg(args, ++i, arg));
                 case "--vallox-poll-seconds" -> valloxPollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
+                case "--shelly-url" -> shellyPlugUrl = nextArg(args, ++i, arg);
                 case "--demo" -> demo = true;
                 case "--help", "-h" -> {
                     printUsage();
@@ -97,6 +122,8 @@ public record AppConfig(
         if (stateFile == null) {
             stateFile = defaultStateFile(secretFile);
         }
+
+        shellyPlugUrl = shellyPlugUrl.replaceAll("/+$", "");
 
         if (pollSeconds < 5) {
             pollSeconds = 5;
@@ -117,6 +144,7 @@ public record AppConfig(
                 valloxHost,
                 valloxPort,
                 valloxPollSeconds,
+                shellyPlugUrl,
                 demo
         );
     }
@@ -192,6 +220,7 @@ public record AppConfig(
                   --vallox-host <ip>     Vallox 096 MV L IP address (default: 192.168.0.193, env: VALLOX_HOST)
                   --vallox-port <port>   Vallox WebSocket port (default: 80, env: VALLOX_PORT)
                   --vallox-poll-seconds  Vallox poll interval, min 20s (default: 60, env: VALLOX_POLL_SECONDS)
+                  --shelly-url <url>     Shelly Plug S Gen3 URL (default: http://192.168.0.190, env: SHELLY_PLUG_URL)
                   --demo                 Run with simulated KNX bus & BAOS gateway (env: KNX_DEMO=true)
                   -h, --help             Show this help
                 """);

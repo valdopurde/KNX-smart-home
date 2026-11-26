@@ -133,6 +133,28 @@ class WebServerIntegrationTest {
                     Json.asObject(getJson(http, base + "/api/state").get("apartment")).get("fireplace"));
             assertEquals("ENABLED", afterCancelFp.get("state"));
 
+            // 5d. Smart plug Fireplace API endpoints (GET & POST /api/fireplace/on, /api/fireplace/off, /api/fireplace)
+            Map<String, Object> apiFpOn = getJson(http, base + "/api/fireplace/on");
+            assertEquals(Boolean.TRUE, apiFpOn.get("ok"));
+            assertEquals("RUNNING", apiFpOn.get("state"));
+            assertEquals(59, Json.asInt(apiFpOn.get("remainingMinutes")));
+            assertEquals(Boolean.TRUE, apiFpOn.get("apiManaged"));
+
+            Map<String, Object> apiFpStatus = getJson(http, base + "/api/fireplace");
+            assertEquals("RUNNING", apiFpStatus.get("state"));
+            assertEquals(Boolean.TRUE, apiFpStatus.get("plugPolling"));
+
+            Map<String, Object> apiFpOff = getJson(http, base + "/api/fireplace/off");
+            assertEquals(Boolean.TRUE, apiFpOff.get("ok"));
+            assertEquals("ENABLED", apiFpOff.get("state"));
+            assertEquals(Boolean.FALSE, apiFpOff.get("apiManaged"));
+
+            // Also supports POST /api/fireplace with {"enabled": true/false}
+            assertEquals(200, postJson(http, base + "/api/fireplace", "{\"enabled\":true}").statusCode());
+            assertEquals(59, Json.asInt(getJson(http, base + "/api/fireplace").get("remainingMinutes")));
+            assertEquals(200, postJson(http, base + "/api/fireplace", "{\"enabled\":false}").statusCode());
+            assertEquals("ENABLED", getJson(http, base + "/api/fireplace").get("state"));
+
             // 6. Reject out-of-range setpoint (18.0..26.0) and read-only GA writes
             HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":26.5}");
             assertEquals(400, badSp.statusCode());

@@ -7,6 +7,7 @@ import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
+import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
@@ -305,5 +306,71 @@ class CoolingServiceTest {
         svc.startFireplace();
         assertEquals(0, vallox.readTables().extraTimerMinutes());
         assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
+        svc.close();
+    }
+
+    @Test
+    void apiFireplaceRuns59MinPollsSmartPlugRenewsOver100WAndExitsWhenUnder100W() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        vallox.setBaseProfileHome(false); // Previous profile is Away
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(142.5);
+
+        try (CoolingService svc = new CoolingService(vallox, plug, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+
+            // 1. Turning ON via API starts Fireplace for 59 minutes and enables 1-minute smart-plug polling
+            CoolingService.FireplaceStatus started = svc.startFireplaceFromApi();
+            assertEquals(CoolingService.STATE_RUNNING, started.state());
+            assertEquals(59, started.remainingMinutes());
+            assertEquals("Fireplace 59min", started.buttonLabel());
+            assertTrue(started.apiManaged());
+            assertTrue(svc.isApiFireplaceActive());
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+
+            // 2. Poll while > 100W and timer still running -> stays in Fireplace mode without resetting timer
+            vallox.tickMinute(); // 58 min left
+            svc.pollSmartPlugForFireplace();
+            assertEquals(58, vallox.readTables().fireplaceTimerMinutes());
+            assertTrue(svc.isApiFireplaceActive());
+            assertEquals(142.5, svc.lastPlugWatts(), 0.01);
+
+            // 3. Simulate all 58 remaining minutes passing (timer reaches 0) with NO OFF call and plug still > 100W
+            for (int i = 0; i < 58; i++) {
+                vallox.tickMinute();
+            }
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            plug.setPowerWatts(105.0);
+            svc.pollSmartPlugForFireplace();
+            // Automatically starts a new 59-minute session!
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+            assertTrue(svc.isApiFireplaceActive());
+
+            // 4. Plug drops to <= 100W (e.g. 100.0W boundary) -> exits Fireplace and restores previous Away profile
+            plug.setPowerWatts(100.0);
+            svc.pollSmartPlugForFireplace();
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+            assertFalse(svc.isApiFireplaceActive());
+
+            // 5. Explicit API OFF while running also stops Fireplace and restores previous Home profile
+            vallox.setBaseProfileHome(true);
+            svc.pollQuietly();
+            plug.setPowerWatts(180.0);
+            svc.startFireplaceFromApi();
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+            assertTrue(svc.isApiFireplaceActive());
+
+            CoolingService.FireplaceStatus stopped = svc.stopFireplaceFromApi();
+            assertEquals(CoolingService.STATE_ENABLED, stopped.state());
+            assertFalse(stopped.apiManaged());
+            assertFalse(svc.isApiFireplaceActive());
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+        }
     }
 }

@@ -1,0 +1,66 @@
+package ee.knx.shelly;
+
+import ee.knx.json.Json;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Map;
+
+/**
+ * Zero-dependency HTTP RPC client for Shelly Plug S Gen3 ({@code GET /rpc/Switch.GetStatus?id=0}).
+ */
+public final class ShellyPlugClient implements SmartPlugClient {
+
+    public static final String DEFAULT_BASE_URL = "http://192.168.0.190";
+    private static final String SWITCH_STATUS_PATH = "/rpc/Switch.GetStatus?id=0";
+
+    private final String baseUrl;
+    private final URI statusUri;
+    private final HttpClient http;
+
+    public ShellyPlugClient(String baseUrl) {
+        String normalized = (baseUrl == null || baseUrl.isBlank()) ? DEFAULT_BASE_URL : baseUrl.trim();
+        this.baseUrl = normalized.replaceAll("/+$", "");
+        this.statusUri = URI.create(this.baseUrl + SWITCH_STATUS_PATH);
+        this.http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(4))
+                .build();
+    }
+
+    @Override
+    public PlugStatus readStatus() throws IOException {
+        HttpRequest req = HttpRequest.newBuilder(statusUri)
+                .timeout(Duration.ofSeconds(5))
+                .header("Accept", "application/json")
+                .GET()
+                .build();
+        try {
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                throw new IOException("Shelly plug HTTP " + resp.statusCode() + " from " + statusUri);
+            }
+            Map<String, Object> obj = Json.parseObject(resp.body());
+            Boolean output = Json.asBoolean(obj.get("output"));
+            Double apower = Json.asDouble(obj.get("apower"));
+            if (apower == null) {
+                throw new IOException("Shelly response missing numeric 'apower' field");
+            }
+            return new PlugStatus(output == null || output, apower);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while polling Shelly plug", ie);
+        } catch (IllegalArgumentException parseEx) {
+            throw new IOException("Invalid JSON from Shelly plug: " + parseEx.getMessage(), parseEx);
+        }
+    }
+
+    @Override
+    public String baseUrl() {
+        return baseUrl;
+    }
+}
