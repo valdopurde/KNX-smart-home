@@ -1,0 +1,98 @@
+package ee.knx.vallox;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ValloxProtocolTest {
+
+    @Test
+    void encodesReadTablesAndWriteDataRequestsLittleEndian() {
+        // [3, 246, 0, 249] -> 03 00 F6 00 00 00 F9 00
+        byte[] readTables = ValloxProtocol.encodeReadTablesRequest();
+        assertArrayEquals(new byte[] {
+                0x03, 0x00, (byte) 0xF6, 0x00, 0x00, 0x00, (byte) 0xF9, 0x00
+        }, readTables);
+
+        // Single write: A_CYC_EXTRA_TIMER (4614) = 25 -> words [4, 249, 4614, 25, 4892]
+        byte[] write25 = ValloxProtocol.encodeWriteRequest(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 25));
+        assertEquals(10, write25.length);
+        ByteBuffer le = ByteBuffer.wrap(write25).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(4, le.getShort() & 0xFFFF);
+        assertEquals(249, le.getShort() & 0xFFFF);
+        assertEquals(4614, le.getShort() & 0xFFFF);
+        assertEquals(25, le.getShort() & 0xFFFF);
+        assertEquals((4 + 249 + 4614 + 25) & 0xFFFF, le.getShort() & 0xFFFF);
+    }
+
+    @Test
+    void mapsRegisterOffsetsAndDecodes705WordReadTablesFrame() throws Exception {
+        assertEquals(64, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FAN_SPEED));
+        assertEquals(107, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_STATE));
+        assertEquals(112, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER));
+        assertEquals(114, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_CELL_STATE));
+        assertEquals(195, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET));
+        assertEquals(270, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED));
+
+        ByteBuffer buf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
+        short[] words = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FAN_SPEED)] = 49;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_TEMP_EXTRACT_AIR)] = (short) 29535; // 22.2 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_TEMP_EXHAUST_AIR)] = (short) 28575; // 12.6 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_TEMP_OUTDOOR_AIR)] = (short) 27795; // 4.8 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_TEMP_SUPPLY_CELL_AIR)] = (short) 29465; // 21.5 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_TEMP_SUPPLY_AIR)] = (short) 29445; // 21.3 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_RH_VALUE)] = 58;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_STATE)] = ValloxProtocol.STATE_AWAY;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER)] = 19;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_CELL_STATE)] = ValloxProtocol.CELL_BYPASS;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET)] = (short) 28815; // 15.0 C
+        for (short w : words) {
+            buf.putShort(w);
+        }
+
+        ValloxProtocol.ValloxData data = ValloxProtocol.decodeReadTablesResponse(buf.array());
+        assertEquals(ValloxProtocol.STATE_AWAY, data.state());
+        assertEquals(19, data.extraTimerMinutes());
+        assertEquals(ValloxProtocol.CELL_BYPASS, data.cellState());
+        assertTrue(data.isBypass());
+        assertEquals("Bypass", data.cellStateLabel());
+        assertEquals(49, data.fanSpeedPct());
+        assertEquals(22.2, data.extractAirTempC(), 0.05);
+        assertEquals(4.8, data.outdoorAirTempC(), 0.05);
+        assertEquals(21.3, data.supplyAirTempC(), 0.05);
+        assertEquals(15.0, data.extraTargetTempC(), 0.05);
+        assertEquals(58, data.rhPct());
+    }
+
+    @Test
+    void verifiesShortControlRepliesAndRejectsErrorCodes() throws Exception {
+        // Big-endian ACK: [2, 245, 247]
+        byte[] beAck = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                .putShort((short) 2).putShort((short) 245).putShort((short) 247).array();
+        assertDoesNotThrow(() -> ValloxProtocol.verifyWriteReply(beAck));
+
+        // Little-endian DATA_SEND_REPLY: [2, 248, 250]
+        byte[] leAck = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN)
+                .putShort((short) 2).putShort((short) 248).putShort((short) 250).array();
+        assertDoesNotThrow(() -> ValloxProtocol.verifyWriteReply(leAck));
+
+        // Error reply 251 (checksum error)
+        byte[] errReply = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                .putShort((short) 2).putShort((short) 251).putShort((short) 253).array();
+        assertThrows(IOException.class, () -> ValloxProtocol.verifyWriteReply(errReply));
+
+        // Multi-register write preserves insertion order
+        Map<Integer, Integer> multi = new LinkedHashMap<>();
+        multi.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+        multi.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_AWAY);
+        byte[] multiBytes = ValloxProtocol.encodeWriteRequest(multi);
+        assertEquals(14, multiBytes.length);
+    }
+}

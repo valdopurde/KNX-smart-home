@@ -25,6 +25,7 @@ public final class Main {
         log.info("Starting KNX Apartment Control (mode=" + (config.demoMode() ? "DEMO" : "LIVE")
                 + ", gateway=" + config.knxHost() + ":" + config.knxPort()
                 + ", baos=" + config.baosBaseUrl()
+                + ", vallox=" + config.valloxHost() + ":" + config.valloxPort()
                 + ", secret=" + config.secretFile()
                 + ", http=" + config.httpBind() + ":" + config.httpPort() + ")");
 

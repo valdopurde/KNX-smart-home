@@ -12,16 +12,20 @@ const getState = () => state;
 function updateConnectionBadges() {
   const baos = state?.connections?.baosRest || {};
   const tunnel = state?.connections?.knxTunnel || {};
+  const vallox = state?.connections?.vallox || {};
   const baosOk = !sseLost && Boolean(baos.connected);
   const knxOk = !sseLost && Boolean(tunnel.connected);
+  const valloxOk = !sseLost && Boolean(vallox.connected);
   setPill($("badge-baos"), baosOk ? "pill-ok" : "pill-err", `<span class="dot"></span>BAOS REST`);
   setPill($("badge-knx"), knxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>KNX Bus`);
+  setPill($("badge-vallox"), valloxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>Vallox`);
 }
 
 function renderState(nextState) {
   state = nextState;
   const baos = nextState.connections?.baosRest || {};
   const tunnel = nextState.connections?.knxTunnel || {};
+  const vallox = nextState.connections?.vallox || {};
 
   $("badge-demo").classList.toggle("hidden", nextState.mode !== "demo");
   updateConnectionBadges();
@@ -31,7 +35,7 @@ function renderState(nextState) {
   renderScheduleChart(nextState.rooms || [], nextState.timers || []);
   renderTimers(nextState.timers || []);
   renderGaTable(nextState.groupAddresses || []);
-  renderBaosInfo(baos, tunnel);
+  renderBaosInfo(baos, tunnel, vallox);
 }
 
 async function loadInitial() {

@@ -1,5 +1,5 @@
 import { apiPost } from "./api.js";
-import { $, escapeHtml, fmtRelativeTime, fmtTemp, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+import { $, escapeHtml, fmtRelativeTime, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
 
 const activeSliders = new Set();
 let getStateRef = () => null;
@@ -8,18 +8,42 @@ export function initDashboard(getState) {
   getStateRef = getState;
 
   $("btn-vent-home").addEventListener("click", async () => {
+    const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
     try {
       await apiPost("/api/apartment/ventilation", { home: true });
-      toast("Ventilation set to Home (5/0/3)");
+      toast(wasCooling ? "Stopped Cooling & set Ventilation to Home" : "Ventilation set to Home (5/0/3)");
     } catch (e) {
       toast(e.message, "err");
     }
   });
 
   $("btn-vent-away").addEventListener("click", async () => {
+    const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
     try {
       await apiPost("/api/apartment/ventilation", { home: false });
-      toast("Ventilation set to Away (5/0/3)");
+      toast(wasCooling ? "Stopped Cooling & set Ventilation to Away" : "Ventilation set to Away (5/0/3)");
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  });
+
+  $("btn-vent-cooling").addEventListener("click", async () => {
+    const cooling = getStateRef()?.apartment?.cooling;
+    const cState = cooling?.state || "DISABLED";
+    if (cState === "RUNNING") {
+      // Clicking while Running does nothing
+      return;
+    }
+    if (cState !== "ENABLED") {
+      const reasons = cooling?.disabledReasons?.length
+        ? cooling.disabledReasons.join(" · ")
+        : "Cooling conditions are not met";
+      toast(`Cooling disabled: ${reasons}`, "err");
+      return;
+    }
+    try {
+      const res = await apiPost("/api/apartment/cooling", {});
+      toast(`Started ${res.buttonLabel || "Cooling 25min"} on Vallox`);
     } catch (e) {
       toast(e.message, "err");
     }
@@ -50,16 +74,49 @@ export function renderApartment(apt) {
     document.title = apt.title;
   }
 
+  const cooling = apt.cooling || {
+    state: "DISABLED",
+    remainingMinutes: 0,
+    buttonLabel: "Cooling 25min",
+    disabledReasons: []
+  };
+  const isCoolingRunning = cooling.state === "RUNNING";
+
   const ventPill = $("vent-status-pill");
-  if (apt.ventilationHome === true) {
+  if (isCoolingRunning) {
+    setPill(ventPill, "pill-cool", `❄️ Cooling · ${cooling.remainingMinutes}m`);
+  } else if (apt.ventilationHome === true) {
     setPill(ventPill, "pill-ok", "Home");
   } else if (apt.ventilationHome === false) {
     setPill(ventPill, "pill-away", "Away");
   } else {
     setPill(ventPill, "pill-muted", "Unknown");
   }
-  $("btn-vent-home").className = "seg-btn" + (apt.ventilationHome === true ? " active-home" : "");
-  $("btn-vent-away").className = "seg-btn" + (apt.ventilationHome === false ? " active-away" : "");
+  $("btn-vent-home").className = "seg-btn" + (!isCoolingRunning && apt.ventilationHome === true ? " active-home" : "");
+  $("btn-vent-away").className = "seg-btn" + (!isCoolingRunning && apt.ventilationHome === false ? " active-away" : "");
+
+  const coolBtn = $("btn-vent-cooling");
+  coolBtn.textContent = cooling.buttonLabel || "Cooling 25min";
+  if (isCoolingRunning) {
+    coolBtn.className = "seg-btn active-cooling";
+    coolBtn.setAttribute("aria-disabled", "false");
+    coolBtn.setAttribute("aria-pressed", "true");
+    coolBtn.removeAttribute("data-tooltip");
+  } else if (cooling.state === "ENABLED") {
+    coolBtn.className = "seg-btn";
+    coolBtn.setAttribute("aria-disabled", "false");
+    coolBtn.setAttribute("aria-pressed", "false");
+    coolBtn.removeAttribute("data-tooltip");
+  } else {
+    coolBtn.className = "seg-btn seg-btn-disabled";
+    coolBtn.setAttribute("aria-disabled", "true");
+    coolBtn.setAttribute("aria-pressed", "false");
+    const reasons = cooling.disabledReasons?.length
+      ? cooling.disabledReasons.map((r) => `• ${r}`).join("\n")
+      : "• Cooling conditions not met";
+    coolBtn.setAttribute("data-tooltip", `Cooling disabled:\n${reasons}`);
+  }
+  refreshActiveTooltip();
 
   const comfortPill = $("comfort-status-pill");
   const roomsKnown = apt.roomsKnownCount || 0;

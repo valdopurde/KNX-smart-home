@@ -1,0 +1,257 @@
+package ee.knx.vallox;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.time.Instant;
+import java.util.Map;
+
+/**
+ * Binary wire codec and register offset mapping for Vallox MV WebSocket protocol (SW 2.0.x).
+ */
+public final class ValloxProtocol {
+
+    public static final int CMD_READ_TABLES = 246;
+    public static final int CMD_WRITE_DATA = 249;
+    public static final int CMD_READ_DATA = 250;
+
+    public static final int REPLY_ACK = 245;
+    public static final int REPLY_DATA_SEND = 248;
+
+    public static final int READ_TABLES_WORD_COUNT = 705;
+    public static final int READ_TABLES_BYTE_LEN = READ_TABLES_WORD_COUNT * 2;
+
+    // Key register addresses
+    public static final int A_CYC_FAN_SPEED = 4353;
+    public static final int A_CYC_TEMP_EXTRACT_AIR = 4354;
+    public static final int A_CYC_TEMP_EXHAUST_AIR = 4355;
+    public static final int A_CYC_TEMP_OUTDOOR_AIR = 4356;
+    public static final int A_CYC_TEMP_SUPPLY_CELL_AIR = 4357;
+    public static final int A_CYC_TEMP_SUPPLY_AIR = 4358;
+    public static final int A_CYC_RH_VALUE = 4363;
+
+    public static final int A_CYC_STATE = 4609; // 0 = Home, 1 = Away
+    public static final int A_CYC_BOOST_TIMER = 4612;
+    public static final int A_CYC_FIREPLACE_TIMER = 4613;
+    public static final int A_CYC_EXTRA_TIMER = 4614;
+    public static final int A_CYC_CELL_STATE = 4616; // 0=Heat recovery, 1=Cool recovery, 2=Bypass, 3=Defrosting
+
+    public static final int A_CYC_EXTRA_AIR_TEMP_TARGET = 20493;
+    public static final int A_CYC_EXTRA_EXTR_FAN = 20494;
+    public static final int A_CYC_EXTRA_SUPP_FAN = 20495;
+    public static final int A_CYC_EXTRA_TIME = 20496;
+    public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
+
+    public static final int STATE_HOME = 0;
+    public static final int STATE_AWAY = 1;
+
+    public static final int CELL_HEAT_RECOVERY = 0;
+    public static final int CELL_COOL_RECOVERY = 1;
+    public static final int CELL_BYPASS = 2;
+    public static final int CELL_DEFROSTING = 3;
+
+    private static final int[][] TABLE_BLOCKS = {
+            {0, 35, 0},
+            {256, 282, 36},
+            {4352, 4394, 63},
+            {4608, 4632, 106},
+            {4848, 4854, 131},
+            {4864, 4870, 138},
+            {5120, 5126, 145},
+            {8192, 8221, 152},
+            {20480, 20555, 182},
+            {21760, 21782, 258},
+            {32768, 32783, 281},
+            {36864, 37063, 297},
+            {40960, 41128, 497}
+    };
+
+    public record ValloxData(
+            int state,
+            int extraTimerMinutes,
+            int boostTimerMinutes,
+            int fireplaceTimerMinutes,
+            int cellState,
+            int fanSpeedPct,
+            double extractAirTempC,
+            double exhaustAirTempC,
+            double outdoorAirTempC,
+            double supplyCellAirTempC,
+            double supplyAirTempC,
+            int rhPct,
+            double extraTargetTempC,
+            Instant updatedAt
+    ) {
+        public String cellStateLabel() {
+            return ValloxProtocol.cellStateName(cellState);
+        }
+
+        public boolean isBypass() {
+            return cellState == CELL_BYPASS;
+        }
+    }
+
+    private ValloxProtocol() {}
+
+    /**
+     * Build fixed 8-byte little-endian request frame for WS_WEB_UI_COMMAND_READ_TABLES (246).
+     */
+    public static byte[] encodeReadTablesRequest() {
+        return packLittleEndianWords(new int[] {3, CMD_READ_TABLES, 0, 249});
+    }
+
+    /**
+     * Build little-endian request frame for WS_WEB_UI_COMMAND_WRITE_DATA (249).
+     * Words: [2 + 2*N, 249, addr_0, val_0, ..., checksum]
+     */
+    public static byte[] encodeWriteRequest(Map<Integer, Integer> registerValues) {
+        if (registerValues == null || registerValues.isEmpty()) {
+            throw new IllegalArgumentException("At least one register write is required");
+        }
+        int n = registerValues.size();
+        int totalWords = 3 + 2 * n;
+        int[] words = new int[totalWords];
+        words[0] = (totalWords - 1) & 0xFFFF;
+        words[1] = CMD_WRITE_DATA;
+        int idx = 2;
+        for (Map.Entry<Integer, Integer> entry : registerValues.entrySet()) {
+            words[idx++] = entry.getKey() & 0xFFFF;
+            words[idx++] = entry.getValue() & 0xFFFF;
+        }
+        int sum = 0;
+        for (int i = 0; i < totalWords - 1; i++) {
+            sum = (sum + words[i]) & 0xFFFF;
+        }
+        words[totalWords - 1] = sum;
+        return packLittleEndianWords(words);
+    }
+
+    public static ValloxData decodeReadTablesResponse(byte[] payload) throws IOException {
+        if (payload == null || payload.length < READ_TABLES_BYTE_LEN) {
+            throw new IOException("Unexpected Vallox READ_TABLES length: "
+                    + (payload == null ? 0 : payload.length) + " bytes (expected " + READ_TABLES_BYTE_LEN + ")");
+        }
+        ByteBuffer buf = ByteBuffer.wrap(payload, 0, READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
+        int[] words = new int[READ_TABLES_WORD_COUNT];
+        for (int i = 0; i < READ_TABLES_WORD_COUNT; i++) {
+            words[i] = buf.getShort() & 0xFFFF;
+        }
+
+        int extraTimer = readReg(words, A_CYC_EXTRA_TIMER);
+        if (extraTimer == 65535) {
+            // Indefinite override; normalize to 0 only if inactive, otherwise keep raw
+            extraTimer = 25;
+        }
+
+        return new ValloxData(
+                readReg(words, A_CYC_STATE),
+                extraTimer,
+                 normalizeTimer(readReg(words, A_CYC_BOOST_TIMER)),
+                normalizeTimer(readReg(words, A_CYC_FIREPLACE_TIMER)),
+                readReg(words, A_CYC_CELL_STATE),
+                readReg(words, A_CYC_FAN_SPEED),
+                centiKelvinToCelsius(readReg(words, A_CYC_TEMP_EXTRACT_AIR)),
+                centiKelvinToCelsius(readReg(words, A_CYC_TEMP_EXHAUST_AIR)),
+                centiKelvinToCelsius(readReg(words, A_CYC_TEMP_OUTDOOR_AIR)),
+                centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_CELL_AIR)),
+                centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_AIR)),
+                readReg(words, A_CYC_RH_VALUE),
+                centiKelvinToCelsius(readReg(words, A_CYC_EXTRA_AIR_TEMP_TARGET)),
+                Instant.now()
+        );
+    }
+
+    public static void verifyWriteReply(byte[] reply) throws IOException {
+        if (reply == null || reply.length == 0) {
+            throw new IOException("Empty reply from Vallox on WRITE_DATA");
+        }
+        if (reply.length % 2 != 0) {
+            throw new IOException("Odd byte length in Vallox reply: " + reply.length);
+        }
+        int wordCount = reply.length / 2;
+        if (wordCount < 2) {
+            return;
+        }
+        int[] be = unpackWords(reply, ByteOrder.BIG_ENDIAN);
+        int[] le = unpackWords(reply, ByteOrder.LITTLE_ENDIAN);
+
+        int[] chosen = null;
+        if (be[0] == wordCount - 1 && checksumValid(be)) {
+            chosen = be;
+        } else if (le[0] == wordCount - 1 && checksumValid(le)) {
+            chosen = le;
+        } else {
+            chosen = be;
+        }
+
+        int code = chosen[1];
+        if (code >= 251 && code <= 255) {
+            throw new IOException("Vallox rejected write with error code " + code);
+        }
+    }
+
+    public static int calculateOffset(int registerAddress) {
+        for (int[] block : TABLE_BLOCKS) {
+            int start = block[0];
+            int end = block[1];
+            int base = block[2];
+            if (registerAddress > start && registerAddress <= end) {
+                return (registerAddress - start) + base;
+            }
+        }
+        throw new IllegalArgumentException("Unsupported Vallox register address: " + registerAddress);
+    }
+
+    public static double centiKelvinToCelsius(int raw) {
+        double c = (raw / 100.0) - 273.15;
+        return Math.round(c * 10.0) / 10.0;
+    }
+
+    public static int celsiusToCentiKelvin(double celsius) {
+        return (int) Math.round((celsius + 273.15) * 100.0);
+    }
+
+    public static String cellStateName(int cellState) {
+        return switch (cellState) {
+            case CELL_HEAT_RECOVERY -> "Heat recovery";
+            case CELL_COOL_RECOVERY -> "Cool recovery";
+            case CELL_BYPASS -> "Bypass";
+            case CELL_DEFROSTING -> "Defrosting";
+            default -> "State " + cellState;
+        };
+    }
+
+    private static int readReg(int[] words, int addr) {
+        return words[calculateOffset(addr)];
+    }
+
+    private static int normalizeTimer(int val) {
+        return val == 65535 ? 0 : val;
+    }
+
+    private static byte[] packLittleEndianWords(int[] words) {
+        ByteBuffer buf = ByteBuffer.allocate(words.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+        for (int w : words) {
+            buf.putShort((short) (w & 0xFFFF));
+        }
+        return buf.array();
+    }
+
+    private static int[] unpackWords(byte[] bytes, ByteOrder order) {
+        int count = bytes.length / 2;
+        int[] out = new int[count];
+        ByteBuffer buf = ByteBuffer.wrap(bytes).order(order);
+        for (int i = 0; i < count; i++) {
+            out[i] = buf.getShort() & 0xFFFF;
+        }
+        return out;
+    }
+
+    private static boolean checksumValid(int[] words) {
+        int sum = 0;
+        for (int i = 0; i < words.length - 1; i++) {
+            sum = (sum + words[i]) & 0xFFFF;
+        }
+        return sum == words[words.length - 1];
+    }
+}

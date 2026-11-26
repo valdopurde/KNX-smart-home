@@ -18,6 +18,9 @@ class AppConfigTest {
                 "--bind", "127.0.0.1",
                 "--port", "9090",
                 "--poll-seconds", "1",
+                "--vallox-host", "10.0.0.50",
+                "--vallox-port", "8081",
+                "--vallox-poll-seconds", "5",
                 "--demo"
         });
 
@@ -29,6 +32,9 @@ class AppConfigTest {
         assertEquals("127.0.0.1", cfg.httpBind());
         assertEquals(9090, cfg.httpPort());
         assertEquals(5, cfg.pollIntervalSeconds(), "Poll interval must clamp to minimum 5s");
+        assertEquals("10.0.0.50", cfg.valloxHost());
+        assertEquals(8081, cfg.valloxPort());
+        assertEquals(20, cfg.valloxPollSeconds(), "Vallox poll interval must clamp to minimum 20s");
         assertTrue(cfg.demoMode());
     }
 

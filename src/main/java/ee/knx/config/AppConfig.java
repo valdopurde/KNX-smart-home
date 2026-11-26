@@ -12,8 +12,27 @@ public record AppConfig(
         String httpBind,
         int httpPort,
         int pollIntervalSeconds,
+        String valloxHost,
+        int valloxPort,
+        int valloxPollSeconds,
         boolean demoMode
 ) {
+    public AppConfig(
+            String knxHost,
+            int knxPort,
+            String baosBaseUrl,
+            Path secretFile,
+            Path stateFile,
+            String httpBind,
+            int httpPort,
+            int pollIntervalSeconds,
+            boolean demoMode
+    ) {
+        this(knxHost, knxPort, baosBaseUrl, secretFile, stateFile,
+                httpBind, httpPort, pollIntervalSeconds,
+                "192.168.0.193", 80, 60, demoMode);
+    }
+
     public AppConfig(
             String knxHost,
             int knxPort,
@@ -38,6 +57,9 @@ public record AppConfig(
         String httpBind = env("HTTP_BIND", "0.0.0.0");
         int httpPort = intEnv("HTTP_PORT", 8080);
         int pollSeconds = intEnv("KNX_POLL_SECONDS", 300);
+        String valloxHost = env("VALLOX_HOST", "192.168.0.193");
+        int valloxPort = intEnv("VALLOX_PORT", 80);
+        int valloxPollSeconds = intEnv("VALLOX_POLL_SECONDS", 60);
         boolean demo = boolEnv("KNX_DEMO", false);
 
         for (int i = 0; i < args.length; i++) {
@@ -55,6 +77,9 @@ public record AppConfig(
                 case "--bind" -> httpBind = nextArg(args, ++i, arg);
                 case "--port", "--http-port" -> httpPort = Integer.parseInt(nextArg(args, ++i, arg));
                 case "--poll-seconds" -> pollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
+                case "--vallox-host" -> valloxHost = nextArg(args, ++i, arg);
+                case "--vallox-port" -> valloxPort = Integer.parseInt(nextArg(args, ++i, arg));
+                case "--vallox-poll-seconds" -> valloxPollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
                 case "--demo" -> demo = true;
                 case "--help", "-h" -> {
                     printUsage();
@@ -76,6 +101,9 @@ public record AppConfig(
         if (pollSeconds < 5) {
             pollSeconds = 5;
         }
+        if (valloxPollSeconds < 20) {
+            valloxPollSeconds = 20;
+        }
 
         return new AppConfig(
                 knxHost,
@@ -86,6 +114,9 @@ public record AppConfig(
                 httpBind,
                 httpPort,
                 pollSeconds,
+                valloxHost,
+                valloxPort,
+                valloxPollSeconds,
                 demo
         );
     }
@@ -158,6 +189,9 @@ public record AppConfig(
                   --bind <ip>            HTTP bind address (default: 0.0.0.0, env: HTTP_BIND)
                   --port <port>          HTTP UI port (default: 8080, env: HTTP_PORT)
                   --poll-seconds <sec>   BAOS REST poll interval (default: 300, env: KNX_POLL_SECONDS)
+                  --vallox-host <ip>     Vallox 096 MV L IP address (default: 192.168.0.193, env: VALLOX_HOST)
+                  --vallox-port <port>   Vallox WebSocket port (default: 80, env: VALLOX_PORT)
+                  --vallox-poll-seconds  Vallox poll interval, min 20s (default: 60, env: VALLOX_POLL_SECONDS)
                   --demo                 Run with simulated KNX bus & BAOS gateway (env: KNX_DEMO=true)
                   -h, --help             Show this help
                 """);

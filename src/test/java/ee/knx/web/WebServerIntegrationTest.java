@@ -91,6 +91,30 @@ class WebServerIntegrationTest {
             assertEquals(25.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
             assertEquals(Boolean.FALSE, bathAfter.get("home"));
 
+            // 5b. Cooling 25min: initially disabled while bathroom setpoint is 25.5 > air 23.1
+            assertEquals(400, postJson(http, base + "/api/apartment/cooling", "{}").statusCode());
+
+            // Lower all 3 room setpoints >= 1.0 °C below room temps so none heat and all qualify
+            assertEquals(200, postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":21.5}").statusCode());
+            assertEquals(200, postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":20.5}").statusCode());
+            assertEquals(200, postJson(http, base + "/api/rooms/magamistuba/setpoint", "{\"value\":19.0}").statusCode());
+
+            HttpResponse<String> startCool = postJson(http, base + "/api/apartment/cooling", "{}");
+            assertEquals(200, startCool.statusCode());
+            Map<String, Object> coolJson = Json.parseObject(startCool.body());
+            assertEquals("RUNNING", coolJson.get("state"));
+            assertEquals("Cooling 25min", coolJson.get("buttonLabel"));
+
+            // Switching Ventilatsioon to Home cancels Cooling extra_timer immediately
+            assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":true}").statusCode());
+            Map<String, Object> afterCancelCool = Json.asObject(
+                    Json.asObject(getJson(http, base + "/api/state").get("apartment")).get("cooling"));
+            assertEquals("ENABLED", afterCancelCool.get("state"));
+
+            // Restore bathroom setpoint to 25.5 & Away for subsequent assertions
+            assertEquals(200, postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}").statusCode());
+            assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":false}").statusCode());
+
             // 6. Reject out-of-range setpoint (18.0..26.0) and read-only GA writes
             HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":26.5}");
             assertEquals(400, badSp.statusCode());

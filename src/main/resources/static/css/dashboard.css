@@ -16,6 +16,10 @@
   border: 1px solid var(--border);
 }
 
+.segmented.segmented-3 {
+  grid-template-columns: 1fr 1fr 1.35fr;
+}
+
 .seg-btn {
   border: none;
   background: transparent;
@@ -40,6 +44,22 @@
 .seg-btn.active-away {
   background: var(--away);
   color: #ffffff;
+}
+
+.seg-btn.active-cooling {
+  background: var(--cool);
+  color: #ffffff;
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-btn.seg-btn-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.seg-btn.seg-btn-disabled:hover {
+  color: var(--text-muted);
 }
 
 .rooms-grid {

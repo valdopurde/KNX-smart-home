@@ -87,6 +87,12 @@ export function initThemeAndTabs() {
   });
 }
 
+let activeTooltipUpdater = null;
+
+export function refreshActiveTooltip() {
+  activeTooltipUpdater?.();
+}
+
 export function initFloatingTooltips() {
   const tooltipEl = document.createElement("div");
   tooltipEl.className = "floating-tooltip hidden";
@@ -96,7 +102,10 @@ export function initFloatingTooltips() {
   let tooltipTarget = null;
   function showTooltip(target) {
     const text = target.getAttribute("data-tooltip");
-    if (!text) return;
+    if (!text) {
+      hideTooltip(target);
+      return;
+    }
     tooltipTarget = target;
     tooltipEl.textContent = text;
     tooltipEl.classList.remove("hidden");
@@ -115,7 +124,12 @@ export function initFloatingTooltips() {
     }
   }
 
+  activeTooltipUpdater = () => {
+    if (tooltipTarget) showTooltip(tooltipTarget);
+  };
+
   document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
     const el = e.target.closest?.("[data-tooltip]");
     if (el) showTooltip(el);
   });

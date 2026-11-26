@@ -1,0 +1,213 @@
+package ee.knx.service;
+
+import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
+import ee.knx.knx.CemiFrame;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.PhysicalAddress;
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.RoomId;
+import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxProtocol;
+import ee.knx.web.SseHub;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class CoolingServiceTest {
+
+    private static void setAllRoomsEligibleForCooling(Map<String, GaValueState> states) {
+        // No room heating
+        states.get(GroupAddressRegistry.GA_VANNITUBA_HEATING).update(false, "1.1.1", "KNX_BUS");
+        states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(false, "1.1.12", "KNX_BUS");
+        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(false, "1.1.13", "KNX_BUS");
+
+        // All room temps >= setpoint + 1.0 °C (Bathroom checks min(air, floor))
+        states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT).update(22.0, "1.1.11", "BAOS_REST");
+        states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(23.4, "1.1.11", "BAOS_REST");
+        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(23.0, "1.1.1", "KNX_BUS");
+
+        states.get(GroupAddressRegistry.GA_ELUTUBA_SETPOINT).update(21.0, "1.1.12", "BAOS_REST");
+        states.get(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP).update(22.1, "1.1.12", "BAOS_REST");
+
+        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT).update(20.0, "1.1.13", "BAOS_REST");
+        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP).update(21.0, "1.1.13", "BAOS_REST");
+
+        states.get(GroupAddressRegistry.GA_VENTILATION).update(true, "1.1.2", "BAOS_REST");
+    }
+
+    @Test
+    void validatesHeatingLowerBathroomTempBypassAndMissingData() {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {});
+
+        // (d) Initially missing both Vallox poll and KNX room readings -> DISABLED
+        CoolingService.CoolingStatus missingAll = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, missingAll.state());
+        assertFalse(missingAll.disabledReasons().isEmpty());
+
+        svc.pollQuietly();
+        setAllRoomsEligibleForCooling(states);
+        assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
+
+        // (a) Any room in heating mode -> DISABLED
+        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(true, "1.1.13", "KNX_BUS");
+        CoolingService.CoolingStatus heatingFail = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, heatingFail.state());
+        assertTrue(heatingFail.disabledReasons().stream().anyMatch(r -> r.contains("Magamistuba is in heating mode")));
+        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(false, "1.1.13", "KNX_BUS");
+
+        // (b) Bathroom checks LOWER of airTemp and floorTemp:
+        // Setpoint = 22.0 -> needs >= 23.0. Floor = 25.0 (ok), Air = 22.9 (too low) -> DISABLED
+        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(25.0, "1.1.1", "KNX_BUS");
+        states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(22.9, "1.1.11", "BAOS_REST");
+        CoolingService.CoolingStatus bathAirLow = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, bathAirLow.state());
+        assertTrue(bathAirLow.disabledReasons().stream().anyMatch(r -> r.contains("Vannituba lower temp (22.9 °C)")));
+
+        // Reverse: Air = 24.5 (ok), Floor = 22.8 (too low) -> DISABLED
+        states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(24.5, "1.1.11", "BAOS_REST");
+        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(22.8, "1.1.1", "KNX_BUS");
+        CoolingService.CoolingStatus bathFloorLow = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, bathFloorLow.state());
+        assertTrue(bathFloorLow.disabledReasons().stream().anyMatch(r -> r.contains("Vannituba lower temp (22.8 °C)")));
+
+        // Restore Bathroom floor to 23.0 -> ENABLED again
+        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(23.0, "1.1.1", "KNX_BUS");
+        assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
+
+        // (c) Vallox already in bypass mode -> DISABLED
+        vallox.setCellState(ValloxProtocol.CELL_BYPASS);
+        svc.pollQuietly();
+        CoolingService.CoolingStatus bypassFail = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, bypassFail.state());
+        assertTrue(bypassFail.disabledReasons().stream().anyMatch(r -> r.contains("bypass")));
+
+        // (d) Missing Bathroom floor temp -> DISABLED
+        vallox.setCellState(ValloxProtocol.CELL_HEAT_RECOVERY);
+        svc.pollQuietly();
+        states.put(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP, new GaValueState());
+        CoolingService.CoolingStatus missingFloor = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, missingFloor.state());
+        assertTrue(missingFloor.disabledReasons().stream().anyMatch(r -> r.contains("floor temperature is missing")));
+    }
+
+    @Test
+    void countsDownKeepsRunningWhenTempDropsAndNoOpsOnDuplicateClick() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {});
+        svc.pollQuietly();
+        setAllRoomsEligibleForCooling(states);
+
+        // Start cooling -> 25min
+        CoolingService.CoolingStatus started = svc.startCooling();
+        assertEquals(CoolingService.STATE_RUNNING, started.state());
+        assertEquals(25, started.remainingMinutes());
+        assertEquals("Cooling 25min", started.buttonLabel());
+
+        // Tick 1 minute -> 24min
+        vallox.tickMinute();
+        svc.pollQuietly();
+        assertEquals("Cooling 24min", svc.evaluate().buttonLabel());
+
+        // Clicking startCooling while RUNNING does nothing (stays at 24min, does not reset to 25min)
+        CoolingService.CoolingStatus duplicateClick = svc.startCooling();
+        assertEquals(CoolingService.STATE_RUNNING, duplicateClick.state());
+        assertEquals(24, duplicateClick.remainingMinutes());
+
+        // Room temperature dropping below setpoint + 1.0 °C while RUNNING does NOT stop Cooling
+        states.get(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP).update(20.5, "1.1.12", "BAOS_REST");
+        svc.pollQuietly();
+        assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
+        assertEquals(24, svc.evaluate().remainingMinutes());
+
+        // Count down all the way to 1min, then 0 -> exits RUNNING into DISABLED (since Elutuba temp is 20.5)
+        for (int i = 0; i < 23; i++) {
+            vallox.tickMinute();
+        }
+        svc.pollQuietly();
+        assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
+        assertEquals("Cooling 1min", svc.evaluate().buttonLabel());
+
+        vallox.tickMinute();
+        svc.pollQuietly();
+        assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
+        assertEquals("Cooling 25min", svc.evaluate().buttonLabel());
+    }
+
+    @Test
+    void stopsCoolingAndRestoresPreviousProfileWhenHeatingStartsOrUserChangesVentilation() throws Exception {
+        Path stateFile = Files.createTempFile("cooling-ctrl-test-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 300, "127.0.0.1", 80, 60, false
+            );
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+            vallox.setBaseProfileHome(false); // Previous Vallox profile is Away (1)
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+
+                PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+                // Populate room states via KNX frames so Cooling is ENABLED while Ventilation was Away
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/0/3"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
+                for (String hGa : List.of("5/1/8", "5/2/0", "5/3/0")) {
+                    ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(hGa),
+                            CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
+                }
+                for (var entry : Map.of(
+                        "5/1/7", 21.0, "5/1/9", 23.0, "5/1/6", 22.5,
+                        "5/2/2", 20.0, "5/2/1", 21.5,
+                        "5/3/2", 19.0, "5/3/1", 20.5).entrySet()) {
+                    ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(entry.getKey()),
+                            CemiFrame.APCI_GROUP_WRITE, 0, ee.knx.knx.DptCodec.encodeDpt9(entry.getValue())));
+                }
+                ctrl.coolingService().pollQuietly();
+
+                // 1. Start Cooling (previous profile was Away)
+                CoolingService.CoolingStatus running = ctrl.startVentilationCooling();
+                assertEquals("RUNNING", running.state());
+                assertEquals(25, vallox.readTables().extraTimerMinutes());
+
+                // 2. Living room enters Heating mode (5/2/0 = 1) -> Cooling stops & restores Vallox to Away!
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/0"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                assertEquals(0, vallox.readTables().extraTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+                assertEquals("DISABLED", ctrl.coolingService().evaluate().state());
+
+                // 3. Living room stops heating -> start Cooling again, then user switches Ventilation to Home
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/0"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
+                ctrl.startVentilationCooling();
+                assertEquals(25, vallox.readTables().extraTimerMinutes());
+
+                // Simulate user/bus switching Ventilation 5/0/3 to Home -> cancels extra_timer & sets Home
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/0/3"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                assertEquals(0, vallox.readTables().extraTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+                assertEquals("ENABLED", ctrl.coolingService().evaluate().state());
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
+}

@@ -118,11 +118,15 @@ export function renderGaTable(gas) {
   }
 }
 
-export function renderBaosInfo(baos, tunnel) {
+export function renderBaosInfo(baos, tunnel, vallox = {}) {
   setPill($("info-baos-badge"), baos.connected ? "pill-ok" : "pill-err",
     baos.connected ? "Connected" : "Offline");
   setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok" : "pill-err",
     tunnel.connected ? "Connected" : "Offline");
+  if ($("info-vallox-badge")) {
+    setPill($("info-vallox-badge"), vallox.connected ? "pill-ok" : "pill-err",
+      vallox.connected ? "Connected" : "Offline");
+  }
 
   const baosRows = [
     ["Endpoint", baos.host || "—"],
@@ -147,6 +151,24 @@ export function renderBaosInfo(baos, tunnel) {
   $("tunnel-info-dl").innerHTML = tunnelRows
     .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
     .join("");
+
+  const valloxDl = $("vallox-info-dl");
+  if (valloxDl) {
+    const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
+    const valloxRows = [
+      ["Endpoint", `ws://${vallox.host || "192.168.0.193"}:${vallox.port || 80}/`],
+      ["Active Profile", vallox.profile || "—"],
+      ["Cell Mode", vallox.cellStateLabel || "—"],
+      ["Fan Speed", vallox.fanSpeedPct != null ? `${vallox.fanSpeedPct} %` : "—"],
+      ["Outdoor / Supply", `${fmtDeg(vallox.outdoorAirTempC)} / ${fmtDeg(vallox.supplyAirTempC)}`],
+      ["Extract / RH", `${fmtDeg(vallox.extractAirTempC)} / ${vallox.rhPct != null ? `${vallox.rhPct} %` : "—"}`],
+      ["Cooling Target", fmtDeg(vallox.extraTargetTempC)],
+      ["Last Error", vallox.error || "None"]
+    ];
+    valloxDl.innerHTML = valloxRows
+      .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+      .join("");
+  }
 }
 
 export function initBusMonitor() {

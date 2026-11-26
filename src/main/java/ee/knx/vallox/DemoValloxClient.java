@@ -1,0 +1,109 @@
+package ee.knx.vallox;
+
+import java.time.Instant;
+import java.util.Map;
+
+/**
+ * In-memory simulated Vallox 096 MV L client for --demo mode and deterministic unit testing.
+ */
+public final class DemoValloxClient implements ValloxClient {
+
+    private final String host;
+    private final int port;
+
+    private volatile boolean connected = true;
+    private volatile String lastError = null;
+    private volatile int state = ValloxProtocol.STATE_HOME;
+    private volatile int extraTimerMinutes = 0;
+    private volatile int cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
+    private volatile int fanSpeedPct = 49;
+
+    public DemoValloxClient(String host, int port) {
+        this.host = host;
+        this.port = port;
+    }
+
+    @Override
+    public synchronized ValloxProtocol.ValloxData readTables() {
+        int effectiveFan = extraTimerMinutes > 0 ? 50 : fanSpeedPct;
+        double supplyTemp = extraTimerMinutes > 0 ? 16.2 : 21.3;
+        return new ValloxProtocol.ValloxData(
+                state,
+                extraTimerMinutes,
+                0,
+                0,
+                cellState,
+                effectiveFan,
+                22.2,
+                12.6,
+                11.5,
+                21.4,
+                supplyTemp,
+                52,
+                15.0,
+                Instant.now()
+        );
+    }
+
+    @Override
+    public synchronized void writeRegisters(Map<Integer, Integer> registerValues) {
+        for (Map.Entry<Integer, Integer> entry : registerValues.entrySet()) {
+            int addr = entry.getKey();
+            int val = entry.getValue();
+            if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER) {
+                this.extraTimerMinutes = Math.max(0, val);
+                this.cellState = this.extraTimerMinutes > 0
+                        ? ValloxProtocol.CELL_BYPASS
+                        : ValloxProtocol.CELL_HEAT_RECOVERY;
+            } else if (addr == ValloxProtocol.A_CYC_STATE) {
+                this.state = (val == ValloxProtocol.STATE_AWAY)
+                        ? ValloxProtocol.STATE_AWAY
+                        : ValloxProtocol.STATE_HOME;
+            }
+        }
+    }
+
+    public synchronized boolean tickMinute() {
+        if (extraTimerMinutes > 0) {
+            extraTimerMinutes--;
+            if (extraTimerMinutes == 0) {
+                cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    public synchronized void setBaseProfileHome(boolean home) {
+        this.state = home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+    }
+
+    public synchronized void setCellState(int cellState) {
+        this.cellState = cellState;
+    }
+
+    public synchronized void setConnected(boolean connected, String error) {
+        this.connected = connected;
+        this.lastError = error;
+    }
+
+    @Override
+    public String host() {
+        return host;
+    }
+
+    @Override
+    public int port() {
+        return port;
+    }
+
+    @Override
+    public boolean isConnected() {
+        return connected;
+    }
+
+    @Override
+    public String lastError() {
+        return lastError;
+    }
+}

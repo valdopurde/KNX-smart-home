@@ -8,6 +8,8 @@ import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
+import ee.knx.vallox.ValloxClient;
+import ee.knx.vallox.ValloxProtocol;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,14 +34,15 @@ public final class SnapshotBuilder {
             BaosRestClient baosClient,
             BaosRestClient.DeviceInfo deviceInfo,
             KnxTunnelClient knxTunnel,
+            CoolingService coolingService,
             List<BaosRestClient.BaosTimer> timers,
             TelegramLog telegramLog
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", config.demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
-        root.put("connections", buildConnections(config, baosClient, deviceInfo, knxTunnel));
-        root.put("apartment", buildApartment(states, apartmentTitle));
+        root.put("connections", buildConnections(config, baosClient, deviceInfo, knxTunnel, coolingService));
+        root.put("apartment", buildApartment(states, apartmentTitle, coolingService));
         root.put("rooms", List.of(
                 buildRoom(RoomId.VANNITUBA, true, states, discoveredRoomNames),
                 buildRoom(RoomId.ELUTUBA, false, states, discoveredRoomNames),
@@ -56,7 +59,8 @@ public final class SnapshotBuilder {
             AppConfig config,
             BaosRestClient baosClient,
             BaosRestClient.DeviceInfo info,
-            KnxTunnelClient knxTunnel
+            KnxTunnelClient knxTunnel,
+            CoolingService coolingService
     ) {
         Map<String, Object> baos = new LinkedHashMap<>();
         if (config.demoMode()) {
@@ -101,13 +105,50 @@ public final class SnapshotBuilder {
             tunnel.put("port", config.knxPort());
         }
 
+        Map<String, Object> vallox = new LinkedHashMap<>();
+        if (coolingService != null) {
+            ValloxClient vc = coolingService.client();
+            ValloxProtocol.ValloxData vd = coolingService.latestData();
+            vallox.put("connected", vc.isConnected());
+            vallox.put("host", config.demoMode() ? vc.host() + " (simulated)" : vc.host());
+            vallox.put("port", vc.port());
+            vallox.put("error", vc.lastError());
+            if (vd != null) {
+                vallox.put("state", vd.state());
+                vallox.put("profile", vd.extraTimerMinutes() > 0
+                        ? "Cooling (" + vd.extraTimerMinutes() + "m)"
+                        : (vd.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away"));
+                vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
+                vallox.put("cellState", vd.cellState());
+                vallox.put("cellStateLabel", vd.cellStateLabel());
+                vallox.put("fanSpeedPct", vd.fanSpeedPct());
+                vallox.put("extractAirTempC", vd.extractAirTempC());
+                vallox.put("exhaustAirTempC", vd.exhaustAirTempC());
+                vallox.put("outdoorAirTempC", vd.outdoorAirTempC());
+                vallox.put("supplyCellAirTempC", vd.supplyCellAirTempC());
+                vallox.put("supplyAirTempC", vd.supplyAirTempC());
+                vallox.put("rhPct", vd.rhPct());
+                vallox.put("extraTargetTempC", vd.extraTargetTempC());
+                vallox.put("updatedAt", vd.updatedAt() != null ? vd.updatedAt().toString() : null);
+            }
+        } else {
+            vallox.put("connected", false);
+            vallox.put("host", config.valloxHost());
+            vallox.put("port", config.valloxPort());
+        }
+
         Map<String, Object> connections = new LinkedHashMap<>();
         connections.put("baosRest", baos);
         connections.put("knxTunnel", tunnel);
+        connections.put("vallox", vallox);
         return connections;
     }
 
-    private static Map<String, Object> buildApartment(Map<String, GaValueState> states, String apartmentTitle) {
+    private static Map<String, Object> buildApartment(
+            Map<String, GaValueState> states,
+            String apartmentTitle,
+            CoolingService coolingService
+    ) {
         Boolean vHome = boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HOME);
         Boolean eHome = boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME);
         Boolean mHome = boolVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME);
@@ -137,6 +178,9 @@ public final class SnapshotBuilder {
         m.put("allRoomsHome", knownRooms == 3 && homeCount == 3);
         m.put("allRoomsAway", knownRooms == 3 && homeCount == 0);
         m.put("anyHeating", anyHeating);
+        if (coolingService != null) {
+            m.put("cooling", coolingService.evaluate().toMap());
+        }
         return m;
     }
 

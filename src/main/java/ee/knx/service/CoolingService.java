@@ -1,0 +1,349 @@
+package ee.knx.service;
+
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.RoomId;
+import ee.knx.vallox.ValloxClient;
+import ee.knx.vallox.ValloxProtocol;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Manages the Vallox 096 MV L "Cooling 25min" (A_CYC_EXTRA_TIMER) feature, 1-minute countdown
+ * polling, eligibility validation, and safety auto-stop rules.
+ */
+public final class CoolingService implements AutoCloseable {
+
+    private static final Logger LOG = Logger.getLogger(CoolingService.class.getName());
+
+    public static final int COOLING_DURATION_MINUTES = 25;
+    public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
+    private static final double EPSILON = 1e-6;
+
+    public static final String STATE_DISABLED = "DISABLED";
+    public static final String STATE_ENABLED = "ENABLED";
+    public static final String STATE_RUNNING = "RUNNING";
+
+    public record CoolingStatus(
+            String state,
+            int remainingMinutes,
+            String buttonLabel,
+            List<String> disabledReasons
+    ) {
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("state", state);
+            m.put("remainingMinutes", remainingMinutes);
+            m.put("buttonLabel", buttonLabel);
+            m.put("disabledReasons", disabledReasons);
+            return m;
+        }
+    }
+
+    private final ValloxClient valloxClient;
+    private final Map<String, GaValueState> states;
+    private final Map<String, String> discoveredRoomNames;
+    private final Runnable onStateChanged;
+    private final Object lock = new Object();
+
+    private volatile ValloxProtocol.ValloxData latestData;
+    private volatile Boolean previousProfileHome = null;
+
+    public CoolingService(
+            ValloxClient valloxClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            Runnable onStateChanged
+    ) {
+        this.valloxClient = valloxClient;
+        this.states = states;
+        this.discoveredRoomNames = discoveredRoomNames;
+        this.onStateChanged = onStateChanged;
+    }
+
+    public ValloxClient client() {
+        return valloxClient;
+    }
+
+    public ValloxProtocol.ValloxData latestData() {
+        return latestData;
+    }
+
+    public boolean isRunning() {
+        ValloxProtocol.ValloxData data = this.latestData;
+        return data != null && data.extraTimerMinutes() > 0;
+    }
+
+    /**
+     * Poll Vallox via READ_TABLES (called every 1 minute and after mutations).
+     */
+    public void pollQuietly() {
+        try {
+            ValloxProtocol.ValloxData prev = this.latestData;
+            ValloxProtocol.ValloxData next = valloxClient.readTables();
+            synchronized (lock) {
+                this.latestData = next;
+                if (next.extraTimerMinutes() == 0) {
+                    this.previousProfileHome = next.state() == ValloxProtocol.STATE_HOME;
+                }
+            }
+            // Enforce safety stop if cooling is running on Vallox while any room is heating
+            if (next.extraTimerMinutes() > 0 && anyRoomHeating(states)) {
+                stopCoolingAndRestorePreviousProfile("room entered heating mode");
+                return;
+            }
+            if (hasMeaningfulChange(prev, next)) {
+                onStateChanged.run();
+            }
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Vallox poll failed: " + ex.getMessage());
+            onStateChanged.run();
+        }
+    }
+
+    /**
+     * Start the 25-minute cooling cycle on Vallox via A_CYC_EXTRA_TIMER (4614).
+     * If already RUNNING, this is a no-op as required.
+     */
+    public CoolingStatus startCooling() throws IOException {
+        synchronized (lock) {
+            CoolingStatus current = evaluate();
+            if (STATE_RUNNING.equals(current.state())) {
+                return current;
+            }
+            if (!STATE_ENABLED.equals(current.state())) {
+                throw new IllegalArgumentException(String.join(" · ", current.disabledReasons()));
+            }
+
+            Boolean knxVentHome = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data != null) {
+                this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+            } else if (knxVentHome != null) {
+                this.previousProfileHome = knxVentHome;
+            } else {
+                this.previousProfileHome = Boolean.TRUE;
+            }
+
+            valloxClient.setExtraTimer(COOLING_DURATION_MINUTES);
+            this.latestData = valloxClient.readTables();
+        }
+        onStateChanged.run();
+        return evaluate();
+    }
+
+    /**
+     * Called when user explicitly switches Ventilatsioon to Home or Away.
+     * Cancels active EXTRA cooling timer and sets Vallox profile accordingly.
+     */
+    public void onVentilationProfileSelected(boolean home) throws IOException {
+        synchronized (lock) {
+            this.previousProfileHome = home;
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data != null && data.extraTimerMinutes() > 0) {
+                Map<Integer, Integer> writes = new LinkedHashMap<>();
+                writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+                writes.put(ValloxProtocol.A_CYC_STATE,
+                        home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY);
+                valloxClient.writeRegisters(writes);
+                this.latestData = valloxClient.readTables();
+            }
+        }
+    }
+
+    /**
+     * Called whenever KNX room heating states change. If any room enters heating mode while
+     * Cooling is RUNNING, immediately stops EXTRA timer and restores the previous Vallox profile.
+     */
+    public void enforceSafetyStopIfHeating() {
+        if (!isRunning() || !anyRoomHeating(states)) {
+            return;
+        }
+        stopCoolingAndRestorePreviousProfile("a room entered heating mode");
+    }
+
+    private void stopCoolingAndRestorePreviousProfile(String reason) {
+        boolean stopped = false;
+        synchronized (lock) {
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data == null || data.extraTimerMinutes() <= 0 || !anyRoomHeating(states)) {
+                return;
+            }
+            boolean restoreHome = resolvePreviousProfileHome(data);
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+            writes.put(ValloxProtocol.A_CYC_STATE,
+                    restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY);
+            try {
+                LOG.info("Stopping Vallox Cooling 25min (" + reason + "), restoring profile="
+                        + (restoreHome ? "Home" : "Away"));
+                valloxClient.writeRegisters(writes);
+                this.latestData = valloxClient.readTables();
+                stopped = true;
+            } catch (IOException ex) {
+                LOG.log(Level.WARNING, "Failed stopping Vallox extra timer: " + ex.getMessage());
+            }
+        }
+        if (stopped) {
+            onStateChanged.run();
+        }
+    }
+
+    private boolean resolvePreviousProfileHome(ValloxProtocol.ValloxData data) {
+        if (this.previousProfileHome != null) {
+            return this.previousProfileHome;
+        }
+        Boolean knxVent = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
+        if (knxVent != null) {
+            return knxVent;
+        }
+        return data.state() == ValloxProtocol.STATE_HOME;
+    }
+
+    public CoolingStatus evaluate() {
+        return evaluate(this.latestData, valloxClient.isConnected(), states, discoveredRoomNames);
+    }
+
+    public static CoolingStatus evaluate(
+            ValloxProtocol.ValloxData vallox,
+            boolean valloxConnected,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames
+    ) {
+        if (vallox != null && vallox.extraTimerMinutes() > 0) {
+            int mins = vallox.extraTimerMinutes();
+            return new CoolingStatus(
+                    STATE_RUNNING,
+                    mins,
+                    "Cooling " + mins + "min",
+                    List.of()
+            );
+        }
+
+        List<String> reasons = new ArrayList<>();
+
+        // Condition (d) & (c): Vallox availability and bypass check
+        if (!valloxConnected || vallox == null) {
+            reasons.add("Vallox ventilation data is missing");
+        } else if (vallox.isBypass()) {
+            reasons.add("Vallox is already in bypass (cooling) mode");
+        }
+
+        // Room checks for (a) heating, (b) temp >= setpoint + 1.0 °C, and (d) missing data
+        checkRoom(RoomId.VANNITUBA, true,
+                GroupAddressRegistry.GA_VANNITUBA_HEATING,
+                GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP,
+                GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
+                GroupAddressRegistry.GA_VANNITUBA_SETPOINT,
+                states, discoveredRoomNames, reasons);
+
+        checkRoom(RoomId.ELUTUBA, false,
+                GroupAddressRegistry.GA_ELUTUBA_HEATING,
+                GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP,
+                null,
+                GroupAddressRegistry.GA_ELUTUBA_SETPOINT,
+                states, discoveredRoomNames, reasons);
+
+        checkRoom(RoomId.MAGAMISTUBA, false,
+                GroupAddressRegistry.GA_MAGAMISTUBA_HEATING,
+                GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP,
+                null,
+                GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT,
+                states, discoveredRoomNames, reasons);
+
+        if (reasons.isEmpty()) {
+            return new CoolingStatus(STATE_ENABLED, 0, "Cooling " + COOLING_DURATION_MINUTES + "min", List.of());
+        }
+        return new CoolingStatus(STATE_DISABLED, 0, "Cooling " + COOLING_DURATION_MINUTES + "min", List.copyOf(reasons));
+    }
+
+    private static void checkRoom(
+            RoomId room,
+            boolean hasFloor,
+            String heatingGa,
+            String airGa,
+            String floorGa,
+            String setpointGa,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            List<String> reasons
+    ) {
+        String name = discoveredRoomNames.getOrDefault(room.id(), room.displayName());
+
+        Boolean heating = boolVal(states, heatingGa);
+        if (heating == null) {
+            reasons.add(name + " heating status is missing");
+        } else if (heating) {
+            reasons.add(name + " is in heating mode");
+        }
+
+        Double air = doubleVal(states, airGa);
+        Double floor = hasFloor ? doubleVal(states, floorGa) : null;
+        Double sp = doubleVal(states, setpointGa);
+
+        boolean missingTempOrSetpoint = false;
+        if (air == null) {
+            reasons.add(name + " air temperature is missing");
+            missingTempOrSetpoint = true;
+        }
+        if (hasFloor && floor == null) {
+            reasons.add(name + " floor temperature is missing");
+            missingTempOrSetpoint = true;
+        }
+        if (sp == null) {
+            reasons.add(name + " setpoint is missing");
+            missingTempOrSetpoint = true;
+        }
+        if (missingTempOrSetpoint) {
+            return;
+        }
+
+        double checkTemp = hasFloor ? Math.min(air, floor) : air;
+        double minRequired = sp + MIN_TEMP_ABOVE_SETPOINT_C;
+        if (checkTemp + EPSILON < minRequired) {
+            String sensorLabel = hasFloor ? "lower temp" : "temp";
+            reasons.add(String.format(Locale.ROOT,
+                    "%s %s (%.1f °C) must be ≥ %.1f °C (setpoint %.1f °C + 1.0°)",
+                    name, sensorLabel, checkTemp, minRequired, sp));
+        }
+    }
+
+    public static boolean anyRoomHeating(Map<String, GaValueState> states) {
+        return Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HEATING))
+                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HEATING))
+                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_HEATING));
+    }
+
+    private static boolean hasMeaningfulChange(ValloxProtocol.ValloxData a, ValloxProtocol.ValloxData b) {
+        if (a == null || b == null) return true;
+        return a.state() != b.state()
+                || a.extraTimerMinutes() != b.extraTimerMinutes()
+                || a.cellState() != b.cellState()
+                || a.fanSpeedPct() != b.fanSpeedPct()
+                || Double.compare(a.outdoorAirTempC(), b.outdoorAirTempC()) != 0
+                || Double.compare(a.supplyAirTempC(), b.supplyAirTempC()) != 0
+                || Double.compare(a.extractAirTempC(), b.extractAirTempC()) != 0
+                || a.rhPct() != b.rhPct();
+    }
+
+    private static Boolean boolVal(Map<String, GaValueState> states, String ga) {
+        GaValueState st = states.get(ga);
+        return (st != null && st.value() instanceof Boolean b) ? b : null;
+    }
+
+    private static Double doubleVal(Map<String, GaValueState> states, String ga) {
+        GaValueState st = states.get(ga);
+        return (st != null && st.value() instanceof Number n) ? n.doubleValue() : null;
+    }
+
+    @Override
+    public void close() {
+        valloxClient.close();
+    }
+}

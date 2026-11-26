@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import ee.knx.json.Json;
 import ee.knx.model.RoomId;
 import ee.knx.service.ApartmentController;
+import ee.knx.service.CoolingService;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -79,6 +80,13 @@ public final class WebServer implements AutoCloseable {
                 }
                 controller.setVentilation(home);
                 sendJson(ex, 200, Map.of("ok", true, "home", home));
+                return;
+            }
+            if ("POST".equals(method) && "/api/apartment/cooling".equals(path)) {
+                CoolingService.CoolingStatus status = controller.startVentilationCooling();
+                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+                resp.put("ok", true);
+                sendJson(ex, 200, resp);
                 return;
             }
             if ("POST".equals(method) && "/api/apartment/comfort".equals(path)) {

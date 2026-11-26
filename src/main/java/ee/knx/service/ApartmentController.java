@@ -10,6 +10,9 @@ import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
+import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxClient;
+import ee.knx.vallox.ValloxWebSocketClient;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
@@ -44,6 +47,8 @@ public final class ApartmentController implements AutoCloseable {
     private final StateStore stateStore;
     private final TimerService timerService;
     private final DemoSimulator demoSimulator;
+    private final ValloxClient valloxClient;
+    private final CoolingService coolingService;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "knx-scheduler");
@@ -58,6 +63,12 @@ public final class ApartmentController implements AutoCloseable {
     private volatile boolean baosDiscovered = false;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
+        this(config, sseHub, config.demoMode()
+                ? new DemoValloxClient(config.valloxHost(), config.valloxPort())
+                : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort()));
+    }
+
+    public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient) {
         this.config = config;
         this.sseHub = sseHub;
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
@@ -66,13 +77,23 @@ public final class ApartmentController implements AutoCloseable {
         this.stateStore = new StateStore(config.stateFile(), !config.demoMode());
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastState);
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::broadcastState);
+        this.valloxClient = valloxClient;
+        this.coolingService = new CoolingService(valloxClient, states, discoveredRoomNames, this::broadcastState);
     }
 
     public void start() {
         if (config.demoMode()) {
-            LOG.info("Starting in DEMO mode (simulated KNX bus & BAOS 777 gateway)");
+            LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
             this.deviceInfo = demoSimulator.initState(timerService);
+            this.coolingService.pollQuietly();
             scheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
+            if (valloxClient instanceof DemoValloxClient demoVallox) {
+                scheduler.scheduleAtFixedRate(() -> {
+                    if (demoVallox.tickMinute()) {
+                        coolingService.pollQuietly();
+                    }
+                }, 60, 60, TimeUnit.SECONDS);
+            }
             return;
         }
 
@@ -91,6 +112,8 @@ public final class ApartmentController implements AutoCloseable {
 
         // Initial BAOS poll immediately on background thread, then periodic refresh (HTTP GET only).
         scheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
+        // Poll Vallox every 1 minute (60s default) for live A_CYC_EXTRA_TIMER countdown & bypass state.
+        scheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
     }
 
     private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
@@ -135,6 +158,14 @@ public final class ApartmentController implements AutoCloseable {
                 if (valueChanged && !spec.isBaosExposed()) {
                     stateStore.saveAsync(states);
                 }
+                if (GroupAddressRegistry.GA_VENTILATION.equals(gaStr) && decoded instanceof Boolean ventHome) {
+                    try {
+                        coolingService.onVentilationProfileSelected(ventHome);
+                    } catch (IOException ex) {
+                        LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
+                    }
+                }
+                coolingService.enforceSafetyStopIfHeating();
                 broadcastState();
             }
         }
@@ -178,6 +209,7 @@ public final class ApartmentController implements AutoCloseable {
                 LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
             }
             if (changed || this.deviceInfo != null) {
+                coolingService.enforceSafetyStopIfHeating();
                 broadcastState();
             }
         } catch (Exception ex) {
@@ -244,10 +276,14 @@ public final class ApartmentController implements AutoCloseable {
     public void refreshAll() {
         if (config.demoMode()) {
             demoSimulator.tick();
+            coolingService.pollQuietly();
             return;
         }
-        // Strictly passive refresh: HTTP GET from BAOS REST only; never send bulk GroupValueRead on KNX.
-        Thread.ofVirtual().name("knx-refresh-all").start(this::pollBaosQuietly);
+        // Strictly passive refresh: HTTP GET from BAOS REST + Vallox READ_TABLES only; never send bulk GroupValueRead on KNX.
+        Thread.ofVirtual().name("knx-refresh-all").start(() -> {
+            pollBaosQuietly();
+            coolingService.pollQuietly();
+        });
     }
 
     public void readSingleGroupAddress(String ga) throws IOException {
@@ -302,6 +338,14 @@ public final class ApartmentController implements AutoCloseable {
 
     public void setVentilation(boolean home) throws IOException {
         writeGroupAddress(GroupAddressRegistry.GA_VENTILATION, home);
+    }
+
+    public CoolingService.CoolingStatus startVentilationCooling() throws IOException {
+        return coolingService.startCooling();
+    }
+
+    public CoolingService coolingService() {
+        return coolingService;
     }
 
     public void setComfortMode(boolean on) throws IOException {
@@ -383,7 +427,15 @@ public final class ApartmentController implements AutoCloseable {
         }
 
         if (config.demoMode()) {
+            if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
+                if (valloxClient instanceof DemoValloxClient demoVallox) {
+                    demoVallox.setBaseProfileHome(ventHome);
+                }
+                coolingService.onVentilationProfileSelected(ventHome);
+            }
             demoSimulator.applyWrite(spec, normalized);
+            coolingService.enforceSafetyStopIfHeating();
+            broadcastState();
             return;
         }
 
@@ -428,6 +480,10 @@ public final class ApartmentController implements AutoCloseable {
             sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
         }
 
+        if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
+            coolingService.onVentilationProfileSelected(ventHome);
+        }
+
         broadcastState();
     }
 
@@ -441,6 +497,7 @@ public final class ApartmentController implements AutoCloseable {
                 baosClient,
                 deviceInfo,
                 knxTunnel,
+                coolingService,
                 timerService.timers(),
                 telegramLog
         );
@@ -460,6 +517,7 @@ public final class ApartmentController implements AutoCloseable {
     @Override
     public void close() {
         scheduler.shutdownNow();
+        coolingService.close();
         if (knxTunnel != null) {
             knxTunnel.close();
         }
