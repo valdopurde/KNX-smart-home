@@ -52,7 +52,10 @@ class ValloxProtocolTest {
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_STATE)] = ValloxProtocol.STATE_AWAY;
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER)] = 19;
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_CELL_STATE)] = ValloxProtocol.CELL_BYPASS;
-        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET)] = (short) 28815; // 15.0 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET)] = (short) 27815; // 5.0 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN)] = 54;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN)] = 46;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED)] = 1;
         for (short w : words) {
             buf.putShort(w);
         }
@@ -67,7 +70,10 @@ class ValloxProtocolTest {
         assertEquals(22.2, data.extractAirTempC(), 0.05);
         assertEquals(4.8, data.outdoorAirTempC(), 0.05);
         assertEquals(21.3, data.supplyAirTempC(), 0.05);
-        assertEquals(15.0, data.extraTargetTempC(), 0.05);
+        assertEquals(5.0, data.extraTargetTempC(), 0.05);
+        assertEquals(54, data.extraExtractFanPct());
+        assertEquals(46, data.extraSupplyFanPct());
+        assertTrue(data.extraTimerEnabled());
         assertEquals(58, data.rhPct());
     }
 

@@ -112,11 +112,20 @@ class CoolingServiceTest {
         svc.pollQuietly();
         setAllRoomsEligibleForCooling(states);
 
-        // Start cooling -> 25min
+        // Start cooling -> 25min, sets target temp 5.0 C (27815), extract 54%, supply 46%
         CoolingService.CoolingStatus started = svc.startCooling();
         assertEquals(CoolingService.STATE_RUNNING, started.state());
         assertEquals(25, started.remainingMinutes());
         assertEquals("Cooling 25min", started.buttonLabel());
+        ValloxProtocol.ValloxData afterStart = vallox.readTables();
+        assertEquals(5.0, afterStart.extraTargetTempC(), 0.05);
+        assertEquals(54, afterStart.extraExtractFanPct());
+        assertEquals(46, afterStart.extraSupplyFanPct());
+        assertTrue(afterStart.extraTimerEnabled());
+
+        // Once Vallox already holds 5.0 C / 54% / 46% / timerEnabled=1, next start only sends 4614=25
+        Map<Integer, Integer> secondPayload = CoolingService.buildStartCoolingWrites(afterStart);
+        assertEquals(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 25), secondPayload);
 
         // Tick 1 minute -> 24min
         vallox.tickMinute();

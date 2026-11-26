@@ -17,6 +17,10 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int extraTimerMinutes = 0;
     private volatile int cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
     private volatile int fanSpeedPct = 49;
+    private volatile double extraTargetTempC = 15.0;
+    private volatile int extraExtractFanPct = 50;
+    private volatile int extraSupplyFanPct = 50;
+    private volatile boolean extraTimerEnabled = true;
 
     public DemoValloxClient(String host, int port) {
         this.host = host;
@@ -25,7 +29,9 @@ public final class DemoValloxClient implements ValloxClient {
 
     @Override
     public synchronized ValloxProtocol.ValloxData readTables() {
-        int effectiveFan = extraTimerMinutes > 0 ? 50 : fanSpeedPct;
+        int effectiveFan = extraTimerMinutes > 0
+                ? (int) Math.round((extraExtractFanPct + extraSupplyFanPct) / 2.0)
+                : fanSpeedPct;
         double supplyTemp = extraTimerMinutes > 0 ? 16.2 : 21.3;
         return new ValloxProtocol.ValloxData(
                 state,
@@ -40,7 +46,10 @@ public final class DemoValloxClient implements ValloxClient {
                 21.4,
                 supplyTemp,
                 52,
-                15.0,
+                extraTargetTempC,
+                extraExtractFanPct,
+                extraSupplyFanPct,
+                extraTimerEnabled,
                 Instant.now()
         );
     }
@@ -59,6 +68,14 @@ public final class DemoValloxClient implements ValloxClient {
                 this.state = (val == ValloxProtocol.STATE_AWAY)
                         ? ValloxProtocol.STATE_AWAY
                         : ValloxProtocol.STATE_HOME;
+            } else if (addr == ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET) {
+                this.extraTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
+            } else if (addr == ValloxProtocol.A_CYC_EXTRA_EXTR_FAN) {
+                this.extraExtractFanPct = val;
+            } else if (addr == ValloxProtocol.A_CYC_EXTRA_SUPP_FAN) {
+                this.extraSupplyFanPct = val;
+            } else if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED) {
+                this.extraTimerEnabled = val != 0;
             }
         }
     }

@@ -80,6 +80,9 @@ public final class ValloxProtocol {
             double supplyAirTempC,
             int rhPct,
             double extraTargetTempC,
+            int extraExtractFanPct,
+            int extraSupplyFanPct,
+            boolean extraTimerEnabled,
             Instant updatedAt
     ) {
         public String cellStateLabel() {
@@ -157,6 +160,9 @@ public final class ValloxProtocol {
                 centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_AIR)),
                 readReg(words, A_CYC_RH_VALUE),
                 centiKelvinToCelsius(readReg(words, A_CYC_EXTRA_AIR_TEMP_TARGET)),
+                readReg(words, A_CYC_EXTRA_EXTR_FAN),
+                readReg(words, A_CYC_EXTRA_SUPP_FAN),
+                readReg(words, A_CYC_EXTRA_TIMER_ENABLED) != 0,
                 Instant.now()
         );
     }

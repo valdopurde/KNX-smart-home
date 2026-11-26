@@ -130,6 +130,8 @@ public final class SnapshotBuilder {
                 vallox.put("supplyAirTempC", vd.supplyAirTempC());
                 vallox.put("rhPct", vd.rhPct());
                 vallox.put("extraTargetTempC", vd.extraTargetTempC());
+                vallox.put("extraExtractFanPct", vd.extraExtractFanPct());
+                vallox.put("extraSupplyFanPct", vd.extraSupplyFanPct());
                 vallox.put("updatedAt", vd.updatedAt() != null ? vd.updatedAt().toString() : null);
             }
         } else {

@@ -195,6 +195,9 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
       ["Outdoor / Supply", `${fmtDeg(vallox.outdoorAirTempC)} / ${fmtDeg(vallox.supplyAirTempC)}`],
       ["Extract / RH", `${fmtDeg(vallox.extractAirTempC)} / ${vallox.rhPct != null ? `${vallox.rhPct} %` : "—"}`],
       ["Cooling Target", fmtDeg(vallox.extraTargetTempC)],
+      ["Cooling Fans", vallox.extraSupplyFanPct != null && vallox.extraExtractFanPct != null
+        ? `${vallox.extraSupplyFanPct}% sup / ${vallox.extraExtractFanPct}% ext`
+        : "—"],
       ["Last Error", vallox.error || "None"]
     ];
     valloxDl.innerHTML = valloxRows

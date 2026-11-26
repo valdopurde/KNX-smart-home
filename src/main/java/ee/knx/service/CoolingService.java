@@ -25,6 +25,9 @@ public final class CoolingService implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(CoolingService.class.getName());
 
     public static final int COOLING_DURATION_MINUTES = 25;
+    public static final double COOLING_TARGET_TEMP_C = 5.0;
+    public static final int COOLING_EXTRACT_FAN_PCT = 54;
+    public static final int COOLING_SUPPLY_FAN_PCT = 46;
     public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
     private static final double EPSILON = 1e-6;
 
@@ -154,23 +157,56 @@ public final class CoolingService implements AutoCloseable {
                 this.previousProfileHome = Boolean.TRUE;
             }
 
+            Map<Integer, Integer> writes = buildStartCoolingWrites(data);
+            String writeSummary = formatWriteSummary(writes);
             try {
-                valloxClient.setExtraTimer(COOLING_DURATION_MINUTES);
+                valloxClient.writeRegisters(writes);
                 recordEvent("TX", "WRITE_DATA",
-                        "4614=" + COOLING_DURATION_MINUTES + " (A_CYC_EXTRA_TIMER)",
-                        "Start Cooling " + COOLING_DURATION_MINUTES + "min");
+                        writeSummary,
+                        String.format(Locale.ROOT,
+                                "Start Cooling %dmin (target=%.1f°C, sup=%d%%, ext=%d%%)",
+                                COOLING_DURATION_MINUTES, COOLING_TARGET_TEMP_C,
+                                COOLING_SUPPLY_FAN_PCT, COOLING_EXTRACT_FAN_PCT));
                 ValloxProtocol.ValloxData updated = valloxClient.readTables();
                 this.latestData = updated;
                 recordReadEvent(updated);
             } catch (IOException ex) {
                 recordEvent("ERR", "WRITE_DATA",
-                        "4614=" + COOLING_DURATION_MINUTES,
+                        writeSummary,
                         ex.getMessage());
                 throw ex;
             }
         }
         onStateChanged.run();
         return evaluate();
+    }
+
+    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data) {
+        Map<Integer, Integer> writes = new LinkedHashMap<>();
+        int targetTempRaw = ValloxProtocol.celsiusToCentiKelvin(COOLING_TARGET_TEMP_C);
+        if (data == null || Math.abs(data.extraTargetTempC() - COOLING_TARGET_TEMP_C) > 0.05) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET, targetTempRaw);
+        }
+        if (data == null || data.extraExtractFanPct() != COOLING_EXTRACT_FAN_PCT) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, COOLING_EXTRACT_FAN_PCT);
+        }
+        if (data == null || data.extraSupplyFanPct() != COOLING_SUPPLY_FAN_PCT) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, COOLING_SUPPLY_FAN_PCT);
+        }
+        if (data == null || !data.extraTimerEnabled()) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
+        }
+        writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, COOLING_DURATION_MINUTES);
+        return writes;
+    }
+
+    private static String formatWriteSummary(Map<Integer, Integer> writes) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<Integer, Integer> e : writes.entrySet()) {
+            if (!sb.isEmpty()) sb.append(", ");
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
     }
 
     /**
