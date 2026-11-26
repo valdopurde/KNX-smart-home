@@ -6,6 +6,18 @@
   margin-bottom: 24px;
 }
 
+.master-card {
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.card-head-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -75,7 +87,8 @@
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.room-card.heating-on {
+.room-card.heating-on,
+.master-card.heating-on {
   border-color: var(--heat-border);
   box-shadow: 0 10px 30px rgba(245, 158, 11, 0.12);
 }

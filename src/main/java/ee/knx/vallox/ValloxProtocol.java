@@ -35,6 +35,7 @@ public final class ValloxProtocol {
     public static final int A_CYC_FIREPLACE_TIMER = 4613;
     public static final int A_CYC_EXTRA_TIMER = 4614;
     public static final int A_CYC_CELL_STATE = 4616; // 0=Heat recovery, 1=Cool recovery, 2=Bypass, 3=Defrosting
+    public static final int A_CYC_IO_HEATER = 4868; // g_cyclone_output: live post-heater output state (0=off, >0=on)
 
     public static final int A_CYC_EXTRA_AIR_TEMP_TARGET = 20493;
     public static final int A_CYC_EXTRA_EXTR_FAN = 20494;
@@ -89,6 +90,7 @@ public final class ValloxProtocol {
             int extraExtractFanPct,
             int extraSupplyFanPct,
             boolean extraTimerEnabled,
+            int ioHeater,
             Instant updatedAt
     ) {
         public String cellStateLabel() {
@@ -97,6 +99,10 @@ public final class ValloxProtocol {
 
         public boolean isBypass() {
             return cellState == CELL_BYPASS;
+        }
+
+        public boolean isHeaterOn() {
+            return ioHeater > 0;
         }
 
         public double activeTargetTempC() {
@@ -182,6 +188,7 @@ public final class ValloxProtocol {
                 readReg(words, A_CYC_EXTRA_EXTR_FAN),
                 readReg(words, A_CYC_EXTRA_SUPP_FAN),
                 readReg(words, A_CYC_EXTRA_TIMER_ENABLED) != 0,
+                readReg(words, A_CYC_IO_HEATER),
                 Instant.now()
         );
     }

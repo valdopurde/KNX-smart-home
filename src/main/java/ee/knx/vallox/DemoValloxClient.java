@@ -22,6 +22,7 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int extraSupplyFanPct = 50;
     private volatile boolean extraTimerEnabled = true;
     private volatile double outdoorAirTempC = 11.5;
+    private volatile int ioHeater = 0;
 
     public DemoValloxClient(String host, int port) {
         this.host = host;
@@ -54,6 +55,7 @@ public final class DemoValloxClient implements ValloxClient {
                 extraExtractFanPct,
                 extraSupplyFanPct,
                 extraTimerEnabled,
+                extraTimerMinutes > 0 ? 0 : ioHeater,
                 Instant.now()
         );
     }
@@ -105,6 +107,10 @@ public final class DemoValloxClient implements ValloxClient {
 
     public synchronized void setOutdoorAirTempC(double outdoorAirTempC) {
         this.outdoorAirTempC = outdoorAirTempC;
+    }
+
+    public synchronized void setIoHeater(int ioHeater) {
+        this.ioHeater = Math.max(0, ioHeater);
     }
 
     public synchronized void setConnected(boolean connected, String error) {

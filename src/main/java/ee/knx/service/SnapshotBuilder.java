@@ -125,6 +125,8 @@ public final class SnapshotBuilder {
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
                 vallox.put("cellState", vd.cellState());
                 vallox.put("cellStateLabel", vd.cellStateLabel());
+                vallox.put("ioHeater", vd.ioHeater());
+                vallox.put("heaterOn", vd.isHeaterOn());
                 vallox.put("fanSpeedPct", vd.fanSpeedPct());
                 vallox.put("extractAirTempC", vd.extractAirTempC());
                 vallox.put("exhaustAirTempC", vd.exhaustAirTempC());
@@ -185,9 +187,15 @@ public final class SnapshotBuilder {
         m.put("allRoomsHome", knownRooms == 3 && homeCount == 3);
         m.put("allRoomsAway", knownRooms == 3 && homeCount == 0);
         m.put("anyHeating", anyHeating);
+        Boolean ventHeating = null;
         if (coolingService != null) {
+            ValloxProtocol.ValloxData vd = coolingService.latestData();
+            if (vd != null) {
+                ventHeating = vd.isHeaterOn();
+            }
             m.put("cooling", coolingService.evaluate().toMap());
         }
+        m.put("ventilationHeating", ventHeating);
         return m;
     }
 

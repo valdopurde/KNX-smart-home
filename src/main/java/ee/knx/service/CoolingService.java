@@ -342,8 +342,9 @@ public final class CoolingService implements AutoCloseable {
                 : (d.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away");
         String summary = profile + " · " + d.cellStateLabel() + " · Extra=" + d.extraTimerMinutes() + "m";
         String details = String.format(Locale.ROOT,
-                "fan=%d%% out=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
-                d.fanSpeedPct(), d.outdoorAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct());
+                "fan=%d%% heater=%s out=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
+                d.fanSpeedPct(), d.isHeaterOn() ? "ON" : "off",
+                d.outdoorAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct());
         recordEvent("RX", "READ_TABLES", summary, details);
     }
 
@@ -492,6 +493,7 @@ public final class CoolingService implements AutoCloseable {
                 || a.extraTimerMinutes() != b.extraTimerMinutes()
                 || a.cellState() != b.cellState()
                 || a.fanSpeedPct() != b.fanSpeedPct()
+                || a.ioHeater() != b.ioHeater()
                 || Double.compare(a.outdoorAirTempC(), b.outdoorAirTempC()) != 0
                 || Double.compare(a.supplyAirTempC(), b.supplyAirTempC()) != 0
                 || Double.compare(a.extractAirTempC(), b.extractAirTempC()) != 0

@@ -227,6 +227,16 @@ class CoolingServiceTest {
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
                 assertEquals("ENABLED", ctrl.coolingService().evaluate().state());
 
+                // Verify Vallox post-heater state (A_CYC_IO_HEATER) propagates into snapshot apartment.ventilationHeating
+                assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+                vallox.setIoHeater(1);
+                ctrl.coolingService().pollQuietly();
+                assertEquals(Boolean.TRUE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+                assertEquals(Boolean.TRUE, Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox")).get("heaterOn"));
+                vallox.setIoHeater(0);
+                ctrl.coolingService().pollQuietly();
+                assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+
                 // Verify Vallox WebSocket event log captured RX polls, TX cooling start, safety stop, and user cancel
                 List<Object> vxEvents = Json.asList(ctrl.snapshot().get("valloxEvents"));
                 assertNotNull(vxEvents);

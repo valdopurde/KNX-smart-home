@@ -82,6 +82,21 @@ export function renderApartment(apt) {
   };
   const isCoolingRunning = cooling.state === "RUNNING";
 
+  const ventCard = $("vent-card");
+  if (ventCard) {
+    ventCard.classList.toggle("heating-on", apt.ventilationHeating === true);
+  }
+  const ventHeatPill = $("vent-heating-pill");
+  if (ventHeatPill) {
+    if (apt.ventilationHeating === true) {
+      setPill(ventHeatPill, "pill-heat", "🔥 Heating ON");
+    } else if (apt.ventilationHeating === false) {
+      setPill(ventHeatPill, "pill-idle", "Idle");
+    } else {
+      setPill(ventHeatPill, "pill-muted", "Heater —");
+    }
+  }
+
   const ventPill = $("vent-status-pill");
   if (isCoolingRunning) {
     setPill(ventPill, "pill-cool", `❄️ Cooling · ${cooling.remainingMinutes}m`);

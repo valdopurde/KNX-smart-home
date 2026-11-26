@@ -58,12 +58,15 @@
       <section id="tab-dashboard" class="tab-panel active">
         <div class="master-grid">
           <!-- Ventilation -->
-          <div class="card master-card">
+          <div id="vent-card" class="card master-card">
             <div class="card-head">
               <div>
                 <div class="card-label">Ventilatsioon</div>
               </div>
-              <span id="vent-status-pill" class="pill pill-muted">—</span>
+              <div class="card-head-pills">
+                <span id="vent-status-pill" class="pill pill-muted">—</span>
+                <span id="vent-heating-pill" class="pill pill-idle">—</span>
+              </div>
             </div>
             <div class="segmented segmented-3" role="group" aria-label="Ventilation mode">
               <button id="btn-vent-home" class="seg-btn" type="button">Home</button>

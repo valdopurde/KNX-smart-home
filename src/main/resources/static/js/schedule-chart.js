@@ -2,11 +2,11 @@ import { $, ALL_DAYS, DAY_LABELS, escapeHtml } from "./ui.js";
 
 const ROOM_COLORS = {
   vannituba: "#f59e0b",
-  elutuba: "#38bdf8",
+  elutuba: "#a78bfa",
   magamistuba: "#10b981"
 };
 const COOLING_COLOR = "#06b6d4";
-const FALLBACK_COLORS = ["#f59e0b", "#38bdf8", "#10b981", "#a78bfa"];
+const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 let selectedScheduleDay = JS_DAY_TO_KEY[new Date().getDay()];
