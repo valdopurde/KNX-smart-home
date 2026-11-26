@@ -37,6 +37,8 @@ public final class ValloxProtocol {
     public static final int A_CYC_CELL_STATE = 4616; // 0=Heat recovery, 1=Cool recovery, 2=Bypass, 3=Defrosting
     public static final int A_CYC_IO_HEATER = 4868; // g_cyclone_output: live post-heater output state (0=off, >0=on)
 
+    public static final int A_CYC_FIREPLACE_EXTR_FAN = 20487;
+    public static final int A_CYC_FIREPLACE_SUPP_FAN = 20488;
     public static final int A_CYC_EXTRA_AIR_TEMP_TARGET = 20493;
     public static final int A_CYC_EXTRA_EXTR_FAN = 20494;
     public static final int A_CYC_EXTRA_SUPP_FAN = 20495;
@@ -44,7 +46,10 @@ public final class ValloxProtocol {
     public static final int A_CYC_AWAY_AIR_TEMP_TARGET = 20502;
     public static final int A_CYC_HOME_AIR_TEMP_TARGET = 20508;
     public static final int A_CYC_BOOST_AIR_TEMP_TARGET = 20514;
+    public static final int A_CYC_FIREPLACE_TIME = 20545;
     public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
+
+    public static final int TIMER_INDEFINITE = 65535;
 
     public static final int STATE_HOME = 0;
     public static final int STATE_AWAY = 1;
@@ -90,6 +95,9 @@ public final class ValloxProtocol {
             int extraExtractFanPct,
             int extraSupplyFanPct,
             boolean extraTimerEnabled,
+            int fireplaceExtractFanPct,
+            int fireplaceSupplyFanPct,
+            int fireplaceTimeMinutes,
             int ioHeater,
             Instant updatedAt
     ) {
@@ -103,6 +111,14 @@ public final class ValloxProtocol {
 
         public boolean isHeaterOn() {
             return ioHeater > 0;
+        }
+
+        public boolean isFireplaceActive() {
+            return fireplaceTimerMinutes > 0;
+        }
+
+        public boolean isFireplaceIndefinite() {
+            return fireplaceTimerMinutes == TIMER_INDEFINITE;
         }
 
         public double activeTargetTempC() {
@@ -171,8 +187,8 @@ public final class ValloxProtocol {
         return new ValloxData(
                 readReg(words, A_CYC_STATE),
                 extraTimer,
-                 normalizeTimer(readReg(words, A_CYC_BOOST_TIMER)),
-                normalizeTimer(readReg(words, A_CYC_FIREPLACE_TIMER)),
+                normalizeTimer(readReg(words, A_CYC_BOOST_TIMER)),
+                readReg(words, A_CYC_FIREPLACE_TIMER),
                 readReg(words, A_CYC_CELL_STATE),
                 readReg(words, A_CYC_FAN_SPEED),
                 centiKelvinToCelsius(readReg(words, A_CYC_TEMP_EXTRACT_AIR)),
@@ -188,6 +204,9 @@ public final class ValloxProtocol {
                 readReg(words, A_CYC_EXTRA_EXTR_FAN),
                 readReg(words, A_CYC_EXTRA_SUPP_FAN),
                 readReg(words, A_CYC_EXTRA_TIMER_ENABLED) != 0,
+                readReg(words, A_CYC_FIREPLACE_EXTR_FAN),
+                readReg(words, A_CYC_FIREPLACE_SUPP_FAN),
+                readReg(words, A_CYC_FIREPLACE_TIME),
                 readReg(words, A_CYC_IO_HEATER),
                 Instant.now()
         );

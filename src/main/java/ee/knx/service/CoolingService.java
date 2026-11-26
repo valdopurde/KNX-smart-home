@@ -26,6 +26,7 @@ public final class CoolingService implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(CoolingService.class.getName());
 
     public static final int COOLING_DURATION_MINUTES = 25;
+    public static final int DEFAULT_FIREPLACE_DURATION_MINUTES = 15;
     public static final double COOLING_TARGET_TEMP_C = 5.0;
     public static final int COOLING_EXTRACT_FAN_PCT = 54;
     public static final int COOLING_SUPPLY_FAN_PCT = 46;
@@ -49,6 +50,26 @@ public final class CoolingService implements AutoCloseable {
             m.put("remainingMinutes", remainingMinutes);
             m.put("buttonLabel", buttonLabel);
             m.put("disabledReasons", disabledReasons);
+            return m;
+        }
+    }
+
+    public record FireplaceStatus(
+            String state,
+            int remainingMinutes,
+            boolean indefinite,
+            int configuredMinutes,
+            String buttonLabel,
+            String disabledReason
+    ) {
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("state", state);
+            m.put("remainingMinutes", remainingMinutes);
+            m.put("indefinite", indefinite);
+            m.put("configuredMinutes", configuredMinutes);
+            m.put("buttonLabel", buttonLabel);
+            m.put("disabledReason", disabledReason);
             return m;
         }
     }
@@ -245,8 +266,82 @@ public final class CoolingService implements AutoCloseable {
         if (data == null || !data.extraTimerEnabled()) {
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
         }
+        if (data != null && data.isFireplaceActive()) {
+            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+        }
         writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, durationMinutes);
         return writes;
+    }
+
+    /**
+     * Activate Vallox Fireplace mode via A_CYC_FIREPLACE_TIMER (4613), using the unit's configured
+     * A_CYC_FIREPLACE_TIME (defaulting to 15 min). If Cooling (EXTRA) is running, cancels it cleanly.
+     * Clicking while Fireplace is already running is a no-op.
+     */
+    public FireplaceStatus startFireplace() throws IOException {
+        synchronized (lock) {
+            FireplaceStatus current = evaluateFireplace();
+            if (STATE_RUNNING.equals(current.state())) {
+                return current;
+            }
+            if (!STATE_ENABLED.equals(current.state())) {
+                throw new IllegalArgumentException(current.disabledReason() != null
+                        ? current.disabledReason()
+                        : "Vallox ventilation data is missing");
+            }
+            ValloxProtocol.ValloxData data = this.latestData;
+            int duration = resolveFireplaceDuration(data);
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            if (data != null && data.extraTimerMinutes() > 0) {
+                writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+            }
+            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, duration);
+            String writeSummary = formatWriteSummary(writes);
+            try {
+                valloxClient.writeRegisters(writes);
+                recordEvent("TX", "WRITE_DATA",
+                        writeSummary,
+                        String.format(Locale.ROOT,
+                                "UI: Start Fireplace %dmin (sup=%d%%, ext=%d%%)",
+                                duration,
+                                data != null ? data.fireplaceSupplyFanPct() : 0,
+                                data != null ? data.fireplaceExtractFanPct() : 0));
+                ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                this.latestData = updated;
+                recordReadEvent(updated);
+            } catch (IOException ex) {
+                recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
+                throw ex;
+            }
+        }
+        onStateChanged.run();
+        return evaluateFireplace();
+    }
+
+    public FireplaceStatus evaluateFireplace() {
+        return evaluateFireplace(this.latestData, valloxClient.isConnected());
+    }
+
+    public static FireplaceStatus evaluateFireplace(ValloxProtocol.ValloxData vallox, boolean valloxConnected) {
+        int configured = resolveFireplaceDuration(vallox);
+        if (vallox != null && vallox.isFireplaceActive()) {
+            boolean indefinite = vallox.isFireplaceIndefinite();
+            int mins = vallox.fireplaceTimerMinutes();
+            String label = indefinite ? "Fireplace" : ("Fireplace " + mins + "min");
+            return new FireplaceStatus(STATE_RUNNING, mins, indefinite, configured, label, null);
+        }
+        if (!valloxConnected || vallox == null) {
+            return new FireplaceStatus(STATE_DISABLED, 0, false, configured, "Fireplace",
+                    "Vallox ventilation data is missing");
+        }
+        return new FireplaceStatus(STATE_ENABLED, 0, false, configured, "Fireplace", null);
+    }
+
+    private static int resolveFireplaceDuration(ValloxProtocol.ValloxData data) {
+        if (data != null && data.fireplaceTimeMinutes() > 0 && data.fireplaceTimeMinutes() <= 480) {
+            return data.fireplaceTimeMinutes();
+        }
+        return DEFAULT_FIREPLACE_DURATION_MINUTES;
     }
 
     private static String formatWriteSummary(Map<Integer, Integer> writes) {
@@ -260,29 +355,40 @@ public final class CoolingService implements AutoCloseable {
 
     /**
      * Called when user explicitly switches Ventilatsioon to Home or Away.
-     * Cancels active EXTRA cooling timer and sets Vallox profile accordingly.
+     * Cancels active EXTRA cooling and/or Fireplace timer and sets Vallox profile accordingly.
      */
     public void onVentilationProfileSelected(boolean home) throws IOException {
         synchronized (lock) {
             this.previousProfileHome = home;
             ValloxProtocol.ValloxData data = this.latestData;
-            if (data != null && data.extraTimerMinutes() > 0) {
+            boolean stopExtra = data != null && data.extraTimerMinutes() > 0;
+            boolean stopFireplace = data != null && data.isFireplaceActive();
+            if (stopExtra || stopFireplace) {
                 int targetState = home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
                 String profileName = home ? "Home" : "Away";
                 Map<Integer, Integer> writes = new LinkedHashMap<>();
-                writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+                if (stopExtra) {
+                    writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+                }
+                if (stopFireplace) {
+                    writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+                }
                 writes.put(ValloxProtocol.A_CYC_STATE, targetState);
+                String writeSummary = formatWriteSummary(writes);
+                String stoppedLabel = (stopExtra && stopFireplace)
+                        ? "Cooling & Fireplace"
+                        : (stopExtra ? "Cooling" : "Fireplace");
                 try {
                     valloxClient.writeRegisters(writes);
                     recordEvent("TX", "WRITE_DATA",
-                            "4614=0, 4609=" + targetState,
-                            "Stop Cooling -> " + profileName);
+                            writeSummary,
+                            "Stop " + stoppedLabel + " -> " + profileName);
                     ValloxProtocol.ValloxData updated = valloxClient.readTables();
                     this.latestData = updated;
                     recordReadEvent(updated);
                 } catch (IOException ex) {
                     recordEvent("ERR", "WRITE_DATA",
-                            "4614=0, 4609=" + targetState,
+                            writeSummary,
                             ex.getMessage());
                     throw ex;
                 }
@@ -337,10 +443,21 @@ public final class CoolingService implements AutoCloseable {
     }
 
     private void recordReadEvent(ValloxProtocol.ValloxData d) {
-        String profile = d.extraTimerMinutes() > 0
-                ? "Cooling(" + d.extraTimerMinutes() + "m)"
-                : (d.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away");
-        String summary = profile + " · " + d.cellStateLabel() + " · Extra=" + d.extraTimerMinutes() + "m";
+        String profile;
+        if (d.extraTimerMinutes() > 0) {
+            profile = "Cooling(" + d.extraTimerMinutes() + "m)";
+        } else if (d.isFireplaceIndefinite()) {
+            profile = "Fireplace";
+        } else if (d.isFireplaceActive()) {
+            profile = "Fireplace(" + d.fireplaceTimerMinutes() + "m)";
+        } else {
+            profile = d.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away";
+        }
+        String summary = profile + " · " + d.cellStateLabel()
+                + " · Extra=" + d.extraTimerMinutes() + "m"
+                + (d.isFireplaceActive()
+                        ? (" · Fp=" + (d.isFireplaceIndefinite() ? "∞" : d.fireplaceTimerMinutes() + "m"))
+                        : "");
         String details = String.format(Locale.ROOT,
                 "fan=%d%% heater=%s out=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
                 d.fanSpeedPct(), d.isHeaterOn() ? "ON" : "off",
@@ -491,6 +608,9 @@ public final class CoolingService implements AutoCloseable {
         if (a == null || b == null) return true;
         return a.state() != b.state()
                 || a.extraTimerMinutes() != b.extraTimerMinutes()
+                || a.fireplaceTimerMinutes() != b.fireplaceTimerMinutes()
+                || a.fireplaceExtractFanPct() != b.fireplaceExtractFanPct()
+                || a.fireplaceSupplyFanPct() != b.fireplaceSupplyFanPct()
                 || a.cellState() != b.cellState()
                 || a.fanSpeedPct() != b.fanSpeedPct()
                 || a.ioHeater() != b.ioHeater()

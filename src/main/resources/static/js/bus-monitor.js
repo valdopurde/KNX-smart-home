@@ -187,6 +187,9 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
   const valloxDl = $("vallox-info-dl");
   if (valloxDl) {
     const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
+    const isFireplace = Boolean(vallox.fireplaceActive);
+    const fansSup = isFireplace ? vallox.fireplaceSupplyFanPct : vallox.extraSupplyFanPct;
+    const fansExt = isFireplace ? vallox.fireplaceExtractFanPct : vallox.extraExtractFanPct;
     const valloxRows = [
       ["Endpoint", `ws://${vallox.host || "192.168.0.193"}:${vallox.port || 80}/`],
       ["Active Profile", vallox.profile || "—"],
@@ -197,8 +200,8 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
       ["Outdoor / Supply", `${fmtDeg(vallox.outdoorAirTempC)} / ${fmtDeg(vallox.supplyAirTempC)}`],
       ["Extract / RH", `${fmtDeg(vallox.extractAirTempC)} / ${vallox.rhPct != null ? `${vallox.rhPct} %` : "—"}`],
       ["Cooling Target", fmtDeg(vallox.extraTargetTempC)],
-      ["Fans", vallox.extraSupplyFanPct != null && vallox.extraExtractFanPct != null
-        ? `${vallox.extraSupplyFanPct}% sup / ${vallox.extraExtractFanPct}% ext`
+      ["Fans", fansSup != null && fansExt != null
+        ? `${fansSup}% sup / ${fansExt}% ext`
         : "—"],
       ["Last Error", vallox.error || "None"]
     ];

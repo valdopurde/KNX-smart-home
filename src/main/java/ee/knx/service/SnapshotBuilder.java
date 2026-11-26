@@ -119,10 +119,23 @@ public final class SnapshotBuilder {
             vallox.put("error", vc.lastError());
             if (vd != null) {
                 vallox.put("state", vd.state());
-                vallox.put("profile", vd.extraTimerMinutes() > 0
-                        ? "Cooling (" + vd.extraTimerMinutes() + "m)"
-                        : (vd.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away"));
+                String profile;
+                if (vd.extraTimerMinutes() > 0) {
+                    profile = "Cooling (" + vd.extraTimerMinutes() + "m)";
+                } else if (vd.isFireplaceIndefinite()) {
+                    profile = "Fireplace";
+                } else if (vd.isFireplaceActive()) {
+                    profile = "Fireplace (" + vd.fireplaceTimerMinutes() + "m)";
+                } else {
+                    profile = vd.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away";
+                }
+                vallox.put("profile", profile);
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
+                vallox.put("fireplaceTimerMinutes", vd.fireplaceTimerMinutes());
+                vallox.put("fireplaceActive", vd.isFireplaceActive());
+                vallox.put("fireplaceExtractFanPct", vd.fireplaceExtractFanPct());
+                vallox.put("fireplaceSupplyFanPct", vd.fireplaceSupplyFanPct());
+                vallox.put("fireplaceTimeMinutes", vd.fireplaceTimeMinutes());
                 vallox.put("cellState", vd.cellState());
                 vallox.put("cellStateLabel", vd.cellStateLabel());
                 vallox.put("ioHeater", vd.ioHeater());
@@ -194,6 +207,7 @@ public final class SnapshotBuilder {
                 ventHeating = vd.isHeaterOn();
             }
             m.put("cooling", coolingService.evaluate().toMap());
+            m.put("fireplace", coolingService.evaluateFireplace().toMap());
         }
         m.put("ventilationHeating", ventHeating);
         return m;

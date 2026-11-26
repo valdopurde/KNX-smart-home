@@ -363,6 +363,10 @@ public final class ApartmentController implements AutoCloseable {
         return coolingService.startCooling();
     }
 
+    public CoolingService.FireplaceStatus startVentilationFireplace() throws IOException {
+        return coolingService.startFireplace();
+    }
+
     public CoolingService coolingService() {
         return coolingService;
     }

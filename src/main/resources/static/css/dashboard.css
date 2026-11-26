@@ -32,6 +32,10 @@
   grid-template-columns: 1fr 1fr 1.35fr;
 }
 
+.segmented.segmented-4 {
+  grid-template-columns: 0.85fr 0.85fr 1.2fr 1.1fr;
+}
+
 .seg-btn {
   border: none;
   background: transparent;
@@ -60,6 +64,13 @@
 
 .seg-btn.active-cooling {
   background: var(--cool);
+  color: #ffffff;
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-btn.active-fireplace {
+  background: var(--fireplace);
   color: #ffffff;
   cursor: default;
   font-variant-numeric: tabular-nums;
@@ -431,6 +442,9 @@
 }
 
 @media (max-width: 640px) {
+  .segmented.segmented-4 {
+    grid-template-columns: 1fr 1fr;
+  }
   .schedule-chart-wrap {
     height: 220px;
   }

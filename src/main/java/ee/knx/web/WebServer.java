@@ -89,6 +89,13 @@ public final class WebServer implements AutoCloseable {
                 sendJson(ex, 200, resp);
                 return;
             }
+            if ("POST".equals(method) && "/api/apartment/fireplace".equals(path)) {
+                CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
+                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+                resp.put("ok", true);
+                sendJson(ex, 200, resp);
+                return;
+            }
             if ("POST".equals(method) && "/api/apartment/comfort".equals(path)) {
                 Map<String, Object> body = readJsonBody(ex);
                 Boolean on = Json.asBoolean(body.get("on"));

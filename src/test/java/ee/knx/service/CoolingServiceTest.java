@@ -253,4 +253,57 @@ class CoolingServiceTest {
             Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
         }
     }
+
+    @Test
+    void supportsFireplaceModeIndependentlyOfHeatingAndCancelsOnHomeOrAway() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        // Cold winter + room heating: Cooling is DISABLED, but Fireplace MUST still be ENABLED
+        states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        vallox.setOutdoorAirTempC(-5.0);
+        CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {});
+
+        // Before first poll -> DISABLED
+        assertEquals(CoolingService.STATE_DISABLED, svc.evaluateFireplace().state());
+
+        svc.pollQuietly();
+        assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
+        CoolingService.FireplaceStatus ready = svc.evaluateFireplace();
+        assertEquals(CoolingService.STATE_ENABLED, ready.state());
+        assertEquals("Fireplace", ready.buttonLabel());
+
+        // Start Fireplace -> 15 min countdown
+        CoolingService.FireplaceStatus started = svc.startFireplace();
+        assertEquals(CoolingService.STATE_RUNNING, started.state());
+        assertEquals(15, started.remainingMinutes());
+        assertEquals("Fireplace 15min", started.buttonLabel());
+        assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
+
+        // Tick 1 min -> 14 min; duplicate click while running does not reset; room heating does NOT stop Fireplace
+        vallox.tickMinute();
+        svc.pollQuietly();
+        assertEquals("Fireplace 14min", svc.evaluateFireplace().buttonLabel());
+        assertEquals(14, svc.startFireplace().remainingMinutes());
+        svc.enforceSafetyStopIfHeating();
+        assertEquals(14, vallox.readTables().fireplaceTimerMinutes());
+
+        // Switching Ventilation to Away stops Fireplace and sets Away profile
+        svc.onVentilationProfileSelected(false);
+        assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+        assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+        assertEquals(CoolingService.STATE_ENABLED, svc.evaluateFireplace().state());
+
+        // Starting Fireplace while Cooling is running stops Cooling (4614=0) and activates Fireplace (4613=15)
+        vallox.setOutdoorAirTempC(11.5);
+        setAllRoomsEligibleForCooling(states);
+        svc.pollQuietly();
+        svc.startCooling();
+        assertEquals(25, vallox.readTables().extraTimerMinutes());
+        svc.startFireplace();
+        assertEquals(0, vallox.readTables().extraTimerMinutes());
+        assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
+    }
 }

@@ -15,12 +15,16 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile String lastError = null;
     private volatile int state = ValloxProtocol.STATE_HOME;
     private volatile int extraTimerMinutes = 0;
+    private volatile int fireplaceTimerMinutes = 0;
     private volatile int cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
     private volatile int fanSpeedPct = 49;
     private volatile double extraTargetTempC = 15.0;
     private volatile int extraExtractFanPct = 50;
     private volatile int extraSupplyFanPct = 50;
     private volatile boolean extraTimerEnabled = true;
+    private volatile int fireplaceExtractFanPct = 40;
+    private volatile int fireplaceSupplyFanPct = 70;
+    private volatile int fireplaceTimeMinutes = 15;
     private volatile double outdoorAirTempC = 11.5;
     private volatile int ioHeater = 0;
 
@@ -31,15 +35,20 @@ public final class DemoValloxClient implements ValloxClient {
 
     @Override
     public synchronized ValloxProtocol.ValloxData readTables() {
-        int effectiveFan = extraTimerMinutes > 0
-                ? (int) Math.round((extraExtractFanPct + extraSupplyFanPct) / 2.0)
-                : fanSpeedPct;
+        int effectiveFan;
+        if (extraTimerMinutes > 0) {
+            effectiveFan = (int) Math.round((extraExtractFanPct + extraSupplyFanPct) / 2.0);
+        } else if (fireplaceTimerMinutes > 0) {
+            effectiveFan = (int) Math.round((fireplaceExtractFanPct + fireplaceSupplyFanPct) / 2.0);
+        } else {
+            effectiveFan = fanSpeedPct;
+        }
         double supplyTemp = extraTimerMinutes > 0 ? 16.2 : 21.3;
         return new ValloxProtocol.ValloxData(
                 state,
                 extraTimerMinutes,
                 0,
-                0,
+                fireplaceTimerMinutes,
                 cellState,
                 effectiveFan,
                 22.2,
@@ -55,6 +64,9 @@ public final class DemoValloxClient implements ValloxClient {
                 extraExtractFanPct,
                 extraSupplyFanPct,
                 extraTimerEnabled,
+                fireplaceExtractFanPct,
+                fireplaceSupplyFanPct,
+                fireplaceTimeMinutes,
                 extraTimerMinutes > 0 ? 0 : ioHeater,
                 Instant.now()
         );
@@ -70,6 +82,8 @@ public final class DemoValloxClient implements ValloxClient {
                 this.cellState = this.extraTimerMinutes > 0
                         ? ValloxProtocol.CELL_BYPASS
                         : ValloxProtocol.CELL_HEAT_RECOVERY;
+            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIMER) {
+                this.fireplaceTimerMinutes = Math.max(0, val);
             } else if (addr == ValloxProtocol.A_CYC_STATE) {
                 this.state = (val == ValloxProtocol.STATE_AWAY)
                         ? ValloxProtocol.STATE_AWAY
@@ -82,19 +96,30 @@ public final class DemoValloxClient implements ValloxClient {
                 this.extraSupplyFanPct = val;
             } else if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED) {
                 this.extraTimerEnabled = val != 0;
+            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN) {
+                this.fireplaceExtractFanPct = val;
+            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN) {
+                this.fireplaceSupplyFanPct = val;
+            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIME) {
+                this.fireplaceTimeMinutes = Math.max(1, val);
             }
         }
     }
 
     public synchronized boolean tickMinute() {
+        boolean changed = false;
         if (extraTimerMinutes > 0) {
             extraTimerMinutes--;
             if (extraTimerMinutes == 0) {
                 cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
             }
-            return true;
+            changed = true;
         }
-        return false;
+        if (fireplaceTimerMinutes > 0 && fireplaceTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
+            fireplaceTimerMinutes--;
+            changed = true;
+        }
+        return changed;
     }
 
     public synchronized void setBaseProfileHome(boolean home) {

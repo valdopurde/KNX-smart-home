@@ -115,6 +115,24 @@ class WebServerIntegrationTest {
             assertEquals(200, postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}").statusCode());
             assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":false}").statusCode());
 
+            // 5c. Fireplace mode: enabled even while bathroom setpoint is 25.5 (heating), exposes fireplace fans
+            HttpResponse<String> startFp = postJson(http, base + "/api/apartment/fireplace", "{}");
+            assertEquals(200, startFp.statusCode());
+            Map<String, Object> fpResp = Json.parseObject(startFp.body());
+            assertEquals("RUNNING", fpResp.get("state"));
+            assertEquals("Fireplace 15min", fpResp.get("buttonLabel"));
+            Map<String, Object> fpState = getJson(http, base + "/api/state");
+            Map<String, Object> fpVallox = Json.asObject(Json.asObject(fpState.get("connections")).get("vallox"));
+            assertEquals(Boolean.TRUE, fpVallox.get("fireplaceActive"));
+            assertEquals("Fireplace (15m)", fpVallox.get("profile"));
+            assertEquals(70, Json.asInt(fpVallox.get("fireplaceSupplyFanPct")));
+            assertEquals(40, Json.asInt(fpVallox.get("fireplaceExtractFanPct")));
+            // Switching Ventilation to Away cancels Fireplace cleanly
+            assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":false}").statusCode());
+            Map<String, Object> afterCancelFp = Json.asObject(
+                    Json.asObject(getJson(http, base + "/api/state").get("apartment")).get("fireplace"));
+            assertEquals("ENABLED", afterCancelFp.get("state"));
+
             // 6. Reject out-of-range setpoint (18.0..26.0) and read-only GA writes
             HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":26.5}");
             assertEquals(400, badSp.statusCode());
