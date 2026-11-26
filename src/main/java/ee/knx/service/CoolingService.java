@@ -29,6 +29,7 @@ public final class CoolingService implements AutoCloseable {
     public static final int COOLING_EXTRACT_FAN_PCT = 54;
     public static final int COOLING_SUPPLY_FAN_PCT = 46;
     public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
+    public static final double MIN_OUTDOOR_TEMP_C = 1.5;
     private static final double EPSILON = 1e-6;
 
     public static final String STATE_DISABLED = "DISABLED";
@@ -338,11 +339,18 @@ public final class CoolingService implements AutoCloseable {
 
         List<String> reasons = new ArrayList<>();
 
-        // Condition (d) & (c): Vallox availability and bypass check
+        // Condition (d), (c), & frost guard: Vallox availability, bypass, and minimum outdoor temp
         if (!valloxConnected || vallox == null) {
             reasons.add("Vallox ventilation data is missing");
-        } else if (vallox.isBypass()) {
-            reasons.add("Vallox is already in bypass (cooling) mode");
+        } else {
+            if (vallox.isBypass()) {
+                reasons.add("Vallox is already in bypass (cooling) mode");
+            }
+            if (vallox.outdoorAirTempC() + EPSILON < MIN_OUTDOOR_TEMP_C) {
+                reasons.add(String.format(Locale.ROOT,
+                        "Outdoor temp (%.1f °C) must be ≥ %.1f °C",
+                        vallox.outdoorAirTempC(), MIN_OUTDOOR_TEMP_C));
+            }
         }
 
         // Room checks for (a) heating, (b) temp >= setpoint + 1.0 °C, and (d) missing data

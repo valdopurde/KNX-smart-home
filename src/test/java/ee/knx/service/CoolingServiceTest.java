@@ -92,8 +92,21 @@ class CoolingServiceTest {
         assertEquals(CoolingService.STATE_DISABLED, bypassFail.state());
         assertTrue(bypassFail.disabledReasons().stream().anyMatch(r -> r.contains("bypass")));
 
-        // (d) Missing Bathroom floor temp -> DISABLED
+        // Frost guard: outdoor temp < 1.5 °C -> DISABLED; exactly 1.5 °C -> ENABLED
         vallox.setCellState(ValloxProtocol.CELL_HEAT_RECOVERY);
+        vallox.setOutdoorAirTempC(1.4);
+        svc.pollQuietly();
+        CoolingService.CoolingStatus outdoorTooCold = svc.evaluate();
+        assertEquals(CoolingService.STATE_DISABLED, outdoorTooCold.state());
+        assertTrue(outdoorTooCold.disabledReasons().stream().anyMatch(r -> r.contains("Outdoor temp (1.4 °C)")));
+        assertThrows(IllegalArgumentException.class, svc::startCooling);
+
+        vallox.setOutdoorAirTempC(1.5);
+        svc.pollQuietly();
+        assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
+
+        // (d) Missing Bathroom floor temp -> DISABLED
+        vallox.setOutdoorAirTempC(11.5);
         svc.pollQuietly();
         states.put(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP, new GaValueState());
         CoolingService.CoolingStatus missingFloor = svc.evaluate();

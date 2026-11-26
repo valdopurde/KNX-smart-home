@@ -21,6 +21,7 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int extraExtractFanPct = 50;
     private volatile int extraSupplyFanPct = 50;
     private volatile boolean extraTimerEnabled = true;
+    private volatile double outdoorAirTempC = 11.5;
 
     public DemoValloxClient(String host, int port) {
         this.host = host;
@@ -42,7 +43,7 @@ public final class DemoValloxClient implements ValloxClient {
                 effectiveFan,
                 22.2,
                 12.6,
-                11.5,
+                outdoorAirTempC,
                 21.4,
                 supplyTemp,
                 52,
@@ -100,6 +101,10 @@ public final class DemoValloxClient implements ValloxClient {
 
     public synchronized void setCellState(int cellState) {
         this.cellState = cellState;
+    }
+
+    public synchronized void setOutdoorAirTempC(double outdoorAirTempC) {
+        this.outdoorAirTempC = outdoorAirTempC;
     }
 
     public synchronized void setConnected(boolean connected, String error) {
