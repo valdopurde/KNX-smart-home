@@ -190,6 +190,7 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
     const valloxRows = [
       ["Endpoint", `ws://${vallox.host || "192.168.0.193"}:${vallox.port || 80}/`],
       ["Active Profile", vallox.profile || "—"],
+      ["Target Temp", fmtDeg(vallox.targetTempC)],
       ["Cell Mode", vallox.cellStateLabel || "—"],
       ["Fan Speed", vallox.fanSpeedPct != null ? `${vallox.fanSpeedPct} %` : "—"],
       ["Outdoor / Supply", `${fmtDeg(vallox.outdoorAirTempC)} / ${fmtDeg(vallox.supplyAirTempC)}`],

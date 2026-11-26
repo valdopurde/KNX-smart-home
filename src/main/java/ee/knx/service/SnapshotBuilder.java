@@ -129,6 +129,7 @@ public final class SnapshotBuilder {
                 vallox.put("supplyCellAirTempC", vd.supplyCellAirTempC());
                 vallox.put("supplyAirTempC", vd.supplyAirTempC());
                 vallox.put("rhPct", vd.rhPct());
+                vallox.put("targetTempC", vd.activeTargetTempC());
                 vallox.put("extraTargetTempC", vd.extraTargetTempC());
                 vallox.put("extraExtractFanPct", vd.extraExtractFanPct());
                 vallox.put("extraSupplyFanPct", vd.extraSupplyFanPct());

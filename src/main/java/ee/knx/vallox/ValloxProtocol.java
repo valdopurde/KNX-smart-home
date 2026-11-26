@@ -40,6 +40,9 @@ public final class ValloxProtocol {
     public static final int A_CYC_EXTRA_EXTR_FAN = 20494;
     public static final int A_CYC_EXTRA_SUPP_FAN = 20495;
     public static final int A_CYC_EXTRA_TIME = 20496;
+    public static final int A_CYC_AWAY_AIR_TEMP_TARGET = 20502;
+    public static final int A_CYC_HOME_AIR_TEMP_TARGET = 20508;
+    public static final int A_CYC_BOOST_AIR_TEMP_TARGET = 20514;
     public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
 
     public static final int STATE_HOME = 0;
@@ -79,6 +82,9 @@ public final class ValloxProtocol {
             double supplyCellAirTempC,
             double supplyAirTempC,
             int rhPct,
+            double homeTargetTempC,
+            double awayTargetTempC,
+            double boostTargetTempC,
             double extraTargetTempC,
             int extraExtractFanPct,
             int extraSupplyFanPct,
@@ -91,6 +97,16 @@ public final class ValloxProtocol {
 
         public boolean isBypass() {
             return cellState == CELL_BYPASS;
+        }
+
+        public double activeTargetTempC() {
+            if (extraTimerMinutes > 0) {
+                return extraTargetTempC;
+            }
+            if (boostTimerMinutes > 0) {
+                return boostTargetTempC;
+            }
+            return state == STATE_AWAY ? awayTargetTempC : homeTargetTempC;
         }
     }
 
@@ -159,6 +175,9 @@ public final class ValloxProtocol {
                 centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_CELL_AIR)),
                 centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_AIR)),
                 readReg(words, A_CYC_RH_VALUE),
+                centiKelvinToCelsius(readReg(words, A_CYC_HOME_AIR_TEMP_TARGET)),
+                centiKelvinToCelsius(readReg(words, A_CYC_AWAY_AIR_TEMP_TARGET)),
+                centiKelvinToCelsius(readReg(words, A_CYC_BOOST_AIR_TEMP_TARGET)),
                 centiKelvinToCelsius(readReg(words, A_CYC_EXTRA_AIR_TEMP_TARGET)),
                 readReg(words, A_CYC_EXTRA_EXTR_FAN),
                 readReg(words, A_CYC_EXTRA_SUPP_FAN),
