@@ -4,6 +4,7 @@ import ee.knx.baos.BaosRestClient;
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
 import ee.knx.knx.KnxTunnelClient;
+import ee.knx.model.CoolingTimer;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
@@ -36,6 +37,7 @@ public final class SnapshotBuilder {
             KnxTunnelClient knxTunnel,
             CoolingService coolingService,
             List<BaosRestClient.BaosTimer> timers,
+            CoolingTimerService coolingTimerService,
             TelegramLog telegramLog
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
@@ -50,6 +52,7 @@ public final class SnapshotBuilder {
         ));
         root.put("groupAddresses", buildGroupAddresses(states));
         root.put("timers", buildTimers(timers, discoveredRoomNames));
+        root.put("coolingTimers", buildCoolingTimers(coolingTimerService));
         root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
         root.put("telegrams", telegramLog.recentMaps());
         root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
@@ -310,6 +313,51 @@ public final class SnapshotBuilder {
         list.sort(Comparator
                 .comparing(SnapshotBuilder::timerRoomTargetSortKey, String.CASE_INSENSITIVE_ORDER)
                 .thenComparingInt(SnapshotBuilder::timerTimeSortSeconds)
+                .thenComparing(m -> {
+                    String desc = Json.asString(m.get("description"));
+                    return desc != null ? desc : "";
+                }, String.CASE_INSENSITIVE_ORDER)
+                .thenComparingInt(m -> {
+                    Integer id = Json.asInt(m.get("id"));
+                    return id != null ? id : 0;
+                }));
+        return list;
+    }
+
+    private static List<Map<String, Object>> buildCoolingTimers(CoolingTimerService coolingTimerService) {
+        if (coolingTimerService == null) {
+            return List.of();
+        }
+        List<CoolingTimer> source = coolingTimerService.timers();
+        List<Map<String, Object>> list = new ArrayList<>(source.size());
+        for (CoolingTimer t : source) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", t.id());
+            m.put("kind", "cooling");
+            m.put("description", t.name());
+            m.put("enabled", t.enabled());
+            m.put("durationMinutes", t.durationMinutes());
+            m.put("targetValue", t.durationMinutes());
+            m.put("formattedValue", t.durationMinutes() + " min");
+            m.put("daysOfWeek", t.daysOfWeek());
+            m.put("hour", t.hour());
+            m.put("minute", t.minute());
+            m.put("second", 0);
+            m.put("timeFormatted", t.timeFormatted());
+            m.put("roomId", RoomId.APARTMENT.id());
+            m.put("roomName", RoomId.APARTMENT.displayName());
+            m.put("targetLabel", "Cooling");
+            m.put("targetGa", null);
+            CoolingTimerService.TriggerResult last = coolingTimerService.lastTriggerResult(t.id());
+            if (last != null) {
+                m.put("lastTriggeredAt", last.triggeredAt().toString());
+                m.put("lastTriggerStarted", last.started());
+                m.put("lastTriggerMessage", last.message());
+            }
+            list.add(m);
+        }
+        list.sort(Comparator
+                .comparingInt(SnapshotBuilder::timerTimeSortSeconds)
                 .thenComparing(m -> {
                     String desc = Json.asString(m.get("description"));
                     return desc != null ? desc : "";

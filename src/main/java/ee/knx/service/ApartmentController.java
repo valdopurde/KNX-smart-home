@@ -16,6 +16,7 @@ import ee.knx.vallox.ValloxWebSocketClient;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,6 +51,7 @@ public final class ApartmentController implements AutoCloseable {
     private final DemoSimulator demoSimulator;
     private final ValloxClient valloxClient;
     private final CoolingService coolingService;
+    private final CoolingTimerService coolingTimerService;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "knx-scheduler");
@@ -81,14 +83,17 @@ public final class ApartmentController implements AutoCloseable {
         this.valloxClient = valloxClient;
         this.coolingService = new CoolingService(valloxClient, states, discoveredRoomNames,
                 valloxEventLog, sseHub, this::broadcastState);
+        this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastState);
     }
 
     public void start() {
         if (config.demoMode()) {
             LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
             this.deviceInfo = demoSimulator.initState(timerService);
+            this.coolingTimerService.initDemoTimers();
             this.coolingService.pollQuietly();
             scheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
+            scheduler.scheduleAtFixedRate(this::checkCoolingTimersQuietly, 15, 15, TimeUnit.SECONDS);
             if (valloxClient instanceof DemoValloxClient demoVallox) {
                 scheduler.scheduleAtFixedRate(() -> {
                     if (demoVallox.tickMinute()) {
@@ -99,8 +104,9 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
 
-        // Restore last known bus-only states from local cache so startup never transmits GroupValueRead.
+        // Restore last known bus-only states & local Cooling timers from knx-state.json.
         stateStore.loadInto(states);
+        coolingTimerService.loadFromStore();
 
         this.baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile());
         this.timerService.attachBaosClient(this.baosClient);
@@ -116,6 +122,16 @@ public final class ApartmentController implements AutoCloseable {
         scheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
         // Poll Vallox every 1 minute (60s default) for live A_CYC_EXTRA_TIMER countdown & bypass state.
         scheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
+        // Check app-managed Cooling timers every 15 seconds.
+        scheduler.scheduleAtFixedRate(this::checkCoolingTimersQuietly, 15, 15, TimeUnit.SECONDS);
+    }
+
+    private void checkCoolingTimersQuietly() {
+        try {
+            coolingTimerService.checkAndTriggerDueTimers(ZonedDateTime.now());
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Cooling timer scheduler error: " + ex.getMessage());
+        }
     }
 
     private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
@@ -273,6 +289,7 @@ public final class ApartmentController implements AutoCloseable {
 
     void loadPersistedState() {
         stateStore.loadInto(states);
+        coolingTimerService.loadFromStore();
     }
 
     public void refreshAll() {
@@ -348,6 +365,30 @@ public final class ApartmentController implements AutoCloseable {
 
     public CoolingService coolingService() {
         return coolingService;
+    }
+
+    public CoolingTimerService coolingTimerService() {
+        return coolingTimerService;
+    }
+
+    public int createCoolingTimer(
+            String rawName, int durationMinutes, List<String> rawDays, int hour, int minute
+    ) {
+        return coolingTimerService.createTimer(rawName, durationMinutes, rawDays, hour, minute);
+    }
+
+    public void updateCoolingTimer(
+            int timerId, String rawName, int durationMinutes, List<String> rawDays, int hour, int minute
+    ) {
+        coolingTimerService.updateTimer(timerId, rawName, durationMinutes, rawDays, hour, minute);
+    }
+
+    public void setCoolingTimerEnabled(int timerId, boolean enabled) {
+        coolingTimerService.setTimerEnabled(timerId, enabled);
+    }
+
+    public void deleteCoolingTimer(int timerId) {
+        coolingTimerService.deleteTimer(timerId);
     }
 
     public void setComfortMode(boolean on) throws IOException {
@@ -501,6 +542,7 @@ public final class ApartmentController implements AutoCloseable {
                 knxTunnel,
                 coolingService,
                 timerService.timers(),
+                coolingTimerService,
                 telegramLog
         );
     }

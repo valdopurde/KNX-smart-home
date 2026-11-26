@@ -40,8 +40,8 @@ function renderState(nextState) {
 
   renderApartment(nextState.apartment || {});
   renderRooms(nextState.rooms || []);
-  renderScheduleChart(nextState.rooms || [], nextState.timers || []);
-  renderTimers(nextState.timers || []);
+  renderScheduleChart(nextState.rooms || [], nextState.timers || [], nextState.coolingTimers || []);
+  renderTimers(nextState.timers || [], nextState.coolingTimers || []);
   renderGaTable(nextState.groupAddresses || []);
   renderBaosInfo(baos, tunnel, vallox);
 }
@@ -75,7 +75,7 @@ $("btn-refresh").addEventListener("click", async () => {
 
 setInterval(() => {
   refreshRelativeTimes();
-  if (state) renderScheduleChart(state.rooms || [], state.timers || []);
+  if (state) renderScheduleChart(state.rooms || [], state.timers || [], state.coolingTimers || []);
 }, 60000);
 
 loadInitial();

@@ -9,7 +9,9 @@ globalThis.document ??= {
 
 const {
   areaPathFromSegments,
+  buildCoolingSchedule,
   buildRoomSchedule,
+  coolingAtMinute,
   fmtMinutes,
   stepPathFromSegments,
   valueAtMinute
@@ -93,5 +95,33 @@ describe("schedule-chart pure scheduling logic", () => {
     const yOf = (t) => 100 - t;
     assert.equal(stepPathFromSegments(segs, xOf, yOf), "M 0.0 80.0 L 72.0 80.0 L 72.0 78.0 L 144.0 78.0");
     assert.equal(areaPathFromSegments(segs, xOf, yOf, 120), "M 0.0 80.0 L 72.0 80.0 L 72.0 78.0 L 144.0 78.0 L 144.0 120.0 L 0.0 120.0 Z");
+  });
+
+  it("builds Cooling schedule windows including midnight carry-over and filters disabled timers", () => {
+    const coolingTimers = [
+      { id: 1, enabled: true, description: "Late Sun Cool", durationMinutes: 35, hour: 23, minute: 40, daysOfWeek: ["sun"] },
+      { id: 2, enabled: true, description: "Mon Evening", durationMinutes: 25, hour: 21, minute: 30, daysOfWeek: ["mon"] },
+      { id: 3, enabled: false, description: "Disabled", durationMinutes: 20, hour: 12, minute: 0, daysOfWeek: ["mon"] }
+    ];
+
+    const sunWindows = buildCoolingSchedule(coolingTimers, "sun");
+    assert.equal(sunWindows.length, 1);
+    assert.equal(sunWindows[0].start, 23 * 60 + 40);
+    assert.equal(sunWindows[0].end, 1440);
+    assert.equal(sunWindows[0].isCarryOver, false);
+
+    const monWindows = buildCoolingSchedule(coolingTimers, "mon");
+    assert.equal(monWindows.length, 2);
+    // Carry-over from Sunday 23:40 + 35min -> 00:00..00:15 on Monday
+    assert.equal(monWindows[0].start, 0);
+    assert.equal(monWindows[0].end, 15);
+    assert.equal(monWindows[0].isCarryOver, true);
+    // Monday 21:30 + 25min -> 21:30..21:55
+    assert.equal(monWindows[1].start, 21 * 60 + 30);
+    assert.equal(monWindows[1].end, 21 * 60 + 55);
+
+    assert.equal(coolingAtMinute(monWindows, 10).length, 1);
+    assert.equal(coolingAtMinute(monWindows, 15).length, 0);
+    assert.equal(coolingAtMinute(monWindows, 21 * 60 + 45)[0].label, "Mon Evening");
   });
 });

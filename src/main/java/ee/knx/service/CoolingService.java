@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.json.Json;
+import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.vallox.ValloxClient;
@@ -134,11 +135,24 @@ public final class CoolingService implements AutoCloseable {
         }
     }
 
+    public record TimerTriggerOutcome(boolean started, String message) {}
+
     /**
-     * Start the 25-minute cooling cycle on Vallox via A_CYC_EXTRA_TIMER (4614).
+     * Start the default 25-minute cooling cycle on Vallox via A_CYC_EXTRA_TIMER (4614).
      * If already RUNNING, this is a no-op as required.
      */
     public CoolingStatus startCooling() throws IOException {
+        return startCooling(COOLING_DURATION_MINUTES, "UI");
+    }
+
+    /**
+     * Start a cooling cycle of custom duration (1..59 min) on Vallox via A_CYC_EXTRA_TIMER (4614).
+     */
+    public CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
+        if (durationMinutes < CoolingTimer.MIN_DURATION_MINUTES
+                || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
+            throw new IllegalArgumentException("Cooling duration must be between 1 and 59 minutes");
+        }
         synchronized (lock) {
             CoolingStatus current = evaluate();
             if (STATE_RUNNING.equals(current.state())) {
@@ -147,42 +161,76 @@ public final class CoolingService implements AutoCloseable {
             if (!STATE_ENABLED.equals(current.state())) {
                 throw new IllegalArgumentException(String.join(" · ", current.disabledReasons()));
             }
-
-            Boolean knxVentHome = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
-            ValloxProtocol.ValloxData data = this.latestData;
-            if (data != null) {
-                this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
-            } else if (knxVentHome != null) {
-                this.previousProfileHome = knxVentHome;
-            } else {
-                this.previousProfileHome = Boolean.TRUE;
-            }
-
-            Map<Integer, Integer> writes = buildStartCoolingWrites(data);
-            String writeSummary = formatWriteSummary(writes);
-            try {
-                valloxClient.writeRegisters(writes);
-                recordEvent("TX", "WRITE_DATA",
-                        writeSummary,
-                        String.format(Locale.ROOT,
-                                "Start Cooling %dmin (target=%.1f°C, sup=%d%%, ext=%d%%)",
-                                COOLING_DURATION_MINUTES, COOLING_TARGET_TEMP_C,
-                                COOLING_SUPPLY_FAN_PCT, COOLING_EXTRACT_FAN_PCT));
-                ValloxProtocol.ValloxData updated = valloxClient.readTables();
-                this.latestData = updated;
-                recordReadEvent(updated);
-            } catch (IOException ex) {
-                recordEvent("ERR", "WRITE_DATA",
-                        writeSummary,
-                        ex.getMessage());
-                throw ex;
-            }
+            executeStartCoolingLocked(durationMinutes, sourceLabel);
         }
         onStateChanged.run();
         return evaluate();
     }
 
+    /**
+     * Triggered by an app-managed Cooling timer. Applies the same safety & eligibility checks
+     * as manual Cooling and logs skips clearly into ValloxEventLog.
+     */
+    public TimerTriggerOutcome startCoolingFromTimer(String timerName, int durationMinutes) throws IOException {
+        if (durationMinutes < CoolingTimer.MIN_DURATION_MINUTES
+                || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
+            throw new IllegalArgumentException("Cooling duration must be between 1 and 59 minutes");
+        }
+        synchronized (lock) {
+            CoolingStatus current = evaluate();
+            if (STATE_RUNNING.equals(current.state())) {
+                String msg = "Already running (" + current.remainingMinutes() + " min left)";
+                recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
+                return new TimerTriggerOutcome(false, msg);
+            }
+            if (!STATE_ENABLED.equals(current.state())) {
+                String msg = String.join(" · ", current.disabledReasons());
+                recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
+                return new TimerTriggerOutcome(false, msg);
+            }
+            executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
+        }
+        onStateChanged.run();
+        return new TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
+    }
+
+    private void executeStartCoolingLocked(int durationMinutes, String sourceLabel) throws IOException {
+        Boolean knxVentHome = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
+        ValloxProtocol.ValloxData data = this.latestData;
+        if (data != null) {
+            this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+        } else if (knxVentHome != null) {
+            this.previousProfileHome = knxVentHome;
+        } else {
+            this.previousProfileHome = Boolean.TRUE;
+        }
+
+        Map<Integer, Integer> writes = buildStartCoolingWrites(data, durationMinutes);
+        String writeSummary = formatWriteSummary(writes);
+        try {
+            valloxClient.writeRegisters(writes);
+            recordEvent("TX", "WRITE_DATA",
+                    writeSummary,
+                    String.format(Locale.ROOT,
+                            "%s: Start Cooling %dmin (target=%.1f°C, sup=%d%%, ext=%d%%)",
+                            sourceLabel, durationMinutes, COOLING_TARGET_TEMP_C,
+                            COOLING_SUPPLY_FAN_PCT, COOLING_EXTRACT_FAN_PCT));
+            ValloxProtocol.ValloxData updated = valloxClient.readTables();
+            this.latestData = updated;
+            recordReadEvent(updated);
+        } catch (IOException ex) {
+            recordEvent("ERR", "WRITE_DATA",
+                    writeSummary,
+                    ex.getMessage());
+            throw ex;
+        }
+    }
+
     static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data) {
+        return buildStartCoolingWrites(data, COOLING_DURATION_MINUTES);
+    }
+
+    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
         int targetTempRaw = ValloxProtocol.celsiusToCentiKelvin(COOLING_TARGET_TEMP_C);
         if (data == null || Math.abs(data.extraTargetTempC() - COOLING_TARGET_TEMP_C) > 0.05) {
@@ -197,7 +245,7 @@ public final class CoolingService implements AutoCloseable {
         if (data == null || !data.extraTimerEnabled()) {
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
         }
-        writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, COOLING_DURATION_MINUTES);
+        writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, durationMinutes);
         return writes;
     }
 

@@ -136,6 +136,14 @@ public final class WebServer implements AutoCloseable {
                 handleTimerItem(ex, method, path);
                 return;
             }
+            if ("/api/cooling-timers".equals(path) && "POST".equals(method)) {
+                handleCreateCoolingTimer(ex);
+                return;
+            }
+            if (path.startsWith("/api/cooling-timers/")) {
+                handleCoolingTimerItem(ex, method, path);
+                return;
+            }
             if ("POST".equals(method) && "/api/ga/read".equals(path)) {
                 Map<String, Object> body = readJsonBody(ex);
                 String ga = Json.asString(body.get("ga"));
@@ -271,6 +279,73 @@ public final class WebServer implements AutoCloseable {
                 return;
             }
             controller.setTimerEnabled(timerId, enabled);
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
+            return;
+        }
+        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
+    }
+
+    private record CoolingTimerRequest(
+            String name,
+            int durationMinutes,
+            List<String> days,
+            int hour,
+            int minute) {
+    }
+
+    private static CoolingTimerRequest parseCoolingTimerRequest(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonBody(ex);
+        String name = Json.asString(body.get("name"));
+        Integer duration = Json.asInt(body.get("durationMinutes"));
+        Integer hour = Json.asInt(body.get("hour"));
+        Integer minute = Json.asInt(body.get("minute"));
+        List<Object> rawDays = Json.asList(body.get("days"));
+        if (name == null || duration == null || hour == null || minute == null || rawDays == null) {
+            throw new IllegalArgumentException(
+                    "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required");
+        }
+        List<String> days = rawDays.stream().map(String::valueOf).toList();
+        return new CoolingTimerRequest(name, duration, days, hour, minute);
+    }
+
+    private void handleCreateCoolingTimer(HttpExchange ex) throws IOException {
+        CoolingTimerRequest req = parseCoolingTimerRequest(ex);
+        int id = controller.createCoolingTimer(req.name(), req.durationMinutes(), req.days(), req.hour(), req.minute());
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("ok", true);
+        resp.put("id", id);
+        sendJson(ex, 201, resp);
+    }
+
+    private void handleCoolingTimerItem(HttpExchange ex, String method, String path) throws IOException {
+        String rest = path.substring("/api/cooling-timers/".length());
+        String[] parts = rest.split("/");
+        int timerId;
+        try {
+            timerId = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException nfe) {
+            sendError(ex, 400, "Invalid cooling timer id: " + parts[0]);
+            return;
+        }
+        if (parts.length == 1 && "PUT".equals(method)) {
+            CoolingTimerRequest req = parseCoolingTimerRequest(ex);
+            controller.updateCoolingTimer(timerId, req.name(), req.durationMinutes(), req.days(), req.hour(), req.minute());
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
+            return;
+        }
+        if (parts.length == 1 && "DELETE".equals(method)) {
+            controller.deleteCoolingTimer(timerId);
+            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
+            return;
+        }
+        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
+            Map<String, Object> body = readJsonBody(ex);
+            Boolean enabled = Json.asBoolean(body.get("enabled"));
+            if (enabled == null) {
+                sendError(ex, 400, "Missing boolean field 'enabled'");
+                return;
+            }
+            controller.setCoolingTimerEnabled(timerId, enabled);
             sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
             return;
         }

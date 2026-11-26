@@ -5,6 +5,7 @@ const ROOM_COLORS = {
   elutuba: "#38bdf8",
   magamistuba: "#10b981"
 };
+const COOLING_COLOR = "#06b6d4";
 const FALLBACK_COLORS = ["#f59e0b", "#38bdf8", "#10b981", "#a78bfa"];
 const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -12,6 +13,7 @@ let selectedScheduleDay = JS_DAY_TO_KEY[new Date().getDay()];
 const hiddenScheduleRooms = new Set();
 let lastScheduleSig = null;
 let scheduleSeriesCache = [];
+let scheduleCoolingCache = [];
 let scheduleScaleCache = null;
 let getStateRef = () => null;
 
@@ -160,6 +162,65 @@ export function valueAtMinute(segments, min) {
   return segments[segments.length - 1];
 }
 
+export function buildCoolingSchedule(coolingTimers, dayKey) {
+  const active = (coolingTimers || []).filter((t) =>
+    t.enabled === true &&
+    typeof t.hour === "number" &&
+    typeof t.minute === "number" &&
+    typeof t.durationMinutes === "number" &&
+    t.durationMinutes > 0
+  );
+  if (!active.length) return [];
+
+  const windows = [];
+  const dayIdx = ALL_DAYS.indexOf(dayKey);
+  if (dayIdx >= 0) {
+    const prevKey = ALL_DAYS[(dayIdx - 1 + 7) % 7];
+    for (const t of active) {
+      if (!timerRunsOnDay(t, prevKey)) continue;
+      const startMin = t.hour * 60 + t.minute;
+      const endMin = startMin + t.durationMinutes;
+      if (endMin > 1440) {
+        const carryEnd = Math.min(1440, endMin - 1440);
+        windows.push({
+          id: t.id,
+          start: 0,
+          end: carryEnd,
+          durationMinutes: t.durationMinutes,
+          label: t.description || `Cooling #${t.id}`,
+          fullRangeLabel: `${DAY_LABELS[prevKey]} ${fmtMinutes(startMin)}–${fmtMinutes(carryEnd)}`,
+          isCarryOver: true
+        });
+      }
+    }
+  }
+
+  for (const t of active) {
+    if (!timerRunsOnDay(t, dayKey)) continue;
+    const startMin = Math.max(0, Math.min(1439, t.hour * 60 + t.minute));
+    const rawEnd = startMin + t.durationMinutes;
+    const endMin = Math.min(1440, rawEnd);
+    const rangeEndLabel = rawEnd > 1440 ? `${fmtMinutes(rawEnd - 1440)} (+1d)` : fmtMinutes(endMin);
+    windows.push({
+      id: t.id,
+      start: startMin,
+      end: endMin,
+      durationMinutes: t.durationMinutes,
+      label: t.description || `Cooling #${t.id}`,
+      fullRangeLabel: `${fmtMinutes(startMin)}–${rangeEndLabel}`,
+      isCarryOver: false
+    });
+  }
+
+  windows.sort((a, b) => a.start - b.start || a.end - b.end || (a.id || 0) - (b.id || 0));
+  return windows;
+}
+
+export function coolingAtMinute(coolingWindows, min) {
+  if (!Array.isArray(coolingWindows) || !coolingWindows.length) return [];
+  return coolingWindows.filter((w) => min >= w.start && min < w.end);
+}
+
 function renderScheduleDayPills() {
   const wrap = $("schedule-day-pills");
   if (!wrap) return;
@@ -177,12 +238,12 @@ function renderScheduleDayPills() {
       selectedScheduleDay = btn.dataset.schedDay;
       lastScheduleSig = null;
       const st = getStateRef();
-      if (st) renderScheduleChart(st.rooms || [], st.timers || []);
+      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || []);
     });
   });
 }
 
-export function renderScheduleChart(rooms, timers) {
+export function renderScheduleChart(rooms, timers, coolingTimers = []) {
   const svg = $("schedule-chart");
   const wrap = $("schedule-chart-wrap");
   const legendEl = $("schedule-legend");
@@ -204,7 +265,9 @@ export function renderScheduleChart(rooms, timers) {
     rooms: (rooms || []).map((r) => [r.id, r.name, r.setpoint]),
     timers: (timers || [])
       .filter((t) => t.dpt === "9.001")
-      .map((t) => [t.id, t.enabled, t.roomId, t.targetValue, t.hour, t.minute, t.second, t.daysOfWeek, t.description])
+      .map((t) => [t.id, t.enabled, t.roomId, t.targetValue, t.hour, t.minute, t.second, t.daysOfWeek, t.description]),
+    coolingTimers: (coolingTimers || [])
+      .map((t) => [t.id, t.enabled, t.durationMinutes, t.hour, t.minute, t.daysOfWeek, t.description])
   });
   if (sig === lastScheduleSig) return;
   lastScheduleSig = sig;
@@ -218,6 +281,11 @@ export function renderScheduleChart(rooms, timers) {
     return { ...built, color, hidden: hiddenScheduleRooms.has(room.id) };
   });
   scheduleSeriesCache = series;
+
+  const coolingWindows = buildCoolingSchedule(coolingTimers, selectedScheduleDay);
+  const coolingHidden = hiddenScheduleRooms.has("cooling");
+  const enabledCoolingCount = (coolingTimers || []).filter((t) => t.enabled === true).length;
+  scheduleCoolingCache = coolingHidden ? [] : coolingWindows;
 
   legendEl.innerHTML = "";
   for (const s of series) {
@@ -236,7 +304,30 @@ export function renderScheduleChart(rooms, timers) {
       else hiddenScheduleRooms.add(s.room.id);
       lastScheduleSig = null;
       const st = getStateRef();
-      renderScheduleChart(st?.rooms || [], st?.timers || []);
+      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || []);
+    });
+    legendEl.appendChild(btn);
+  }
+
+  if (enabledCoolingCount > 0) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "legend-chip" + (coolingHidden ? " off" : "");
+    const dayCount = coolingWindows.length;
+    const metaText = dayCount > 0
+      ? `${dayCount} run${dayCount === 1 ? "" : "s"}`
+      : `none ${DAY_LABELS[selectedScheduleDay]}`;
+    btn.innerHTML = `
+      <span class="legend-swatch" style="background:${COOLING_COLOR}"></span>
+      <span>Cooling</span>
+      <span class="legend-meta mono">${escapeHtml(metaText)}</span>
+    `;
+    btn.addEventListener("click", () => {
+      if (hiddenScheduleRooms.has("cooling")) hiddenScheduleRooms.delete("cooling");
+      else hiddenScheduleRooms.add("cooling");
+      lastScheduleSig = null;
+      const st = getStateRef();
+      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || []);
     });
     legendEl.appendChild(btn);
   }
@@ -294,8 +385,19 @@ export function renderScheduleChart(rooms, timers) {
     parts.push(`<text class="chart-axis-text" x="${x}" y="${H - 7}" text-anchor="${anchor}">${String(h).padStart(2, "0")}:00</text>`);
   }
 
-  if (!visibleSeries.length) {
-    parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No room setpoint data visible</text>`);
+  if (!coolingHidden && coolingWindows.length > 0) {
+    for (const cw of coolingWindows) {
+      const x1 = xOf(cw.start);
+      const x2 = xOf(cw.end);
+      const rectW = Math.max(4, x2 - x1);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.16" rx="3"/>`);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}" rx="2"/>`);
+      parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${COOLING_COLOR}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>`);
+    }
+  }
+
+  if (!visibleSeries.length && (!coolingWindows.length || coolingHidden)) {
+    parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
   } else {
     for (const s of visibleSeries) {
       parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
@@ -354,6 +456,13 @@ export function initScheduleChart(getState) {
         }
       }
     }
+    for (const cw of scheduleCoolingCache) {
+      const d = Math.abs(cw.start - min);
+      if (d < bestSnapDist) {
+        bestSnapDist = d;
+        snapped = cw.start;
+      }
+    }
     min = Math.max(0, Math.min(1439, snapped));
 
     const hoverLayer = svg.querySelector("#chart-hover-layer");
@@ -382,7 +491,16 @@ export function initScheduleChart(getState) {
       `;
     }).join("");
 
-    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}`;
+    const activeCooling = coolingAtMinute(scheduleCoolingCache, min);
+    const coolingHtml = activeCooling.map((cw) => `
+      <div class="st-row">
+        <span class="st-room"><span class="legend-swatch" style="background:${COOLING_COLOR}"></span>Cooling</span>
+        <span class="st-val">${cw.durationMinutes} min</span>
+      </div>
+      <div class="st-src">${escapeHtml(cw.label)} (${escapeHtml(cw.fullRangeLabel)})</div>
+    `).join("");
+
+    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${coolingHtml}`;
     tt.classList.remove("hidden");
 
     const relX = clientX - rect.left;
@@ -405,7 +523,7 @@ export function initScheduleChart(getState) {
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => {
       const st = getStateRef();
-      if (st) renderScheduleChart(st.rooms || [], st.timers || []);
+      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || []);
     }).observe(wrap);
   }
 }
