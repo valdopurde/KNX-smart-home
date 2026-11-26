@@ -26,7 +26,7 @@ java -jar target/knx-control.jar --demo --port 8080
 - **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
 - **`--secret <path>` (or `--secret=<path>`):** Sets the `secret.json` path explicitly regardless of working directory (recommended under `systemd`). `knx-state.json` defaults to the same directory as `secret.json`, so keep that directory writable by the service user.
 
-Open `http://localhost:8080` (or `http://<raspberry-pi-ip>:8080`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
+Open `http://localhost:8080` (or `http://server.local:8080` / `http://192.168.0.72:8080`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
 ---
 
@@ -45,6 +45,17 @@ Open `http://localhost:8080` (or `http://<raspberry-pi-ip>:8080`). For full CLI 
   - **Startup:** Restores cached bus-only states from `knx-state.json` (`--state-file` / `KNX_STATE_FILE`), then performs a **one-time** staggered `GroupValueRead` for the 3 per-room Away/Home GAs only (`5/1/5` at +2s, `5/2/3` at +5s, `5/3/3` at +8s) to refresh the cache. Never repeated on reconnects or Refresh.
   - **Runtime:** Listens passively to KNXnet/IP Tunnelling (`UDP 3671`) and polls BAOS REST via HTTP `GET` every **5 minutes** (`300s` default via `--poll-seconds` / `KNX_POLL_SECONDS`). Automatically updates `knx-state.json` when wall controllers or the UI change bus-only states.
   - **Protected GAs:** Never sends `GroupValueRead` to `5/0/2` (Comfort mode), BAOS-exposed GAs, or `5/1/1` (Bathroom status object).
+
+---
+
+## Fireplace Mode API (Shelly Plug S Gen3)
+
+Designed for **Shelly Plug S Gen3** (`http://192.168.0.190/`). Both `GET` and `POST` are supported for Shelly **Actions ("Hit URL")** against `server.local` (`192.168.0.72`):
+
+- **Enable (59 min + 1-min plug polling):** `http://server.local:8080/api/fireplace/on`
+- **Disable (stop & restore previous Home/Away profile):** `http://server.local:8080/api/fireplace/off`
+
+While active via API, the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W`, Fireplace exits and restores Vallox to its previous profile; if `> 100 W` after 59 min without an `/off` call, a new 59-min session starts automatically.
 
 ---
 
@@ -232,9 +243,6 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 - `inspect_baos.py` — Lists BAOS 777 rooms, functions, datapoint IDs, KNX group addresses, DPTs, and current values.
 - `baos_rest.py` — Inspects REST API state (`status`, `timers`) and reads/writes/logs the 10 BAOS datapoints (`read-dp`, `set-dp`, `history`).
 - `knx_sniff.py` — Passive KNX bus sniffer over KNXnet/IP Tunnelling (`192.168.0.18:3671`).
-- `inspect_vallox.py` — Read-only Vallox 096 MV L inspector over WebSocket `READ_TABLES` (`ws://192.168.0.193:80/`).
-- `vallox_ctl.py` — CLI for Vallox status, RAM timer overrides (`cooling`, `boost`, `fireplace`, `profile`), `extra-config`, `faults`, and register read/write.
-- `vallox_watch.py` — Read-only live Vallox telemetry watcher (temperatures, cell/bypass mode, RPM, RH, efficiency %, timer countdowns) with optional CSV logging (`>= 20s` poll interval).
 - `inspect_vallox.py` — Read-only Vallox 096 MV L inspector over WebSocket `READ_TABLES` (`ws://192.168.0.193:80/`).
 - `vallox_ctl.py` — CLI for Vallox status, RAM timer overrides (`cooling`, `boost`, `fireplace`, `profile`), `extra-config`, `faults`, and register read/write.
 - `vallox_watch.py` — Read-only live Vallox telemetry watcher (temperatures, cell/bypass mode, RPM, RH, efficiency %, timer countdowns) with optional CSV logging (`>= 20s` poll interval).
