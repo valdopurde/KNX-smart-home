@@ -21,6 +21,12 @@ java -Xms16m -Xmx64m -XX:+UseSerialGC \
 java -jar target/knx-control.jar --demo --port 8080
 ```
 
+## Deployment
+# copy file & restart service
+```bash
+mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/home/valdo/KNX/knx-control.jar.new && ssh -t valdo@server.local '~/KNX/deploy.sh'
+```
+
 - **Java 21+ required:** Compiled with `--release 21` (`java -version` on the Raspberry Pi must be 21+).
 - **`-Djava.net.preferIPv4Stack=true`:** Avoids dual-stack socket issues for 4-byte IPv4 KNXnet/IP UDP tunnelling addresses.
 - **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
