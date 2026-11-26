@@ -1,9 +1,11 @@
 package ee.knx.service;
 
+import ee.knx.json.Json;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
+import ee.knx.web.SseHub;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -49,6 +51,8 @@ public final class CoolingService implements AutoCloseable {
     private final ValloxClient valloxClient;
     private final Map<String, GaValueState> states;
     private final Map<String, String> discoveredRoomNames;
+    private final ValloxEventLog eventLog;
+    private final SseHub sseHub;
     private final Runnable onStateChanged;
     private final Object lock = new Object();
 
@@ -61,10 +65,27 @@ public final class CoolingService implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
     ) {
+        this(valloxClient, states, discoveredRoomNames, new ValloxEventLog(), null, onStateChanged);
+    }
+
+    public CoolingService(
+            ValloxClient valloxClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            ValloxEventLog eventLog,
+            SseHub sseHub,
+            Runnable onStateChanged
+    ) {
         this.valloxClient = valloxClient;
         this.states = states;
         this.discoveredRoomNames = discoveredRoomNames;
+        this.eventLog = eventLog;
+        this.sseHub = sseHub;
         this.onStateChanged = onStateChanged;
+    }
+
+    public ValloxEventLog eventLog() {
+        return eventLog;
     }
 
     public ValloxClient client() {
@@ -93,6 +114,7 @@ public final class CoolingService implements AutoCloseable {
                     this.previousProfileHome = next.state() == ValloxProtocol.STATE_HOME;
                 }
             }
+            recordReadEvent(next);
             // Enforce safety stop if cooling is running on Vallox while any room is heating
             if (next.extraTimerMinutes() > 0 && anyRoomHeating(states)) {
                 stopCoolingAndRestorePreviousProfile("room entered heating mode");
@@ -103,6 +125,7 @@ public final class CoolingService implements AutoCloseable {
             }
         } catch (Exception ex) {
             LOG.log(Level.WARNING, "Vallox poll failed: " + ex.getMessage());
+            recordEvent("ERR", "READ_TABLES", "Poll failed", ex.getMessage());
             onStateChanged.run();
         }
     }
@@ -131,8 +154,20 @@ public final class CoolingService implements AutoCloseable {
                 this.previousProfileHome = Boolean.TRUE;
             }
 
-            valloxClient.setExtraTimer(COOLING_DURATION_MINUTES);
-            this.latestData = valloxClient.readTables();
+            try {
+                valloxClient.setExtraTimer(COOLING_DURATION_MINUTES);
+                recordEvent("TX", "WRITE_DATA",
+                        "4614=" + COOLING_DURATION_MINUTES + " (A_CYC_EXTRA_TIMER)",
+                        "Start Cooling " + COOLING_DURATION_MINUTES + "min");
+                ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                this.latestData = updated;
+                recordReadEvent(updated);
+            } catch (IOException ex) {
+                recordEvent("ERR", "WRITE_DATA",
+                        "4614=" + COOLING_DURATION_MINUTES,
+                        ex.getMessage());
+                throw ex;
+            }
         }
         onStateChanged.run();
         return evaluate();
@@ -147,12 +182,25 @@ public final class CoolingService implements AutoCloseable {
             this.previousProfileHome = home;
             ValloxProtocol.ValloxData data = this.latestData;
             if (data != null && data.extraTimerMinutes() > 0) {
+                int targetState = home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+                String profileName = home ? "Home" : "Away";
                 Map<Integer, Integer> writes = new LinkedHashMap<>();
                 writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
-                writes.put(ValloxProtocol.A_CYC_STATE,
-                        home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY);
-                valloxClient.writeRegisters(writes);
-                this.latestData = valloxClient.readTables();
+                writes.put(ValloxProtocol.A_CYC_STATE, targetState);
+                try {
+                    valloxClient.writeRegisters(writes);
+                    recordEvent("TX", "WRITE_DATA",
+                            "4614=0, 4609=" + targetState,
+                            "Stop Cooling -> " + profileName);
+                    ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                    this.latestData = updated;
+                    recordReadEvent(updated);
+                } catch (IOException ex) {
+                    recordEvent("ERR", "WRITE_DATA",
+                            "4614=0, 4609=" + targetState,
+                            ex.getMessage());
+                    throw ex;
+                }
             }
         }
     }
@@ -176,22 +224,48 @@ public final class CoolingService implements AutoCloseable {
                 return;
             }
             boolean restoreHome = resolvePreviousProfileHome(data);
+            int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+            String profileName = restoreHome ? "Home" : "Away";
             Map<Integer, Integer> writes = new LinkedHashMap<>();
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
-            writes.put(ValloxProtocol.A_CYC_STATE,
-                    restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY);
+            writes.put(ValloxProtocol.A_CYC_STATE, targetState);
             try {
-                LOG.info("Stopping Vallox Cooling 25min (" + reason + "), restoring profile="
-                        + (restoreHome ? "Home" : "Away"));
+                LOG.info("Stopping Vallox Cooling 25min (" + reason + "), restoring profile=" + profileName);
                 valloxClient.writeRegisters(writes);
-                this.latestData = valloxClient.readTables();
+                recordEvent("TX", "WRITE_DATA",
+                        "4614=0, 4609=" + targetState,
+                        "Safety stop (" + reason + ") -> " + profileName);
+                ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                this.latestData = updated;
+                recordReadEvent(updated);
                 stopped = true;
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "Failed stopping Vallox extra timer: " + ex.getMessage());
+                recordEvent("ERR", "WRITE_DATA",
+                        "4614=0, 4609=" + targetState,
+                        "Safety stop failed: " + ex.getMessage());
             }
         }
         if (stopped) {
             onStateChanged.run();
+        }
+    }
+
+    private void recordReadEvent(ValloxProtocol.ValloxData d) {
+        String profile = d.extraTimerMinutes() > 0
+                ? "Cooling(" + d.extraTimerMinutes() + "m)"
+                : (d.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away");
+        String summary = profile + " · " + d.cellStateLabel() + " · Extra=" + d.extraTimerMinutes() + "m";
+        String details = String.format(Locale.ROOT,
+                "fan=%d%% out=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
+                d.fanSpeedPct(), d.outdoorAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct());
+        recordEvent("RX", "READ_TABLES", summary, details);
+    }
+
+    private void recordEvent(String kind, String command, String summary, String details) {
+        ValloxEventLog.ValloxEventRecord rec = eventLog.record(kind, command, summary, details);
+        if (sseHub != null) {
+            sseHub.broadcast("valloxEvent", Json.stringify(rec.toMap()));
         }
     }
 

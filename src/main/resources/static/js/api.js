@@ -33,7 +33,7 @@ export function apiDelete(url) {
   return apiMutate("DELETE", url);
 }
 
-export function connectSse({ onOpen, onError, onState, onTelegram }) {
+export function connectSse({ onOpen, onError, onState, onTelegram, onValloxEvent }) {
   const es = new EventSource("/api/events");
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
@@ -49,6 +49,13 @@ export function connectSse({ onOpen, onError, onState, onTelegram }) {
       onTelegram?.(JSON.parse(ev.data));
     } catch (err) {
       console.error("Bad telegram event", err);
+    }
+  });
+  es.addEventListener("valloxEvent", (ev) => {
+    try {
+      onValloxEvent?.(JSON.parse(ev.data));
+    } catch (err) {
+      console.error("Bad valloxEvent", err);
     }
   });
   return es;

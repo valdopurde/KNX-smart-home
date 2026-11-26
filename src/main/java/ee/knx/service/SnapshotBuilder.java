@@ -52,6 +52,7 @@ public final class SnapshotBuilder {
         root.put("timers", buildTimers(timers, discoveredRoomNames));
         root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
         root.put("telegrams", telegramLog.recentMaps());
+        root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
         return root;
     }
 

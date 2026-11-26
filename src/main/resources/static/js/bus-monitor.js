@@ -3,6 +3,8 @@ import { $, escapeHtml, fmtTime, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui
 
 let telegrams = [];
 let logPaused = false;
+let valloxEvents = [];
+let valloxLogPaused = false;
 
 export function setTelegrams(list, onlyIfEmpty = false) {
   if (onlyIfEmpty && telegrams.length > 0) return;
@@ -14,6 +16,36 @@ export function pushTelegram(rec) {
   telegrams.unshift(rec);
   if (telegrams.length > 100) telegrams.pop();
   if (!logPaused) renderTelegrams();
+}
+
+export function setValloxEvents(list, onlyIfEmpty = false) {
+  if (onlyIfEmpty && valloxEvents.length > 0) return;
+  valloxEvents = Array.isArray(list) ? list.slice() : [];
+  renderValloxEvents();
+}
+
+export function pushValloxEvent(rec) {
+  valloxEvents.unshift(rec);
+  if (valloxEvents.length > 100) valloxEvents.pop();
+  if (!valloxLogPaused) renderValloxEvents();
+}
+
+export function renderValloxEvents() {
+  const log = $("vallox-log");
+  if (!log) return;
+  if (!valloxEvents.length) {
+    log.innerHTML = `<div style="color:#64748b">No Vallox WebSocket events captured yet…</div>`;
+    return;
+  }
+  log.innerHTML = valloxEvents.map((e) => `
+    <div class="vx-line">
+      <span>${escapeHtml(e.time)}</span>
+      <span class="vx-kind-${escapeHtml(e.kind)}">${escapeHtml(e.kind)}</span>
+      <span class="vx-cmd">${escapeHtml(e.command || "")}</span>
+      <span><strong>${escapeHtml(e.summary || "")}</strong></span>
+      <span class="vx-details" style="color:#94a3b8">${escapeHtml(e.details || "")}</span>
+    </div>
+  `).join("");
 }
 
 export function renderTelegrams() {
@@ -190,5 +222,16 @@ export function initBusMonitor() {
   $("btn-clear-log").addEventListener("click", () => {
     telegrams = [];
     renderTelegrams();
+  });
+
+  $("btn-pause-vallox-log")?.addEventListener("click", () => {
+    valloxLogPaused = !valloxLogPaused;
+    $("btn-pause-vallox-log").textContent = valloxLogPaused ? "Resume" : "Pause";
+    if (!valloxLogPaused) renderValloxEvents();
+  });
+
+  $("btn-clear-vallox-log")?.addEventListener("click", () => {
+    valloxEvents = [];
+    renderValloxEvents();
   });
 }

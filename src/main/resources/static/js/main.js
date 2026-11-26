@@ -3,7 +3,15 @@ import { $, initFloatingTooltips, initThemeAndTabs, setPill, toast } from "./ui.
 import { initDashboard, refreshRelativeTimes, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, renderScheduleChart } from "./schedule-chart.js";
 import { initTimers, renderTimers } from "./timers.js";
-import { initBusMonitor, pushTelegram, renderBaosInfo, renderGaTable, setTelegrams } from "./bus-monitor.js";
+import {
+  initBusMonitor,
+  pushTelegram,
+  pushValloxEvent,
+  renderBaosInfo,
+  renderGaTable,
+  setTelegrams,
+  setValloxEvents
+} from "./bus-monitor.js";
 
 let state = null;
 let sseLost = false;
@@ -42,6 +50,7 @@ async function loadInitial() {
   try {
     const data = await apiGet("/api/state");
     setTelegrams(data.telegrams || []);
+    setValloxEvents(data.valloxEvents || []);
     renderState(data);
   } catch (e) {
     toast("Failed to load initial state: " + e.message, "err");
@@ -84,9 +93,15 @@ connectSse({
     if (Array.isArray(data.telegrams)) {
       setTelegrams(data.telegrams, true);
     }
+    if (Array.isArray(data.valloxEvents)) {
+      setValloxEvents(data.valloxEvents, true);
+    }
     renderState(data);
   },
   onTelegram(rec) {
     pushTelegram(rec);
+  },
+  onValloxEvent(rec) {
+    pushValloxEvent(rec);
   }
 });

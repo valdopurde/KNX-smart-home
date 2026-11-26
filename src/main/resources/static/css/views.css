@@ -70,6 +70,18 @@
 .tg-kind-CON { color: #10b981; }
 .tg-kind-TX  { color: #f59e0b; }
 
+.vx-line {
+  display: grid;
+  grid-template-columns: 72px 44px 116px 260px 1fr;
+  gap: 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+}
+
+.vx-kind-RX  { color: #38bdf8; }
+.vx-kind-TX  { color: #f59e0b; }
+.vx-kind-ERR { color: #f87171; }
+
 .info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -369,6 +381,13 @@
   }
   .tg-line .tg-apci,
   .tg-line .tg-label {
+    display: none;
+  }
+  .vx-line {
+    grid-template-columns: 64px 36px 1fr;
+  }
+  .vx-line .vx-cmd,
+  .vx-line .vx-details {
     display: none;
   }
   .temps-row.dual {

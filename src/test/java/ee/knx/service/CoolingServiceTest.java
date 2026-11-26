@@ -204,6 +204,17 @@ class CoolingServiceTest {
                 assertEquals(0, vallox.readTables().extraTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
                 assertEquals("ENABLED", ctrl.coolingService().evaluate().state());
+
+                // Verify Vallox WebSocket event log captured RX polls, TX cooling start, safety stop, and user cancel
+                List<Object> vxEvents = Json.asList(ctrl.snapshot().get("valloxEvents"));
+                assertNotNull(vxEvents);
+                assertTrue(vxEvents.size() >= 6, "Expected poll + write events in valloxEvents");
+                assertTrue(vxEvents.stream().map(Json::asObject)
+                        .anyMatch(e -> "TX".equals(e.get("kind")) && Json.asString(e.get("summary")).contains("4614=25")));
+                assertTrue(vxEvents.stream().map(Json::asObject)
+                        .anyMatch(e -> "TX".equals(e.get("kind")) && Json.asString(e.get("details")).contains("Safety stop")));
+                assertTrue(vxEvents.stream().map(Json::asObject)
+                        .anyMatch(e -> "RX".equals(e.get("kind")) && "READ_TABLES".equals(e.get("command"))));
             }
         } finally {
             Files.deleteIfExists(stateFile);

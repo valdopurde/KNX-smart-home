@@ -44,6 +44,7 @@ public final class ApartmentController implements AutoCloseable {
     private final Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
     private final TelegramLog telegramLog = new TelegramLog();
+    private final ValloxEventLog valloxEventLog = new ValloxEventLog();
     private final StateStore stateStore;
     private final TimerService timerService;
     private final DemoSimulator demoSimulator;
@@ -78,7 +79,8 @@ public final class ApartmentController implements AutoCloseable {
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastState);
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::broadcastState);
         this.valloxClient = valloxClient;
-        this.coolingService = new CoolingService(valloxClient, states, discoveredRoomNames, this::broadcastState);
+        this.coolingService = new CoolingService(valloxClient, states, discoveredRoomNames,
+                valloxEventLog, sseHub, this::broadcastState);
     }
 
     public void start() {
