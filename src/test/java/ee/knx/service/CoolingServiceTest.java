@@ -328,34 +328,38 @@ class CoolingServiceTest {
             assertEquals(CoolingService.STATE_RUNNING, started.state());
             assertEquals(59, started.remainingMinutes());
             assertEquals("Fireplace 59min", started.buttonLabel());
-            assertTrue(started.apiManaged());
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(started.isActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
             assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
 
-            // 2. Poll while > 100W and timer still running -> stays in Fireplace mode without resetting timer
+            // 2. Poll while > 100W and timer > 1 min -> stays in Fireplace mode without resetting timer
             vallox.tickMinute(); // 58 min left
             svc.pollSmartPlugForFireplace();
             assertEquals(58, vallox.readTables().fireplaceTimerMinutes());
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
             assertEquals(142.5, svc.lastPlugWatts(), 0.01);
 
-            // 3. Simulate all 58 remaining minutes passing (timer reaches 0) with NO OFF call and plug still > 100W
-            for (int i = 0; i < 58; i++) {
+            // 3. Countdown reaches 1 minute remaining with NO OFF call and plug still > 100W -> renews to 59 min!
+            for (int i = 0; i < 57; i++) {
                 vallox.tickMinute();
             }
-            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(1, vallox.readTables().fireplaceTimerMinutes());
             plug.setPowerWatts(105.0);
             svc.pollSmartPlugForFireplace();
-            // Automatically starts a new 59-minute session!
+            // Seamlessly renews to 59 minutes without ever dropping out of Fireplace mode
             assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
 
             // 4. Plug drops to <= 100W (e.g. 100.0W boundary) -> exits Fireplace and restores previous Away profile
             plug.setPowerWatts(100.0);
             svc.pollSmartPlugForFireplace();
             assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
             assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
-            assertFalse(svc.isApiFireplaceActive());
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
 
             // 5. Explicit API OFF while running also stops Fireplace and restores previous Home profile
             vallox.setBaseProfileHome(true);
@@ -363,12 +367,14 @@ class CoolingServiceTest {
             plug.setPowerWatts(180.0);
             svc.startFireplaceFromApi();
             assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
 
             CoolingService.FireplaceStatus stopped = svc.stopFireplaceFromApi();
             assertEquals(CoolingService.STATE_ENABLED, stopped.state());
-            assertFalse(stopped.apiManaged());
-            assertFalse(svc.isApiFireplaceActive());
+            assertFalse(stopped.isActive());
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
             assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
             assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
 
@@ -382,25 +388,90 @@ class CoolingServiceTest {
             // 1st failure -> stays in Fireplace mode
             plug.setError(new java.io.IOException("Connection timed out"));
             svc.pollSmartPlugForFireplace();
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
             assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
 
             // Successful poll resets consecutive failure counter
             plug.setPowerWatts(155.0);
             svc.pollSmartPlugForFireplace();
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
             assertNull(svc.lastPlugError());
 
             // Now 2 consecutive failures -> exits Fireplace and restores Away profile
             plug.setError(new java.io.IOException("No route to host"));
             svc.pollSmartPlugForFireplace(); // failure 1/2
-            assertTrue(svc.isApiFireplaceActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
             assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
 
             svc.pollSmartPlugForFireplace(); // failure 2/2 -> exit!
-            assertFalse(svc.isApiFireplaceActive());
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
             assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
             assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+        }
+    }
+
+    @Test
+    void generalFireplacePlugPollingTurnsOffAccidentalAppOrValloxFireplaceAfterFirstPoll() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        vallox.setBaseProfileHome(false); // Previous profile is Away
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(2.5); // Appliance is OFF (<= 100W)
+
+        try (CoolingService svc = new CoolingService(vallox, plug, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
+
+            // Case 1: Accidental Fireplace click from App Web UI -> starts 1-minute plug polling,
+            // and exits Fireplace on the very first poll (<= 100W), restoring Away
+            CoolingService.FireplaceStatus uiStarted = svc.startFireplace();
+            assertEquals(CoolingService.STATE_RUNNING, uiStarted.state());
+            assertEquals(15, uiStarted.remainingMinutes());
+            assertTrue(uiStarted.isActive());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            svc.pollSmartPlugForFireplace();
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+
+            // Case 2: Accidental Fireplace activation on Vallox controller / MyVallox Web UI ->
+            // pollQuietly() detects active Fireplace, starts 1-minute plug polling, and first poll turns it off
+            vallox.setBaseProfileHome(true); // Previous profile is Home
+            svc.pollQuietly();
+            vallox.writeRegisters(Map.of(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 15));
+            svc.pollQuietly();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+            assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
+
+            svc.pollSmartPlugForFireplace();
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+            // Case 3: External Vallox activation while appliance IS running (> 100W) -> stays in Fireplace mode
+            plug.setPowerWatts(145.0);
+            vallox.writeRegisters(Map.of(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 15));
+            svc.pollQuietly();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            svc.pollSmartPlugForFireplace();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+            assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
         }
     }
 }

@@ -138,16 +138,16 @@ class WebServerIntegrationTest {
             assertEquals(Boolean.TRUE, apiFpOn.get("ok"));
             assertEquals("RUNNING", apiFpOn.get("state"));
             assertEquals(59, Json.asInt(apiFpOn.get("remainingMinutes")));
-            assertEquals(Boolean.TRUE, apiFpOn.get("apiManaged"));
+            assertEquals(Boolean.TRUE, apiFpOn.get("fireplaceActive"));
 
             Map<String, Object> apiFpStatus = getJson(http, base + "/api/fireplace");
             assertEquals("RUNNING", apiFpStatus.get("state"));
-            assertEquals(Boolean.TRUE, apiFpStatus.get("plugPolling"));
+            assertEquals(Boolean.TRUE, apiFpStatus.get("fireplaceActive"));
 
             Map<String, Object> apiFpOff = getJson(http, base + "/api/fireplace/off");
             assertEquals(Boolean.TRUE, apiFpOff.get("ok"));
             assertEquals("ENABLED", apiFpOff.get("state"));
-            assertEquals(Boolean.FALSE, apiFpOff.get("apiManaged"));
+            assertEquals(Boolean.FALSE, apiFpOff.get("fireplaceActive"));
 
             // Also supports POST /api/fireplace with {"enabled": true/false}
             assertEquals(200, postJson(http, base + "/api/fireplace", "{\"enabled\":true}").statusCode());

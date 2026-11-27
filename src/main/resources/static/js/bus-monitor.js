@@ -191,7 +191,7 @@ export function renderBaosInfo(baos, tunnel, vallox = {}) {
     const fansSup = isFireplace ? vallox.fireplaceSupplyFanPct : vallox.extraSupplyFanPct;
     const fansExt = isFireplace ? vallox.fireplaceExtractFanPct : vallox.extraExtractFanPct;
     let plugText = null;
-    if (vallox.fireplaceApiManaged) {
+    if (isFireplace) {
       if (vallox.smartPlugError) {
         plugText = `Polling 1m · Error: ${vallox.smartPlugError}`;
       } else if (typeof vallox.smartPlugWatts === "number") {
