@@ -371,6 +371,36 @@ class CoolingServiceTest {
             assertFalse(svc.isApiFireplaceActive());
             assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
             assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+            // 6. Unreachable smart plug: 1 failure stays active, a success resets counter, 2 consecutive failures exit Fireplace
+            vallox.setBaseProfileHome(false);
+            svc.pollQuietly();
+            plug.setPowerWatts(160.0);
+            svc.startFireplaceFromApi();
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+
+            // 1st failure -> stays in Fireplace mode
+            plug.setError(new java.io.IOException("Connection timed out"));
+            svc.pollSmartPlugForFireplace();
+            assertTrue(svc.isApiFireplaceActive());
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+
+            // Successful poll resets consecutive failure counter
+            plug.setPowerWatts(155.0);
+            svc.pollSmartPlugForFireplace();
+            assertTrue(svc.isApiFireplaceActive());
+            assertNull(svc.lastPlugError());
+
+            // Now 2 consecutive failures -> exits Fireplace and restores Away profile
+            plug.setError(new java.io.IOException("No route to host"));
+            svc.pollSmartPlugForFireplace(); // failure 1/2
+            assertTrue(svc.isApiFireplaceActive());
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+
+            svc.pollSmartPlugForFireplace(); // failure 2/2 -> exit!
+            assertFalse(svc.isApiFireplaceActive());
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
         }
     }
 }
