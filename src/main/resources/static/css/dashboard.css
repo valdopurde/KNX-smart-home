@@ -224,6 +224,11 @@
   font-size: 1.65rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  transition: color 0.15s;
+}
+
+.setpoint-num.is-pending {
+  color: var(--accent);
 }
 
 .sp-slider {
@@ -238,6 +243,16 @@
   font-size: 0.7rem;
   color: var(--text-muted);
   margin-top: 2px;
+}
+
+@media (pointer: coarse) {
+  .sp-slider,
+  .slider-ticks {
+    display: none;
+  }
+  .setpoint-controls {
+    margin-bottom: 0;
+  }
 }
 
 .room-meta {

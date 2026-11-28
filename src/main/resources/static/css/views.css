@@ -88,6 +88,25 @@
   gap: 16px;
 }
 
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 460px));
+  gap: 16px;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.settings-actions .action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .kv-list {
   margin: 0;
   display: grid;

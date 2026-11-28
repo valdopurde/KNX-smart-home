@@ -9,6 +9,7 @@ import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
+import ee.knx.model.ValloxTempTimer;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 
@@ -38,6 +39,7 @@ public final class SnapshotBuilder {
             CoolingService coolingService,
             List<BaosRestClient.BaosTimer> timers,
             CoolingTimerService coolingTimerService,
+            ValloxTempTimerService valloxTempTimerService,
             TelegramLog telegramLog
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
@@ -53,6 +55,7 @@ public final class SnapshotBuilder {
         root.put("groupAddresses", buildGroupAddresses(states));
         root.put("timers", buildTimers(timers, discoveredRoomNames));
         root.put("coolingTimers", buildCoolingTimers(coolingTimerService));
+        root.put("valloxTempTimers", buildValloxTempTimers(valloxTempTimerService));
         root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
         root.put("telegrams", telegramLog.recentMaps());
         root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
@@ -153,6 +156,8 @@ public final class SnapshotBuilder {
                 vallox.put("supplyAirTempC", vd.supplyAirTempC());
                 vallox.put("rhPct", vd.rhPct());
                 vallox.put("targetTempC", vd.activeTargetTempC());
+                vallox.put("homeTargetTempC", vd.homeTargetTempC());
+                vallox.put("awayTargetTempC", vd.awayTargetTempC());
                 vallox.put("extraTargetTempC", vd.extraTargetTempC());
                 vallox.put("extraExtractFanPct", vd.extraExtractFanPct());
                 vallox.put("extraSupplyFanPct", vd.extraSupplyFanPct());
@@ -379,6 +384,52 @@ public final class SnapshotBuilder {
             if (last != null) {
                 m.put("lastTriggeredAt", last.triggeredAt().toString());
                 m.put("lastTriggerStarted", last.started());
+                m.put("lastTriggerMessage", last.message());
+            }
+            list.add(m);
+        }
+        list.sort(Comparator
+                .comparingInt(SnapshotBuilder::timerTimeSortSeconds)
+                .thenComparing(m -> {
+                    String desc = Json.asString(m.get("description"));
+                    return desc != null ? desc : "";
+                }, String.CASE_INSENSITIVE_ORDER)
+                .thenComparingInt(m -> {
+                    Integer id = Json.asInt(m.get("id"));
+                    return id != null ? id : 0;
+                }));
+        return list;
+    }
+
+    private static List<Map<String, Object>> buildValloxTempTimers(ValloxTempTimerService valloxTempTimerService) {
+        if (valloxTempTimerService == null) {
+            return List.of();
+        }
+        List<ValloxTempTimer> source = valloxTempTimerService.timers();
+        List<Map<String, Object>> list = new ArrayList<>(source.size());
+        for (ValloxTempTimer t : source) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", t.id());
+            m.put("kind", "valloxTemp");
+            m.put("description", t.name());
+            m.put("enabled", t.enabled());
+            m.put("targetTempC", t.targetTempC());
+            m.put("targetValue", t.targetTempC());
+            m.put("formattedValue", String.format(java.util.Locale.ROOT, "%.1f °C", t.targetTempC()));
+            m.put("dpt", "vallox-temp");
+            m.put("daysOfWeek", t.daysOfWeek());
+            m.put("hour", t.hour());
+            m.put("minute", t.minute());
+            m.put("second", 0);
+            m.put("timeFormatted", t.timeFormatted());
+            m.put("roomId", RoomId.APARTMENT.id());
+            m.put("roomName", RoomId.APARTMENT.displayName());
+            m.put("targetLabel", "Vallox Target Temp");
+            m.put("targetGa", null);
+            ValloxTempTimerService.TriggerResult last = valloxTempTimerService.lastTriggerResult(t.id());
+            if (last != null) {
+                m.put("lastTriggeredAt", last.triggeredAt().toString());
+                m.put("lastTriggerStarted", last.applied());
                 m.put("lastTriggerMessage", last.message());
             }
             list.add(m);

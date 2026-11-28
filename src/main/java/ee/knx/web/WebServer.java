@@ -181,12 +181,38 @@ public final class WebServer implements AutoCloseable {
                 handleTimerItem(ex, method, path);
                 return;
             }
+            if ("POST".equals(method) && "/api/vallox/target-temp".equals(path)) {
+                Map<String, Object> body = readJsonBody(ex);
+                Double val = body.containsKey("value")
+                        ? Json.asDouble(body.get("value"))
+                        : Json.asDouble(body.get("targetTemp"));
+                if (val == null) {
+                    sendError(ex, 400, "Missing numeric field 'value'");
+                    return;
+                }
+                var updated = controller.setValloxHomeAwayTargetTemp(val);
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("ok", true);
+                resp.put("value", updated.homeTargetTempC());
+                resp.put("homeTargetTempC", updated.homeTargetTempC());
+                resp.put("awayTargetTempC", updated.awayTargetTempC());
+                sendJson(ex, 200, resp);
+                return;
+            }
             if ("/api/cooling-timers".equals(path) && "POST".equals(method)) {
                 handleCreateCoolingTimer(ex);
                 return;
             }
             if (path.startsWith("/api/cooling-timers/")) {
                 handleCoolingTimerItem(ex, method, path);
+                return;
+            }
+            if ("/api/vallox-temp-timers".equals(path) && "POST".equals(method)) {
+                handleCreateValloxTempTimer(ex);
+                return;
+            }
+            if (path.startsWith("/api/vallox-temp-timers/")) {
+                handleValloxTempTimerItem(ex, method, path);
                 return;
             }
             if ("POST".equals(method) && "/api/ga/read".equals(path)) {
@@ -391,6 +417,75 @@ public final class WebServer implements AutoCloseable {
                 return;
             }
             controller.setCoolingTimerEnabled(timerId, enabled);
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
+            return;
+        }
+        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
+    }
+
+    private record ValloxTempTimerRequest(
+            String name,
+            double targetTemp,
+            List<String> days,
+            int hour,
+            int minute) {
+    }
+
+    private static ValloxTempTimerRequest parseValloxTempTimerRequest(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonBody(ex);
+        String name = Json.asString(body.get("name"));
+        Double targetTemp = body.containsKey("targetTemp")
+                ? Json.asDouble(body.get("targetTemp"))
+                : Json.asDouble(body.get("value"));
+        Integer hour = Json.asInt(body.get("hour"));
+        Integer minute = Json.asInt(body.get("minute"));
+        List<Object> rawDays = Json.asList(body.get("days"));
+        if (name == null || targetTemp == null || hour == null || minute == null || rawDays == null) {
+            throw new IllegalArgumentException(
+                    "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required");
+        }
+        List<String> days = rawDays.stream().map(String::valueOf).toList();
+        return new ValloxTempTimerRequest(name, targetTemp, days, hour, minute);
+    }
+
+    private void handleCreateValloxTempTimer(HttpExchange ex) throws IOException {
+        ValloxTempTimerRequest req = parseValloxTempTimerRequest(ex);
+        int id = controller.createValloxTempTimer(req.name(), req.targetTemp(), req.days(), req.hour(), req.minute());
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("ok", true);
+        resp.put("id", id);
+        sendJson(ex, 201, resp);
+    }
+
+    private void handleValloxTempTimerItem(HttpExchange ex, String method, String path) throws IOException {
+        String rest = path.substring("/api/vallox-temp-timers/".length());
+        String[] parts = rest.split("/");
+        int timerId;
+        try {
+            timerId = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException nfe) {
+            sendError(ex, 400, "Invalid Vallox temp timer id: " + parts[0]);
+            return;
+        }
+        if (parts.length == 1 && "PUT".equals(method)) {
+            ValloxTempTimerRequest req = parseValloxTempTimerRequest(ex);
+            controller.updateValloxTempTimer(timerId, req.name(), req.targetTemp(), req.days(), req.hour(), req.minute());
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
+            return;
+        }
+        if (parts.length == 1 && "DELETE".equals(method)) {
+            controller.deleteValloxTempTimer(timerId);
+            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
+            return;
+        }
+        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
+            Map<String, Object> body = readJsonBody(ex);
+            Boolean enabled = Json.asBoolean(body.get("enabled"));
+            if (enabled == null) {
+                sendError(ex, 400, "Missing boolean field 'enabled'");
+                return;
+            }
+            controller.setValloxTempTimerEnabled(timerId, enabled);
             sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
             return;
         }

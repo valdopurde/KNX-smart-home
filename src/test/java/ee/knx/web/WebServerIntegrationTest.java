@@ -241,6 +241,48 @@ class WebServerIntegrationTest {
             assertEquals(400, postJson(http, base + "/api/cooling-timers",
                     "{\"name\":\"Sixty\",\"durationMinutes\":60,\"days\":[\"mon\"],\"hour\":12,\"minute\":0}").statusCode());
 
+            // 7c. Vallox Home/Away Target Temperature setting & app-managed timers (5..18 °C)
+            HttpResponse<String> setVxTemp = postJson(http, base + "/api/vallox/target-temp", "{\"value\":17.0}");
+            assertEquals(200, setVxTemp.statusCode());
+            Map<String, Object> vxTempJson = Json.parseObject(setVxTemp.body());
+            assertEquals(17.0, Json.asDouble(vxTempJson.get("homeTargetTempC")), 0.01);
+            assertEquals(17.0, Json.asDouble(vxTempJson.get("awayTargetTempC")), 0.01);
+            assertEquals(400, postJson(http, base + "/api/vallox/target-temp", "{\"value\":4.0}").statusCode());
+            assertEquals(400, postJson(http, base + "/api/vallox/target-temp", "{\"value\":19.0}").statusCode());
+
+            HttpResponse<String> createVxTimer = postJson(http, base + "/api/vallox-temp-timers",
+                    "{\"name\":\"Vallox Evening\",\"targetTemp\":16.0,\"days\":[\"mon\",\"fri\"],\"hour\":21,\"minute\":45}");
+            assertEquals(201, createVxTimer.statusCode());
+            int vxTimerId = Json.asInt(Json.parseObject(createVxTimer.body()).get("id"));
+
+            assertEquals(200, postJson(http, base + "/api/vallox-temp-timers/" + vxTimerId + "/enabled",
+                    "{\"enabled\":false}").statusCode());
+
+            assertEquals(200, http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/vallox-temp-timers/" + vxTimerId))
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(
+                                    "{\"name\":\"Vallox Evening Edited\",\"targetTemp\":15.0,\"days\":[\"sat\",\"sun\"],\"hour\":22,\"minute\":30}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            Map<String, Object> vxStateAfterEdit = getJson(http, base + "/api/state");
+            Map<String, Object> editedVx = Json.asList(vxStateAfterEdit.get("valloxTempTimers")).stream()
+                    .map(Json::asObject)
+                    .filter(m -> Json.asInt(m.get("id")) == vxTimerId)
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals("Vallox Evening Edited", editedVx.get("description"));
+            assertEquals(15.0, Json.asDouble(editedVx.get("targetTempC")), 0.01);
+            assertEquals("22:30", editedVx.get("timeFormatted"));
+            assertEquals(Boolean.FALSE, editedVx.get("enabled"));
+
+            assertEquals(200, http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/vallox-temp-timers/" + vxTimerId)).DELETE().build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertEquals(400, postJson(http, base + "/api/vallox-temp-timers",
+                    "{\"name\":\"Bad Temp\",\"targetTemp\":19.0,\"days\":[\"mon\"],\"hour\":12,\"minute\":0}").statusCode());
+
             // 8. Room mode toggle, passive GA protection, health check, HEAD, error codes
             HttpResponse<String> health = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),

@@ -6,6 +6,11 @@ const COOLING_MAX_MINUTES = 59;
 const COOLING_DEFAULT_MINUTES = 25;
 const COOLING_DP_KEY = "cooling";
 
+const VALLOX_TEMP_MIN = 5.0;
+const VALLOX_TEMP_MAX = 18.0;
+const VALLOX_TEMP_DEFAULT = 18.0;
+const VALLOX_TEMP_DP_KEY = "vallox-temp";
+
 const COOLING_DATAPOINT = {
   kind: "cooling",
   dpId: COOLING_DP_KEY,
@@ -13,6 +18,15 @@ const COOLING_DATAPOINT = {
   dpt: "cooling-min",
   minMinutes: COOLING_MIN_MINUTES,
   maxMinutes: COOLING_MAX_MINUTES
+};
+
+const VALLOX_TEMP_DATAPOINT = {
+  kind: "valloxTemp",
+  dpId: VALLOX_TEMP_DP_KEY,
+  label: "Vallox Target Temp (Home / Away)",
+  dpt: "vallox-temp",
+  minTemp: VALLOX_TEMP_MIN,
+  maxTemp: VALLOX_TEMP_MAX
 };
 
 const DEFAULT_TIMER_TARGETS = [
@@ -34,12 +48,15 @@ let getStateRef = () => null;
 let lastTimersJson = null;
 let pendingDeleteTimer = null;
 let editingTimerId = null;
-let editingTimerKind = null; // "baos" | "cooling" | null
+let editingTimerKind = null; // "baos" | "cooling" | "valloxTemp" | null
 let addTimerRoomId = "vannituba";
 let addTimerBoolValue = true;
 
 function getDatapointKey(dp) {
-  return dp && dp.kind === "cooling" ? COOLING_DP_KEY : String(dp?.dpId ?? "");
+  if (!dp) return "";
+  if (dp.kind === "cooling") return COOLING_DP_KEY;
+  if (dp.kind === "valloxTemp") return VALLOX_TEMP_DP_KEY;
+  return String(dp.dpId ?? "");
 }
 
 function getTimerTargets() {
@@ -49,9 +66,10 @@ function getTimerTargets() {
     : DEFAULT_TIMER_TARGETS;
   return base.map((t) => {
     if (t.roomId !== "apartment") return t;
-    const dps = Array.isArray(t.datapoints) ? t.datapoints : [];
-    if (dps.some((d) => d.kind === "cooling")) return t;
-    return { ...t, datapoints: [...dps, COOLING_DATAPOINT] };
+    const dps = Array.isArray(t.datapoints) ? [...t.datapoints] : [];
+    if (!dps.some((d) => d.kind === "cooling")) dps.push(COOLING_DATAPOINT);
+    if (!dps.some((d) => d.kind === "valloxTemp")) dps.push(VALLOX_TEMP_DATAPOINT);
+    return { ...t, datapoints: dps };
   });
 }
 
@@ -60,8 +78,11 @@ function getAvailableDatapoints(target) {
   if (editingTimerKind === "cooling") {
     return dps.filter((d) => d.kind === "cooling");
   }
+  if (editingTimerKind === "valloxTemp") {
+    return dps.filter((d) => d.kind === "valloxTemp");
+  }
   if (editingTimerKind === "baos") {
-    return dps.filter((d) => d.kind !== "cooling");
+    return dps.filter((d) => d.kind !== "cooling" && d.kind !== "valloxTemp");
   }
   return dps;
 }
@@ -127,6 +148,25 @@ function updateAddTimerValueUI(presetValue = undefined) {
       ? COOLING_DEFAULT_MINUTES
       : Math.min(COOLING_MAX_MINUTES, Math.max(COOLING_MIN_MINUTES, rawMin));
     $("timer-dur-val").value = String(clamped);
+  } else if (dp.kind === "valloxTemp") {
+    tempWrap.classList.remove("hidden");
+    durWrap.classList.add("hidden");
+    boolWrap.classList.add("hidden");
+    if (valLabel) {
+      valLabel.textContent = "Target Temp (5–18 °C)";
+      valLabel.setAttribute("for", "timer-temp-val");
+    }
+    const inp = $("timer-temp-val");
+    inp.min = String(VALLOX_TEMP_MIN);
+    inp.max = String(VALLOX_TEMP_MAX);
+    inp.step = "1";
+    let rawVal = typeof presetValue === "number" ? presetValue : Number(presetValue);
+    if (presetValue === undefined || Number.isNaN(rawVal)) {
+      const vx = getStateRef()?.connections?.vallox;
+      rawVal = typeof vx?.homeTargetTempC === "number" ? vx.homeTargetTempC : VALLOX_TEMP_DEFAULT;
+    }
+    const clamped = Math.min(VALLOX_TEMP_MAX, Math.max(VALLOX_TEMP_MIN, rawVal));
+    inp.value = clamped.toFixed(1);
   } else if (dp.dpt === "9.001") {
     tempWrap.classList.remove("hidden");
     durWrap.classList.add("hidden");
@@ -135,6 +175,10 @@ function updateAddTimerValueUI(presetValue = undefined) {
       valLabel.textContent = "Target Value";
       valLabel.setAttribute("for", "timer-temp-val");
     }
+    const inp = $("timer-temp-val");
+    inp.min = String(TEMP_MIN);
+    inp.max = String(TEMP_MAX);
+    inp.step = "0.5";
     let rawVal = typeof presetValue === "number" ? presetValue : Number(presetValue);
     if (presetValue === undefined || Number.isNaN(rawVal)) {
       const state = getStateRef();
@@ -142,7 +186,7 @@ function updateAddTimerValueUI(presetValue = undefined) {
       rawVal = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
     }
     const clamped = Math.min(TEMP_MAX, Math.max(TEMP_MIN, rawVal));
-    $("timer-temp-val").value = clamped.toFixed(1);
+    inp.value = clamped.toFixed(1);
   } else {
     tempWrap.classList.add("hidden");
     durWrap.classList.add("hidden");
@@ -168,6 +212,8 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
     const dp = dps[0];
     if (dp.kind === "cooling") {
       staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono" style="color:var(--cool);font-size:0.78rem">A_CYC_EXTRA_TIMER</span>`;
+    } else if (dp.kind === "valloxTemp") {
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:#a78bfa;font-size:0.78rem">20508 / 20502</span>`;
     } else {
       staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--text-muted);font-size:0.78rem">DP ${dp.dpId} · ${escapeHtml(dp.ga)}</span>`;
     }
@@ -179,9 +225,14 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
     selectEl.innerHTML = dps
       .map((dp) => {
         const key = escapeHtml(getDatapointKey(dp));
-        const text = dp.kind === "cooling"
-          ? `${escapeHtml(dp.label)} (Vallox · App Timer)`
-          : `${escapeHtml(dp.label)} (DP ${dp.dpId} · ${escapeHtml(dp.ga)})`;
+        let text;
+        if (dp.kind === "cooling") {
+          text = `${escapeHtml(dp.label)} (Vallox · App Timer)`;
+        } else if (dp.kind === "valloxTemp") {
+          text = `${escapeHtml(dp.label)} (App Timer)`;
+        } else {
+          text = `${escapeHtml(dp.label)} (DP ${dp.dpId} · ${escapeHtml(dp.ga)})`;
+        }
         return `<option value="${key}">${text}</option>`;
       })
       .join("");
@@ -195,7 +246,7 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
 
 function renderAddTimerRoomPills() {
   let targets = getTimerTargets();
-  if (editingTimerKind === "cooling") {
+  if (editingTimerKind === "cooling" || editingTimerKind === "valloxTemp") {
     targets = targets.filter((t) => t.roomId === "apartment");
   }
   const wrap = $("timer-room-pills");
@@ -251,22 +302,27 @@ function openAddTimerModal(preferredRoomId) {
 
 function openEditTimerModal(timer) {
   const isCooling = timer.kind === "cooling";
+  const isValloxTemp = timer.kind === "valloxTemp";
   const targets = getTimerTargets();
   editingTimerId = timer.id;
-  editingTimerKind = isCooling ? "cooling" : "baos";
+  editingTimerKind = isCooling ? "cooling" : (isValloxTemp ? "valloxTemp" : "baos");
 
-  if (isCooling) {
+  if (isCooling || isValloxTemp) {
     addTimerRoomId = "apartment";
   } else {
     let matchedTarget = targets.find((t) => t.roomId === timer.roomId);
     if (!matchedTarget && timer.targetDpId != null) {
-      matchedTarget = targets.find((t) => (t.datapoints || []).some((dp) => dp.kind !== "cooling" && dp.dpId === timer.targetDpId));
+      matchedTarget = targets.find((t) => (t.datapoints || []).some((dp) => dp.kind !== "cooling" && dp.kind !== "valloxTemp" && dp.dpId === timer.targetDpId));
     }
     addTimerRoomId = matchedTarget ? matchedTarget.roomId : targets[0].roomId;
   }
 
-  $("add-timer-title").textContent = isCooling ? "Edit Cooling Timer" : "Edit Weekly Timer";
-  $("add-timer-subtitle").textContent = isCooling ? "App-managed Vallox schedule (knx-state.json)" : "Weekly BAOS schedule";
+  $("add-timer-title").textContent = isCooling
+    ? "Edit Cooling Timer"
+    : (isValloxTemp ? "Edit Vallox Target Temp Timer" : "Edit Weekly Timer");
+  $("add-timer-subtitle").textContent = (isCooling || isValloxTemp)
+    ? "App-managed Vallox schedule (knx-state.json)"
+    : "Weekly BAOS schedule";
   $("btn-submit-add-timer").textContent = "Save Changes";
   $("timer-name").value = timer.description || "";
 
@@ -277,7 +333,9 @@ function openEditTimerModal(timer) {
   const days = Array.isArray(timer.daysOfWeek) && timer.daysOfWeek.length ? timer.daysOfWeek : ALL_DAYS;
   setSelectedDays(days);
   renderAddTimerRoomPills();
-  updateAddTimerDatapointUI(isCooling ? COOLING_DP_KEY : timer.targetDpId, isCooling ? timer.durationMinutes : timer.targetValue);
+  const presetKey = isCooling ? COOLING_DP_KEY : (isValloxTemp ? VALLOX_TEMP_DP_KEY : timer.targetDpId);
+  const presetVal = isCooling ? timer.durationMinutes : (isValloxTemp ? timer.targetTempC : timer.targetValue);
+  updateAddTimerDatapointUI(presetKey, presetVal);
   $("modal-add-timer").classList.remove("hidden");
   setTimeout(() => $("timer-name").focus(), 20);
 }
@@ -292,7 +350,7 @@ function openDeleteTimerModal(timer) {
   pendingDeleteTimer = timer;
   const name = timer.description || ("Timer #" + timer.id);
   const detail = `${timer.timeFormatted || "—"} · ${timer.formattedValue || timer.targetValue}`;
-  const locationText = timer.kind === "cooling"
+  const locationText = (timer.kind === "cooling" || timer.kind === "valloxTemp")
     ? "the local app schedule (knx-state.json)"
     : "KNX IP BAOS 777";
   $("delete-timer-msg").innerHTML = `Delete timer <strong>${escapeHtml(name)}</strong> (${escapeHtml(detail)})? This will permanently remove it from ${locationText}.`;
@@ -304,10 +362,11 @@ function closeDeleteTimerModal() {
   $("modal-delete-timer").classList.add("hidden");
 }
 
-export function renderTimers(baosTimers, coolingTimers = []) {
+export function renderTimers(baosTimers, coolingTimers = [], valloxTempTimers = []) {
   const combined = [
     ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" })),
-    ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" }))
+    ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" })),
+    ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" }))
   ];
 
   $("timers-tab-count").textContent = String(combined.length);
@@ -326,19 +385,25 @@ export function renderTimers(baosTimers, coolingTimers = []) {
 
   for (const t of combined) {
     const isCooling = t.kind === "cooling";
+    const isValloxTemp = t.kind === "valloxTemp";
+    const isAppTimer = isCooling || isValloxTemp;
     const tr = document.createElement("tr");
     if (!t.enabled) tr.classList.add("timer-row-disabled");
 
     const targetText = isCooling
       ? `${t.roomName || "Korter"} · ${t.targetLabel || "Cooling"}`
-      : (t.roomName ? `${t.roomName} · ${t.targetLabel}` : (t.targetLabel || "—"));
+      : (isValloxTemp
+          ? `${t.roomName || "Korter"} · ${t.targetLabel || "Vallox Target Temp"}`
+          : (t.roomName ? `${t.roomName} · ${t.targetLabel}` : (t.targetLabel || "—")));
     const badgeHtml = isCooling
       ? ` <span class="pill pill-cool" style="padding:1px 7px;font-size:0.7rem">App</span>`
-      : (t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "");
+      : (isValloxTemp
+          ? ` <span class="pill pill-demo" style="padding:1px 7px;font-size:0.7rem">App</span>`
+          : (t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : ""));
 
     const timeText = t.timeFormatted || "—";
     let fullTimeTitle;
-    if (isCooling) {
+    if (isAppTimer) {
       fullTimeTitle = t.lastTriggerMessage
         ? `${timeText} · Last run: ${t.lastTriggerMessage}`
         : `${timeText} · App-triggered`;
@@ -374,7 +439,9 @@ export function renderTimers(baosTimers, coolingTimers = []) {
       toggle.disabled = true;
       const endpoint = isCooling
         ? `/api/cooling-timers/${t.id}/enabled`
-        : `/api/timers/${t.id}/enabled`;
+        : (isValloxTemp
+            ? `/api/vallox-temp-timers/${t.id}/enabled`
+            : `/api/timers/${t.id}/enabled`);
       try {
         await apiPost(endpoint, { enabled: nextEnabled });
         toast(`Timer "${t.description || t.id}" ${nextEnabled ? "enabled" : "disabled"}`);
@@ -408,14 +475,22 @@ export function initTimers(getState) {
   $("btn-timer-bool-false").addEventListener("click", () => setAddTimerBoolValue(false));
 
   $("btn-timer-temp-down").addEventListener("click", () => {
+    const dp = getSelectedTimerDatapoint();
+    const isVx = dp?.kind === "valloxTemp";
+    const minT = isVx ? VALLOX_TEMP_MIN : TEMP_MIN;
+    const step = isVx ? 1.0 : 0.5;
     const inp = $("timer-temp-val");
-    const cur = Number(inp.value) || 21.0;
-    inp.value = Math.max(TEMP_MIN, Math.round((cur - 0.5) * 2) / 2).toFixed(1);
+    const cur = Number(inp.value) || (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
+    inp.value = Math.max(minT, Math.round((cur - step) * 2) / 2).toFixed(1);
   });
   $("btn-timer-temp-up").addEventListener("click", () => {
+    const dp = getSelectedTimerDatapoint();
+    const isVx = dp?.kind === "valloxTemp";
+    const maxT = isVx ? VALLOX_TEMP_MAX : TEMP_MAX;
+    const step = isVx ? 1.0 : 0.5;
     const inp = $("timer-temp-val");
-    const cur = Number(inp.value) || 21.0;
-    inp.value = Math.min(TEMP_MAX, Math.round((cur + 0.5) * 2) / 2).toFixed(1);
+    const cur = Number(inp.value) || (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
+    inp.value = Math.min(maxT, Math.round((cur + step) * 2) / 2).toFixed(1);
   });
 
   $("btn-timer-dur-down").addEventListener("click", () => {
@@ -483,6 +558,19 @@ export function initTimers(getState) {
         } else {
           await apiPost("/api/cooling-timers", payload);
         }
+      } else if (dp.kind === "valloxTemp") {
+        let targetTemp = Number($("timer-temp-val").value);
+        if (Number.isNaN(targetTemp) || targetTemp < VALLOX_TEMP_MIN || targetTemp > VALLOX_TEMP_MAX) {
+          toast(`Vallox target temp must be between ${VALLOX_TEMP_MIN.toFixed(1)} and ${VALLOX_TEMP_MAX.toFixed(1)} °C`, "err");
+          return;
+        }
+        targetTemp = Math.round(targetTemp * 2) / 2;
+        const payload = { name, targetTemp, days, hour, minute };
+        if (isEdit) {
+          await apiPut(`/api/vallox-temp-timers/${editingTimerId}`, payload);
+        } else {
+          await apiPost("/api/vallox-temp-timers", payload);
+        }
       } else {
         let value;
         if (dp.dpt === "9.001") {
@@ -521,7 +609,9 @@ export function initTimers(getState) {
     const t = pendingDeleteTimer;
     const btn = $("btn-confirm-delete-timer");
     btn.disabled = true;
-    const endpoint = t.kind === "cooling" ? `/api/cooling-timers/${t.id}` : `/api/timers/${t.id}`;
+    const endpoint = t.kind === "cooling"
+      ? `/api/cooling-timers/${t.id}`
+      : (t.kind === "valloxTemp" ? `/api/vallox-temp-timers/${t.id}` : `/api/timers/${t.id}`);
     try {
       await apiDelete(endpoint);
       closeDeleteTimerModal();

@@ -1,0 +1,25 @@
+package ee.knx.model;
+
+import java.util.List;
+
+/**
+ * Application-managed weekly timer for setting Vallox Home/Away supply air target temperature
+ * (A_CYC_HOME_AIR_TEMP_TARGET 20508 & A_CYC_AWAY_AIR_TEMP_TARGET 20502, 5.0..18.0 °C).
+ * Persisted locally in knx-state.json.
+ */
+public record ValloxTempTimer(
+        int id,
+        String name,
+        boolean enabled,
+        double targetTempC,
+        List<String> daysOfWeek,
+        int hour,
+        int minute
+) {
+    public static final double MIN_TEMP_C = 5.0;
+    public static final double MAX_TEMP_C = 18.0;
+
+    public String timeFormatted() {
+        return String.format("%02d:%02d", hour, minute);
+    }
+}

@@ -1,10 +1,12 @@
-import { $, ALL_DAYS, DAY_LABELS, escapeHtml } from "./ui.js";
+import { $, ALL_DAYS, DAY_LABELS, escapeHtml, isRecentTouchScroll } from "./ui.js";
 
 const ROOM_COLORS = {
   vannituba: "#f59e0b",
   elutuba: "#a78bfa",
   magamistuba: "#10b981"
 };
+const VALLOX_TARGET_ID = "vallox-target";
+const VALLOX_TARGET_COLOR = "#ec4899";
 const COOLING_COLOR = "#06b6d4";
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -162,6 +164,24 @@ export function valueAtMinute(segments, min) {
   return segments[segments.length - 1];
 }
 
+export function buildValloxTempSchedule(valloxInfo, valloxTempTimers, dayKey, isToday, curMin) {
+  const currentTarget = typeof valloxInfo?.homeTargetTempC === "number"
+    ? valloxInfo.homeTargetTempC
+    : (typeof valloxInfo?.targetTempC === "number" ? valloxInfo.targetTempC : null);
+  const pseudoRoom = {
+    id: VALLOX_TARGET_ID,
+    name: "Vallox Target",
+    setpoint: currentTarget
+  };
+  const normalizedTimers = (valloxTempTimers || []).map((t) => ({
+    ...t,
+    roomId: VALLOX_TARGET_ID,
+    dpt: "9.001",
+    targetValue: typeof t.targetTempC === "number" ? t.targetTempC : t.targetValue
+  }));
+  return buildRoomSchedule(pseudoRoom, normalizedTimers, dayKey, isToday, curMin);
+}
+
 export function buildCoolingSchedule(coolingTimers, dayKey) {
   const active = (coolingTimers || []).filter((t) =>
     t.enabled === true &&
@@ -238,12 +258,12 @@ function renderScheduleDayPills() {
       selectedScheduleDay = btn.dataset.schedDay;
       lastScheduleSig = null;
       const st = getStateRef();
-      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || []);
+      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || [], st.valloxTempTimers || [], st.connections?.vallox || null);
     });
   });
 }
 
-export function renderScheduleChart(rooms, timers, coolingTimers = []) {
+export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTempTimers = [], valloxInfo = null) {
   const svg = $("schedule-chart");
   const wrap = $("schedule-chart-wrap");
   const legendEl = $("schedule-legend");
@@ -267,7 +287,10 @@ export function renderScheduleChart(rooms, timers, coolingTimers = []) {
       .filter((t) => t.dpt === "9.001")
       .map((t) => [t.id, t.enabled, t.roomId, t.targetValue, t.hour, t.minute, t.second, t.daysOfWeek, t.description]),
     coolingTimers: (coolingTimers || [])
-      .map((t) => [t.id, t.enabled, t.durationMinutes, t.hour, t.minute, t.daysOfWeek, t.description])
+      .map((t) => [t.id, t.enabled, t.durationMinutes, t.hour, t.minute, t.daysOfWeek, t.description]),
+    valloxTempTimers: (valloxTempTimers || [])
+      .map((t) => [t.id, t.enabled, t.targetTempC, t.hour, t.minute, t.daysOfWeek, t.description]),
+    valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null]
   });
   if (sig === lastScheduleSig) return;
   lastScheduleSig = sig;
@@ -280,6 +303,15 @@ export function renderScheduleChart(rooms, timers, coolingTimers = []) {
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
     return { ...built, color, hidden: hiddenScheduleRooms.has(room.id) };
   });
+
+  const valloxBuilt = buildValloxTempSchedule(valloxInfo, valloxTempTimers, selectedScheduleDay, isToday, curMin);
+  if (valloxBuilt.effectiveSegments.length > 0 || valloxBuilt.timerCount > 0) {
+    series.push({
+      ...valloxBuilt,
+      color: VALLOX_TARGET_COLOR,
+      hidden: hiddenScheduleRooms.has(VALLOX_TARGET_ID)
+    });
+  }
   scheduleSeriesCache = series;
 
   const coolingWindows = buildCoolingSchedule(coolingTimers, selectedScheduleDay);
@@ -304,7 +336,7 @@ export function renderScheduleChart(rooms, timers, coolingTimers = []) {
       else hiddenScheduleRooms.add(s.room.id);
       lastScheduleSig = null;
       const st = getStateRef();
-      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || []);
+      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || [], st?.valloxTempTimers || [], st?.connections?.vallox || null);
     });
     legendEl.appendChild(btn);
   }
@@ -327,7 +359,7 @@ export function renderScheduleChart(rooms, timers, coolingTimers = []) {
       else hiddenScheduleRooms.add("cooling");
       lastScheduleSig = null;
       const st = getStateRef();
-      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || []);
+      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || [], st?.valloxTempTimers || [], st?.connections?.vallox || null);
     });
     legendEl.appendChild(btn);
   }
@@ -352,7 +384,7 @@ export function renderScheduleChart(rooms, timers, coolingTimers = []) {
     minT = 18;
     maxT = 25;
   }
-  const yMin = Math.max(10, Math.floor(minT - 1));
+  const yMin = Math.max(4, Math.floor(minT - 1));
   const yMax = Math.min(35, Math.max(yMin + 2, Math.ceil(maxT + 1)));
 
   const xOf = (min) => padL + (min / 1440) * plotW;
@@ -370,7 +402,8 @@ export function renderScheduleChart(rooms, timers, coolingTimers = []) {
   }
   parts.push("</defs>");
 
-  const yStep = (yMax - yMin) > 8 ? 2 : 1;
+  const ySpan = yMax - yMin;
+  const yStep = ySpan > 14 ? 4 : (ySpan > 8 ? 2 : 1);
   for (let t = yMin; t <= yMax; t += yStep) {
     const y = yOf(t).toFixed(1);
     parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
@@ -516,14 +549,88 @@ export function initScheduleChart(getState) {
     tt.classList.add("hidden");
   }
 
-  wrap.addEventListener("pointermove", (e) => updateHover(e.clientX));
-  wrap.addEventListener("pointerdown", (e) => updateHover(e.clientX));
-  wrap.addEventListener("pointerleave", clearHover);
+  const CHART_TOUCH_THRESHOLD_PX = 10;
+  let touchGesture = null; // { pointerId, startX, startY, mode: "pending" | "scrub" | "scroll" }
+
+  wrap.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") {
+      updateHover(e.clientX);
+      return;
+    }
+    touchGesture = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      mode: "pending"
+    };
+  });
+
+  wrap.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "touch") {
+      updateHover(e.clientX);
+      return;
+    }
+    if (!touchGesture || touchGesture.pointerId !== e.pointerId) return;
+    if (touchGesture.mode === "scroll") return;
+
+    const dx = Math.abs(e.clientX - touchGesture.startX);
+    const dy = Math.abs(e.clientY - touchGesture.startY);
+    if (touchGesture.mode === "pending") {
+      if (dy > CHART_TOUCH_THRESHOLD_PX && dy >= dx) {
+        touchGesture.mode = "scroll";
+        clearHover();
+        return;
+      }
+      if (dx > CHART_TOUCH_THRESHOLD_PX && dx > dy * 1.2) {
+        touchGesture.mode = "scrub";
+      } else {
+        return;
+      }
+    }
+    if (touchGesture.mode === "scrub") {
+      updateHover(e.clientX);
+    }
+  });
+
+  wrap.addEventListener("pointerup", (e) => {
+    if (e.pointerType !== "touch") return;
+    if (!touchGesture || touchGesture.pointerId !== e.pointerId) return;
+    const g = touchGesture;
+    touchGesture = null;
+    if (g.mode === "pending" && !isRecentTouchScroll()) {
+      const dx = Math.abs(e.clientX - g.startX);
+      const dy = Math.abs(e.clientY - g.startY);
+      if (Math.hypot(dx, dy) <= CHART_TOUCH_THRESHOLD_PX) {
+        updateHover(e.clientX);
+      }
+    }
+  });
+
+  wrap.addEventListener("pointercancel", (e) => {
+    if (touchGesture && touchGesture.pointerId === e.pointerId) {
+      touchGesture = null;
+    }
+    clearHover();
+  });
+
+  wrap.addEventListener("pointerleave", (e) => {
+    if (e.pointerType !== "touch") clearHover();
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" && !wrap.contains(e.target)) {
+      clearHover();
+    }
+  }, { passive: true });
+
+  window.addEventListener("scroll", () => {
+    if (isRecentTouchScroll()) clearHover();
+  }, { passive: true });
 
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => {
       const st = getStateRef();
-      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || []);
+      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || [], st.valloxTempTimers || [], st.connections?.vallox || null);
     }).observe(wrap);
   }
 }

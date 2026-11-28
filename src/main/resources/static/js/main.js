@@ -1,7 +1,8 @@
 import { apiGet, apiPost, connectSse } from "./api.js";
-import { $, initFloatingTooltips, initThemeAndTabs, setPill, toast } from "./ui.js";
+import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
 import { initDashboard, refreshRelativeTimes, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, renderScheduleChart } from "./schedule-chart.js";
+import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
 import {
   initBusMonitor,
@@ -40,8 +41,15 @@ function renderState(nextState) {
 
   renderApartment(nextState.apartment || {});
   renderRooms(nextState.rooms || []);
-  renderScheduleChart(nextState.rooms || [], nextState.timers || [], nextState.coolingTimers || []);
-  renderTimers(nextState.timers || [], nextState.coolingTimers || []);
+  renderScheduleChart(
+    nextState.rooms || [],
+    nextState.timers || [],
+    nextState.coolingTimers || [],
+    nextState.valloxTempTimers || [],
+    vallox
+  );
+  renderTimers(nextState.timers || [], nextState.coolingTimers || [], nextState.valloxTempTimers || []);
+  renderSettings(vallox);
   renderGaTable(nextState.groupAddresses || []);
   renderBaosInfo(baos, tunnel, vallox);
 }
@@ -57,10 +65,12 @@ async function loadInitial() {
   }
 }
 
+initTouchScrollGuard();
 initThemeAndTabs();
 initFloatingTooltips();
 initDashboard(getState);
 initScheduleChart(getState);
+initSettings(getState);
 initTimers(getState);
 initBusMonitor();
 
@@ -75,7 +85,15 @@ $("btn-refresh").addEventListener("click", async () => {
 
 setInterval(() => {
   refreshRelativeTimes();
-  if (state) renderScheduleChart(state.rooms || [], state.timers || [], state.coolingTimers || []);
+  if (state) {
+    renderScheduleChart(
+      state.rooms || [],
+      state.timers || [],
+      state.coolingTimers || [],
+      state.valloxTempTimers || [],
+      state.connections?.vallox || null
+    );
+  }
 }, 60000);
 
 loadInitial();

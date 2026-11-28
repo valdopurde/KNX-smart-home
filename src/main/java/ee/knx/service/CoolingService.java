@@ -373,6 +373,53 @@ public final class CoolingService implements AutoCloseable {
     }
 
     /**
+     * Set Vallox Home (20508) and Away (20502) supply air target temperatures together (5.0..18.0 °C).
+     * Writes only registers whose current value differs from the requested target to minimize flash wear.
+     */
+    public ValloxProtocol.ValloxData setHomeAwayTargetTemp(double rawTempC, String sourceLabel) throws IOException {
+        double targetC = ValloxTempTimerService.validateAndRoundTemp(rawTempC);
+        int rawCk = ValloxProtocol.celsiusToCentiKelvin(targetC);
+        ValloxProtocol.ValloxData result;
+        synchronized (lock) {
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data == null) {
+                data = valloxClient.readTables();
+                this.latestData = data;
+                recordReadEvent(data);
+            }
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            if (Math.abs(data.homeTargetTempC() - targetC) > 0.05) {
+                writes.put(ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET, rawCk);
+            }
+            if (Math.abs(data.awayTargetTempC() - targetC) > 0.05) {
+                writes.put(ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET, rawCk);
+            }
+            if (writes.isEmpty()) {
+                recordEvent("RX", "NO_OP",
+                        String.format(Locale.ROOT, "Target already %.1f °C", targetC),
+                        sourceLabel + ": Home/Away target unchanged");
+                return data;
+            }
+            String writeSummary = formatWriteSummary(writes);
+            try {
+                valloxClient.writeRegisters(writes);
+                recordEvent("TX", "WRITE_DATA",
+                        writeSummary,
+                        String.format(Locale.ROOT, "%s: Set Home/Away target temp -> %.1f °C", sourceLabel, targetC));
+                ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                this.latestData = updated;
+                recordReadEvent(updated);
+                result = updated;
+            } catch (IOException ex) {
+                recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
+                throw ex;
+            }
+        }
+        onStateChanged.run();
+        return result;
+    }
+
+    /**
      * Activate Vallox Fireplace mode via A_CYC_FIREPLACE_TIMER (4613), using the unit's configured
      * A_CYC_FIREPLACE_TIME (defaulting to 15 min). If Cooling (EXTRA) is running, cancels it cleanly.
      * Clicking while Fireplace is already running is a no-op.
@@ -981,6 +1028,8 @@ public final class CoolingService implements AutoCloseable {
                 || Double.compare(a.outdoorAirTempC(), b.outdoorAirTempC()) != 0
                 || Double.compare(a.supplyAirTempC(), b.supplyAirTempC()) != 0
                 || Double.compare(a.extractAirTempC(), b.extractAirTempC()) != 0
+                || Double.compare(a.homeTargetTempC(), b.homeTargetTempC()) != 0
+                || Double.compare(a.awayTargetTempC(), b.awayTargetTempC()) != 0
                 || a.rhPct() != b.rhPct();
     }
 

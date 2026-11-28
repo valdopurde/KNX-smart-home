@@ -49,6 +49,7 @@
       <button class="tab active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
       <button class="tab" data-tab="timers" role="tab" aria-selected="false">Timers <span id="timers-tab-count"
           class="tab-badge">0</span></button>
+      <button class="tab" data-tab="settings" role="tab" aria-selected="false">Settings</button>
       <button class="tab" data-tab="bus" role="tab" aria-selected="false">KNX Bus &amp; GAs</button>
       <button class="tab" data-tab="baos" role="tab" aria-selected="false">Gateway Info</button>
     </nav>
@@ -97,11 +98,13 @@
         <h2 class="section-title mt-24">Set Temperature Schedule</h2>
         <div class="card schedule-card">
           <div class="schedule-head">
-            <div id="schedule-legend" class="schedule-legend" role="group" aria-label="Toggle rooms in temperature graph"></div>
+            <div id="schedule-legend" class="schedule-legend" role="group"
+              aria-label="Toggle rooms in temperature graph"></div>
             <div id="schedule-day-pills" class="schedule-days" role="group" aria-label="Select day of week"></div>
           </div>
           <div id="schedule-chart-wrap" class="schedule-chart-wrap">
-            <svg id="schedule-chart" class="schedule-chart" viewBox="0 0 820 260" role="img" aria-label="Set temperature vs time graph for all rooms"></svg>
+            <svg id="schedule-chart" class="schedule-chart" viewBox="0 0 820 260" role="img"
+              aria-label="Set temperature vs time graph for all rooms"></svg>
             <div id="schedule-tooltip" class="schedule-tooltip hidden"></div>
           </div>
         </div>
@@ -131,6 +134,48 @@
               </thead>
               <tbody id="timers-table-body"></tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS TAB -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-label">Vallox Target Temperature</div>
+                <div class="card-sub">Home (20508) &amp; Away (20502) supply air target · 5–18 °C</div>
+              </div>
+              <span id="settings-vallox-target-pill" class="pill pill-muted">—</span>
+            </div>
+
+            <div class="setpoint-box">
+              <div class="setpoint-head">
+                <span class="temp-label">Home / Away Target</span>
+                <span id="settings-vallox-current-meta" class="mono"
+                  style="font-size:0.75rem;color:var(--text-muted)">—</span>
+              </div>
+              <div class="setpoint-controls">
+                <button type="button" id="btn-settings-vallox-temp-down" class="step-btn"
+                  aria-label="Decrease Vallox target temperature">−</button>
+                <div class="setpoint-display">
+                  <div class="setpoint-num"><span id="settings-vallox-temp-val">—</span> °C</div>
+                </div>
+                <button type="button" id="btn-settings-vallox-temp-up" class="step-btn"
+                  aria-label="Increase Vallox target temperature">+</button>
+              </div>
+              <input id="settings-vallox-temp-slider" class="sp-slider" type="range" min="5" max="18" step="1"
+                value="18" aria-label="Vallox Home and Away target temperature">
+              <div class="slider-ticks"><span>5°</span><span>12°</span><span>18°</span></div>
+            </div>
+
+            <div class="settings-actions">
+              <span id="settings-vallox-hint" class="card-sub">Writes both Home &amp; Away registers only when
+                changed.</span>
+              <button type="button" id="btn-settings-vallox-temp-apply" class="action-btn action-primary-sm"
+                disabled>Apply</button>
+            </div>
           </div>
         </div>
       </section>
@@ -271,8 +316,7 @@
               <button type="button" id="btn-timer-dur-down" class="step-btn step-btn-sm"
                 aria-label="Decrease cooling duration">−</button>
               <div class="temp-input-unit">
-                <input id="timer-dur-val" class="text-input mono" type="number" min="1" max="59" step="1"
-                  value="25">
+                <input id="timer-dur-val" class="text-input mono" type="number" min="1" max="59" step="1" value="25">
                 <span>min</span>
               </div>
               <button type="button" id="btn-timer-dur-up" class="step-btn step-btn-sm"

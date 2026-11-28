@@ -11,6 +11,7 @@ const {
   areaPathFromSegments,
   buildCoolingSchedule,
   buildRoomSchedule,
+  buildValloxTempSchedule,
   coolingAtMinute,
   fmtMinutes,
   stepPathFromSegments,
@@ -123,5 +124,29 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(coolingAtMinute(monWindows, 10).length, 1);
     assert.equal(coolingAtMinute(monWindows, 15).length, 0);
     assert.equal(coolingAtMinute(monWindows, 21 * 60 + 45)[0].label, "Mon Evening");
+  });
+
+  it("builds Vallox Target temperature schedule with constant fallback and timer transitions", () => {
+    const constant = buildValloxTempSchedule({ homeTargetTempC: 18.0 }, [], "mon", false, 600);
+    assert.equal(constant.timerCount, 0);
+    assert.equal(constant.room.name, "Vallox Target");
+    assert.deepEqual(constant.effectiveSegments, [
+      { start: 0, end: 1440, temp: 18.0, label: "No active timers (constant)", isManual: false }
+    ]);
+
+    const timers = [
+      { id: 1, enabled: true, description: "Vallox Day", targetTempC: 18.0, hour: 7, minute: 0, daysOfWeek: ["mon", "sun"] },
+      { id: 2, enabled: true, description: "Vallox Night", targetTempC: 16.0, hour: 22, minute: 0, daysOfWeek: ["mon", "sun"] }
+    ];
+    const sched = buildValloxTempSchedule({ homeTargetTempC: 18.0 }, timers, "mon", false, 600);
+    assert.equal(sched.timerCount, 2);
+    assert.deepEqual(
+      sched.scheduledSegments.map((s) => [s.start, s.end, s.temp]),
+      [
+        [0, 420, 16.0],
+        [420, 1320, 18.0],
+        [1320, 1440, 16.0]
+      ]
+    );
   });
 });
