@@ -19,6 +19,7 @@ import ee.knx.vallox.ValloxWebSocketClient;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -56,6 +57,7 @@ public final class ApartmentController implements AutoCloseable {
     private final CoolingService coolingService;
     private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
+    private final RoomTemperatureLogService roomTempLogService;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "knx-scheduler");
@@ -100,17 +102,21 @@ public final class ApartmentController implements AutoCloseable {
                 valloxEventLog, sseHub, this::broadcastState);
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastState);
         this.valloxTempTimerService = new ValloxTempTimerService(stateStore, coolingService, this::broadcastState);
+        this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
     }
 
     public void start() {
         if (config.demoMode()) {
             LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
             this.deviceInfo = demoSimulator.initState(timerService);
+            this.roomTempLogService.initDemoHistory(Instant.now());
+            this.roomTempLogService.recordFromStates(states, Instant.now());
             this.coolingTimerService.initDemoTimers();
             this.valloxTempTimerService.initDemoTimers();
             this.coolingService.pollQuietly();
             scheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
             scheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
+            scheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
             if (valloxClient instanceof DemoValloxClient demoVallox) {
                 scheduler.scheduleAtFixedRate(() -> {
                     if (demoVallox.tickMinute()) {
@@ -121,8 +127,9 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
 
-        // Restore last known bus-only states & local app timers from knx-state.json.
+        // Restore last known bus-only states, local app timers & 24h room temperature log from disk.
         stateStore.loadInto(states);
+        roomTempLogService.loadFromDisk();
         coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
 
@@ -142,6 +149,18 @@ public final class ApartmentController implements AutoCloseable {
         scheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
         // Check app-managed Cooling & Vallox target-temp timers every 15 seconds.
         scheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
+        // Sample room temperatures every 60s into 10-minute rolling 24h buckets.
+        scheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
+    }
+
+    private void sampleRoomTempsQuietly() {
+        try {
+            if (roomTempLogService.recordFromStates(states, Instant.now())) {
+                broadcastState();
+            }
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Room temperature log error: " + ex.getMessage());
+        }
     }
 
     private void checkAppTimersQuietly() {
@@ -207,6 +226,9 @@ public final class ApartmentController implements AutoCloseable {
                         LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
                     }
                 }
+                if (spec.dpt() == DptType.DPT_9_001) {
+                    roomTempLogService.recordFromStates(states, Instant.now());
+                }
                 coolingService.enforceSafetyStopIfHeating();
                 broadcastState();
             }
@@ -251,6 +273,7 @@ public final class ApartmentController implements AutoCloseable {
                 LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
             }
             if (changed || this.deviceInfo != null) {
+                roomTempLogService.recordFromStates(states, Instant.now());
                 coolingService.enforceSafetyStopIfHeating();
                 broadcastState();
             }
@@ -313,8 +336,13 @@ public final class ApartmentController implements AutoCloseable {
 
     void loadPersistedState() {
         stateStore.loadInto(states);
+        roomTempLogService.loadFromDisk();
         coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
+    }
+
+    public RoomTemperatureLogService roomTempLogService() {
+        return roomTempLogService;
     }
 
     public void refreshAll() {
@@ -609,6 +637,7 @@ public final class ApartmentController implements AutoCloseable {
                 timerService.timers(),
                 coolingTimerService,
                 valloxTempTimerService,
+                roomTempLogService,
                 telegramLog
         );
     }

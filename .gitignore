@@ -2,6 +2,8 @@ target/
 secret.json
 knx-state.json
 knx-state.json.tmp
+knx-temp-log.json
+knx-temp-log.json.tmp
 .idea/
 *.iml
 .DS_Store

@@ -46,7 +46,8 @@ function renderState(nextState) {
     nextState.timers || [],
     nextState.coolingTimers || [],
     nextState.valloxTempTimers || [],
-    vallox
+    vallox,
+    nextState.roomTempLog || []
   );
   renderTimers(nextState.timers || [], nextState.coolingTimers || [], nextState.valloxTempTimers || []);
   renderSettings(vallox);
@@ -91,7 +92,8 @@ setInterval(() => {
       state.timers || [],
       state.coolingTimers || [],
       state.valloxTempTimers || [],
-      state.connections?.vallox || null
+      state.connections?.vallox || null,
+      state.roomTempLog || []
     );
   }
 }, 60000);

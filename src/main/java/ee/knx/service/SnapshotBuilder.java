@@ -40,6 +40,7 @@ public final class SnapshotBuilder {
             List<BaosRestClient.BaosTimer> timers,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
+            RoomTemperatureLogService roomTempLogService,
             TelegramLog telegramLog
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
@@ -56,6 +57,7 @@ public final class SnapshotBuilder {
         root.put("timers", buildTimers(timers, discoveredRoomNames));
         root.put("coolingTimers", buildCoolingTimers(coolingTimerService));
         root.put("valloxTempTimers", buildValloxTempTimers(valloxTempTimerService));
+        root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentMaps() : List.of());
         root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
         root.put("telegrams", telegramLog.recentMaps());
         root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());

@@ -156,6 +156,17 @@ public record AppConfig(
         return Path.of("knx-state.json");
     }
 
+    public Path tempLogFile() {
+        if (stateFile == null) {
+            return Path.of("knx-temp-log.json");
+        }
+        String name = stateFile.getFileName().toString();
+        if ("knx-state.json".equals(name)) {
+            return stateFile.resolveSibling("knx-temp-log.json");
+        }
+        return stateFile.resolveSibling(name + ".temps.json");
+    }
+
     private static Path resolveDefaultSecret(String envPath) {
         if (envPath != null && !envPath.isBlank()) {
             return Path.of(envPath);

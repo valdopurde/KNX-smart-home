@@ -6,8 +6,11 @@ const ROOM_COLORS = {
   magamistuba: "#10b981"
 };
 const VALLOX_TARGET_ID = "vallox-target";
+const ACTUAL_TEMPS_ID = "actual-temps";
 const VALLOX_TARGET_COLOR = "#ec4899";
 const COOLING_COLOR = "#06b6d4";
+const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve if samples are > 20 min apart
+const TWENTY_FOUR_HOURS_MS = 24 * 3600 * 1000;
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -241,6 +244,86 @@ export function coolingAtMinute(coolingWindows, min) {
   return coolingWindows.filter((w) => min >= w.start && min < w.end);
 }
 
+export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
+  if (!Array.isArray(roomTempLog) || !roomTempLog.length) {
+    return { roomId, points: [], runs: [] };
+  }
+  const cutoffSec = Math.floor((nowMs - TWENTY_FOUR_HOURS_MS) / 1000);
+  const rawPoints = [];
+  for (const entry of roomTempLog) {
+    if (!entry || typeof entry.ts !== "number" || entry.ts < cutoffSec) continue;
+    const val = entry[roomId];
+    if (typeof val !== "number" || Number.isNaN(val)) continue;
+    const d = new Date(entry.ts * 1000);
+    if (JS_DAY_TO_KEY[d.getDay()] !== dayKey) continue;
+    const min = d.getHours() * 60 + d.getMinutes();
+    rawPoints.push({ ts: entry.ts, min, temp: val });
+  }
+  rawPoints.sort((a, b) => a.min - b.min || a.ts - b.ts);
+
+  const points = [];
+  for (const pt of rawPoints) {
+    if (points.length && points[points.length - 1].min === pt.min) {
+      points[points.length - 1] = pt;
+    } else {
+      points.push(pt);
+    }
+  }
+
+  const runs = [];
+  for (const pt of points) {
+    if (!runs.length) {
+      runs.push([pt]);
+      continue;
+    }
+    const curRun = runs[runs.length - 1];
+    const prev = curRun[curRun.length - 1];
+    if (pt.ts - prev.ts > MAX_TEMP_LOG_GAP_SEC || pt.min - prev.min > 20) {
+      runs.push([pt]);
+    } else {
+      curRun.push(pt);
+    }
+  }
+
+  return { roomId, points, runs };
+}
+
+export function polylinePathFromPoints(points, xOf, yOf) {
+  if (!Array.isArray(points) || points.length < 2) return "";
+  let d = `M ${xOf(points[0].min).toFixed(1)} ${yOf(points[0].temp).toFixed(1)}`;
+  for (let i = 1; i < points.length; i++) {
+    d += ` L ${xOf(points[i].min).toFixed(1)} ${yOf(points[i].temp).toFixed(1)}`;
+  }
+  return d;
+}
+
+export function loggedTempAtMinute(points, min, maxDistMin = 9) {
+  if (!Array.isArray(points) || !points.length) return null;
+  let best = null;
+  let bestDist = maxDistMin + 0.001;
+  for (const pt of points) {
+    const dist = Math.abs(pt.min - min);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = pt;
+    }
+  }
+  return best;
+}
+
+function rerenderFromState() {
+  const st = getStateRef();
+  if (!st) return;
+  renderScheduleChart(
+    st.rooms || [],
+    st.timers || [],
+    st.coolingTimers || [],
+    st.valloxTempTimers || [],
+    st.connections?.vallox || null,
+    st.roomTempLog || []
+  );
+}
+
 function renderScheduleDayPills() {
   const wrap = $("schedule-day-pills");
   if (!wrap) return;
@@ -257,13 +340,19 @@ function renderScheduleDayPills() {
     btn.addEventListener("click", () => {
       selectedScheduleDay = btn.dataset.schedDay;
       lastScheduleSig = null;
-      const st = getStateRef();
-      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || [], st.valloxTempTimers || [], st.connections?.vallox || null);
+      rerenderFromState();
     });
   });
 }
 
-export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTempTimers = [], valloxInfo = null) {
+export function renderScheduleChart(
+  rooms,
+  timers,
+  coolingTimers = [],
+  valloxTempTimers = [],
+  valloxInfo = null,
+  roomTempLog = []
+) {
   const svg = $("schedule-chart");
   const wrap = $("schedule-chart-wrap");
   const legendEl = $("schedule-legend");
@@ -290,7 +379,8 @@ export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTem
       .map((t) => [t.id, t.enabled, t.durationMinutes, t.hour, t.minute, t.daysOfWeek, t.description]),
     valloxTempTimers: (valloxTempTimers || [])
       .map((t) => [t.id, t.enabled, t.targetTempC, t.hour, t.minute, t.daysOfWeek, t.description]),
-    valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null]
+    valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null],
+    tempLog: (roomTempLog || []).map((e) => [e.ts, e.vannituba, e.elutuba, e.magamistuba])
   });
   if (sig === lastScheduleSig) return;
   lastScheduleSig = sig;
@@ -298,16 +388,20 @@ export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTem
 
   renderScheduleDayPills();
 
+  const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+  const nowMs = Date.now();
   const series = (rooms || []).map((room, idx) => {
     const color = ROOM_COLORS[room.id] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length];
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
-    return { ...built, color, hidden: hiddenScheduleRooms.has(room.id) };
+    const tempSeries = buildRoomTempSeries(roomTempLog, room.id, selectedScheduleDay, nowMs);
+    return { ...built, tempSeries, color, hidden: hiddenScheduleRooms.has(room.id) };
   });
 
   const valloxBuilt = buildValloxTempSchedule(valloxInfo, valloxTempTimers, selectedScheduleDay, isToday, curMin);
   if (valloxBuilt.effectiveSegments.length > 0 || valloxBuilt.timerCount > 0) {
     series.push({
       ...valloxBuilt,
+      tempSeries: { roomId: VALLOX_TARGET_ID, points: [], runs: [] },
       color: VALLOX_TARGET_COLOR,
       hidden: hiddenScheduleRooms.has(VALLOX_TARGET_ID)
     });
@@ -335,8 +429,28 @@ export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTem
       if (hiddenScheduleRooms.has(s.room.id)) hiddenScheduleRooms.delete(s.room.id);
       else hiddenScheduleRooms.add(s.room.id);
       lastScheduleSig = null;
-      const st = getStateRef();
-      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || [], st?.valloxTempTimers || [], st?.connections?.vallox || null);
+      rerenderFromState();
+    });
+    legendEl.appendChild(btn);
+  }
+
+  const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
+  if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "legend-chip" + (actualHidden ? " off" : "");
+    const daySamples = Math.max(0, ...series.map((s) => s.tempSeries?.points?.length || 0));
+    const metaText = daySamples > 0 ? `${daySamples}×10m` : `none ${DAY_LABELS[selectedScheduleDay]}`;
+    btn.innerHTML = `
+      <span class="legend-dots"></span>
+      <span>Actual (24h)</span>
+      <span class="legend-meta mono">${escapeHtml(metaText)}</span>
+    `;
+    btn.addEventListener("click", () => {
+      if (hiddenScheduleRooms.has(ACTUAL_TEMPS_ID)) hiddenScheduleRooms.delete(ACTUAL_TEMPS_ID);
+      else hiddenScheduleRooms.add(ACTUAL_TEMPS_ID);
+      lastScheduleSig = null;
+      rerenderFromState();
     });
     legendEl.appendChild(btn);
   }
@@ -358,13 +472,14 @@ export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTem
       if (hiddenScheduleRooms.has("cooling")) hiddenScheduleRooms.delete("cooling");
       else hiddenScheduleRooms.add("cooling");
       lastScheduleSig = null;
-      const st = getStateRef();
-      renderScheduleChart(st?.rooms || [], st?.timers || [], st?.coolingTimers || [], st?.valloxTempTimers || [], st?.connections?.vallox || null);
+      rerenderFromState();
     });
     legendEl.appendChild(btn);
   }
 
-  const visibleSeries = series.filter((s) => !s.hidden && s.effectiveSegments.length > 0);
+  const visibleSeries = series.filter((s) =>
+    !s.hidden && (s.effectiveSegments.length > 0 || (!actualHidden && (s.tempSeries?.points?.length || 0) > 0))
+  );
   const padL = 40;
   const padR = 14;
   const padT = 20;
@@ -378,6 +493,12 @@ export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTem
     for (const seg of [...s.scheduledSegments, ...s.effectiveSegments]) {
       if (seg.temp < minT) minT = seg.temp;
       if (seg.temp > maxT) maxT = seg.temp;
+    }
+    if (!actualHidden && s.tempSeries?.points) {
+      for (const pt of s.tempSeries.points) {
+        if (pt.temp < minT) minT = pt.temp;
+        if (pt.temp > maxT) maxT = pt.temp;
+      }
     }
   }
   if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
@@ -433,14 +554,29 @@ export function renderScheduleChart(rooms, timers, coolingTimers = [], valloxTem
     parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
   } else {
     for (const s of visibleSeries) {
-      parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
-      if (s.effectiveSegments !== s.scheduledSegments) {
-        parts.push(`<path d="${stepPathFromSegments(s.scheduledSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
+      if (s.effectiveSegments.length > 0) {
+        parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
+        if (s.effectiveSegments !== s.scheduledSegments) {
+          parts.push(`<path d="${stepPathFromSegments(s.scheduledSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
+        }
+        const dashAttr = s.timerCount === 0 ? ` stroke-dasharray="6 4"` : "";
+        parts.push(`<path d="${stepPathFromSegments(s.effectiveSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
+        for (const ev of s.transitions) {
+          parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"/>`);
+        }
       }
-      const dashAttr = s.timerCount === 0 ? ` stroke-dasharray="6 4"` : "";
-      parts.push(`<path d="${stepPathFromSegments(s.effectiveSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
-      for (const ev of s.transitions) {
-        parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.6" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"/>`);
+      if (!actualHidden && s.tempSeries?.runs?.length) {
+        for (const run of s.tempSeries.runs) {
+          if (run.length === 1) {
+            parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOf(run[0].temp).toFixed(1)}" r="3" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
+          } else {
+            parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-dasharray="2 4.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>`);
+          }
+        }
+        const lastPt = s.tempSeries.points[s.tempSeries.points.length - 1];
+        if (lastPt) {
+          parts.push(`<circle cx="${xOf(lastPt.min).toFixed(1)}" cy="${yOf(lastPt.temp).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2"/>`);
+        }
       }
     }
   }
@@ -477,7 +613,10 @@ export function initScheduleChart(getState) {
     const clampedX = Math.max(padL, Math.min(padL + plotW, svgX));
     let min = ((clampedX - padL) / plotW) * 1440;
 
-    const visible = scheduleSeriesCache.filter((s) => !s.hidden && s.effectiveSegments.length > 0);
+    const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+    const visible = scheduleSeriesCache.filter((s) =>
+      !s.hidden && (s.effectiveSegments.length > 0 || (!actualHidden && (s.tempSeries?.points?.length || 0) > 0))
+    );
     let snapped = Math.round(min / 5) * 5;
     let bestSnapDist = 11;
     for (const s of visible) {
@@ -507,6 +646,12 @@ export function initScheduleChart(getState) {
         if (seg) {
           items.push(`<circle cx="${hx}" cy="${yOf(seg.temp).toFixed(1)}" r="5" fill="${s.color}" stroke="#ffffff" stroke-width="2"/>`);
         }
+        if (!actualHidden && s.tempSeries?.points?.length) {
+          const logged = loggedTempAtMinute(s.tempSeries.points, min);
+          if (logged) {
+            items.push(`<circle cx="${xOf(logged.min).toFixed(1)}" cy="${yOf(logged.temp).toFixed(1)}" r="4.8" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2.4"/>`);
+          }
+        }
       }
       hoverLayer.innerHTML = items.join("");
       hoverLayer.style.display = "";
@@ -514,13 +659,27 @@ export function initScheduleChart(getState) {
 
     const rowsHtml = visible.map((s) => {
       const seg = valueAtMinute(s.effectiveSegments, min);
-      if (!seg) return "";
+      const logged = !actualHidden && s.tempSeries?.points?.length
+        ? loggedTempAtMinute(s.tempSeries.points, min)
+        : null;
+      if (!seg && !logged) return "";
+      let valText;
+      if (logged && seg) {
+        valText = `${logged.temp.toFixed(1)}° · set ${seg.temp.toFixed(1)}°`;
+      } else if (logged) {
+        valText = `${logged.temp.toFixed(1)} °C (actual)`;
+      } else {
+        valText = `${seg.temp.toFixed(1)} °C`;
+      }
+      const srcParts = [];
+      if (logged) srcParts.push(`Logged ${fmtMinutes(logged.min)}`);
+      if (seg) srcParts.push(seg.label);
       return `
         <div class="st-row">
           <span class="st-room"><span class="legend-swatch" style="background:${s.color}"></span>${escapeHtml(s.room.name)}</span>
-          <span class="st-val">${seg.temp.toFixed(1)} °C</span>
+          <span class="st-val">${escapeHtml(valText)}</span>
         </div>
-        <div class="st-src">${escapeHtml(seg.label)}</div>
+        <div class="st-src">${escapeHtml(srcParts.join(" · "))}</div>
       `;
     }).join("");
 
@@ -629,8 +788,7 @@ export function initScheduleChart(getState) {
 
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => {
-      const st = getStateRef();
-      if (st) renderScheduleChart(st.rooms || [], st.timers || [], st.coolingTimers || [], st.valloxTempTimers || [], st.connections?.vallox || null);
+      rerenderFromState();
     }).observe(wrap);
   }
 }

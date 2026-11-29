@@ -66,6 +66,13 @@ class WebServerIntegrationTest {
             assertNotNull(bath.get("airTemp"));
             assertNotNull(bath.get("floorTemp"));
             assertEquals(18, Json.asList(state.get("groupAddresses")).size());
+            List<Object> roomTempLog = Json.asList(state.get("roomTempLog"));
+            assertEquals(144, roomTempLog.size());
+            Map<String, Object> firstSample = Json.asObject(roomTempLog.get(0));
+            assertNotNull(firstSample.get("ts"));
+            assertNotNull(firstSample.get("vannituba"));
+            assertNotNull(firstSample.get("elutuba"));
+            assertNotNull(firstSample.get("magamistuba"));
 
             // 3. Update bathroom setpoint -> updates setpoint + mirror 5/1/0
             HttpResponse<String> spResp = postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}");

@@ -1,0 +1,163 @@
+package ee.knx.service;
+
+import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
+import ee.knx.knx.CemiFrame;
+import ee.knx.knx.DptCodec;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.PhysicalAddress;
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.web.SseHub;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RoomTemperatureLogServiceTest {
+
+    @Test
+    void selectsHigherBathroomSensorAndQuantizesTo10MinBuckets() throws Exception {
+        Path logFile = Files.createTempFile("temp-log-bath-", ".json");
+        try {
+            Files.deleteIfExists(logFile);
+            RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
+
+            Map<String, GaValueState> states = new ConcurrentHashMap<>();
+            for (var spec : GroupAddressRegistry.all()) {
+                states.put(spec.ga(), new GaValueState());
+            }
+
+            Instant t0 = Instant.parse("2026-11-29T10:14:25Z"); // aligns to 10:10:00Z
+            // Initially only Bathroom air (23.1), Living (21.8), Bedroom (20.2)
+            states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(23.1, "1.1.11", "BAOS_REST");
+            states.get(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP).update(21.8, "1.1.12", "BAOS_REST");
+            states.get(GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP).update(20.2, "1.1.13", "BAOS_REST");
+            assertTrue(svc.recordFromStates(states, t0));
+
+            // 5 seconds later in the SAME 10-minute bucket, Bathroom floor (25.4 > 23.1) arrives -> upgrades to 25.4
+            states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(25.4, "1.1.1", "KNX_BUS");
+            assertTrue(svc.recordFromStates(states, t0.plusSeconds(5)));
+
+            List<Map<String, Object>> maps = svc.recentMaps(t0.plusSeconds(10));
+            assertEquals(1, maps.size());
+            assertEquals(Instant.parse("2026-11-29T10:10:00Z").getEpochSecond(), ((Number) maps.get(0).get("ts")).longValue());
+            assertEquals(25.4, Json.asDouble(maps.get(0).get("vannituba")), 0.01);
+            assertEquals(21.8, Json.asDouble(maps.get(0).get("elutuba")), 0.01);
+            assertEquals(20.2, Json.asDouble(maps.get(0).get("magamistuba")), 0.01);
+
+            // Next bucket (10:20:00Z): Bathroom air (24.6) is higher than floor (22.9) -> logs 24.6
+            Instant t1 = Instant.parse("2026-11-29T10:21:00Z");
+            states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(24.6, "1.1.11", "BAOS_REST");
+            states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(22.9, "1.1.1", "KNX_BUS");
+            assertTrue(svc.recordFromStates(states, t1));
+
+            List<Map<String, Object>> maps2 = svc.recentMaps(t1);
+            assertEquals(2, maps2.size());
+            assertEquals(24.6, Json.asDouble(maps2.get(1).get("vannituba")), 0.01);
+        } finally {
+            Files.deleteIfExists(logFile);
+            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void maintains24hRollingBufferPersistsToDiskAndReadsFromMemory() throws Exception {
+        Path logFile = Files.createTempFile("temp-log-rolling-", ".json");
+        try {
+            Files.deleteIfExists(logFile);
+            RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
+
+            Instant base = Instant.parse("2026-11-28T08:00:00Z");
+            // Write 150 samples spaced 10 minutes apart (25 hours total)
+            for (int i = 0; i < 150; i++) {
+                Instant ts = base.plusSeconds(i * 600L);
+                writer.recordSample(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0);
+            }
+
+            Instant latest = base.plusSeconds(149 * 600L);
+            // Rolling 24h buffer holds strictly the previous 24 hours = 144 10-minute buckets
+            List<Map<String, Object>> inMem = writer.recentMaps(latest);
+            assertEquals(144, inMem.size());
+            long oldestExpected = RoomTemperatureLogService.alignToBucket(latest.getEpochSecond()) - 24L * 3600L + 600L;
+            assertEquals(oldestExpected, ((Number) inMem.get(0).get("ts")).longValue());
+            assertTrue(Files.exists(logFile), "Disk cache file must be written");
+
+            // Simulate app restart 2 hours later: loadFromDisk prunes entries now older than 24h
+            Instant restartTime = latest.plusSeconds(2 * 3600L);
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(restartTime);
+            assertEquals(132, reader.size(), "2 hours (12 buckets) expired during 2h downtime");
+
+            // Delete disk file after startup -> runtime reads come strictly from memory cache
+            Files.deleteIfExists(logFile);
+            assertEquals(132, reader.recentMaps(restartTime).size());
+        } finally {
+            Files.deleteIfExists(logFile);
+            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void integratesWithApartmentControllerInLiveAndDemoModes() throws Exception {
+        // Demo mode initializes 144 10-minute samples in snapshot
+        AppConfig demoCfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController demoCtrl = new ApartmentController(demoCfg, sse)) {
+            demoCtrl.start();
+            List<Object> demoLog = Json.asList(demoCtrl.snapshot().get("roomTempLog"));
+            assertNotNull(demoLog);
+            assertEquals(144, demoLog.size());
+        }
+
+        // Live mode logs inbound KNX temperatures and restores across restart
+        Path stateFile = Files.createTempFile("knx-state-templog-", ".json");
+        Path tempLogFile = null;
+        try {
+            Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl1 = new ApartmentController(liveCfg, sse)) {
+                ctrl1.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/9"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(22.8)));
+                ctrl1.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(25.6)));
+                ctrl1.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/1"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(21.4)));
+                ctrl1.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/3/1"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(19.9)));
+            }
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl2 = new ApartmentController(liveCfg, sse)) {
+                ctrl2.loadPersistedState();
+                List<Object> restored = Json.asList(ctrl2.snapshot().get("roomTempLog"));
+                assertEquals(1, restored.size());
+                Map<String, Object> sample = Json.asObject(restored.get(0));
+                assertEquals(25.6, Json.asDouble(sample.get("vannituba")), 0.05);
+                assertEquals(21.4, Json.asDouble(sample.get("elutuba")), 0.05);
+                assertEquals(19.9, Json.asDouble(sample.get("magamistuba")), 0.05);
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            if (tempLogFile != null) {
+                Files.deleteIfExists(tempLogFile);
+                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
+}

@@ -11,9 +11,12 @@ const {
   areaPathFromSegments,
   buildCoolingSchedule,
   buildRoomSchedule,
+  buildRoomTempSeries,
   buildValloxTempSchedule,
   coolingAtMinute,
   fmtMinutes,
+  loggedTempAtMinute,
+  polylinePathFromPoints,
   stepPathFromSegments,
   valueAtMinute
 } = await import("../../main/resources/static/js/schedule-chart.js");
@@ -148,5 +151,46 @@ describe("schedule-chart pure scheduling logic", () => {
         [1320, 1440, 16.0]
       ]
     );
+  });
+
+  it("builds 24h room temperature series by day, splits gaps > 20m, and looks up hover points", () => {
+    // Local Sunday 2026-11-29 10:30:00
+    const sun1030 = new Date(2026, 10, 29, 10, 30, 0);
+    const nowMs = sun1030.getTime();
+    const sec = (y, m, d, hh, mm) => Math.floor(new Date(y, m, d, hh, mm, 0).getTime() / 1000);
+
+    const log = [
+      // Older than 24h -> excluded (Sat 09:00)
+      { ts: sec(2026, 10, 28, 9, 0), vannituba: 24.0, elutuba: 21.0, magamistuba: 19.5 },
+      // Yesterday (Saturday) within 24h -> mapped to "sat"
+      { ts: sec(2026, 10, 28, 22, 0), vannituba: 25.1, elutuba: 21.6, magamistuba: 20.1 },
+      { ts: sec(2026, 10, 28, 22, 10), vannituba: 25.2, elutuba: 21.5, magamistuba: 20.0 },
+      // Today (Sunday) run 1: 08:00, 08:10
+      { ts: sec(2026, 10, 29, 8, 0), vannituba: 25.3, elutuba: 21.8, magamistuba: 20.2 },
+      { ts: sec(2026, 10, 29, 8, 10), vannituba: 25.5, elutuba: 21.9, magamistuba: 20.3 },
+      // 50-minute outage gap ->Today run 2: 09:00, 09:10
+      { ts: sec(2026, 10, 29, 9, 0), vannituba: 25.0, elutuba: 21.7, magamistuba: 20.1 },
+      { ts: sec(2026, 10, 29, 9, 10), vannituba: 25.1, elutuba: 21.7, magamistuba: 20.2 }
+    ];
+
+    const satBath = buildRoomTempSeries(log, "vannituba", "sat", nowMs);
+    assert.equal(satBath.points.length, 2);
+    assert.equal(satBath.runs.length, 1);
+    assert.deepEqual(satBath.points.map((p) => [p.min, p.temp]), [
+      [22 * 60, 25.1],
+      [22 * 60 + 10, 25.2]
+    ]);
+
+    const sunBath = buildRoomTempSeries(log, "vannituba", "sun", nowMs);
+    assert.equal(sunBath.points.length, 4);
+    assert.equal(sunBath.runs.length, 2, "50-minute gap must split into 2 contiguous runs");
+    assert.equal(sunBath.runs[0].length, 2);
+    assert.equal(sunBath.runs[1].length, 2);
+
+    const path = polylinePathFromPoints(sunBath.runs[0], (m) => m, (t) => t);
+    assert.equal(path, "M 480.0 25.3 L 490.0 25.5");
+
+    assert.equal(loggedTempAtMinute(sunBath.points, 488).temp, 25.5);
+    assert.equal(loggedTempAtMinute(sunBath.points, 515), null, "Mid-outage minute has no logged sample");
   });
 });

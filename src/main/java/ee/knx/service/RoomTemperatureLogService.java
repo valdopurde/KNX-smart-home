@@ -1,0 +1,287 @@
+package ee.knx.service;
+
+import ee.knx.json.Json;
+import ee.knx.model.GroupAddressRegistry;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Logs room temperatures into an in-memory 24h rolling buffer (10-minute accuracy)
+ * backed by an atomic JSON cache file on disk.
+ *
+ * <ul>
+ *   <li>Loads cached entries from disk once on startup; all runtime reads come strictly from memory.</li>
+ *   <li>Quantizes timestamps into 10-minute buckets (600s) and retains the previous 24 hours.</li>
+ *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
+ * </ul>
+ */
+public final class RoomTemperatureLogService {
+
+    private static final Logger LOG = Logger.getLogger(RoomTemperatureLogService.class.getName());
+
+    public static final long BUCKET_SECONDS = 600L;           // 10 minutes
+    public static final long RETENTION_SECONDS = 24L * 3600L; // 24 hours
+
+    public record TempSample(
+            long bucketEpochSec,
+            Double vannituba,
+            Double elutuba,
+            Double magamistuba
+    ) {
+        public boolean hasAnyReading() {
+            return vannituba != null || elutuba != null || magamistuba != null;
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("ts", bucketEpochSec);
+            if (vannituba != null) m.put("vannituba", vannituba);
+            if (elutuba != null) m.put("elutuba", elutuba);
+            if (magamistuba != null) m.put("magamistuba", magamistuba);
+            return m;
+        }
+    }
+
+    private final Path file;
+    private final boolean diskEnabled;
+    private final Object lock = new Object();
+    private final NavigableMap<Long, TempSample> samples = new TreeMap<>();
+
+    public RoomTemperatureLogService(Path file, boolean diskEnabled) {
+        this.file = file;
+        this.diskEnabled = diskEnabled && file != null;
+    }
+
+    public static long alignToBucket(long epochSeconds) {
+        return Math.floorDiv(epochSeconds, BUCKET_SECONDS) * BUCKET_SECONDS;
+    }
+
+    /**
+     * Compute Bathroom's logged temperature: the higher of airTemp and floorTemp
+     * (or whichever sensor is available if only one has reported).
+     */
+    public static Double higherBathroomTemp(Double airTemp, Double floorTemp) {
+        if (airTemp != null && floorTemp != null) {
+            return round1(Math.max(airTemp, floorTemp));
+        }
+        if (airTemp != null) return round1(airTemp);
+        if (floorTemp != null) return round1(floorTemp);
+        return null;
+    }
+
+    /**
+     * Load the 24h rolling buffer from disk into memory on startup, pruning stale (> 24h) entries.
+     */
+    public void loadFromDisk() {
+        loadFromDisk(Instant.now());
+    }
+
+    public void loadFromDisk(Instant now) {
+        if (!diskEnabled || !Files.exists(file)) {
+            return;
+        }
+        synchronized (lock) {
+            try {
+                String content = Files.readString(file, StandardCharsets.UTF_8).trim();
+                if (content.isEmpty()) return;
+                Map<String, Object> root = Json.parseObject(content);
+                List<Object> rawList = Json.asList(root.get("samples"));
+                if (rawList == null) return;
+
+                long cutoff = cutoffEpochSec(now);
+                samples.clear();
+                for (Object item : rawList) {
+                    Map<String, Object> m = Json.asObject(item);
+                    if (m == null) continue;
+                    Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
+                    if (tsNum == null) continue;
+                    long bucket = alignToBucket(tsNum.longValue());
+                    if (bucket < cutoff) continue;
+
+                    Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
+                    Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
+                    Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
+                    TempSample sample = new TempSample(bucket, van, elu, mag);
+                    if (sample.hasAnyReading()) {
+                        samples.put(bucket, sample);
+                    }
+                }
+                LOG.info("Restored " + samples.size() + " room temperature log sample(s) from " + file);
+            } catch (Exception ex) {
+                LOG.log(Level.WARNING, "Could not load room temperature log from " + file + ": " + ex.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Sample current room temperatures from KNX/BAOS state at {@code now}.
+     * Returns true if a new 10-minute bucket was added or an existing bucket was updated.
+     */
+    public boolean recordFromStates(Map<String, GaValueState> states, Instant now) {
+        Double bathAir = doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP);
+        Double bathFloor = doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
+        Double vannituba = higherBathroomTemp(bathAir, bathFloor);
+        Double elutuba = cleanTemp(doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP));
+        Double magamistuba = cleanTemp(doubleVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP));
+        return recordSample(now, vannituba, elutuba, magamistuba);
+    }
+
+    public boolean recordSample(Instant now, Double vannituba, Double elutuba, Double magamistuba) {
+        long bucket = alignToBucket(now.getEpochSecond());
+        TempSample incoming = new TempSample(
+                bucket,
+                cleanTemp(vannituba),
+                cleanTemp(elutuba),
+                cleanTemp(magamistuba)
+        );
+
+        boolean changed = false;
+        List<TempSample> toPersist = null;
+        synchronized (lock) {
+            changed = pruneOlderThanLocked(cutoffEpochSec(now));
+
+            if (incoming.hasAnyReading()) {
+                TempSample existing = samples.get(bucket);
+                TempSample merged = mergeBucket(existing, incoming);
+                if (!Objects.equals(existing, merged)) {
+                    samples.put(bucket, merged);
+                    changed = true;
+                }
+            }
+
+            if (changed && diskEnabled) {
+                toPersist = new ArrayList<>(samples.values());
+            }
+        }
+
+        if (toPersist != null) {
+            writeAtomically(toPersist);
+        }
+        return changed;
+    }
+
+    /**
+     * Populate realistic 24h synthetic history (144 points at 10-min intervals) for --demo mode.
+     */
+    public void initDemoHistory(Instant now) {
+        long curBucket = alignToBucket(now.getEpochSecond());
+        synchronized (lock) {
+            samples.clear();
+            for (int i = 143; i >= 0; i--) {
+                long ts = curBucket - i * BUCKET_SECONDS;
+                double phase = (ts % 86_400L) / 86_400.0 * Math.PI * 2.0;
+                // Vannituba higher sensor (floor ~25.0..25.6 °C), Elutuba ~21.2..22.2 °C, Magamistuba ~19.8..20.6 °C
+                double van = round1(25.2 + 0.35 * Math.sin(phase - 1.1));
+                double elu = round1(21.6 + 0.55 * Math.sin(phase - 1.5));
+                double mag = round1(20.2 + 0.40 * Math.sin(phase - 1.3));
+                samples.put(ts, new TempSample(ts, van, elu, mag));
+            }
+        }
+    }
+
+    /**
+     * Read the previous 24 hours of samples strictly from memory cache (no disk I/O).
+     */
+    public List<Map<String, Object>> recentMaps() {
+        return recentMaps(Instant.now());
+    }
+
+    public List<Map<String, Object>> recentMaps(Instant now) {
+        long cutoff = cutoffEpochSec(now);
+        synchronized (lock) {
+            pruneOlderThanLocked(cutoff);
+            List<Map<String, Object>> out = new ArrayList<>(samples.size());
+            for (TempSample s : samples.values()) {
+                out.add(s.toMap());
+            }
+            return out;
+        }
+    }
+
+    public int size() {
+        synchronized (lock) {
+            return samples.size();
+        }
+    }
+
+    private static TempSample mergeBucket(TempSample existing, TempSample incoming) {
+        if (existing == null) {
+            return incoming;
+        }
+        // Within the same 10-minute bucket: fill in missing rooms and keep the higher Bathroom reading.
+        Double van;
+        if (existing.vannituba() != null && incoming.vannituba() != null) {
+            van = Math.max(existing.vannituba(), incoming.vannituba());
+        } else {
+            van = incoming.vannituba() != null ? incoming.vannituba() : existing.vannituba();
+        }
+        Double elu = incoming.elutuba() != null ? incoming.elutuba() : existing.elutuba();
+        Double mag = incoming.magamistuba() != null ? incoming.magamistuba() : existing.magamistuba();
+        return new TempSample(incoming.bucketEpochSec(), van, elu, mag);
+    }
+
+    private boolean pruneOlderThanLocked(long cutoffEpochSec) {
+        NavigableMap<Long, TempSample> expired = samples.headMap(cutoffEpochSec, false);
+        if (expired.isEmpty()) {
+            return false;
+        }
+        expired.clear();
+        return true;
+    }
+
+    private static long cutoffEpochSec(Instant now) {
+        return alignToBucket(now.getEpochSecond()) - RETENTION_SECONDS + BUCKET_SECONDS;
+    }
+
+    private void writeAtomically(List<TempSample> snapshot) {
+        try {
+            List<Map<String, Object>> serialized = new ArrayList<>(snapshot.size());
+            for (TempSample s : snapshot) {
+                serialized.add(s.toMap());
+            }
+            Map<String, Object> root = new LinkedHashMap<>();
+            root.put("savedAt", Instant.now().toString());
+            root.put("bucketSeconds", BUCKET_SECONDS);
+            root.put("samples", serialized);
+
+            Path parent = file.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Path tmp = file.resolveSibling(file.getFileName().toString() + ".tmp");
+            Files.writeString(tmp, Json.stringify(root), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not persist room temperature log to " + file + ": " + ex.getMessage());
+        }
+    }
+
+    private static Double doubleVal(Map<String, GaValueState> states, String ga) {
+        GaValueState st = states.get(ga);
+        return (st != null && st.value() instanceof Number n) ? n.doubleValue() : null;
+    }
+
+    private static Double cleanTemp(Double v) {
+        if (v == null || Double.isNaN(v) || Double.isInfinite(v) || v < -40.0 || v > 70.0) {
+            return null;
+        }
+        return round1(v);
+    }
+
+    private static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
+    }
+}
