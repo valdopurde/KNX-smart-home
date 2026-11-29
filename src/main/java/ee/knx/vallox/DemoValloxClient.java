@@ -17,7 +17,8 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int extraTimerMinutes = 0;
     private volatile int fireplaceTimerMinutes = 0;
     private volatile int cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
-    private volatile int fanSpeedPct = 49;
+    private volatile int homeSpeedPct = 49;
+    private volatile int awaySpeedPct = 15;
     private volatile double homeTargetTempC = 18.0;
     private volatile double awayTargetTempC = 18.0;
     private volatile double extraTargetTempC = 15.0;
@@ -43,7 +44,7 @@ public final class DemoValloxClient implements ValloxClient {
         } else if (fireplaceTimerMinutes > 0) {
             effectiveFan = (int) Math.round((fireplaceExtractFanPct + fireplaceSupplyFanPct) / 2.0);
         } else {
-            effectiveFan = fanSpeedPct;
+            effectiveFan = state == ValloxProtocol.STATE_AWAY ? awaySpeedPct : homeSpeedPct;
         }
         double supplyTemp = extraTimerMinutes > 0 ? 16.2 : 21.3;
         return new ValloxProtocol.ValloxData(
@@ -59,6 +60,8 @@ public final class DemoValloxClient implements ValloxClient {
                 21.4,
                 supplyTemp,
                 52,
+                homeSpeedPct,
+                awaySpeedPct,
                 homeTargetTempC,
                 awayTargetTempC,
                 15.0,

@@ -125,6 +125,100 @@
   word-break: break-word;
 }
 
+.vallox-section-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.vallox-general-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.vallox-stat {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.vallox-stat-label {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.vallox-stat-val {
+  font-size: 0.9rem;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.vallox-stat-val.is-heat {
+  color: var(--heat);
+}
+
+.vallox-stat-val.is-err {
+  color: var(--danger);
+}
+
+.vallox-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.vallox-mode-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 12px 14px;
+  transition: border-color 0.15s;
+}
+
+.vallox-mode-card.is-active {
+  border-color: var(--accent);
+}
+
+.vallox-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vallox-mode-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.vallox-mode-kv {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  font-size: 0.84rem;
+}
+
+.vallox-mode-kv dt {
+  color: var(--text-muted);
+}
+
+.vallox-mode-kv dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Timers table & switch */
 .switch {
   position: relative;

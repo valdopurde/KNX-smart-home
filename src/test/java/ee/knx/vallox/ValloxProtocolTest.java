@@ -41,6 +41,8 @@ class ValloxProtocolTest {
         assertEquals(189, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN));
         assertEquals(190, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN));
         assertEquals(195, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET));
+        assertEquals(203, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_AWAY_SPEED_SETTING));
+        assertEquals(209, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_HOME_SPEED_SETTING));
         assertEquals(247, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_TIME));
         assertEquals(270, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED));
 
@@ -61,6 +63,8 @@ class ValloxProtocolTest {
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN)] = 35;
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN)] = 75;
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_TIME)] = 15;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_HOME_SPEED_SETTING)] = 49;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_AWAY_SPEED_SETTING)] = 15;
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET)] = (short) 29115; // 18.0 C
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET)] = (short) 29015; // 17.0 C
         words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_BOOST_AIR_TEMP_TARGET)] = (short) 28815; // 15.0 C
@@ -82,6 +86,8 @@ class ValloxProtocolTest {
         assertEquals(22.2, data.extractAirTempC(), 0.05);
         assertEquals(4.8, data.outdoorAirTempC(), 0.05);
         assertEquals(21.3, data.supplyAirTempC(), 0.05);
+        assertEquals(49, data.homeSpeedPct());
+        assertEquals(15, data.awaySpeedPct());
         assertEquals(18.0, data.homeTargetTempC(), 0.05);
         assertEquals(17.0, data.awayTargetTempC(), 0.05);
         assertEquals(15.0, data.boostTargetTempC(), 0.05);

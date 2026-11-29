@@ -43,7 +43,9 @@ public final class ValloxProtocol {
     public static final int A_CYC_EXTRA_EXTR_FAN = 20494;
     public static final int A_CYC_EXTRA_SUPP_FAN = 20495;
     public static final int A_CYC_EXTRA_TIME = 20496;
+    public static final int A_CYC_AWAY_SPEED_SETTING = 20501;
     public static final int A_CYC_AWAY_AIR_TEMP_TARGET = 20502;
+    public static final int A_CYC_HOME_SPEED_SETTING = 20507;
     public static final int A_CYC_HOME_AIR_TEMP_TARGET = 20508;
     public static final int A_CYC_BOOST_AIR_TEMP_TARGET = 20514;
     public static final int A_CYC_FIREPLACE_TIME = 20545;
@@ -88,6 +90,8 @@ public final class ValloxProtocol {
             double supplyCellAirTempC,
             double supplyAirTempC,
             int rhPct,
+            int homeSpeedPct,
+            int awaySpeedPct,
             double homeTargetTempC,
             double awayTargetTempC,
             double boostTargetTempC,
@@ -197,6 +201,8 @@ public final class ValloxProtocol {
                 centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_CELL_AIR)),
                 centiKelvinToCelsius(readReg(words, A_CYC_TEMP_SUPPLY_AIR)),
                 readReg(words, A_CYC_RH_VALUE),
+                readReg(words, A_CYC_HOME_SPEED_SETTING),
+                readReg(words, A_CYC_AWAY_SPEED_SETTING),
                 centiKelvinToCelsius(readReg(words, A_CYC_HOME_AIR_TEMP_TARGET)),
                 centiKelvinToCelsius(readReg(words, A_CYC_AWAY_AIR_TEMP_TARGET)),
                 centiKelvinToCelsius(readReg(words, A_CYC_BOOST_AIR_TEMP_TARGET)),
