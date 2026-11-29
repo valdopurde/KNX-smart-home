@@ -21,9 +21,9 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int awaySpeedPct = 15;
     private volatile double homeTargetTempC = 18.0;
     private volatile double awayTargetTempC = 18.0;
-    private volatile double extraTargetTempC = 15.0;
-    private volatile int extraExtractFanPct = 50;
-    private volatile int extraSupplyFanPct = 50;
+    private volatile double extraTargetTempC = 5.0;
+    private volatile int extraExtractFanPct = 54;
+    private volatile int extraSupplyFanPct = 46;
     private volatile boolean extraTimerEnabled = true;
     private volatile int fireplaceExtractFanPct = 40;
     private volatile int fireplaceSupplyFanPct = 70;
@@ -93,6 +93,10 @@ public final class DemoValloxClient implements ValloxClient {
                 this.state = (val == ValloxProtocol.STATE_AWAY)
                         ? ValloxProtocol.STATE_AWAY
                         : ValloxProtocol.STATE_HOME;
+            } else if (addr == ValloxProtocol.A_CYC_HOME_SPEED_SETTING) {
+                this.homeSpeedPct = val;
+            } else if (addr == ValloxProtocol.A_CYC_AWAY_SPEED_SETTING) {
+                this.awaySpeedPct = val;
             } else if (addr == ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET) {
                 this.homeTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
             } else if (addr == ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET) {

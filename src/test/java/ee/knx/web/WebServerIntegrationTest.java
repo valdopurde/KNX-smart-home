@@ -257,6 +257,32 @@ class WebServerIntegrationTest {
             assertEquals(400, postJson(http, base + "/api/vallox/target-temp", "{\"value\":4.0}").statusCode());
             assertEquals(400, postJson(http, base + "/api/vallox/target-temp", "{\"value\":19.0}").statusCode());
 
+            // 7d. Vallox per-mode settings (Home, Away, Cooling, Fireplace)
+            HttpResponse<String> editHomeMode = postJson(http, base + "/api/vallox/mode-settings",
+                    "{\"mode\":\"home\",\"fanSpeedPct\":52,\"targetTempC\":17.0}");
+            assertEquals(200, editHomeMode.statusCode());
+            assertEquals(52, Json.asInt(Json.parseObject(editHomeMode.body()).get("homeSpeedPct")));
+            assertEquals(17.0, Json.asDouble(Json.parseObject(editHomeMode.body()).get("homeTargetTempC")), 0.01);
+
+            HttpResponse<String> editCoolMode = postJson(http, base + "/api/vallox/mode-settings",
+                    "{\"mode\":\"cooling\",\"fanSpeedPct\":60,\"targetTempC\":7.0}");
+            assertEquals(200, editCoolMode.statusCode());
+            Map<String, Object> coolModeJson = Json.parseObject(editCoolMode.body());
+            assertEquals(60, Json.asInt(coolModeJson.get("extraExtractFanPct")));
+            assertEquals(60, Json.asInt(coolModeJson.get("extraSupplyFanPct")));
+            assertEquals(7.0, Json.asDouble(coolModeJson.get("extraTargetTempC")), 0.01);
+
+            HttpResponse<String> editFpMode = postJson(http, base + "/api/vallox/mode-settings",
+                    "{\"mode\":\"fireplace\",\"extractFanPct\":30,\"supplyFanPct\":75}");
+            assertEquals(200, editFpMode.statusCode());
+            assertEquals(30, Json.asInt(Json.parseObject(editFpMode.body()).get("fireplaceExtractFanPct")));
+            assertEquals(75, Json.asInt(Json.parseObject(editFpMode.body()).get("fireplaceSupplyFanPct")));
+
+            assertEquals(400, postJson(http, base + "/api/vallox/mode-settings",
+                    "{\"mode\":\"unknown\",\"fanSpeedPct\":50}").statusCode());
+            assertEquals(400, postJson(http, base + "/api/vallox/mode-settings",
+                    "{\"mode\":\"home\",\"fanSpeedPct\":5}").statusCode());
+
             HttpResponse<String> createVxTimer = postJson(http, base + "/api/vallox-temp-timers",
                     "{\"name\":\"Vallox Evening\",\"targetTemp\":16.0,\"days\":[\"mon\",\"fri\"],\"hour\":21,\"minute\":45}");
             assertEquals(201, createVxTimer.statusCode());

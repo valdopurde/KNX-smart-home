@@ -5,6 +5,9 @@ let telegrams = [];
 let logPaused = false;
 let valloxEvents = [];
 let valloxLogPaused = false;
+let appLogs = [];
+let appLogPaused = false;
+let appLogWarnOnly = false;
 
 export function setTelegrams(list, onlyIfEmpty = false) {
   if (onlyIfEmpty && telegrams.length > 0) return;
@@ -28,6 +31,38 @@ export function pushValloxEvent(rec) {
   valloxEvents.unshift(rec);
   if (valloxEvents.length > 100) valloxEvents.pop();
   if (!valloxLogPaused) renderValloxEvents();
+}
+
+export function setAppLogs(list, onlyIfEmpty = false) {
+  if (onlyIfEmpty && appLogs.length > 0) return;
+  appLogs = Array.isArray(list) ? list.slice() : [];
+  renderAppLogs();
+}
+
+export function pushAppLog(rec) {
+  appLogs.unshift(rec);
+  if (appLogs.length > 200) appLogs.pop();
+  if (!appLogPaused) renderAppLogs();
+}
+
+export function renderAppLogs() {
+  const log = $("app-log");
+  if (!log) return;
+  const visible = appLogWarnOnly
+    ? appLogs.filter((e) => e.level === "WARNING" || e.level === "SEVERE")
+    : appLogs;
+  if (!visible.length) {
+    log.innerHTML = `<div style="color:#64748b">${appLogWarnOnly ? "No warnings or errors logged yet…" : "No server logs captured yet…"}</div>`;
+    return;
+  }
+  log.innerHTML = visible.map((e) => `
+    <div class="app-log-line">
+      <span>${escapeHtml(e.time)}</span>
+      <span class="app-lvl-${escapeHtml(e.level || "INFO")}">${escapeHtml(e.level || "INFO")}</span>
+      <span class="app-log-logger" style="color:#94a3b8">${escapeHtml(e.logger || "app")}</span>
+      <span class="app-log-msg">${escapeHtml(e.message || "")}</span>
+    </div>
+  `).join("");
 }
 
 export function renderValloxEvents() {
@@ -327,5 +362,22 @@ export function initBusMonitor() {
   $("btn-clear-vallox-log")?.addEventListener("click", () => {
     valloxEvents = [];
     renderValloxEvents();
+  });
+
+  $("btn-filter-app-log")?.addEventListener("click", () => {
+    appLogWarnOnly = !appLogWarnOnly;
+    $("btn-filter-app-log").textContent = appLogWarnOnly ? "Warn / Err" : "All Levels";
+    renderAppLogs();
+  });
+
+  $("btn-pause-app-log")?.addEventListener("click", () => {
+    appLogPaused = !appLogPaused;
+    $("btn-pause-app-log").textContent = appLogPaused ? "Resume" : "Pause";
+    if (!appLogPaused) renderAppLogs();
+  });
+
+  $("btn-clear-app-log")?.addEventListener("click", () => {
+    appLogs = [];
+    renderAppLogs();
   });
 }

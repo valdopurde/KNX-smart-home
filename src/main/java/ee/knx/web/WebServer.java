@@ -199,6 +199,30 @@ public final class WebServer implements AutoCloseable {
                 sendJson(ex, 200, resp);
                 return;
             }
+            if ("POST".equals(method) && "/api/vallox/mode-settings".equals(path)) {
+                Map<String, Object> body = readJsonBody(ex);
+                String mode = Json.asString(body.get("mode"));
+                Integer fanSpeedPct = body.containsKey("fanSpeedPct") ? Json.asInt(body.get("fanSpeedPct")) : null;
+                Integer extractFanPct = body.containsKey("extractFanPct") ? Json.asInt(body.get("extractFanPct")) : null;
+                Integer supplyFanPct = body.containsKey("supplyFanPct") ? Json.asInt(body.get("supplyFanPct")) : null;
+                Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
+                var updated = controller.updateValloxModeSettings(
+                        mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("ok", true);
+                resp.put("mode", mode);
+                resp.put("homeSpeedPct", updated.homeSpeedPct());
+                resp.put("homeTargetTempC", updated.homeTargetTempC());
+                resp.put("awaySpeedPct", updated.awaySpeedPct());
+                resp.put("awayTargetTempC", updated.awayTargetTempC());
+                resp.put("extraExtractFanPct", updated.extraExtractFanPct());
+                resp.put("extraSupplyFanPct", updated.extraSupplyFanPct());
+                resp.put("extraTargetTempC", updated.extraTargetTempC());
+                resp.put("fireplaceExtractFanPct", updated.fireplaceExtractFanPct());
+                resp.put("fireplaceSupplyFanPct", updated.fireplaceSupplyFanPct());
+                sendJson(ex, 200, resp);
+                return;
+            }
             if ("/api/cooling-timers".equals(path) && "POST".equals(method)) {
                 handleCreateCoolingTimer(ex);
                 return;

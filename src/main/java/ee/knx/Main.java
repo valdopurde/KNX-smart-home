@@ -1,7 +1,9 @@
 package ee.knx;
 
 import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
 import ee.knx.service.ApartmentController;
+import ee.knx.service.AppLog;
 import ee.knx.web.SseHub;
 import ee.knx.web.WebServer;
 
@@ -31,12 +33,14 @@ public final class Main {
                 + ", http=" + config.httpBind() + ":" + config.httpPort() + ")");
 
         SseHub sseHub = new SseHub();
+        AppLog.global().setListener(rec -> sseHub.broadcast("appLog", Json.stringify(rec.toMap())));
         ApartmentController controller = new ApartmentController(config, sseHub);
         WebServer webServer = new WebServer(config.httpBind(), config.httpPort(), controller, sseHub);
 
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             log.info("Shutting down KNX Apartment Control...");
+            AppLog.global().setListener(null);
             sseHub.close();
             webServer.close();
             controller.close();
@@ -73,5 +77,6 @@ public final class Main {
             }
         });
         root.addHandler(ch);
+        root.addHandler(AppLog.global().createHandler());
     }
 }

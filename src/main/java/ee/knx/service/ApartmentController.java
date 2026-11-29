@@ -460,6 +460,16 @@ public final class ApartmentController implements AutoCloseable {
         return coolingService.setHomeAwayTargetTemp(targetTempC, "Settings UI");
     }
 
+    public ee.knx.vallox.ValloxProtocol.ValloxData updateValloxModeSettings(
+            String mode,
+            Integer fanSpeedPct,
+            Integer extractFanPct,
+            Integer supplyFanPct,
+            Double targetTempC
+    ) throws IOException {
+        return coolingService.updateModeSettings(mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+    }
+
     public ValloxTempTimerService valloxTempTimerService() {
         return valloxTempTimerService;
     }
@@ -638,7 +648,8 @@ public final class ApartmentController implements AutoCloseable {
                 coolingTimerService,
                 valloxTempTimerService,
                 roomTempLogService,
-                telegramLog
+                telegramLog,
+                AppLog.global()
         );
     }
 

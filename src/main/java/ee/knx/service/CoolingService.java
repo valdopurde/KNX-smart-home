@@ -329,14 +329,16 @@ public final class CoolingService implements AutoCloseable {
         String writeSummary = formatWriteSummary(writes);
         try {
             valloxClient.writeRegisters(writes);
+            ValloxProtocol.ValloxData updated = valloxClient.readTables();
+            this.latestData = updated;
             recordEvent("TX", "WRITE_DATA",
                     writeSummary,
                     String.format(Locale.ROOT,
                             "%s: Start Cooling %dmin (target=%.1f°C, sup=%d%%, ext=%d%%)",
-                            sourceLabel, durationMinutes, COOLING_TARGET_TEMP_C,
-                            COOLING_SUPPLY_FAN_PCT, COOLING_EXTRACT_FAN_PCT));
-            ValloxProtocol.ValloxData updated = valloxClient.readTables();
-            this.latestData = updated;
+                            sourceLabel, durationMinutes,
+                            updated.extraTargetTempC(),
+                            updated.extraSupplyFanPct(),
+                            updated.extraExtractFanPct()));
             recordReadEvent(updated);
         } catch (IOException ex) {
             recordEvent("ERR", "WRITE_DATA",
@@ -352,16 +354,6 @@ public final class CoolingService implements AutoCloseable {
 
     static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
-        int targetTempRaw = ValloxProtocol.celsiusToCentiKelvin(COOLING_TARGET_TEMP_C);
-        if (data == null || Math.abs(data.extraTargetTempC() - COOLING_TARGET_TEMP_C) > 0.05) {
-            writes.put(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET, targetTempRaw);
-        }
-        if (data == null || data.extraExtractFanPct() != COOLING_EXTRACT_FAN_PCT) {
-            writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, COOLING_EXTRACT_FAN_PCT);
-        }
-        if (data == null || data.extraSupplyFanPct() != COOLING_SUPPLY_FAN_PCT) {
-            writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, COOLING_SUPPLY_FAN_PCT);
-        }
         if (data == null || !data.extraTimerEnabled()) {
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
         }
@@ -370,6 +362,137 @@ public final class CoolingService implements AutoCloseable {
         }
         writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, durationMinutes);
         return writes;
+    }
+
+    /**
+     * Update persistent Vallox mode settings (Home, Away, Cooling/EXTRA, or Fireplace).
+     * Writes only registers whose value actually changed to minimize EEPROM/flash wear.
+     */
+    public ValloxProtocol.ValloxData updateModeSettings(
+            String mode,
+            Integer fanSpeedPct,
+            Integer extractFanPct,
+            Integer supplyFanPct,
+            Double targetTempC
+    ) throws IOException {
+        if (mode == null || mode.isBlank()) {
+            throw new IllegalArgumentException("Field 'mode' is required (home, away, cooling, fireplace)");
+        }
+        String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
+        ValloxProtocol.ValloxData result;
+        synchronized (lock) {
+            ValloxProtocol.ValloxData data = this.latestData;
+            if (data == null) {
+                data = valloxClient.readTables();
+                this.latestData = data;
+                recordReadEvent(data);
+            }
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            switch (normalizedMode) {
+                case "home" -> {
+                    if (fanSpeedPct != null) {
+                        int pct = validateFanPct("Home fan speed", fanSpeedPct, 10, 100);
+                        if (data.homeSpeedPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_HOME_SPEED_SETTING, pct);
+                        }
+                    }
+                    if (targetTempC != null) {
+                        double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                        if (Math.abs(data.homeTargetTempC() - t) > 0.05) {
+                            writes.put(ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                        }
+                    }
+                }
+                case "away" -> {
+                    if (fanSpeedPct != null) {
+                        int pct = validateFanPct("Away fan speed", fanSpeedPct, 10, 100);
+                        if (data.awaySpeedPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_AWAY_SPEED_SETTING, pct);
+                        }
+                    }
+                    if (targetTempC != null) {
+                        double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                        if (Math.abs(data.awayTargetTempC() - t) > 0.05) {
+                            writes.put(ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                        }
+                    }
+                }
+                case "cooling" -> {
+                    if (fanSpeedPct != null) {
+                        int pct = validateFanPct("Cooling fan speed", fanSpeedPct, 10, 100);
+                        if (data.extraExtractFanPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, pct);
+                        }
+                        if (data.extraSupplyFanPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, pct);
+                        }
+                    } else {
+                        if (extractFanPct != null) {
+                            int pct = validateFanPct("Cooling extract fan", extractFanPct, 10, 100);
+                            if (data.extraExtractFanPct() != pct) {
+                                writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, pct);
+                            }
+                        }
+                        if (supplyFanPct != null) {
+                            int pct = validateFanPct("Cooling supply fan", supplyFanPct, 10, 100);
+                            if (data.extraSupplyFanPct() != pct) {
+                                writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, pct);
+                            }
+                        }
+                    }
+                    if (targetTempC != null) {
+                        double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                        if (Math.abs(data.extraTargetTempC() - t) > 0.05) {
+                            writes.put(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                        }
+                    }
+                }
+                case "fireplace" -> {
+                    if (extractFanPct != null) {
+                        int pct = validateFanPct("Fireplace extract fan", extractFanPct, 0, 100);
+                        if (data.fireplaceExtractFanPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, pct);
+                        }
+                    }
+                    if (supplyFanPct != null) {
+                        int pct = validateFanPct("Fireplace supply fan", supplyFanPct, 0, 100);
+                        if (data.fireplaceSupplyFanPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN, pct);
+                        }
+                    }
+                }
+                default -> throw new IllegalArgumentException(
+                        "Unknown Vallox mode: " + mode + " (expected home, away, cooling, or fireplace)");
+            }
+
+            if (writes.isEmpty()) {
+                recordEvent("RX", "NO_OP", "Mode=" + normalizedMode,
+                        "Settings UI: " + normalizedMode + " settings unchanged");
+                return data;
+            }
+            String writeSummary = formatWriteSummary(writes);
+            try {
+                valloxClient.writeRegisters(writes);
+                recordEvent("TX", "WRITE_DATA", writeSummary,
+                        "Settings UI: Updated Vallox " + normalizedMode + " profile");
+                ValloxProtocol.ValloxData updated = valloxClient.readTables();
+                this.latestData = updated;
+                recordReadEvent(updated);
+                result = updated;
+            } catch (IOException ex) {
+                recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
+                throw ex;
+            }
+        }
+        onStateChanged.run();
+        return result;
+    }
+
+    private static int validateFanPct(String label, int pct, int min, int max) {
+        if (pct < min || pct > max) {
+            throw new IllegalArgumentException(label + " must be between " + min + "% and " + max + "%");
+        }
+        return pct;
     }
 
     /**

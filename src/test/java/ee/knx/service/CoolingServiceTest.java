@@ -474,4 +474,51 @@ class CoolingServiceTest {
             assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
         }
     }
+
+    @Test
+    void updatesValloxModeSettingsPreservingCustomCoolingProfileOnStart() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        try (CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            setAllRoomsEligibleForCooling(states);
+
+            // Home & Away modes
+            ValloxProtocol.ValloxData afterHome = svc.updateModeSettings("home", 55, null, null, 17.0);
+            assertEquals(55, afterHome.homeSpeedPct());
+            assertEquals(17.0, afterHome.homeTargetTempC(), 0.05);
+
+            ValloxProtocol.ValloxData afterAway = svc.updateModeSettings("away", 20, null, null, 16.0);
+            assertEquals(20, afterAway.awaySpeedPct());
+            assertEquals(16.0, afterAway.awayTargetTempC(), 0.05);
+
+            // Cooling profile (merged fan speed updates both extract 20494 and supply 20495)
+            ValloxProtocol.ValloxData afterCool = svc.updateModeSettings("cooling", 60, null, null, 8.0);
+            assertEquals(60, afterCool.extraExtractFanPct());
+            assertEquals(60, afterCool.extraSupplyFanPct());
+            assertEquals(8.0, afterCool.extraTargetTempC(), 0.05);
+
+            // Starting Cooling preserves the user's edited Cooling profile instead of overwriting it
+            svc.startCooling();
+            ValloxProtocol.ValloxData running = vallox.readTables();
+            assertEquals(25, running.extraTimerMinutes());
+            assertEquals(60, running.extraExtractFanPct());
+            assertEquals(60, running.extraSupplyFanPct());
+            assertEquals(8.0, running.extraTargetTempC(), 0.05);
+
+            // Fireplace mode (allows 0..100% fans)
+            ValloxProtocol.ValloxData afterFp = svc.updateModeSettings("fireplace", null, 0, 80, null);
+            assertEquals(0, afterFp.fireplaceExtractFanPct());
+            assertEquals(80, afterFp.fireplaceSupplyFanPct());
+
+            // Validation errors
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("bogus", 50, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("home", 5, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("cooling", 101, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("away", null, null, null, 19.0));
+        }
+    }
 }

@@ -6,10 +6,12 @@ import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
 import {
   initBusMonitor,
+  pushAppLog,
   pushTelegram,
   pushValloxEvent,
   renderBaosInfo,
   renderGaTable,
+  setAppLogs,
   setTelegrams,
   setValloxEvents
 } from "./bus-monitor.js";
@@ -60,6 +62,7 @@ async function loadInitial() {
     const data = await apiGet("/api/state");
     setTelegrams(data.telegrams || []);
     setValloxEvents(data.valloxEvents || []);
+    setAppLogs(data.appLogs || []);
     renderState(data);
   } catch (e) {
     toast("Failed to load initial state: " + e.message, "err");
@@ -116,6 +119,9 @@ connectSse({
     if (Array.isArray(data.valloxEvents)) {
       setValloxEvents(data.valloxEvents, true);
     }
+    if (Array.isArray(data.appLogs)) {
+      setAppLogs(data.appLogs, true);
+    }
     renderState(data);
   },
   onTelegram(rec) {
@@ -123,5 +129,8 @@ connectSse({
   },
   onValloxEvent(rec) {
     pushValloxEvent(rec);
+  },
+  onAppLog(rec) {
+    pushAppLog(rec);
   }
 });

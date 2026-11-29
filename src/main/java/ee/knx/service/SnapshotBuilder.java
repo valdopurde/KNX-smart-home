@@ -41,7 +41,8 @@ public final class SnapshotBuilder {
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
             RoomTemperatureLogService roomTempLogService,
-            TelegramLog telegramLog
+            TelegramLog telegramLog,
+            AppLog appLog
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", config.demoMode() ? "demo" : "live");
@@ -61,6 +62,7 @@ public final class SnapshotBuilder {
         root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
         root.put("telegrams", telegramLog.recentMaps());
         root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
+        root.put("appLogs", appLog != null ? appLog.recentMaps() : List.of());
         return root;
     }
 
