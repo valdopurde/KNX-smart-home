@@ -74,24 +74,6 @@ export function initDashboard(getState) {
       toast(e.message, "err");
     }
   });
-
-  $("btn-comfort-on").addEventListener("click", async () => {
-    try {
-      await apiPost("/api/apartment/comfort", { on: true });
-      toast("All Rooms set to Home (5/0/2)");
-    } catch (e) {
-      toast(e.message, "err");
-    }
-  });
-
-  $("btn-comfort-off").addEventListener("click", async () => {
-    try {
-      await apiPost("/api/apartment/comfort", { on: false });
-      toast("All Rooms set to Away (5/0/2)");
-    } catch (e) {
-      toast(e.message, "err");
-    }
-  });
 }
 
 export function renderApartment(apt) {
@@ -190,30 +172,6 @@ export function renderApartment(apt) {
     }
   }
   refreshActiveTooltip();
-
-  const comfortPill = $("comfort-status-pill");
-  const roomsKnown = apt.roomsKnownCount || 0;
-  const roomsMixed = roomsKnown > 0 && !apt.allRoomsHome && !apt.allRoomsAway;
-  let allRoomsState = null;
-  if (roomsMixed) {
-    setPill(comfortPill, "pill-muted", "Mixed");
-  } else if (apt.allRoomsHome) {
-    allRoomsState = true;
-    setPill(comfortPill, "pill-ok", "Home");
-  } else if (apt.allRoomsAway) {
-    allRoomsState = false;
-    setPill(comfortPill, "pill-away", "Away");
-  } else if (apt.comfortMode === true) {
-    allRoomsState = true;
-    setPill(comfortPill, "pill-ok", "Home");
-  } else if (apt.comfortMode === false) {
-    allRoomsState = false;
-    setPill(comfortPill, "pill-away", "Away");
-  } else {
-    setPill(comfortPill, "pill-muted", "Unknown");
-  }
-  $("btn-comfort-on").className = "seg-btn" + (allRoomsState === true ? " active-home" : "");
-  $("btn-comfort-off").className = "seg-btn" + (allRoomsState === false ? " active-away" : "");
 }
 
 export function renderRooms(rooms) {
