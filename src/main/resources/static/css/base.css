@@ -317,21 +317,6 @@ body {
   color: var(--accent);
 }
 
-.tab-badge {
-  display: inline-block;
-  margin-left: 5px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-}
-
-.tab.active .tab-badge {
-  background: rgba(56, 189, 248, 0.25);
-  color: var(--accent);
-}
-
 .tab-panel {
   display: none;
 }

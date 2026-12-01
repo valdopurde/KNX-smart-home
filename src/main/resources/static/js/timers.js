@@ -369,7 +369,6 @@ export function renderTimers(baosTimers, coolingTimers = [], valloxTempTimers = 
     ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" }))
   ];
 
-  $("timers-tab-count").textContent = String(combined.length);
   const serialized = JSON.stringify(combined);
   if (serialized === lastTimersJson) {
     return;
