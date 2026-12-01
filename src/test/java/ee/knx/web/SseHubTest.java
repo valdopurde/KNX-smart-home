@@ -115,4 +115,74 @@ class SseHubTest {
             releaseSlowWrite.countDown();
         }
     }
+
+    @Test
+    void coalescesStateSnapshotsEnforcesMaxClientsAndClosesStreamOnWriterThread() throws Exception {
+        CountDownLatch slowWriteEntered = new CountDownLatch(1);
+        CountDownLatch releaseSlowWrite = new CountDownLatch(1);
+        ByteArrayOutputStream delivered = new ByteArrayOutputStream();
+        java.util.concurrent.atomic.AtomicReference<Thread> closeCallerThread = new java.util.concurrent.atomic.AtomicReference<>();
+
+        try (SseHub hub = new SseHub(2, 2)) {
+            SseHub.Client slow = hub.tryRegister(new OutputStream() {
+                private int writes = 0;
+
+                @Override
+                public void write(int b) {
+                    delivered.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    delivered.write(b, off, len);
+                    if (++writes == 1) {
+                        slowWriteEntered.countDown();
+                        try {
+                            releaseSlowWrite.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            throw new IOException("interrupted", ie);
+                        }
+                    }
+                }
+
+                @Override
+                public void close() {
+                    closeCallerThread.set(Thread.currentThread());
+                }
+            }, "state", "{\"v\":0}");
+            assertNotNull(slow);
+            assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
+
+            // Broadcast 10 state snapshots while writer is blocked:
+            // coalescing slot must retain only the latest state without evicting slow client
+            for (int v = 1; v <= 10; v++) {
+                hub.broadcast("state", "{\"v\":" + v + "}");
+            }
+            assertTrue(slow.isOpen(), "Coalesced state snapshots must not overflow client queue");
+
+            releaseSlowWrite.countDown();
+            awaitCondition(() -> delivered.toString(StandardCharsets.UTF_8).contains("{\"v\":10}"), 2000);
+            String outStr = delivered.toString(StandardCharsets.UTF_8);
+            assertTrue(outStr.contains("{\"v\":0}"), "Initial state must be delivered first");
+            assertTrue(outStr.contains("{\"v\":10}"), "Latest coalesced state must be delivered");
+            assertFalse(outStr.contains("{\"v\":5}"), "Intermediate stale state should be coalesced away");
+
+            // Max client limit (2): second client succeeds, third returns null
+            SseHub.Client second = hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":10}");
+            assertNotNull(second);
+            assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":10}"));
+
+            // Unregistering must not invoke OutputStream.close() on the caller thread
+            Thread caller = Thread.currentThread();
+            hub.unregister(slow);
+            awaitCondition(() -> closeCallerThread.get() != null, 2000);
+            assertNotSame(caller, closeCallerThread.get(), "OutputStream.close() must run on sse-writer thread");
+
+            hub.close();
+            assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":11}"),
+                    "Closed SseHub must reject new registrations");
+        } finally {
+            releaseSlowWrite.countDown();
+        }
+    }
 }

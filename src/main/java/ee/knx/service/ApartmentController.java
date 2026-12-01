@@ -25,10 +25,17 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -60,10 +67,10 @@ public final class ApartmentController implements AutoCloseable {
     private final RoomTemperatureLogService roomTempLogService;
 
     private final ScheduledExecutorService pollScheduler = Executors.newScheduledThreadPool(2, new java.util.concurrent.ThreadFactory() {
-        private int seq = 1;
+        private final AtomicInteger seq = new AtomicInteger(1);
         @Override
         public Thread newThread(Runnable r) {
-            Thread t = new Thread(r, "knx-poller-" + (seq++));
+            Thread t = new Thread(r, "knx-poller-" + seq.getAndIncrement());
             t.setDaemon(true);
             return t;
         }
@@ -75,11 +82,27 @@ public final class ApartmentController implements AutoCloseable {
         return t;
     });
 
-    private BaosRestClient baosClient;
-    private KnxTunnelClient knxTunnel;
+    private final ExecutorService sideEffectExecutor = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(64),
+            r -> {
+                Thread t = new Thread(r, "knx-side-effects");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.DiscardOldestPolicy()
+    );
+
+    private final ReentrantLock baosPollLock = new ReentrantLock();
+    private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
+
+    private volatile BaosRestClient baosClient;
+    private volatile KnxTunnelClient knxTunnel;
     private volatile BaosRestClient.DeviceInfo deviceInfo;
     private volatile String apartmentTitle = "KNX Apartment";
     private volatile boolean baosDiscovered = false;
+    private volatile Boolean lastBaosConnected;
+    private volatile String lastBaosError;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this(config, sseHub,
@@ -148,7 +171,7 @@ public final class ApartmentController implements AutoCloseable {
         this.knxTunnel = new KnxTunnelClient(
                 config.knxHost(),
                 config.knxPort(),
-                this::onKnxFrame,
+                this::onKnxFrameFromTunnel,
                 this::onTunnelStatusChanged
         );
         this.knxTunnel.start();
@@ -189,7 +212,15 @@ public final class ApartmentController implements AutoCloseable {
         broadcastState();
     }
 
+    private void onKnxFrameFromTunnel(CemiFrame frame) {
+        handleKnxFrame(frame, true);
+    }
+
     void onKnxFrame(CemiFrame frame) {
+        handleKnxFrame(frame, false);
+    }
+
+    private void handleKnxFrame(CemiFrame frame, boolean asyncSideEffects) {
         String gaStr = frame.destination().toString();
         GroupAddressSpec spec = GroupAddressRegistry.byGa(gaStr);
         String label = spec != null ? spec.label() : "";
@@ -229,30 +260,89 @@ public final class ApartmentController implements AutoCloseable {
                         && !GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP.equals(gaStr)) {
                     stateStore.saveAsync(states);
                 }
-                if (GroupAddressRegistry.GA_VENTILATION.equals(gaStr) && decoded instanceof Boolean ventHome) {
-                    try {
-                        coolingService.onVentilationProfileSelected(ventHome);
-                    } catch (IOException ex) {
-                        LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
+                boolean tempLogged = false;
+                if (isRoomTempSensorGa(gaStr)) {
+                    RoomTemperatureLogService.RecordResult res =
+                            roomTempLogService.recordFromStates(states, Instant.now(), !asyncSideEffects);
+                    tempLogged = res.changed();
+                    if (asyncSideEffects && res.newBucket()) {
+                        submitSideEffect("roomTempLog flush", roomTempLogService::flushIfDirty);
                     }
                 }
-                if (isRoomTempSensorGa(gaStr)) {
-                    roomTempLogService.recordFromStates(states, Instant.now());
+                if (GroupAddressRegistry.GA_VENTILATION.equals(gaStr) && decoded instanceof Boolean ventHome) {
+                    Runnable ventTask = () -> {
+                        try {
+                            coolingService.onVentilationProfileSelected(ventHome);
+                        } catch (IOException ex) {
+                            LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
+                        }
+                    };
+                    if (asyncSideEffects) {
+                        submitSideEffect("ventilation profile sync", ventTask);
+                    } else {
+                        ventTask.run();
+                    }
                 }
-                coolingService.enforceSafetyStopIfHeating();
+                if (valueChanged) {
+                    if (asyncSideEffects) {
+                        submitSideEffect("cooling safety stop check", coolingService::enforceSafetyStopIfHeating);
+                    } else {
+                        coolingService.enforceSafetyStopIfHeating();
+                    }
+                }
+                if (valueChanged || tempLogged) {
+                    broadcastState();
+                }
+            }
+        }
+    }
+
+    private void submitSideEffect(String name, Runnable task) {
+        if (sideEffectExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            sideEffectExecutor.execute(() -> {
+                try {
+                    task.run();
+                } catch (Exception ex) {
+                    LOG.log(Level.WARNING, "Async side effect (" + name + ") failed: " + ex.getMessage());
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // Shutting down
+        }
+    }
+
+    private void pollBaosQuietly() {
+        try {
+            pollBaos();
+        } catch (Exception ex) {
+            String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            LOG.log(Level.WARNING, "BAOS REST poll failed: " + err);
+            boolean errorChanged = !Objects.equals(Boolean.FALSE, lastBaosConnected)
+                    || !Objects.equals(err, lastBaosError);
+            this.lastBaosConnected = Boolean.FALSE;
+            this.lastBaosError = err;
+            if (errorChanged) {
                 broadcastState();
             }
         }
     }
 
-    private void pollBaosQuietly() {
-        if (baosClient == null) return;
+    private void pollBaos() throws IOException {
+        BaosRestClient client = this.baosClient;
+        if (client == null) {
+            return;
+        }
+        baosPollLock.lock();
         try {
+            boolean stateChanged = false;
             if (!baosDiscovered) {
-                Map<Integer, BaosRestClient.BaosDatapoint> dps = baosClient.discoverDatapoints();
+                Map<Integer, BaosRestClient.BaosDatapoint> dps = client.discoverDatapoints();
                 updateDiscoveredWriteDps(dps);
                 try {
-                    BaosRestClient.StructuredView view = baosClient.discoverStructuredView();
+                    BaosRestClient.StructuredView view = client.discoverStructuredView();
                     if (view.apartmentName() != null && !view.apartmentName().isBlank()) {
                         this.apartmentTitle = view.apartmentName();
                     }
@@ -261,9 +351,9 @@ public final class ApartmentController implements AutoCloseable {
                     LOG.log(Level.FINE, "Optional BAOS structured rooms fetch failed: " + ex.getMessage());
                 }
                 baosDiscovered = true;
+                stateChanged = true;
             }
-            Map<Integer, Object> values = baosClient.readAllValues();
-            boolean changed = false;
+            Map<Integer, Object> values = client.readAllValues();
             for (Map.Entry<Integer, Object> entry : values.entrySet()) {
                 GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(entry.getKey());
                 if (spec == null || entry.getValue() == null) continue;
@@ -272,24 +362,34 @@ public final class ApartmentController implements AutoCloseable {
                     GaValueState st = states.get(spec.ga());
                     if (st != null && (!normalized.equals(st.value()) || st.updatedAt() == null)) {
                         st.update(normalized, "1.1.2 (DP " + entry.getKey() + ")", "BAOS_REST");
-                        changed = true;
+                        stateChanged = true;
                     }
                 }
             }
             try {
-                this.deviceInfo = baosClient.getDeviceInfo();
-                timerService.setTimers(baosClient.getTimers());
+                BaosRestClient.DeviceInfo prevInfo = this.deviceInfo;
+                BaosRestClient.DeviceInfo nextInfo = client.getDeviceInfo();
+                this.deviceInfo = nextInfo;
+                if (!Objects.equals(prevInfo, nextInfo)) {
+                    stateChanged = true;
+                }
+                long timerVer = timerService.mutationVersion();
+                if (timerService.setTimersIfUnchanged(client.getTimers(), timerVer)) {
+                    stateChanged = true;
+                }
             } catch (IOException ex) {
                 LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
             }
-            if (changed || this.deviceInfo != null) {
-                roomTempLogService.recordFromStates(states, Instant.now());
+            boolean connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
+            this.lastBaosConnected = Boolean.TRUE;
+            this.lastBaosError = null;
+            boolean tempLogged = roomTempLogService.recordFromStates(states, Instant.now());
+            if (stateChanged || connChanged || tempLogged) {
                 coolingService.enforceSafetyStopIfHeating();
                 broadcastState();
             }
-        } catch (Exception ex) {
-            LOG.log(Level.WARNING, "BAOS REST poll failed: " + ex.getMessage());
-            broadcastState();
+        } finally {
+            baosPollLock.unlock();
         }
     }
 
@@ -361,10 +461,18 @@ public final class ApartmentController implements AutoCloseable {
             coolingService.pollQuietly();
             return;
         }
+        // Coalesce concurrent refresh requests to avoid piling up virtual threads on Raspberry Pi.
+        if (!refreshInFlight.compareAndSet(false, true)) {
+            return;
+        }
         // Strictly passive refresh: HTTP GET from BAOS REST + Vallox READ_TABLES only; never send bulk GroupValueRead on KNX.
         Thread.ofVirtual().name("knx-refresh-all").start(() -> {
-            pollBaosQuietly();
-            coolingService.pollQuietly();
+            try {
+                pollBaosQuietly();
+                coolingService.pollQuietly();
+            } finally {
+                refreshInFlight.set(false);
+            }
         });
     }
 
@@ -389,7 +497,7 @@ public final class ApartmentController implements AutoCloseable {
             if (baosClient == null) {
                 throw new IOException("BAOS REST client is not initialized");
             }
-            pollBaosQuietly();
+            pollBaos();
             return;
         }
         if (!isSafeForManualBusRead(spec)) {
@@ -644,6 +752,10 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public Map<String, Object> snapshot() {
+        return buildSnapshot(true);
+    }
+
+    private Map<String, Object> buildSnapshot(boolean includeLogsAndGroupAddresses) {
         return SnapshotBuilder.build(
                 config,
                 states,
@@ -659,7 +771,8 @@ public final class ApartmentController implements AutoCloseable {
                 valloxTempTimerService,
                 roomTempLogService,
                 telegramLog,
-                AppLog.global()
+                AppLog.global(),
+                includeLogsAndGroupAddresses
         );
     }
 
@@ -667,7 +780,7 @@ public final class ApartmentController implements AutoCloseable {
         if (!sseHub.hasClients()) {
             return;
         }
-        sseHub.broadcast("state", Json.stringify(snapshot()));
+        sseHub.broadcast("state", Json.stringify(buildSnapshot(false), 8192));
     }
 
     private void broadcastTelegram(TelegramLog.TelegramRecord rec) {
@@ -693,16 +806,37 @@ public final class ApartmentController implements AutoCloseable {
 
     @Override
     public void close() {
-        timerScheduler.shutdownNow();
-        pollScheduler.shutdownNow();
-        coolingService.close();
-        if (knxTunnel != null) {
-            knxTunnel.close();
+        runQuietly("timerScheduler", timerScheduler::shutdownNow);
+        runQuietly("pollScheduler", pollScheduler::shutdownNow);
+        runQuietly("sideEffectExecutor", () -> {
+            sideEffectExecutor.shutdown();
+            try {
+                if (!sideEffectExecutor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    sideEffectExecutor.shutdownNow();
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                sideEffectExecutor.shutdownNow();
+            }
+        });
+        runQuietly("coolingService", coolingService::close);
+        KnxTunnelClient tunnel = this.knxTunnel;
+        if (tunnel != null) {
+            runQuietly("knxTunnel", tunnel::close);
         }
-        if (baosClient != null) {
-            baosClient.close();
+        BaosRestClient baos = this.baosClient;
+        if (baos != null) {
+            runQuietly("baosClient", baos::close);
         }
-        roomTempLogService.close();
-        stateStore.close();
+        runQuietly("roomTempLogService", roomTempLogService::close);
+        runQuietly("stateStore", stateStore::close);
+    }
+
+    private static void runQuietly(String name, Runnable action) {
+        try {
+            action.run();
+        } catch (Throwable ex) {
+            LOG.log(Level.WARNING, "Error closing " + name + ": " + ex.getMessage(), ex);
+        }
     }
 }

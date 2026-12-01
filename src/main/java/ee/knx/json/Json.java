@@ -49,7 +49,11 @@ public final class Json {
     }
 
     public static String stringify(Object value) {
-        StringBuilder sb = new StringBuilder(256);
+        return stringify(value, 256);
+    }
+
+    public static String stringify(Object value, int initialCapacity) {
+        StringBuilder sb = new StringBuilder(Math.max(16, initialCapacity));
         writeValue(sb, value);
         return sb.toString();
     }

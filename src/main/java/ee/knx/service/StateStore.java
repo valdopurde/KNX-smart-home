@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
@@ -38,8 +39,10 @@ public final class StateStore implements AutoCloseable {
     private final boolean enabled;
     private final long asyncDebounceMs;
     private final ReentrantLock fileLock = new ReentrantLock();
+    private final Object asyncLock = new Object();
     private final ScheduledExecutorService asyncSaver;
-    private final AtomicBoolean asyncSavePending = new AtomicBoolean(false);
+    private final AtomicBoolean busOnlyDirty = new AtomicBoolean(false);
+    private ScheduledFuture<?> pendingAsyncFuture;
     private volatile Map<String, GaValueState> pendingStates;
     private volatile boolean closed = false;
 
@@ -187,17 +190,28 @@ public final class StateStore implements AutoCloseable {
     public void saveAsync(Map<String, GaValueState> states) {
         if (!enabled || closed || asyncSaver == null) return;
         this.pendingStates = states;
-        if (asyncSavePending.compareAndSet(false, true)) {
+        busOnlyDirty.set(true);
+        synchronized (asyncLock) {
+            if (closed || pendingAsyncFuture != null) {
+                return;
+            }
             try {
-                asyncSaver.schedule(this::flushPendingAsync, asyncDebounceMs, TimeUnit.MILLISECONDS);
+                pendingAsyncFuture = asyncSaver.schedule(
+                        this::flushPendingAsync, asyncDebounceMs, TimeUnit.MILLISECONDS);
             } catch (RuntimeException ignored) {
-                asyncSavePending.set(false);
             }
         }
     }
 
     private void flushPendingAsync() {
-        if (!asyncSavePending.getAndSet(false)) {
+        synchronized (asyncLock) {
+            pendingAsyncFuture = null;
+        }
+        saveIfDirty();
+    }
+
+    private void saveIfDirty() {
+        if (!enabled || !busOnlyDirty.get()) {
             return;
         }
         Map<String, GaValueState> target = this.pendingStates;
@@ -214,19 +228,22 @@ public final class StateStore implements AutoCloseable {
                 LOG.warning("Skipping KNX state save to " + file + " because existing file could not be read");
                 return;
             }
-            Map<String, Object> entries = new LinkedHashMap<>();
-            for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
-                if (spec.isBaosExposed()) continue;
-                GaValueState st = states.get(spec.ga());
-                if (st == null || st.value() == null) continue;
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("value", st.value());
-                item.put("lastSource", st.lastSource());
-                item.put("updatedAt", st.updatedAt() != null ? st.updatedAt().toString() : null);
-                entries.put(spec.ga(), item);
+            boolean wasDirty = busOnlyDirty.getAndSet(false);
+            Map<String, Object> entries = buildBusOnlyEntries(states);
+            if (entries.equals(this.cachedBusOnlyStates) && Files.exists(file)) {
+                return;
             }
+            Map<String, Object> prev = this.cachedBusOnlyStates;
             this.cachedBusOnlyStates = entries;
-            writeAtomically(false);
+            try {
+                writeAtomically(false);
+            } catch (RuntimeException ex) {
+                this.cachedBusOnlyStates = prev;
+                if (wasDirty) {
+                    busOnlyDirty.set(true);
+                }
+                throw ex;
+            }
         } finally {
             fileLock.unlock();
         }
@@ -240,12 +257,18 @@ public final class StateStore implements AutoCloseable {
                 throw new UncheckedIOException(new IOException(
                         "Cannot persist Cooling timers because existing state file " + file + " could not be read"));
             }
-            List<CoolingTimer> prev = this.cachedCoolingTimers;
+            List<CoolingTimer> prevTimers = this.cachedCoolingTimers;
+            Map<String, Object> prevBus = this.cachedBusOnlyStates;
+            boolean foldedBus = foldPendingBusStatesLocked();
             this.cachedCoolingTimers = timers != null ? List.copyOf(timers) : List.of();
             try {
                 writeAtomically(true);
             } catch (RuntimeException ex) {
-                this.cachedCoolingTimers = prev;
+                this.cachedCoolingTimers = prevTimers;
+                this.cachedBusOnlyStates = prevBus;
+                if (foldedBus) {
+                    busOnlyDirty.set(true);
+                }
                 throw ex;
             }
         } finally {
@@ -261,12 +284,18 @@ public final class StateStore implements AutoCloseable {
                 throw new UncheckedIOException(new IOException(
                         "Cannot persist Vallox temp timers because existing state file " + file + " could not be read"));
             }
-            List<ValloxTempTimer> prev = this.cachedValloxTempTimers;
+            List<ValloxTempTimer> prevTimers = this.cachedValloxTempTimers;
+            Map<String, Object> prevBus = this.cachedBusOnlyStates;
+            boolean foldedBus = foldPendingBusStatesLocked();
             this.cachedValloxTempTimers = timers != null ? List.copyOf(timers) : List.of();
             try {
                 writeAtomically(true);
             } catch (RuntimeException ex) {
-                this.cachedValloxTempTimers = prev;
+                this.cachedValloxTempTimers = prevTimers;
+                this.cachedBusOnlyStates = prevBus;
+                if (foldedBus) {
+                    busOnlyDirty.set(true);
+                }
                 throw ex;
             }
         } finally {
@@ -274,13 +303,56 @@ public final class StateStore implements AutoCloseable {
         }
     }
 
+    private boolean foldPendingBusStatesLocked() {
+        if (!busOnlyDirty.getAndSet(false)) {
+            return false;
+        }
+        Map<String, GaValueState> target = this.pendingStates;
+        if (target == null) {
+            return false;
+        }
+        this.cachedBusOnlyStates = buildBusOnlyEntries(target);
+        return true;
+    }
+
+    private static Map<String, Object> buildBusOnlyEntries(Map<String, GaValueState> states) {
+        Map<String, Object> entries = new LinkedHashMap<>();
+        for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+            if (spec.isBaosExposed()) continue;
+            GaValueState st = states.get(spec.ga());
+            if (st == null) continue;
+            GaValueState.Snapshot snap = st.snapshot();
+            if (snap.value() == null) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("value", snap.value());
+            item.put("lastSource", snap.lastSource());
+            item.put("updatedAt", snap.updatedAt() != null ? snap.updatedAt().toString() : null);
+            entries.put(spec.ga(), item);
+        }
+        return entries;
+    }
+
     @Override
     public void close() {
         closed = true;
-        if (asyncSaver != null) {
-            asyncSaver.shutdownNow();
+        synchronized (asyncLock) {
+            if (pendingAsyncFuture != null) {
+                pendingAsyncFuture.cancel(false);
+                pendingAsyncFuture = null;
+            }
         }
-        flushPendingAsync();
+        if (asyncSaver != null) {
+            asyncSaver.shutdown();
+            try {
+                if (!asyncSaver.awaitTermination(3, TimeUnit.SECONDS)) {
+                    asyncSaver.shutdownNow();
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                asyncSaver.shutdownNow();
+            }
+        }
+        saveIfDirty();
     }
 
     /**

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -39,6 +40,7 @@ public final class TimerService {
     private final Map<String, Integer> discoveredWriteDp;
     private final Runnable onStateChanged;
     private final ReentrantLock timerLock = new ReentrantLock();
+    private final AtomicLong mutationVersion = new AtomicLong(0L);
 
     private volatile BaosRestClient baosClient;
     private volatile List<BaosRestClient.BaosTimer> timers = List.of();
@@ -61,10 +63,34 @@ public final class TimerService {
         return timers;
     }
 
+    public long mutationVersion() {
+        return mutationVersion.get();
+    }
+
     public void setTimers(List<BaosRestClient.BaosTimer> timers) {
         timerLock.lock();
         try {
             this.timers = timers != null ? List.copyOf(timers) : List.of();
+        } finally {
+            timerLock.unlock();
+        }
+    }
+
+    /**
+     * Replaces cached timers only if no local create/update/toggle/delete occurred since
+     * {@code expectedVersion} was sampled, preventing a slow BAOS poll from clobbering
+     * newer mutations. Returns {@code true} if the cached list actually changed.
+     */
+    public boolean setTimersIfUnchanged(List<BaosRestClient.BaosTimer> timers, long expectedVersion) {
+        timerLock.lock();
+        try {
+            if (mutationVersion.get() != expectedVersion) {
+                return false;
+            }
+            List<BaosRestClient.BaosTimer> next = timers != null ? List.copyOf(timers) : List.of();
+            boolean changed = !next.equals(this.timers);
+            this.timers = next;
+            return changed;
         } finally {
             timerLock.unlock();
         }
@@ -157,6 +183,7 @@ public final class TimerService {
                 List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers);
                 updated.add(BaosTimerCodec.parseTimer(createdMap));
                 this.timers = List.copyOf(updated);
+                mutationVersion.incrementAndGet();
                 resultId = nextId;
             } else {
                 if (baosClient == null) {
@@ -166,6 +193,7 @@ public final class TimerService {
                         v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                         v.hour(), v.minute(), second);
                 this.timers = baosClient.getTimers();
+                mutationVersion.incrementAndGet();
                 resultId = createdId != null ? createdId : -1;
             }
         } finally {
@@ -207,6 +235,7 @@ public final class TimerService {
                     throw new IllegalArgumentException("Timer not found: " + timerId);
                 }
                 this.timers = List.copyOf(updated);
+                mutationVersion.incrementAndGet();
             } else {
                 if (baosClient == null) {
                     throw new IOException("BAOS REST client is not initialized");
@@ -215,6 +244,7 @@ public final class TimerService {
                         timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                         v.hour(), v.minute(), second);
                 this.timers = baosClient.getTimers();
+                mutationVersion.incrementAndGet();
             }
         } finally {
             timerLock.unlock();
@@ -244,12 +274,14 @@ public final class TimerService {
                     throw new IllegalArgumentException("Timer not found: " + timerId);
                 }
                 this.timers = List.copyOf(updated);
+                mutationVersion.incrementAndGet();
             } else {
                 if (baosClient == null) {
                     throw new IOException("BAOS REST client is not initialized");
                 }
                 baosClient.setTimerEnabled(timerId, enabled);
                 this.timers = baosClient.getTimers();
+                mutationVersion.incrementAndGet();
             }
         } finally {
             timerLock.unlock();
@@ -274,12 +306,14 @@ public final class TimerService {
                     throw new IllegalArgumentException("Timer not found: " + timerId);
                 }
                 this.timers = List.copyOf(updated);
+                mutationVersion.incrementAndGet();
             } else {
                 if (baosClient == null) {
                     throw new IOException("BAOS REST client is not initialized");
                 }
                 baosClient.deleteTimer(timerId);
                 this.timers = baosClient.getTimers();
+                mutationVersion.incrementAndGet();
             }
         } finally {
             timerLock.unlock();

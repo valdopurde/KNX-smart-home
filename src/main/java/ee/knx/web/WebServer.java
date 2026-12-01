@@ -484,6 +484,13 @@ public final class WebServer implements AutoCloseable {
     }
 
     private void handleSse(HttpExchange ex) throws IOException {
+        if (!sseHub.canAcceptClient()) {
+            sendError(ex, 503, "Too many live SSE clients");
+            return;
+        }
+        // Build initial snapshot BEFORE committing 200 headers so any error returns a clean HTTP error.
+        String initialStateJson = Json.stringify(controller.snapshot(), 8192);
+
         Headers h = ex.getResponseHeaders();
         h.set("Content-Type", "text/event-stream; charset=utf-8");
         h.set("Cache-Control", "no-cache, no-transform");
@@ -492,12 +499,17 @@ public final class WebServer implements AutoCloseable {
         ex.sendResponseHeaders(200, 0);
 
         OutputStream out = ex.getResponseBody();
-        SseHub.Client client = sseHub.register(out);
+        SseHub.Client client = sseHub.tryRegister(out, "state", initialStateJson);
+        if (client == null) {
+            ex.close();
+            return;
+        }
         try {
-            sseHub.sendEvent(client, "state", Json.stringify(controller.snapshot()));
             client.awaitClose();
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
+        } catch (Exception ex2) {
+            LOG.log(Level.FINE, "SSE connection ended: " + ex2.getMessage());
         } finally {
             sseHub.unregister(client);
             ex.close();

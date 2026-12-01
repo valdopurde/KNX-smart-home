@@ -44,6 +44,31 @@ public final class SnapshotBuilder {
             TelegramLog telegramLog,
             AppLog appLog
     ) {
+        return build(
+                config, states, discoveredWriteDp, discoveredRoomNames, apartmentTitle,
+                baosClient, deviceInfo, knxTunnel, coolingService, timers,
+                coolingTimerService, valloxTempTimerService, roomTempLogService,
+                telegramLog, appLog, true);
+    }
+
+    public static Map<String, Object> build(
+            AppConfig config,
+            Map<String, GaValueState> states,
+            Map<String, Integer> discoveredWriteDp,
+            Map<String, String> discoveredRoomNames,
+            String apartmentTitle,
+            BaosRestClient baosClient,
+            BaosRestClient.DeviceInfo deviceInfo,
+            KnxTunnelClient knxTunnel,
+            CoolingService coolingService,
+            List<BaosRestClient.BaosTimer> timers,
+            CoolingTimerService coolingTimerService,
+            ValloxTempTimerService valloxTempTimerService,
+            RoomTemperatureLogService roomTempLogService,
+            TelegramLog telegramLog,
+            AppLog appLog,
+            boolean includeLogsAndGroupAddresses
+    ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", config.demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
@@ -54,15 +79,19 @@ public final class SnapshotBuilder {
                 buildRoom(RoomId.ELUTUBA, false, states, discoveredRoomNames),
                 buildRoom(RoomId.MAGAMISTUBA, false, states, discoveredRoomNames)
         ));
-        root.put("groupAddresses", buildGroupAddresses(states));
+        if (includeLogsAndGroupAddresses) {
+            root.put("groupAddresses", buildGroupAddresses(states));
+        }
         root.put("timers", buildTimers(timers, discoveredRoomNames));
         root.put("coolingTimers", buildCoolingTimers(coolingTimerService));
         root.put("valloxTempTimers", buildValloxTempTimers(valloxTempTimerService));
         root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentMaps() : List.of());
         root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
-        root.put("telegrams", telegramLog.recentMaps());
-        root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
-        root.put("appLogs", appLog != null ? appLog.recentMaps() : List.of());
+        if (includeLogsAndGroupAddresses) {
+            root.put("telegrams", telegramLog.recentMaps());
+            root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
+            root.put("appLogs", appLog != null ? appLog.recentMaps() : List.of());
+        }
         return root;
     }
 
@@ -296,11 +325,12 @@ public final class SnapshotBuilder {
             m.put("busReadSafe", ApartmentController.isSafeForManualBusRead(spec));
             m.put("label", spec.label());
             m.put("notes", spec.notes());
-            m.put("value", st.value());
-            m.put("formattedValue", KnxValueCodec.formatValue(spec.dpt(), st.value()));
-            m.put("lastSource", st.lastSource());
-            m.put("channel", st.channel());
-            m.put("updatedAt", st.updatedAt() != null ? st.updatedAt().toString() : null);
+            GaValueState.Snapshot snap = st != null ? st.snapshot() : GaValueState.Snapshot.EMPTY;
+            m.put("value", snap.value());
+            m.put("formattedValue", KnxValueCodec.formatValue(spec.dpt(), snap.value()));
+            m.put("lastSource", snap.lastSource());
+            m.put("channel", snap.channel());
+            m.put("updatedAt", snap.updatedAt() != null ? snap.updatedAt().toString() : null);
             list.add(m);
         }
         return list;

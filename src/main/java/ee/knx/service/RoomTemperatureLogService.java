@@ -38,6 +38,10 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     public static final long BUCKET_SECONDS = 600L;                            // 10 minutes
     public static final long RETENTION_DAYS = 7L;                              // 7 days
     public static final long RETENTION_SECONDS = RETENTION_DAYS * 24L * 3600L; // 604,800s (1,008 buckets)
+    public static final long MAX_FUTURE_SKEW_SECONDS = 3600L;                  // Reject >1h future timestamps
+    public static final int MAX_STORED_BUCKETS = (int) ((RETENTION_SECONDS + MAX_FUTURE_SKEW_SECONDS) / BUCKET_SECONDS);
+
+    public record RecordResult(boolean changed, boolean newBucket) {}
 
     public record TempSample(
             long bucketEpochSec,
@@ -65,6 +69,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     private final ReentrantLock ioLock = new ReentrantLock();
     private final NavigableMap<Long, TempSample> samples = new TreeMap<>();
     private boolean dirty = false;
+    private boolean diskHydrated = false;
     private List<Map<String, Object>> cachedRecentMaps = null;
 
     public RoomTemperatureLogService(Path file, boolean diskEnabled) {
@@ -97,51 +102,95 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     }
 
     public void loadFromDisk(Instant now) {
-        if (!diskEnabled || !Files.exists(file)) {
+        if (!diskEnabled) {
             return;
         }
         ioLock.lock();
         try {
-            String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-            if (content.isEmpty()) return;
-            Map<String, Object> root = Json.parseObject(content);
-            List<Object> rawList = Json.asList(root.get("samples"));
-            if (rawList == null) return;
-
-            long cutoff = cutoffEpochSec(now);
-            NavigableMap<Long, TempSample> loaded = new TreeMap<>();
-            for (Object item : rawList) {
-                try {
-                    Map<String, Object> m = Json.asObject(item);
-                    if (m == null) continue;
-                    Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
-                    if (tsNum == null) continue;
-                    long bucket = alignToBucket(tsNum.longValue());
-                    if (bucket < cutoff) continue;
-
-                    Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
-                    Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
-                    Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
-                    TempSample sample = new TempSample(bucket, van, elu, mag);
-                    if (sample.hasAnyReading()) {
-                        loaded.put(bucket, sample);
-                    }
-                } catch (RuntimeException ignored) {
-                    // Skip individual malformed entries rather than aborting load
-                }
-            }
-            synchronized (dataLock) {
-                samples.clear();
-                samples.putAll(loaded);
-                dirty = false;
-                cachedRecentMaps = null;
-            }
-            LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
-        } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Could not load room temperature log from " + file + ": " + ex.getMessage());
+            hydrateFromDiskLocked(now, false);
         } finally {
             ioLock.unlock();
         }
+    }
+
+    private boolean hydrateFromDiskLocked(Instant now, boolean mergeExisting) {
+        if (!diskEnabled) {
+            return true;
+        }
+        if (!Files.exists(file)) {
+            diskHydrated = true;
+            return true;
+        }
+        String content;
+        try {
+            content = Files.readString(file, StandardCharsets.UTF_8).trim();
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Could not read room temperature log from " + file + ": " + ex.getMessage());
+            return false;
+        }
+        if (content.isEmpty()) {
+            diskHydrated = true;
+            return true;
+        }
+        Map<String, Object> root;
+        try {
+            root = Json.parseObject(content);
+        } catch (IllegalArgumentException ex) {
+            LOG.log(Level.WARNING, "Room temperature log " + file + " is corrupt (" + ex.getMessage()
+                    + "); backing up before rewrite");
+            AtomicJsonFile.backupCorruptFileQuietly(file);
+            diskHydrated = true;
+            return true;
+        }
+
+        List<Object> rawList = Json.asList(root.get("samples"));
+        if (rawList == null) {
+            diskHydrated = true;
+            return true;
+        }
+
+        long cutoff = cutoffEpochSec(now);
+        long maxAllowed = alignToBucket(now.getEpochSecond()) + MAX_FUTURE_SKEW_SECONDS;
+        NavigableMap<Long, TempSample> loaded = new TreeMap<>();
+        for (Object item : rawList) {
+            try {
+                Map<String, Object> m = Json.asObject(item);
+                if (m == null) continue;
+                Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
+                if (tsNum == null) continue;
+                long bucket = alignToBucket(tsNum.longValue());
+                if (bucket < cutoff || bucket > maxAllowed) continue;
+
+                Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
+                Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
+                Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
+                TempSample sample = new TempSample(bucket, van, elu, mag);
+                if (sample.hasAnyReading()) {
+                    loaded.put(bucket, sample);
+                }
+            } catch (RuntimeException ignored) {
+                // Skip individual malformed entries rather than aborting load
+            }
+        }
+        while (loaded.size() > MAX_STORED_BUCKETS) {
+            loaded.pollFirstEntry();
+        }
+        synchronized (dataLock) {
+            if (!mergeExisting) {
+                samples.clear();
+                samples.putAll(loaded);
+                dirty = false;
+            } else {
+                for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
+                    samples.merge(entry.getKey(), entry.getValue(),
+                            (inMem, fromDisk) -> mergeBucket(fromDisk, inMem));
+                }
+            }
+            cachedRecentMaps = null;
+        }
+        diskHydrated = true;
+        LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
+        return true;
     }
 
     /**
@@ -149,15 +198,25 @@ public final class RoomTemperatureLogService implements AutoCloseable {
      * Returns true if a new 10-minute bucket was added or an existing bucket was updated.
      */
     public boolean recordFromStates(Map<String, GaValueState> states, Instant now) {
+        return recordFromStates(states, now, true).changed();
+    }
+
+    public RecordResult recordFromStates(Map<String, GaValueState> states, Instant now, boolean flushNewBucketSync) {
         Double bathAir = doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP);
         Double bathFloor = doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
         Double vannituba = higherBathroomTemp(bathAir, bathFloor);
         Double elutuba = cleanTemp(doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP));
         Double magamistuba = cleanTemp(doubleVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP));
-        return recordSample(now, vannituba, elutuba, magamistuba);
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, flushNewBucketSync);
     }
 
     public boolean recordSample(Instant now, Double vannituba, Double elutuba, Double magamistuba) {
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, true).changed();
+    }
+
+    private RecordResult recordSampleInternal(
+            Instant now, Double vannituba, Double elutuba, Double magamistuba, boolean flushNewBucketSync
+    ) {
         long bucket = alignToBucket(now.getEpochSecond());
         TempSample incoming = new TempSample(
                 bucket,
@@ -191,10 +250,10 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             }
         }
 
-        if (newBucket && diskEnabled) {
+        if (newBucket && diskEnabled && flushNewBucketSync) {
             flushIfDirty();
         }
-        return changed;
+        return new RecordResult(changed, newBucket);
     }
 
     /**
@@ -208,16 +267,21 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         }
         ioLock.lock();
         try {
-            List<TempSample> snapshot;
+            if (!diskHydrated && !hydrateFromDiskLocked(Instant.now(), true)) {
+                LOG.warning("Skipping room temperature log save to " + file
+                        + " because existing file could not be read");
+                return;
+            }
+            List<Map<String, Object>> serialized;
             synchronized (dataLock) {
                 if (!dirty) {
                     return;
                 }
-                snapshot = new ArrayList<>(samples.values());
+                serialized = buildOrGetRecentMapsLocked();
                 dirty = false;
             }
             try {
-                writeAtomically(snapshot);
+                writeAtomically(serialized);
             } catch (IOException ex) {
                 synchronized (dataLock) {
                     dirty = true;
@@ -270,16 +334,20 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             if (pruneOlderThanLocked(cutoff)) {
                 cachedRecentMaps = null;
             }
-            if (cachedRecentMaps != null) {
-                return cachedRecentMaps;
-            }
-            List<Map<String, Object>> out = new ArrayList<>(samples.size());
-            for (TempSample s : samples.values()) {
-                out.add(java.util.Collections.unmodifiableMap(s.toMap()));
-            }
-            cachedRecentMaps = List.copyOf(out);
+            return buildOrGetRecentMapsLocked();
+        }
+    }
+
+    private List<Map<String, Object>> buildOrGetRecentMapsLocked() {
+        if (cachedRecentMaps != null) {
             return cachedRecentMaps;
         }
+        List<Map<String, Object>> out = new ArrayList<>(samples.size());
+        for (TempSample s : samples.values()) {
+            out.add(java.util.Collections.unmodifiableMap(s.toMap()));
+        }
+        cachedRecentMaps = List.copyOf(out);
+        return cachedRecentMaps;
     }
 
     public int size() {
@@ -317,16 +385,12 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         return alignToBucket(now.getEpochSecond()) - RETENTION_SECONDS + BUCKET_SECONDS;
     }
 
-    private void writeAtomically(List<TempSample> snapshot) throws IOException {
-        List<Map<String, Object>> serialized = new ArrayList<>(snapshot.size());
-        for (TempSample s : snapshot) {
-            serialized.add(s.toMap());
-        }
+    private void writeAtomically(List<Map<String, Object>> serialized) throws IOException {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("savedAt", Instant.now().toString());
         root.put("bucketSeconds", BUCKET_SECONDS);
         root.put("samples", serialized);
-        AtomicJsonFile.write(file, Json.stringify(root));
+        AtomicJsonFile.write(file, Json.stringify(root, Math.max(256, serialized.size() * 72 + 128)));
     }
 
     private static Double doubleVal(Map<String, GaValueState> states, String ga) {

@@ -211,4 +211,43 @@ class RoomTemperatureLogServiceTest {
             Files.deleteIfExists(dir);
         }
     }
+
+    @Test
+    void backsUpCorruptLogAndRejectsFarFutureTimestampsOnLoad() throws Exception {
+        Path dir = Files.createTempDirectory("temp-log-corrupt-");
+        Path logFile = dir.resolve("knx-temp-log.json");
+        try {
+            // 1. Corrupt JSON is backed up to .corrupt and does not block subsequent writes
+            Files.writeString(logFile, "{corrupt json");
+            RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
+            Instant now = Instant.parse("2026-11-29T12:00:00Z");
+            svc.loadFromDisk(now);
+            assertTrue(Files.exists(dir.resolve("knx-temp-log.json.corrupt")),
+                    "Corrupt room temperature log must be backed up");
+            svc.recordSample(now, 24.1, 21.5, 20.0);
+            svc.close();
+
+            // 2. Far-future timestamps (>1h ahead) are ignored when loading from disk
+            long validTs = RoomTemperatureLogService.alignToBucket(now.getEpochSecond());
+            long futureTs = validTs + 7200L; // +2 hours (exceeds 1h skew limit)
+            Files.writeString(logFile, """
+                    {"samples":[
+                      {"ts":%d,"vannituba":24.1,"elutuba":21.5,"magamistuba":20.0},
+                      {"ts":%d,"vannituba":29.9,"elutuba":29.9,"magamistuba":29.9}
+                    ]}
+                    """.formatted(validTs, futureTs));
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(now);
+            assertEquals(1, reader.size(), "Far-future bucket must be filtered out on load");
+            assertEquals(validTs, ((Number) reader.recentMaps(now).get(0).get("ts")).longValue());
+            reader.close();
+        } finally {
+            try (var stream = Files.list(dir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
 }

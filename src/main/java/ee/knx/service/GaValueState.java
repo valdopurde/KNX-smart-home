@@ -8,11 +8,15 @@ import java.time.Instant;
  */
 public final class GaValueState {
 
-    private record Snapshot(Object value, Instant updatedAt, String lastSource, String channel) {
-        static final Snapshot EMPTY = new Snapshot(null, null, null, null);
+    public record Snapshot(Object value, Instant updatedAt, String lastSource, String channel) {
+        public static final Snapshot EMPTY = new Snapshot(null, null, null, null);
     }
 
     private volatile Snapshot state = Snapshot.EMPTY;
+
+    public Snapshot snapshot() {
+        return state;
+    }
 
     public void update(Object value, String lastSource, String channel) {
         this.state = new Snapshot(value, Instant.now(), lastSource, channel);

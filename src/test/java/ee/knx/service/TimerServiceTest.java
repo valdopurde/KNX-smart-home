@@ -123,4 +123,24 @@ class TimerServiceTest {
         assertThrows(IOException.class, () -> liveSvc.setTimerEnabled(1, true));
         assertThrows(IOException.class, () -> liveSvc.deleteTimer(1));
     }
+
+    @Test
+    void setTimersIfUnchangedPreventsStalePollFromOverwritingNewerMutation() throws Exception {
+        TimerService svc = new TimerService(true, Map.of(), () -> {});
+        long beforeVer = svc.mutationVersion();
+
+        // A user creates a timer while a BAOS poll was in flight with version `beforeVer`
+        svc.createWeeklyTimer("Morning", 5, 23.0, List.of("mon"), 7, 0);
+        assertEquals(1, svc.timers().size());
+
+        // Stale poll tries to install empty pre-mutation timer list -> rejected
+        assertFalse(svc.setTimersIfUnchanged(List.of(), beforeVer));
+        assertEquals(1, svc.timers().size());
+
+        // Fresh poll with current version succeeds and reports whether list changed
+        long currentVer = svc.mutationVersion();
+        assertFalse(svc.setTimersIfUnchanged(svc.timers(), currentVer), "Identical list should report unchanged");
+        assertTrue(svc.setTimersIfUnchanged(List.of(), currentVer), "Newer poll with matching version should apply");
+        assertTrue(svc.timers().isEmpty());
+    }
 }

@@ -44,10 +44,13 @@ public final class Main {
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             log.info("Shutting down KNX Apartment Control...");
-            AppLog.global().setListener(null);
-            sseHub.close();
-            webServer.close();
-            controller.close();
+            try {
+                AppLog.global().setListener(null);
+            } catch (Throwable ignored) {
+            }
+            closeQuietly(log, "webServer", webServer);
+            closeQuietly(log, "sseHub", sseHub);
+            closeQuietly(log, "controller", controller);
             shutdownLatch.countDown();
         }, "shutdown-hook"));
 
@@ -76,5 +79,13 @@ public final class Main {
         });
         root.addHandler(ch);
         root.addHandler(AppLog.global().createHandler());
+    }
+
+    private static void closeQuietly(Logger log, String name, AutoCloseable resource) {
+        try {
+            resource.close();
+        } catch (Throwable ex) {
+            log.log(Level.WARNING, "Error closing " + name + ": " + ex.getMessage(), ex);
+        }
     }
 }

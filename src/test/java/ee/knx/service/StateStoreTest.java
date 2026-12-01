@@ -100,4 +100,35 @@ class StateStoreTest {
         assertEquals(Boolean.TRUE, restored.get("5/1/5").value());
         assertEquals(Boolean.FALSE, restored.get("5/2/3").value());
     }
+
+    @Test
+    void skipsRedundantIdenticalSavesAndFoldsPendingBusStateIntoTimerSave(@TempDir Path dir) throws Exception {
+        Path stateFile = dir.resolve("folded-state.json");
+        Map<String, GaValueState> states = emptyStates();
+        try (StateStore store = new StateStore(stateFile, true, 60_000L)) {
+            states.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
+            store.save(states);
+            String firstContent = Files.readString(stateFile);
+
+            // Identical bus-only states must skip rewriting the file (preserving savedAt)
+            Thread.sleep(15);
+            store.save(states);
+            assertEquals(firstContent, Files.readString(stateFile),
+                    "Identical StateStore.save() should not rewrite unchanged state file");
+
+            // Pending async bus-only state change is folded directly into saveCoolingTimers()
+            states.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
+            store.saveAsync(states);
+            store.saveCoolingTimers(java.util.List.of(
+                    new ee.knx.model.CoolingTimer(1, "Noon Cool", true, 25, java.util.List.of("mon"), 12, 0)));
+
+            Map<String, GaValueState> restored = emptyStates();
+            try (StateStore reader = new StateStore(stateFile, true)) {
+                reader.loadInto(restored);
+                assertEquals(Boolean.FALSE, restored.get("5/2/3").value(),
+                        "Pending async bus state must be folded into timer persistence write");
+                assertEquals(1, reader.loadCoolingTimers().size());
+            }
+        }
+    }
 }

@@ -11,27 +11,33 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Lightweight, non-blocking Server-Sent Events (SSE) broadcast hub.
- * Each client owns a bounded outbound queue drained by a dedicated virtual writer thread so
- * slow or stalled TCP connections never block KNX frame listeners, schedulers, or loggers.
+ * Lightweight non-blocking Server-Sent Events (SSE) broadcaster.
+ * Each connected client drains a bounded outbound queue plus a single coalescing slot
+ * for full {@code state} snapshots on its own virtual writer thread so slow or stalled
+ * clients never block KNX/BAOS/logger broadcasters or exhaust heap on Raspberry Pi 3 B.
  */
 public final class SseHub implements AutoCloseable {
 
-    public static final int DEFAULT_CLIENT_QUEUE_CAPACITY = 64;
+    static final int DEFAULT_CLIENT_QUEUE_CAPACITY = 64;
+    public static final int DEFAULT_MAX_CLIENTS = 24;
     private static final byte[] CLOSE_SENTINEL = new byte[0];
+    private static final byte[] STATE_SIGNAL = new byte[0];
 
     public static final class Client {
         private final OutputStream out;
         private final ArrayBlockingQueue<byte[]> queue;
+        private final AtomicReference<byte[]> pendingState = new AtomicReference<>();
         private final AtomicBoolean open = new AtomicBoolean(true);
+        private final AtomicBoolean streamClosed = new AtomicBoolean(false);
         private final CountDownLatch closedLatch = new CountDownLatch(1);
         private volatile Thread writerThread;
 
-        Client(OutputStream out, int queueCapacity) {
+        private Client(OutputStream out, int queueCapacity) {
             this.out = out;
-            this.queue = new ArrayBlockingQueue<>(Math.max(1, queueCapacity));
+            this.queue = new ArrayBlockingQueue<>(queueCapacity + 1);
         }
 
         boolean enqueue(byte[] bytes) {
@@ -45,6 +51,21 @@ public final class SseHub implements AutoCloseable {
             return true;
         }
 
+        boolean enqueueState(byte[] bytes) {
+            if (!open.get()) {
+                return false;
+            }
+            byte[] prev = pendingState.getAndSet(bytes);
+            if (prev == null) {
+                if (!queue.offer(STATE_SIGNAL)) {
+                    pendingState.set(null);
+                    closeQuietly();
+                    return false;
+                }
+            }
+            return true;
+        }
+
         public boolean isOpen() {
             return open.get();
         }
@@ -53,25 +74,39 @@ public final class SseHub implements AutoCloseable {
             closedLatch.await();
         }
 
+        /**
+         * Signals this client to close without blocking on {@link OutputStream#close()}.
+         * The dedicated writer thread owns closing {@code out} in its {@code finally} block.
+         */
         public void closeQuietly() {
             if (!open.compareAndSet(true, false)) {
                 return;
             }
+            pendingState.set(null);
             queue.clear();
             queue.offer(CLOSE_SENTINEL);
-            try {
-                out.close();
-            } catch (IOException ignored) {
-            }
             Thread t = this.writerThread;
             if (t != null && t != Thread.currentThread()) {
                 t.interrupt();
             }
             closedLatch.countDown();
         }
+
+        private void closeStreamOnWriterThread() {
+            if (!streamClosed.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                out.close();
+            } catch (IOException ignored) {
+            }
+        }
     }
 
     private final int clientQueueCapacity;
+    private final int maxClients;
+    private final Object registerLock = new Object();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "sse-heartbeat");
@@ -80,11 +115,16 @@ public final class SseHub implements AutoCloseable {
     });
 
     public SseHub() {
-        this(DEFAULT_CLIENT_QUEUE_CAPACITY);
+        this(DEFAULT_CLIENT_QUEUE_CAPACITY, DEFAULT_MAX_CLIENTS);
     }
 
     SseHub(int clientQueueCapacity) {
+        this(clientQueueCapacity, DEFAULT_MAX_CLIENTS);
+    }
+
+    SseHub(int clientQueueCapacity, int maxClients) {
         this.clientQueueCapacity = Math.max(1, clientQueueCapacity);
+        this.maxClients = Math.max(1, maxClients);
         byte[] ping = ": keepalive\n\n".getBytes(StandardCharsets.UTF_8);
         heartbeat.scheduleAtFixedRate(() -> {
             for (Client c : clients) {
@@ -99,12 +139,50 @@ public final class SseHub implements AutoCloseable {
         return !clients.isEmpty();
     }
 
+    public int clientCount() {
+        return clients.size();
+    }
+
+    public boolean canAcceptClient() {
+        return !closed.get() && clients.size() < maxClients;
+    }
+
     public Client register(OutputStream out) {
-        Client client = new Client(out, clientQueueCapacity);
-        clients.add(client);
-        client.writerThread = Thread.ofVirtual()
-                .name("sse-writer")
-                .start(() -> runWriterLoop(client));
+        Client c = tryRegister(out, null, null);
+        if (c == null) {
+            throw new IllegalStateException(closed.get() ? "SseHub is closed" : "SSE client limit reached");
+        }
+        return c;
+    }
+
+    /**
+     * Atomically queues an optional initial event before making the client visible to broadcasters,
+     * assigns {@code writerThread} before starting it, and enforces {@code maxClients} and shutdown state.
+     * Returns {@code null} if the hub is closed or at capacity.
+     */
+    public Client tryRegister(OutputStream out, String initialEvent, String initialJsonData) {
+        Client client;
+        Thread writer;
+        synchronized (registerLock) {
+            if (closed.get() || clients.size() >= maxClients) {
+                return null;
+            }
+            client = new Client(out, clientQueueCapacity);
+            if (initialEvent != null && initialJsonData != null) {
+                byte[] initialPayload = formatEvent(initialEvent, initialJsonData);
+                if ("state".equals(initialEvent)) {
+                    client.enqueueState(initialPayload);
+                } else {
+                    client.enqueue(initialPayload);
+                }
+            }
+            writer = Thread.ofVirtual()
+                    .name("sse-writer")
+                    .unstarted(() -> runWriterLoop(client));
+            client.writerThread = writer;
+            clients.add(client);
+        }
+        writer.start();
         return client;
     }
 
@@ -115,6 +193,12 @@ public final class SseHub implements AutoCloseable {
                 if (payload == CLOSE_SENTINEL || !client.isOpen()) {
                     break;
                 }
+                if (payload == STATE_SIGNAL) {
+                    payload = client.pendingState.getAndSet(null);
+                    if (payload == null) {
+                        continue;
+                    }
+                }
                 client.out.write(payload);
                 client.out.flush();
             }
@@ -122,6 +206,7 @@ public final class SseHub implements AutoCloseable {
             // Client disconnected, write failed, or hub closed
         } finally {
             unregister(client);
+            client.closeStreamOnWriterThread();
         }
     }
 
@@ -131,31 +216,47 @@ public final class SseHub implements AutoCloseable {
     }
 
     public void sendEvent(Client client, String eventName, String jsonData) {
+        if (client == null || !client.isOpen()) {
+            return;
+        }
         byte[] payload = formatEvent(eventName, jsonData);
-        if (!client.enqueue(payload)) {
+        boolean ok = "state".equals(eventName) ? client.enqueueState(payload) : client.enqueue(payload);
+        if (!ok) {
             unregister(client);
         }
     }
 
     public void broadcast(String eventName, String jsonData) {
-        if (clients.isEmpty()) return;
+        if (clients.isEmpty() || closed.get()) {
+            return;
+        }
         byte[] payload = formatEvent(eventName, jsonData);
+        boolean isState = "state".equals(eventName);
         for (Client c : clients) {
-            if (!c.enqueue(payload)) {
+            boolean ok = isState ? c.enqueueState(payload) : c.enqueue(payload);
+            if (!ok) {
                 unregister(c);
             }
         }
     }
 
     private static byte[] formatEvent(String eventName, String jsonData) {
-        StringBuilder sb = new StringBuilder(jsonData.length() + 32);
-        sb.append("event: ").append(eventName).append('\n');
-        sb.append("data: ").append(jsonData.replace("\n", "")).append("\n\n");
+        String safe = jsonData;
+        if (safe.indexOf('\n') >= 0 || safe.indexOf('\r') >= 0) {
+            safe = safe.replace("\r", "").replace("\n", "");
+        }
+        StringBuilder sb = new StringBuilder(eventName.length() + safe.length() + 18);
+        sb.append("event: ").append(eventName).append("\ndata: ").append(safe).append("\n\n");
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     @Override
     public void close() {
+        synchronized (registerLock) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+        }
         heartbeat.shutdownNow();
         for (Client c : clients) {
             c.closeQuietly();
