@@ -143,6 +143,29 @@ body {
   background: currentColor;
 }
 
+.conn-dot-mobile {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .conn-pill-desktop {
+    display: none;
+  }
+
+  .conn-dot-mobile {
+    display: inline-flex;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .conn-dot-mobile .dot {
+    width: 9px;
+    height: 9px;
+  }
+}
+
 .pill-ok {
   color: var(--home);
   background: var(--home-soft);
@@ -218,18 +241,20 @@ body {
   transform: scale(0.97);
 }
 
-.theme-btn {
-  justify-content: center;
-  padding: 6px 8px;
-}
-
 .status-strip .icon-btn {
   height: 32px;
   padding-top: 0;
   padding-bottom: 0;
 }
 
-.theme-btn svg {
+.icon-only-btn {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.icon-only-btn svg {
   width: 18px;
   height: 18px;
   flex-shrink: 0;

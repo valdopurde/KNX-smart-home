@@ -30,9 +30,17 @@ function updateConnectionBadges() {
   const baosOk = !sseLost && Boolean(baos.connected);
   const knxOk = !sseLost && Boolean(tunnel.connected);
   const valloxOk = !sseLost && Boolean(vallox.connected);
-  setPill($("badge-baos"), baosOk ? "pill-ok" : "pill-err", `<span class="dot"></span>BAOS`);
-  setPill($("badge-knx"), knxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>KNX`);
-  setPill($("badge-vallox"), valloxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>Vallox`);
+  const allOk = baosOk && knxOk && valloxOk;
+  setPill($("badge-baos"), (baosOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", `<span class="dot"></span>BAOS`);
+  setPill($("badge-knx"), (knxOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", `<span class="dot"></span>KNX`);
+  setPill($("badge-vallox"), (valloxOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", `<span class="dot"></span>Vallox`);
+  const mobileBadge = $("badge-conn-mobile");
+  if (mobileBadge) {
+    setPill(mobileBadge, (allOk ? "pill-ok" : "pill-err") + " conn-dot-mobile", `<span class="dot"></span>`);
+    const summary = `BAOS: ${baosOk ? "OK" : "Offline"} · KNX: ${knxOk ? "OK" : "Offline"} · Vallox: ${valloxOk ? "OK" : "Offline"}`;
+    mobileBadge.title = summary;
+    mobileBadge.setAttribute("aria-label", summary);
+  }
 }
 
 function renderState(nextState) {
