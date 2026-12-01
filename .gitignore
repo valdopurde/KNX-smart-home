@@ -1,9 +1,13 @@
 target/
 secret.json
+*credentials*.json
 knx-state.json
 knx-state.json.tmp
 knx-temp-log.json
 knx-temp-log.json.tmp
+__pycache__/
+*.pyc
+*.temps.json*
 .idea/
 *.iml
 .DS_Store
