@@ -2,18 +2,23 @@
 Description=KNX Apartment Control (Java 21)
 After=network-online.target time-sync.target
 Wants=network-online.target time-sync.target
-StartLimitIntervalSec=120
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=pi
 WorkingDirectory=/opt/knx-control
 Environment=TZ=Europe/Tallinn
-ExecStart=/usr/bin/java -Xms16m -Xmx64m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true -jar /opt/knx-control/knx-control.jar --host 192.168.0.18 --port 8080 --secret /opt/knx-control/secret.json
+ExecStart=/usr/bin/java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -Dsun.net.httpserver.maxReqTime=15 -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true -jar /opt/knx-control/knx-control.jar --host 192.168.0.18 --port 8080 --secret /opt/knx-control/secret.json
 Restart=always
 RestartSec=5
 SuccessExitStatus=143
+MemoryMax=192M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/knx-control
 
 [Install]
 WantedBy=multi-user.target

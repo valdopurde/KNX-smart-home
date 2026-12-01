@@ -11,7 +11,8 @@ Lightweight, zero-dependency **Java 21** web control application and KNX bus ref
 mvn clean package
 
 # Run against live BAOS 777 at 192.168.0.18 (Raspberry Pi 3 B / Java 21+)
-java -Xms16m -Xmx64m -XX:+UseSerialGC \
+java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError \
+  -Dsun.net.httpserver.maxReqTime=15 \
   -Djava.net.preferIPv4Stack=true \
   -Djava.awt.headless=true \
   -jar target/knx-control.jar \
@@ -28,6 +29,8 @@ mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/home/
 ```
 
 - **Java 21+ required:** Compiled with `--release 21` (`java -version` on the Raspberry Pi must be 21+).
+- **`-XX:MaxMetaspaceSize=48m` & `-XX:+ExitOnOutOfMemoryError`:** Caps native metaspace alongside `-Xmx64m` and exits cleanly on OOM so `systemd` restarts the service automatically.
+- **`-Dsun.net.httpserver.maxReqTime=15`:** Limits stalled HTTP request reads to 15 seconds.
 - **`-Djava.net.preferIPv4Stack=true`:** Avoids dual-stack socket issues for 4-byte IPv4 KNXnet/IP UDP tunnelling addresses.
 - **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
 - **`--secret <path>` (or `--secret=<path>`):** Sets the `secret.json` path explicitly regardless of working directory (recommended under `systemd`). `knx-state.json` defaults to the same directory as `secret.json`, so keep that directory writable by the service user.
@@ -67,7 +70,7 @@ Designed for **Shelly Plug S Gen3** (`http://192.168.0.190/`, configurable via `
 - **Disable (stop & restore previous Home/Away profile):** `http://server.local:8080/api/fireplace/off`
 - **Status / JSON toggle:** `GET /api/fireplace` or `POST /api/fireplace` with `{"enabled": true|false}`
 
-Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 1 min` remains without an `/off` call, a new 59-min session starts automatically.
+Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 3 min` remains without an `/off` call, a new 59-min session starts automatically.
 
 ---
 

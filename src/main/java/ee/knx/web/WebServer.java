@@ -13,9 +13,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.logging.Level;
@@ -29,15 +33,37 @@ public final class WebServer implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(WebServer.class.getName());
     private static final int MAX_JSON_BODY_BYTES = 64 * 1024;
+    private static final Set<String> STATIC_ALLOWLIST = Set.of(
+            "/index.html",
+            "/favicon.svg",
+            "/css/base.css",
+            "/css/dashboard.css",
+            "/css/views.css",
+            "/js/api.js",
+            "/js/bus-monitor.js",
+            "/js/dashboard.js",
+            "/js/gateway-info.js",
+            "/js/main.js",
+            "/js/schedule-chart.js",
+            "/js/schedule-data.js",
+            "/js/settings.js",
+            "/js/timer-modal.js",
+            "/js/timers.js",
+            "/js/ui.js"
+    );
+
+    private record CachedAsset(byte[] bytes, String contentType, String etag) {}
 
     private final HttpServer server;
     private final ExecutorService executor;
     private final ApartmentController controller;
     private final SseHub sseHub;
+    private final Map<String, CachedAsset> staticAssets;
 
     public WebServer(String bindAddress, int port, ApartmentController controller, SseHub sseHub) throws IOException {
         this.controller = controller;
         this.sseHub = sseHub;
+        this.staticAssets = loadStaticAssets();
         this.server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         this.server.setExecutor(executor);
@@ -516,40 +542,93 @@ public final class WebServer implements AutoCloseable {
         }
     }
 
-    private void handleStatic(HttpExchange ex) throws IOException {
-        if (!"GET".equals(ex.getRequestMethod()) && !"HEAD".equals(ex.getRequestMethod())) {
-            sendError(ex, 405, "Method not allowed");
-            return;
-        }
-        String reqPath = ex.getRequestURI().getPath();
-        if ("/".equals(reqPath) || reqPath.isEmpty()) {
-            reqPath = "/index.html";
-        }
-        if (reqPath.contains("..") || reqPath.contains("\\")) {
-            sendError(ex, 400, "Invalid path");
-            return;
-        }
-        String resourcePath = "/static" + reqPath;
-        try (InputStream is = WebServer.class.getResourceAsStream(resourcePath)) {
-            if (is == null) {
+    private void handleStatic(HttpExchange ex) {
+        try {
+            String method = ex.getRequestMethod();
+            if (!"GET".equals(method) && !"HEAD".equals(method)) {
+                sendError(ex, 405, "Method not allowed");
+                return;
+            }
+            String reqPath = ex.getRequestURI().getPath();
+            if ("/".equals(reqPath) || reqPath.isEmpty()) {
+                reqPath = "/index.html";
+            }
+            if (reqPath.contains("..") || reqPath.contains("\\")) {
+                sendError(ex, 400, "Invalid path");
+                return;
+            }
+            CachedAsset asset = staticAssets.get(reqPath);
+            if (asset == null) {
                 sendError(ex, 404, "Not found");
                 return;
             }
-            byte[] bytes = is.readAllBytes();
             Headers h = ex.getResponseHeaders();
-            h.set("Content-Type", contentTypeFor(reqPath));
+            h.set("Content-Type", asset.contentType());
             h.set("Cache-Control", "no-cache");
-            if ("HEAD".equals(ex.getRequestMethod())) {
+            h.set("ETag", asset.etag());
+
+            String ifNoneMatch = ex.getRequestHeaders().getFirst("If-None-Match");
+            if (etagMatches(ifNoneMatch, asset.etag())) {
+                ex.sendResponseHeaders(304, -1);
+                return;
+            }
+            if ("HEAD".equals(method)) {
+                h.set("Content-Length", String.valueOf(asset.bytes().length));
                 ex.sendResponseHeaders(200, -1);
             } else {
-                ex.sendResponseHeaders(200, bytes.length);
+                ex.sendResponseHeaders(200, asset.bytes().length);
                 try (OutputStream os = ex.getResponseBody()) {
-                    os.write(bytes);
+                    os.write(asset.bytes());
                 }
             }
+        } catch (IOException ioe) {
+            LOG.log(Level.FINE, "Static response I/O error: " + ioe.getMessage());
         } finally {
             ex.close();
         }
+    }
+
+    private static Map<String, CachedAsset> loadStaticAssets() throws IOException {
+        Map<String, CachedAsset> map = new LinkedHashMap<>();
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+        for (String path : STATIC_ALLOWLIST) {
+            try (InputStream is = WebServer.class.getResourceAsStream("/static" + path)) {
+                if (is == null) {
+                    LOG.warning("Missing static web asset on classpath: /static" + path);
+                    continue;
+                }
+                byte[] bytes = is.readAllBytes();
+                byte[] hash = digest.digest(bytes);
+                String etag = "\"" + HexFormat.of().formatHex(hash, 0, 8) + "\"";
+                map.put(path, new CachedAsset(bytes, contentTypeFor(path), etag));
+            }
+        }
+        return Map.copyOf(map);
+    }
+
+    private static boolean etagMatches(String ifNoneMatch, String etag) {
+        if (ifNoneMatch == null || ifNoneMatch.isBlank()) {
+            return false;
+        }
+        String trimmed = ifNoneMatch.trim();
+        if ("*".equals(trimmed)) {
+            return true;
+        }
+        for (String part : trimmed.split(",")) {
+            String token = part.trim();
+            if (token.startsWith("W/")) {
+                token = token.substring(2).trim();
+            }
+            if (token.equals(etag)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Map<String, Object> readJsonBody(HttpExchange ex) throws IOException {

@@ -1,10 +1,14 @@
 target/
 secret.json
+*secret*.json
 *credentials*.json
 knx-state.json
 knx-state.json.tmp
+knx-state.json.*.tmp
 knx-temp-log.json
 knx-temp-log.json.tmp
+knx-temp-log.json.*.tmp
+*.corrupt
 __pycache__/
 *.pyc
 *.temps.json*

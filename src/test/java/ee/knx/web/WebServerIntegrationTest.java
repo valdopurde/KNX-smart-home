@@ -56,6 +56,32 @@ class WebServerIntegrationTest {
                 assertEquals(200, assetResp.statusCode(), "Expected 200 for " + asset);
             }
 
+            // Directory paths must return 404 (never directory listing or empty 200)
+            for (String dirPath : List.of("/js", "/js/", "/css", "/css/")) {
+                HttpResponse<String> dirResp = http.send(
+                        HttpRequest.newBuilder(URI.create(base + dirPath)).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertEquals(404, dirResp.statusCode(), "Expected 404 for directory path " + dirPath);
+            }
+
+            // ETag conditional GET returns 304 Not Modified; HEAD returns 200 with Content-Length
+            String indexEtag = htmlResp.headers().firstValue("ETag").orElse(null);
+            assertNotNull(indexEtag, "Static assets must include ETag");
+            HttpResponse<String> notModResp = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/"))
+                            .header("If-None-Match", indexEtag)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(304, notModResp.statusCode());
+
+            HttpResponse<String> headResp = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/js/main.js"))
+                            .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, headResp.statusCode());
+            assertTrue(Long.parseLong(headResp.headers().firstValue("Content-Length").orElse("0")) > 0);
+            assertTrue(headResp.body().isEmpty());
+
             // 2. Initial state includes all 3 rooms, bathroom dual sensors, and all 18 GAs
             Map<String, Object> state = getJson(http, base + "/api/state");
             assertEquals("demo", state.get("mode"));
