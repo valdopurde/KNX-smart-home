@@ -67,7 +67,7 @@ class WebServerIntegrationTest {
             assertNotNull(bath.get("floorTemp"));
             assertEquals(18, Json.asList(state.get("groupAddresses")).size());
             List<Object> roomTempLog = Json.asList(state.get("roomTempLog"));
-            assertEquals(144, roomTempLog.size());
+            assertEquals(1008, roomTempLog.size());
             Map<String, Object> firstSample = Json.asObject(roomTempLog.get(0));
             assertNotNull(firstSample.get("ts"));
             assertNotNull(firstSample.get("vannituba"));
