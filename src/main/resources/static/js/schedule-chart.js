@@ -86,7 +86,7 @@ function renderScheduleDayPills() {
   });
 }
 
-function createLegendChip({ toggleId, label, metaText, hidden, swatchColor = null, dotted = false }) {
+function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false }) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "legend-chip" + (hidden ? " off" : "");
@@ -96,7 +96,6 @@ function createLegendChip({ toggleId, label, metaText, hidden, swatchColor = nul
   btn.innerHTML = `
     ${iconHtml}
     <span>${escapeHtml(label)}</span>
-    <span class="legend-meta mono">${escapeHtml(metaText)}</span>
   `;
   btn.addEventListener("click", () => {
     if (hiddenScheduleRooms.has(toggleId)) hiddenScheduleRooms.delete(toggleId);
@@ -184,12 +183,9 @@ export function renderScheduleChart(
 
   legendEl.innerHTML = "";
   for (const s of series) {
-    const spText = typeof s.room.setpoint === "number" ? `${s.room.setpoint.toFixed(1)}°` : "—";
-    const metaText = s.timerCount > 0 ? `${spText} · ${s.timerCount} timer${s.timerCount === 1 ? "" : "s"}` : `${spText} · constant`;
     legendEl.appendChild(createLegendChip({
       toggleId: s.room.id,
       label: s.room.name,
-      metaText,
       hidden: s.hidden,
       swatchColor: s.color
     }));
@@ -197,24 +193,18 @@ export function renderScheduleChart(
 
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
   if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
-    const daySamples = Math.max(0, ...series.map((s) => s.tempSeries?.points?.length || 0));
-    const metaText = daySamples > 0 ? `${daySamples}×10m` : `none ${DAY_LABELS[selectedScheduleDay]}`;
     legendEl.appendChild(createLegendChip({
       toggleId: ACTUAL_TEMPS_ID,
       label: "Actual (7d)",
-      metaText,
       hidden: actualHidden,
       dotted: true
     }));
   }
 
   if (enabledCoolingCount > 0) {
-    const dayCount = coolingWindows.length;
-    const metaText = dayCount > 0 ? `${dayCount} run${dayCount === 1 ? "" : "s"}` : `none ${DAY_LABELS[selectedScheduleDay]}`;
     legendEl.appendChild(createLegendChip({
       toggleId: "cooling",
       label: "Cooling",
-      metaText,
       hidden: coolingHidden,
       swatchColor: COOLING_COLOR
     }));
