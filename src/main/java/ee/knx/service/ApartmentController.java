@@ -59,8 +59,18 @@ public final class ApartmentController implements AutoCloseable {
     private final ValloxTempTimerService valloxTempTimerService;
     private final RoomTemperatureLogService roomTempLogService;
 
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "knx-scheduler");
+    private final ScheduledExecutorService pollScheduler = Executors.newScheduledThreadPool(2, new java.util.concurrent.ThreadFactory() {
+        private int seq = 1;
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "knx-poller-" + (seq++));
+            t.setDaemon(true);
+            return t;
+        }
+    });
+
+    private final ScheduledExecutorService timerScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "knx-timers");
         t.setDaemon(true);
         return t;
     });
@@ -114,11 +124,11 @@ public final class ApartmentController implements AutoCloseable {
             this.coolingTimerService.initDemoTimers();
             this.valloxTempTimerService.initDemoTimers();
             this.coolingService.pollQuietly();
-            scheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
-            scheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
-            scheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
+            pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
+            timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
+            timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
             if (valloxClient instanceof DemoValloxClient demoVallox) {
-                scheduler.scheduleAtFixedRate(() -> {
+                pollScheduler.scheduleAtFixedRate(() -> {
                     if (demoVallox.tickMinute()) {
                         coolingService.pollQuietly();
                     }
@@ -143,14 +153,11 @@ public final class ApartmentController implements AutoCloseable {
         );
         this.knxTunnel.start();
 
-        // Initial BAOS poll immediately on background thread, then periodic refresh (HTTP GET only).
-        scheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
-        // Poll Vallox every 1 minute (60s default) for live A_CYC_EXTRA_TIMER countdown & bypass state.
-        scheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
-        // Check app-managed Cooling & Vallox target-temp timers every 15 seconds.
-        scheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
-        // Sample room temperatures every 60s into 10-minute rolling 7-day buckets.
-        scheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
+        // Separate network pollers from local timer execution so slow HTTP/WS calls cannot starve HH:MM timers.
+        pollScheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
+        pollScheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
+        timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
+        timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
     }
 
     private void sampleRoomTempsQuietly() {
@@ -206,7 +213,7 @@ public final class ApartmentController implements AutoCloseable {
                 decodedText,
                 label
         );
-        sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+        broadcastTelegram(rec);
 
         boolean usable = (frame.isIndication() || (frame.isConfirmation() && !frame.confirmError()))
                 && (frame.apci() == CemiFrame.APCI_GROUP_WRITE || frame.apci() == CemiFrame.APCI_GROUP_RESPONSE);
@@ -374,7 +381,7 @@ public final class ApartmentController implements AutoCloseable {
             GaValueState st = states.get(ga);
             TelegramLog.TelegramRecord rec = telegramLog.record("IND", spec.room().controllerPa(), ga,
                     "GroupValueResponse", KnxValueCodec.formatValue(spec.dpt(), st.value()), spec.label());
-            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+            broadcastTelegram(rec);
             broadcastState();
             return;
         }
@@ -393,7 +400,7 @@ public final class ApartmentController implements AutoCloseable {
             knxTunnel.sendGroupRead(spec.parsedGa());
             TelegramLog.TelegramRecord rec = telegramLog.record(
                     "TX", localSourceLabel(), ga, "GroupValueRead", "", spec.label());
-            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+            broadcastTelegram(rec);
             return;
         }
         throw new IOException("KNX tunnel is not connected");
@@ -599,7 +606,7 @@ public final class ApartmentController implements AutoCloseable {
                     states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
                     TelegramLog.TelegramRecord rec = telegramLog.record("TX", "BAOS DP " + dpId, ga,
                             "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
-                    sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+                    broadcastTelegram(rec);
                 } catch (IOException ex) {
                     baosErr = ex;
                     LOG.log(Level.WARNING, "BAOS REST write failed for " + ga + ", falling back to KNX tunnel: " + ex.getMessage());
@@ -626,7 +633,7 @@ public final class ApartmentController implements AutoCloseable {
             }
             TelegramLog.TelegramRecord rec = telegramLog.record("TX", localSourceLabel(), ga,
                     "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
-            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+            broadcastTelegram(rec);
         }
 
         if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
@@ -663,6 +670,13 @@ public final class ApartmentController implements AutoCloseable {
         sseHub.broadcast("state", Json.stringify(snapshot()));
     }
 
+    private void broadcastTelegram(TelegramLog.TelegramRecord rec) {
+        if (!sseHub.hasClients()) {
+            return;
+        }
+        sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
+    }
+
     private String localSourceLabel() {
         if (knxTunnel != null && knxTunnel.status().tunnelAddress() != null) {
             return knxTunnel.status().tunnelAddress();
@@ -679,7 +693,8 @@ public final class ApartmentController implements AutoCloseable {
 
     @Override
     public void close() {
-        scheduler.shutdownNow();
+        timerScheduler.shutdownNow();
+        pollScheduler.shutdownNow();
         coolingService.close();
         if (knxTunnel != null) {
             knxTunnel.close();

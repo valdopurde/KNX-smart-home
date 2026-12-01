@@ -127,7 +127,9 @@ public final class SnapshotBuilder {
             if (vd != null) {
                 vallox.put("state", vd.state());
                 String profile;
-                if (vd.extraTimerMinutes() > 0) {
+                if (vd.isExtraIndefinite()) {
+                    profile = "Cooling";
+                } else if (vd.extraTimerMinutes() > 0) {
                     profile = "Cooling (" + vd.extraTimerMinutes() + "m)";
                 } else if (vd.isFireplaceIndefinite()) {
                     profile = "Fireplace";
@@ -522,7 +524,7 @@ public final class SnapshotBuilder {
     private static String formatTimerValue(GroupAddressSpec spec, Object value) {
         if (value == null) return "—";
         if (spec != null && spec.dpt() == DptType.DPT_9_001 && value instanceof Number n) {
-            return String.format("%.1f °C", n.doubleValue());
+            return String.format(java.util.Locale.ROOT, "%.1f °C", n.doubleValue());
         }
         if (spec != null && spec.dpt() == DptType.DPT_1) {
             boolean b = Boolean.TRUE.equals(Json.asBoolean(value));

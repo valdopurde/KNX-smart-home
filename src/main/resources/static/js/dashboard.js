@@ -3,8 +3,20 @@ import { $, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_M
 
 const STEPPER_DEBOUNCE_MS = 700;
 const activeSliders = new Set();
-const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: number }
+const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: number | null, reqId: number }
+let nextSetpointReqId = 0;
 let getStateRef = () => null;
+
+function escapeSelectorVal(val) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(String(val));
+  }
+  return String(val).replace(/["\\]/g, "\\$&");
+}
+
+function findRoomCard(roomId) {
+  return document.querySelector(`.room-card[data-room="${escapeSelectorVal(roomId)}"]`);
+}
 
 export function initDashboard(getState) {
   getStateRef = getState;
@@ -177,7 +189,7 @@ export function renderApartment(apt) {
 export function renderRooms(rooms) {
   const grid = $("rooms-grid");
   for (const room of rooms) {
-    let card = grid.querySelector(`[data-room="${room.id}"]`);
+    let card = grid.querySelector(`[data-room="${escapeSelectorVal(room.id)}"]`);
     if (!card) {
       card = createRoomCard(room);
       grid.appendChild(card);
@@ -243,6 +255,15 @@ function createRoomCard(room) {
   card.querySelector('[data-action="step-up"]').addEventListener("click", () => stepSetpoint(room.id, 0.5));
 
   const slider = card.querySelector('[data-field="slider"]');
+  const releaseSliderWithoutCommit = () => {
+    if (!activeSliders.delete(room.id)) return;
+    if (!pendingSetpoints.has(room.id)) {
+      const latest = (getStateRef()?.rooms || []).find((r) => r.id === room.id);
+      if (latest) {
+        updateRoomCard(card, latest);
+      }
+    }
+  };
   slider.addEventListener("pointerdown", () => {
     cancelPendingSetpoint(room.id);
     activeSliders.add(room.id);
@@ -256,9 +277,19 @@ function createRoomCard(room) {
     card.querySelector('[data-field="setpoint"]').textContent = Number(slider.value).toFixed(1);
   });
   slider.addEventListener("change", () => {
+    const val = Number(slider.value);
+    const reqId = ++nextSetpointReqId;
+    cancelPendingSetpoint(room.id);
+    pendingSetpoints.set(room.id, { value: val, timerId: null, reqId });
+    card.querySelector(".setpoint-num")?.classList.add("is-pending");
     activeSliders.delete(room.id);
-    sendRoomSetpoint(room.id, Number(slider.value));
+    sendRoomSetpoint(room.id, val, reqId);
   });
+  slider.addEventListener("pointerup", releaseSliderWithoutCommit);
+  slider.addEventListener("pointercancel", releaseSliderWithoutCommit);
+  slider.addEventListener("touchend", releaseSliderWithoutCommit, { passive: true });
+  slider.addEventListener("touchcancel", releaseSliderWithoutCommit, { passive: true });
+  slider.addEventListener("blur", releaseSliderWithoutCommit);
 
   return card;
 }
@@ -300,7 +331,7 @@ function updateRoomCard(card, room) {
 
 async function sendRoomMode(roomId, home) {
   try {
-    await apiPost(`/api/rooms/${roomId}/mode`, { home });
+    await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/mode`, { home });
     toast(`${roomId} set to ${home ? "Home" : "Away"}`);
   } catch (e) {
     toast(e.message, "err");
@@ -310,24 +341,25 @@ async function sendRoomMode(roomId, home) {
 function cancelPendingSetpoint(roomId) {
   const entry = pendingSetpoints.get(roomId);
   if (entry) {
-    clearTimeout(entry.timerId);
+    if (entry.timerId != null) clearTimeout(entry.timerId);
     pendingSetpoints.delete(roomId);
   }
-  const card = document.querySelector(`.room-card[data-room="${roomId}"]`);
+  const card = findRoomCard(roomId);
   card?.querySelector(".setpoint-num")?.classList.remove("is-pending");
 }
 
-async function sendRoomSetpoint(roomId, value) {
+async function sendRoomSetpoint(roomId, value, reqId) {
   const rounded = Math.round(value * 10) / 10;
   try {
-    await apiPost(`/api/rooms/${roomId}/setpoint`, { value: rounded });
+    await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/setpoint`, { value: rounded });
     toast(`${roomId} setpoint -> ${rounded.toFixed(1)} °C`);
   } catch (e) {
     toast(e.message, "err");
     // Re-sync displayed setpoint from latest known state on failure
     const room = (getStateRef()?.rooms || []).find((r) => r.id === roomId);
-    const card = document.querySelector(`.room-card[data-room="${roomId}"]`);
-    if (card && room && !pendingSetpoints.has(roomId)) {
+    const card = findRoomCard(roomId);
+    const cur = pendingSetpoints.get(roomId);
+    if (card && room && (!cur || cur.reqId === reqId)) {
       card.querySelector('[data-field="setpoint"]').textContent = fmtTemp(room.setpoint);
       if (typeof room.setpoint === "number") {
         card.querySelector('[data-field="slider"]').value = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
@@ -335,9 +367,9 @@ async function sendRoomSetpoint(roomId, value) {
     }
   } finally {
     const entry = pendingSetpoints.get(roomId);
-    if (entry && entry.value === rounded) {
+    if (entry && entry.reqId === reqId) {
       pendingSetpoints.delete(roomId);
-      const card = document.querySelector(`.room-card[data-room="${roomId}"]`);
+      const card = findRoomCard(roomId);
       card?.querySelector(".setpoint-num")?.classList.remove("is-pending");
     }
   }
@@ -353,11 +385,11 @@ function stepSetpoint(roomId, delta) {
     : (typeof room?.setpoint === "number" ? room.setpoint : 21.0);
   const next = Math.min(TEMP_MAX, Math.max(TEMP_MIN, Math.round((current + delta) * 2) / 2));
 
-  if (existing) {
+  if (existing && existing.timerId != null) {
     clearTimeout(existing.timerId);
   }
 
-  const card = document.querySelector(`.room-card[data-room="${roomId}"]`);
+  const card = findRoomCard(roomId);
   if (card) {
     card.querySelector('[data-field="setpoint"]').textContent = next.toFixed(1);
     card.querySelector(".setpoint-num")?.classList.add("is-pending");
@@ -365,10 +397,12 @@ function stepSetpoint(roomId, delta) {
     if (slider) slider.value = String(next);
   }
 
+  const reqId = ++nextSetpointReqId;
   const timerId = setTimeout(() => {
     const cur = pendingSetpoints.get(roomId);
-    if (!cur || cur.timerId !== timerId) return;
-    sendRoomSetpoint(roomId, cur.value);
+    if (!cur || cur.reqId !== reqId) return;
+    cur.timerId = null;
+    sendRoomSetpoint(roomId, cur.value, reqId);
   }, STEPPER_DEBOUNCE_MS);
-  pendingSetpoints.set(roomId, { value: next, timerId });
+  pendingSetpoints.set(roomId, { value: next, timerId, reqId });
 }

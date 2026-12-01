@@ -387,7 +387,7 @@ public final class StateStore implements AutoCloseable {
             List<String> days = new ArrayList<>();
             for (Object d : rawDays) {
                 if (d != null) {
-                    String s = d.toString().trim().toLowerCase();
+                    String s = d.toString().trim().toLowerCase(java.util.Locale.ROOT);
                     if (TimerService.ORDERED_DAYS.contains(s) && !days.contains(s)) {
                         days.add(s);
                     }
@@ -441,7 +441,7 @@ public final class StateStore implements AutoCloseable {
             List<String> days = new ArrayList<>();
             for (Object d : rawDays) {
                 if (d != null) {
-                    String s = d.toString().trim().toLowerCase();
+                    String s = d.toString().trim().toLowerCase(java.util.Locale.ROOT);
                     if (TimerService.ORDERED_DAYS.contains(s) && !days.contains(s)) {
                         days.add(s);
                     }

@@ -1,5 +1,7 @@
 import { $, escapeHtml, setPill } from "./ui.js";
 
+const safeClassToken = (v) => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
+
 let telegrams = [];
 let logPaused = false;
 let valloxEvents = [];
@@ -57,7 +59,7 @@ export function renderAppLogs() {
   log.innerHTML = visible.map((e) => `
     <div class="app-log-line">
       <span>${escapeHtml(e.time)}</span>
-      <span class="app-lvl-${escapeHtml(e.level || "INFO")}">${escapeHtml(e.level || "INFO")}</span>
+      <span class="app-lvl-${safeClassToken(e.level || "INFO")}">${escapeHtml(e.level || "INFO")}</span>
       <span class="app-log-logger" style="color:#94a3b8">${escapeHtml(e.logger || "app")}</span>
       <span class="app-log-msg">${escapeHtml(e.message || "")}</span>
     </div>
@@ -74,7 +76,7 @@ export function renderValloxEvents() {
   log.innerHTML = valloxEvents.map((e) => `
     <div class="vx-line">
       <span>${escapeHtml(e.time)}</span>
-      <span class="vx-kind-${escapeHtml(e.kind)}">${escapeHtml(e.kind)}</span>
+      <span class="vx-kind-${safeClassToken(e.kind)}">${escapeHtml(e.kind)}</span>
       <span class="vx-cmd">${escapeHtml(e.command || "")}</span>
       <span><strong>${escapeHtml(e.summary || "")}</strong></span>
       <span class="vx-details" style="color:#94a3b8">${escapeHtml(e.details || "")}</span>
@@ -91,7 +93,7 @@ export function renderTelegrams() {
   log.innerHTML = telegrams.map((t) => `
     <div class="tg-line">
       <span>${escapeHtml(t.time)}</span>
-      <span class="tg-kind-${escapeHtml(t.kind)}">${escapeHtml(t.kind)}</span>
+      <span class="tg-kind-${safeClassToken(t.kind)}">${escapeHtml(t.kind)}</span>
       <span>${escapeHtml(t.source)} → ${escapeHtml(t.destination)}</span>
       <span class="tg-apci">${escapeHtml(t.apci)}</span>
       <span><strong>${escapeHtml(t.decoded || "")}</strong></span>

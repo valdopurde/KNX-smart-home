@@ -380,8 +380,9 @@ export function renderScheduleChart(
   const wrap = $("schedule-chart-wrap");
   const legendEl = $("schedule-legend");
   if (!svg || !wrap || !legendEl) return;
+  if (wrap.clientWidth === 0) return;
 
-  const W = Math.max(320, Math.round(wrap.clientWidth || 820));
+  const W = Math.max(320, Math.round(wrap.clientWidth));
   const H = Math.max(200, Math.round(wrap.clientHeight || 260));
   const nowMs = Date.now();
   const today = todayDayKey();
@@ -612,6 +613,7 @@ export function renderScheduleChart(
 
   parts.push(`<g id="chart-hover-layer" style="display:none"></g>`);
   svg.innerHTML = parts.join("");
+  $("schedule-tooltip")?.classList.add("hidden");
 }
 
 export function initScheduleChart(getState) {
@@ -715,7 +717,9 @@ export function initScheduleChart(getState) {
     const relX = clientX - rect.left;
     const ttW = tt.offsetWidth || 200;
     const placeLeft = relX > rect.width * 0.58;
-    const leftPx = placeLeft ? Math.max(8, relX - ttW - 14) : Math.min(rect.width - ttW - 8, relX + 14);
+    const leftPx = placeLeft
+      ? Math.max(8, relX - ttW - 14)
+      : Math.max(8, Math.min(rect.width - ttW - 8, relX + 14));
     tt.style.left = `${Math.round(leftPx)}px`;
   }
 

@@ -47,8 +47,8 @@ public final class ShellyPlugClient implements SmartPlugClient {
             Map<String, Object> obj = Json.parseObject(resp.body());
             Boolean output = Json.asBoolean(obj.get("output"));
             Double apower = Json.asDouble(obj.get("apower"));
-            if (apower == null) {
-                throw new IOException("Shelly response missing numeric 'apower' field");
+            if (apower == null || !Double.isFinite(apower)) {
+                throw new IOException("Shelly response missing finite numeric 'apower' field");
             }
             return new PlugStatus(output == null || output, apower);
         } catch (InterruptedException ie) {
@@ -62,5 +62,10 @@ public final class ShellyPlugClient implements SmartPlugClient {
     @Override
     public String baseUrl() {
         return baseUrl;
+    }
+
+    @Override
+    public void close() {
+        http.close();
     }
 }

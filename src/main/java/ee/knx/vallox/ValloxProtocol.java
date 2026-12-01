@@ -125,6 +125,10 @@ public final class ValloxProtocol {
             return fireplaceTimerMinutes == TIMER_INDEFINITE;
         }
 
+        public boolean isExtraIndefinite() {
+            return extraTimerMinutes == TIMER_INDEFINITE;
+        }
+
         public double activeTargetTempC() {
             if (extraTimerMinutes > 0) {
                 return extraTargetTempC;
@@ -183,10 +187,6 @@ public final class ValloxProtocol {
         }
 
         int extraTimer = readReg(words, A_CYC_EXTRA_TIMER);
-        if (extraTimer == 65535) {
-            // Indefinite override; normalize to 0 only if inactive, otherwise keep raw
-            extraTimer = 25;
-        }
 
         return new ValloxData(
                 readReg(words, A_CYC_STATE),
@@ -226,24 +226,27 @@ public final class ValloxProtocol {
             throw new IOException("Odd byte length in Vallox reply: " + reply.length);
         }
         int wordCount = reply.length / 2;
-        if (wordCount < 2) {
-            return;
+        if (wordCount < 3) {
+            throw new IOException("Truncated Vallox write reply: " + reply.length + " bytes");
         }
         int[] be = unpackWords(reply, ByteOrder.BIG_ENDIAN);
         int[] le = unpackWords(reply, ByteOrder.LITTLE_ENDIAN);
 
-        int[] chosen = null;
+        int[] chosen;
         if (be[0] == wordCount - 1 && checksumValid(be)) {
             chosen = be;
         } else if (le[0] == wordCount - 1 && checksumValid(le)) {
             chosen = le;
         } else {
-            chosen = be;
+            throw new IOException("Invalid Vallox write reply checksum or length");
         }
 
         int code = chosen[1];
         if (code >= 251 && code <= 255) {
             throw new IOException("Vallox rejected write with error code " + code);
+        }
+        if (code != REPLY_ACK && code != REPLY_DATA_SEND) {
+            throw new IOException("Unexpected Vallox write reply code: " + code);
         }
     }
 
@@ -265,6 +268,9 @@ public final class ValloxProtocol {
     }
 
     public static int celsiusToCentiKelvin(double celsius) {
+        if (!Double.isFinite(celsius)) {
+            throw new IllegalArgumentException("Invalid temperature: " + celsius);
+        }
         return (int) Math.round((celsius + 273.15) * 100.0);
     }
 

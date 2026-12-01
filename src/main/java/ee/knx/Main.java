@@ -33,7 +33,11 @@ public final class Main {
                 + ", http=" + config.httpBind() + ":" + config.httpPort() + ")");
 
         SseHub sseHub = new SseHub();
-        AppLog.global().setListener(rec -> sseHub.broadcast("appLog", Json.stringify(rec.toMap())));
+        AppLog.global().setListener(rec -> {
+            if (sseHub.hasClients()) {
+                sseHub.broadcast("appLog", Json.stringify(rec.toMap()));
+            }
+        });
         ApartmentController controller = new ApartmentController(config, sseHub);
         WebServer webServer = new WebServer(config.httpBind(), config.httpPort(), controller, sseHub);
 

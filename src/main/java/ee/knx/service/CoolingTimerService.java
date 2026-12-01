@@ -179,8 +179,7 @@ public final class CoolingTimerService {
         String dayKey = toDayKey(now.getDayOfWeek());
         int hour = now.getHour();
         int minute = now.getMinute();
-        String minuteKey = String.format("%04d-%02d-%02dT%02d:%02d",
-                now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
+        String minuteKey = null;
 
         boolean anyTriggered = false;
         for (CoolingTimer timer : snapshot) {
@@ -188,6 +187,10 @@ public final class CoolingTimerService {
             if (timer.hour() != hour || timer.minute() != minute) continue;
             if (!timer.daysOfWeek().contains(dayKey)) continue;
 
+            if (minuteKey == null) {
+                minuteKey = String.format(java.util.Locale.ROOT, "%04d-%02d-%02dT%02d:%02d",
+                        now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
+            }
             String prevKey = lastFiredMinuteKey.put(timer.id(), minuteKey);
             if (minuteKey.equals(prevKey)) {
                 continue;
@@ -196,7 +199,7 @@ public final class CoolingTimerService {
             anyTriggered = true;
             try {
                 CoolingService.TimerTriggerOutcome outcome =
-                        coolingService.startCoolingFromTimer(timer.name(), timer.durationMinutes());
+                        coolingService.startCoolingFromTimer(timer.name(), timer.durationMinutes(), false);
                 lastTriggerResults.put(timer.id(), new TriggerResult(now.toInstant(), outcome.started(), outcome.message()));
                 if (outcome.started()) {
                     LOG.info("Cooling timer '" + timer.name() + "' started Vallox cooling for "
@@ -265,7 +268,7 @@ public final class CoolingTimerService {
         Set<String> selected = new LinkedHashSet<>();
         for (String d : rawDays) {
             if (d == null) continue;
-            String clean = d.trim().toLowerCase();
+            String clean = d.trim().toLowerCase(java.util.Locale.ROOT);
             if (!VALID_DAYS.contains(clean)) {
                 throw new IllegalArgumentException("Invalid day of week: " + d);
             }

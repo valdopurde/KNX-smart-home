@@ -304,6 +304,10 @@ public final class CoolingService implements AutoCloseable {
      * as manual Cooling and logs skips clearly into ValloxEventLog.
      */
     public TimerTriggerOutcome startCoolingFromTimer(String timerName, int durationMinutes) throws IOException {
+        return startCoolingFromTimer(timerName, durationMinutes, true);
+    }
+
+    TimerTriggerOutcome startCoolingFromTimer(String timerName, int durationMinutes, boolean notifyOnChange) throws IOException {
         if (durationMinutes < CoolingTimer.MIN_DURATION_MINUTES
                 || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
             throw new IllegalArgumentException("Cooling duration must be between 1 and 59 minutes");
@@ -325,7 +329,9 @@ public final class CoolingService implements AutoCloseable {
         } finally {
             lock.unlock();
         }
-        onStateChanged.run();
+        if (notifyOnChange) {
+            onStateChanged.run();
+        }
         return new TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
     }
 
@@ -520,6 +526,12 @@ public final class CoolingService implements AutoCloseable {
      * Writes only registers whose current value differs from the requested target to minimize flash wear.
      */
     public ValloxProtocol.ValloxData setHomeAwayTargetTemp(double rawTempC, String sourceLabel) throws IOException {
+        return setHomeAwayTargetTemp(rawTempC, sourceLabel, true);
+    }
+
+    ValloxProtocol.ValloxData setHomeAwayTargetTemp(
+            double rawTempC, String sourceLabel, boolean notifyOnChange
+    ) throws IOException {
         double targetC = ValloxTempTimerService.validateAndRoundTemp(rawTempC);
         int rawCk = ValloxProtocol.celsiusToCentiKelvin(targetC);
         ValloxProtocol.ValloxData result;
@@ -561,7 +573,9 @@ public final class CoolingService implements AutoCloseable {
         } finally {
             lock.unlock();
         }
-        onStateChanged.run();
+        if (notifyOnChange) {
+            onStateChanged.run();
+        }
         return result;
     }
 
@@ -1059,7 +1073,7 @@ public final class CoolingService implements AutoCloseable {
 
     private void recordEvent(String kind, String command, String summary, String details) {
         ValloxEventLog.ValloxEventRecord rec = eventLog.record(kind, command, summary, details);
-        if (sseHub != null) {
+        if (sseHub != null && sseHub.hasClients()) {
             sseHub.broadcast("valloxEvent", Json.stringify(rec.toMap()));
         }
     }
@@ -1087,10 +1101,11 @@ public final class CoolingService implements AutoCloseable {
     ) {
         if (vallox != null && vallox.extraTimerMinutes() > 0) {
             int mins = vallox.extraTimerMinutes();
+            String label = vallox.isExtraIndefinite() ? "Cooling" : ("Cooling " + mins + "min");
             return new CoolingStatus(
                     STATE_RUNNING,
                     mins,
-                    "Cooling " + mins + "min",
+                    label,
                     List.of()
             );
         }
@@ -1244,5 +1259,8 @@ public final class CoolingService implements AutoCloseable {
         }
         plugScheduler.shutdownNow();
         valloxClient.close();
+        if (smartPlugClient != null) {
+            smartPlugClient.close();
+        }
     }
 }

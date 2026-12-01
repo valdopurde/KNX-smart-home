@@ -14,8 +14,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Manages weekly BAOS 777 timers: input validation, deterministic KNX group-address
@@ -39,7 +41,7 @@ public final class TimerService {
     private final boolean demoMode;
     private final Map<String, Integer> discoveredWriteDp;
     private final Runnable onStateChanged;
-    private final Object timerLock = new Object();
+    private final ReentrantLock timerLock = new ReentrantLock();
 
     private volatile BaosRestClient baosClient;
     private volatile List<BaosRestClient.BaosTimer> timers = List.of();
@@ -63,7 +65,12 @@ public final class TimerService {
     }
 
     public void setTimers(List<BaosRestClient.BaosTimer> timers) {
-        this.timers = timers != null ? List.copyOf(timers) : List.of();
+        timerLock.lock();
+        try {
+            this.timers = timers != null ? List.copyOf(timers) : List.of();
+        } finally {
+            timerLock.unlock();
+        }
     }
 
     public void initDemoTimers() {
@@ -134,7 +141,9 @@ public final class TimerService {
     ) throws IOException {
         ValidatedWeeklyTimer v = validateWeeklyTimer(rawName, dpId, rawValue, rawDays, hour, minute);
 
-        synchronized (timerLock) {
+        int resultId;
+        timerLock.lock();
+        try {
             List<BaosRestClient.BaosTimer> currentTimers = (!demoMode && baosClient != null)
                     ? safeFetchTimers()
                     : this.timers;
@@ -151,20 +160,22 @@ public final class TimerService {
                 List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers);
                 updated.add(BaosTimerCodec.parseTimer(createdMap));
                 this.timers = List.copyOf(updated);
-                onStateChanged.run();
-                return nextId;
+                resultId = nextId;
+            } else {
+                if (baosClient == null) {
+                    throw new IOException("BAOS REST client is not initialized");
+                }
+                Integer createdId = baosClient.createWeeklyTimer(
+                        v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                        v.hour(), v.minute(), second);
+                this.timers = baosClient.getTimers();
+                resultId = createdId != null ? createdId : -1;
             }
-
-            if (baosClient == null) {
-                throw new IOException("BAOS REST client is not initialized");
-            }
-            Integer createdId = baosClient.createWeeklyTimer(
-                    v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
-                    v.hour(), v.minute(), second);
-            this.timers = baosClient.getTimers();
-            onStateChanged.run();
-            return createdId != null ? createdId : -1;
+        } finally {
+            timerLock.unlock();
         }
+        onStateChanged.run();
+        return resultId;
     }
 
     public void updateWeeklyTimer(
@@ -172,7 +183,8 @@ public final class TimerService {
     ) throws IOException {
         ValidatedWeeklyTimer v = validateWeeklyTimer(rawName, dpId, rawValue, rawDays, hour, minute);
 
-        synchronized (timerLock) {
+        timerLock.lock();
+        try {
             List<BaosRestClient.BaosTimer> currentTimers = (!demoMode && baosClient != null)
                     ? safeFetchTimers()
                     : this.timers;
@@ -198,23 +210,24 @@ public final class TimerService {
                     throw new IllegalArgumentException("Timer not found: " + timerId);
                 }
                 this.timers = List.copyOf(updated);
-                onStateChanged.run();
-                return;
+            } else {
+                if (baosClient == null) {
+                    throw new IOException("BAOS REST client is not initialized");
+                }
+                baosClient.updateWeeklyTimer(
+                        timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                        v.hour(), v.minute(), second);
+                this.timers = baosClient.getTimers();
             }
-
-            if (baosClient == null) {
-                throw new IOException("BAOS REST client is not initialized");
-            }
-            baosClient.updateWeeklyTimer(
-                    timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
-                    v.hour(), v.minute(), second);
-            this.timers = baosClient.getTimers();
-            onStateChanged.run();
+        } finally {
+            timerLock.unlock();
         }
+        onStateChanged.run();
     }
 
     public void setTimerEnabled(int timerId, boolean enabled) throws IOException {
-        synchronized (timerLock) {
+        timerLock.lock();
+        try {
             if (demoMode) {
                 boolean found = false;
                 List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
@@ -234,21 +247,22 @@ public final class TimerService {
                     throw new IllegalArgumentException("Timer not found: " + timerId);
                 }
                 this.timers = List.copyOf(updated);
-                onStateChanged.run();
-                return;
+            } else {
+                if (baosClient == null) {
+                    throw new IOException("BAOS REST client is not initialized");
+                }
+                baosClient.setTimerEnabled(timerId, enabled);
+                this.timers = baosClient.getTimers();
             }
-
-            if (baosClient == null) {
-                throw new IOException("BAOS REST client is not initialized");
-            }
-            baosClient.setTimerEnabled(timerId, enabled);
-            this.timers = baosClient.getTimers();
-            onStateChanged.run();
+        } finally {
+            timerLock.unlock();
         }
+        onStateChanged.run();
     }
 
     public void deleteTimer(int timerId) throws IOException {
-        synchronized (timerLock) {
+        timerLock.lock();
+        try {
             if (demoMode) {
                 List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
                 boolean found = false;
@@ -263,17 +277,17 @@ public final class TimerService {
                     throw new IllegalArgumentException("Timer not found: " + timerId);
                 }
                 this.timers = List.copyOf(updated);
-                onStateChanged.run();
-                return;
+            } else {
+                if (baosClient == null) {
+                    throw new IOException("BAOS REST client is not initialized");
+                }
+                baosClient.deleteTimer(timerId);
+                this.timers = baosClient.getTimers();
             }
-
-            if (baosClient == null) {
-                throw new IOException("BAOS REST client is not initialized");
-            }
-            baosClient.deleteTimer(timerId);
-            this.timers = baosClient.getTimers();
-            onStateChanged.run();
+        } finally {
+            timerLock.unlock();
         }
+        onStateChanged.run();
     }
 
     private ValidatedWeeklyTimer validateWeeklyTimer(
@@ -343,7 +357,7 @@ public final class TimerService {
         Set<String> selected = new LinkedHashSet<>();
         for (String d : rawDays) {
             if (d == null) continue;
-            String clean = d.trim().toLowerCase();
+            String clean = d.trim().toLowerCase(Locale.ROOT);
             if (!VALID_DAYS.contains(clean)) {
                 throw new IllegalArgumentException("Invalid day of week: " + d);
             }

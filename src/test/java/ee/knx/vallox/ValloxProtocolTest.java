@@ -124,6 +124,16 @@ class ValloxProtocolTest {
                 .putShort((short) 2).putShort((short) 251).putShort((short) 253).array();
         assertThrows(IOException.class, () -> ValloxProtocol.verifyWriteReply(errReply));
 
+        // Truncated reply, invalid checksum, and unknown reply code are rejected
+        assertThrows(IOException.class, () -> ValloxProtocol.verifyWriteReply(new byte[] {0x00, 0x02}));
+        byte[] badChecksum = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                .putShort((short) 2).putShort((short) 245).putShort((short) 999).array();
+        assertThrows(IOException.class, () -> ValloxProtocol.verifyWriteReply(badChecksum));
+        byte[] unknownCode = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                .putShort((short) 2).putShort((short) 100).putShort((short) 102).array();
+        assertThrows(IOException.class, () -> ValloxProtocol.verifyWriteReply(unknownCode));
+        assertThrows(IllegalArgumentException.class, () -> ValloxProtocol.celsiusToCentiKelvin(Double.NaN));
+
         // Multi-register write preserves insertion order
         Map<Integer, Integer> multi = new LinkedHashMap<>();
         multi.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);

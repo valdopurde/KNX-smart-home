@@ -65,6 +65,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     private final ReentrantLock ioLock = new ReentrantLock();
     private final NavigableMap<Long, TempSample> samples = new TreeMap<>();
     private boolean dirty = false;
+    private List<Map<String, Object>> cachedRecentMaps = null;
 
     public RoomTemperatureLogService(Path file, boolean diskEnabled) {
         this.file = file;
@@ -133,6 +134,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 samples.clear();
                 samples.putAll(loaded);
                 dirty = false;
+                cachedRecentMaps = null;
             }
             LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
         } catch (Exception ex) {
@@ -181,8 +183,11 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 }
             }
 
-            if (changed && diskEnabled) {
-                dirty = true;
+            if (changed) {
+                cachedRecentMaps = null;
+                if (diskEnabled) {
+                    dirty = true;
+                }
             }
         }
 
@@ -247,11 +252,13 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 samples.put(ts, new TempSample(ts, van, elu, mag));
             }
             dirty = false;
+            cachedRecentMaps = null;
         }
     }
 
     /**
      * Read the previous 7 days of samples strictly from memory cache (no disk I/O).
+     * Memoizes the serialized map list until samples change or entries age out.
      */
     public List<Map<String, Object>> recentMaps() {
         return recentMaps(Instant.now());
@@ -260,12 +267,18 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     public List<Map<String, Object>> recentMaps(Instant now) {
         long cutoff = cutoffEpochSec(now);
         synchronized (dataLock) {
-            pruneOlderThanLocked(cutoff);
+            if (pruneOlderThanLocked(cutoff)) {
+                cachedRecentMaps = null;
+            }
+            if (cachedRecentMaps != null) {
+                return cachedRecentMaps;
+            }
             List<Map<String, Object>> out = new ArrayList<>(samples.size());
             for (TempSample s : samples.values()) {
-                out.add(s.toMap());
+                out.add(java.util.Collections.unmodifiableMap(s.toMap()));
             }
-            return out;
+            cachedRecentMaps = List.copyOf(out);
+            return cachedRecentMaps;
         }
     }
 

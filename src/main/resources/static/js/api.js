@@ -1,69 +1,67 @@
-export async function apiGet(url) {
-  const resp = await fetch(url);
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || data.ok === false) {
-    throw new Error(data.error || `HTTP ${resp.status}`);
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+function withTimeout(opts = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { opts: { ...opts, signal: AbortSignal.timeout(timeoutMs) }, cleanup: () => {} };
   }
-  return data;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Request timed out")), timeoutMs);
+  return { opts: { ...opts, signal: controller.signal }, cleanup: () => clearTimeout(timer) };
 }
 
-async function apiMutate(method, url, body) {
-  const opts = { method };
+async function apiRequest(method, url, body) {
+  const baseOpts = { method };
   if (body !== undefined) {
-    opts.headers = { "Content-Type": "application/json" };
-    opts.body = JSON.stringify(body);
+    baseOpts.headers = { "Content-Type": "application/json" };
+    baseOpts.body = JSON.stringify(body);
   }
-  const resp = await fetch(url, opts);
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || data.ok === false) {
-    throw new Error(data.error || `HTTP ${resp.status}`);
+  const { opts, cleanup } = withTimeout(baseOpts);
+  try {
+    const resp = await fetch(url, opts);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  } finally {
+    cleanup();
   }
-  return data;
+}
+
+export function apiGet(url) {
+  return apiRequest("GET", url);
 }
 
 export function apiPost(url, body = {}) {
-  return apiMutate("POST", url, body);
+  return apiRequest("POST", url, body);
 }
 
 export function apiPut(url, body = {}) {
-  return apiMutate("PUT", url, body);
+  return apiRequest("PUT", url, body);
 }
 
 export function apiDelete(url) {
-  return apiMutate("DELETE", url);
+  return apiRequest("DELETE", url);
 }
 
 export function connectSse({ onOpen, onError, onState, onTelegram, onValloxEvent, onAppLog }) {
   const es = new EventSource("/api/events");
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
-  es.addEventListener("state", (ev) => {
-    try {
-      onState?.(JSON.parse(ev.data));
-    } catch (err) {
-      console.error("Bad state event", err);
-    }
-  });
-  es.addEventListener("telegram", (ev) => {
-    try {
-      onTelegram?.(JSON.parse(ev.data));
-    } catch (err) {
-      console.error("Bad telegram event", err);
-    }
-  });
-  es.addEventListener("valloxEvent", (ev) => {
-    try {
-      onValloxEvent?.(JSON.parse(ev.data));
-    } catch (err) {
-      console.error("Bad valloxEvent", err);
-    }
-  });
-  es.addEventListener("appLog", (ev) => {
-    try {
-      onAppLog?.(JSON.parse(ev.data));
-    } catch (err) {
-      console.error("Bad appLog event", err);
-    }
-  });
+  const listeners = [
+    ["state", onState],
+    ["telegram", onTelegram],
+    ["valloxEvent", onValloxEvent],
+    ["appLog", onAppLog]
+  ];
+  for (const [eventName, handler] of listeners) {
+    es.addEventListener(eventName, (ev) => {
+      try {
+        handler?.(JSON.parse(ev.data));
+      } catch (err) {
+        console.error(`Bad ${eventName} event`, err);
+      }
+    });
+  }
   return es;
 }

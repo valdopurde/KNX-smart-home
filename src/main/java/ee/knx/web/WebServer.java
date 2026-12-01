@@ -28,6 +28,7 @@ import java.util.logging.Logger;
 public final class WebServer implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(WebServer.class.getName());
+    private static final int MAX_JSON_BODY_BYTES = 64 * 1024;
 
     private final HttpServer server;
     private final ExecutorService executor;
@@ -574,7 +575,10 @@ public final class WebServer implements AutoCloseable {
     }
 
     private static Map<String, Object> readJsonBody(HttpExchange ex) throws IOException {
-        byte[] raw = ex.getRequestBody().readAllBytes();
+        byte[] raw = ex.getRequestBody().readNBytes(MAX_JSON_BODY_BYTES + 1);
+        if (raw.length > MAX_JSON_BODY_BYTES) {
+            throw new IllegalArgumentException("Request body exceeds maximum size of " + MAX_JSON_BODY_BYTES + " bytes");
+        }
         String text = new String(raw, StandardCharsets.UTF_8).trim();
         if (text.isEmpty()) {
             return Map.of();

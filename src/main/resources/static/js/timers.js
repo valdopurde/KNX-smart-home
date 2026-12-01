@@ -159,7 +159,7 @@ function updateAddTimerValueUI(presetValue = undefined) {
     const inp = $("timer-temp-val");
     inp.min = String(VALLOX_TEMP_MIN);
     inp.max = String(VALLOX_TEMP_MAX);
-    inp.step = "1";
+    inp.step = "0.5";
     let rawVal = typeof presetValue === "number" ? presetValue : Number(presetValue);
     if (presetValue === undefined || Number.isNaN(rawVal)) {
       const vx = getStateRef()?.connections?.vallox;
@@ -215,7 +215,7 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
     } else if (dp.kind === "valloxTemp") {
       staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:#a78bfa;font-size:0.78rem">20508 / 20502</span>`;
     } else {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--text-muted);font-size:0.78rem">DP ${dp.dpId} · ${escapeHtml(dp.ga)}</span>`;
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--text-muted);font-size:0.78rem">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
     }
     staticEl.classList.remove("hidden");
     selectEl.classList.add("hidden");
@@ -231,7 +231,7 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
         } else if (dp.kind === "valloxTemp") {
           text = `${escapeHtml(dp.label)} (App Timer)`;
         } else {
-          text = `${escapeHtml(dp.label)} (DP ${dp.dpId} · ${escapeHtml(dp.ga)})`;
+          text = `${escapeHtml(dp.label)} (DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)})`;
         }
         return `<option value="${key}">${text}</option>`;
       })
@@ -477,18 +477,20 @@ export function initTimers(getState) {
     const dp = getSelectedTimerDatapoint();
     const isVx = dp?.kind === "valloxTemp";
     const minT = isVx ? VALLOX_TEMP_MIN : TEMP_MIN;
-    const step = isVx ? 1.0 : 0.5;
+    const step = 0.5;
     const inp = $("timer-temp-val");
-    const cur = Number(inp.value) || (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
+    const parsed = Number(inp.value);
+    const cur = (inp.value !== "" && !Number.isNaN(parsed)) ? parsed : (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
     inp.value = Math.max(minT, Math.round((cur - step) * 2) / 2).toFixed(1);
   });
   $("btn-timer-temp-up").addEventListener("click", () => {
     const dp = getSelectedTimerDatapoint();
     const isVx = dp?.kind === "valloxTemp";
     const maxT = isVx ? VALLOX_TEMP_MAX : TEMP_MAX;
-    const step = isVx ? 1.0 : 0.5;
+    const step = 0.5;
     const inp = $("timer-temp-val");
-    const cur = Number(inp.value) || (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
+    const parsed = Number(inp.value);
+    const cur = (inp.value !== "" && !Number.isNaN(parsed)) ? parsed : (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
     inp.value = Math.min(maxT, Math.round((cur + step) * 2) / 2).toFixed(1);
   });
 

@@ -14,11 +14,13 @@ export const DAY_LABELS = {
 export const $ = (id) => document.getElementById(id);
 
 export function escapeHtml(str) {
+  if (str == null) return "";
   return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function toast(message, type = "ok") {
@@ -30,9 +32,19 @@ export function toast(message, type = "ok") {
   setTimeout(() => el.remove(), type === "err" ? 4500 : 2400);
 }
 
-export function setPill(el, cls, html) {
+export function setPill(el, cls, text, { withDot = false } = {}) {
   el.className = "pill " + cls;
-  el.innerHTML = html;
+  if (withDot) {
+    el.textContent = "";
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    el.appendChild(dot);
+    if (text) {
+      el.appendChild(document.createTextNode(String(text)));
+    }
+  } else {
+    el.textContent = text == null ? "" : String(text);
+  }
 }
 
 export function fmtTemp(v) {
@@ -101,6 +113,10 @@ export function initFloatingTooltips() {
 
   let tooltipTarget = null;
   function showTooltip(target) {
+    if (!target || !target.isConnected) {
+      hideTooltip();
+      return;
+    }
     const text = target.getAttribute("data-tooltip");
     if (!text) {
       hideTooltip(target);
@@ -145,6 +161,10 @@ export function initFloatingTooltips() {
     const el = e.target.closest?.("[data-tooltip]");
     if (el) hideTooltip(el);
   });
+  window.addEventListener("scroll", () => hideTooltip(), { passive: true });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTooltip();
+  });
 }
 
 const TOUCH_DRAG_PX = 10;
@@ -169,8 +189,9 @@ export function isRecentTouchScroll(now = Date.now()) {
  */
 export function initTouchScrollGuard() {
   document.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse") {
+    if (e.pointerType === "mouse" || e.pointerType === "pen") {
       isTouchSession = false;
+      touchMoved = false;
     }
   }, { passive: true, capture: true });
 
@@ -208,11 +229,12 @@ export function initTouchScrollGuard() {
     if (touchMoved) {
       lastTouchDragAt = Date.now();
     }
+    touchMoved = false;
   }, { passive: true, capture: true });
 
   document.addEventListener("touchcancel", () => {
-    touchMoved = true;
     lastTouchDragAt = Date.now();
+    touchMoved = false;
   }, { passive: true, capture: true });
 
   const onScroll = () => {
@@ -224,7 +246,7 @@ export function initTouchScrollGuard() {
   document.addEventListener("scroll", onScroll, { passive: true, capture: true });
 
   document.addEventListener("click", (e) => {
-    if (!isTouchSession) return;
+    if (!isTouchSession || e.detail === 0) return;
     if (touchMoved || isRecentTouchScroll()) {
       e.preventDefault();
       e.stopImmediatePropagation();

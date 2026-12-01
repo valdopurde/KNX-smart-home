@@ -37,4 +37,14 @@ class DptCodecTest {
         assertFalse(DptCodec.decodeDpt1(0));
         assertTrue(DptCodec.decodeDpt1(1));
     }
+
+    @Test
+    void handlesDpt9InvalidSentinelAndRangeChecks() {
+        assertTrue(Double.isNaN(DptCodec.decodeDpt9((byte) 0x7F, (byte) 0xFF)));
+        assertThrows(IllegalArgumentException.class, () -> DptCodec.encodeDpt9(Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> DptCodec.encodeDpt9(Double.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> DptCodec.encodeDpt9(1_000_000.0));
+        byte[] maxEncoded = DptCodec.encodeDpt9(DptCodec.DPT9_MAX_VALUE);
+        assertFalse(maxEncoded[0] == 0x7F && maxEncoded[1] == (byte) 0xFF, "Must never emit 0x7FFF sentinel");
+    }
 }

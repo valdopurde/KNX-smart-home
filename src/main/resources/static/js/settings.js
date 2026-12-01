@@ -8,7 +8,7 @@ const MODE_DEFS = [
     subtitle: "Registers 20507 (fan) · 20508 (target)",
     fields: [
       { key: "fanSpeedPct", liveKey: "homeSpeedPct", label: "Fan Speed (Extract & Supply)", unit: "%", min: 10, max: 100, step: 1, ticks: ["10%", "55%", "100%"] },
-      { key: "targetTempC", liveKey: "homeTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 1, decimals: 1, ticks: ["5°", "12°", "18°"] }
+      { key: "targetTempC", liveKey: "homeTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 0.5, decimals: 1, ticks: ["5°", "12°", "18°"] }
     ]
   },
   {
@@ -17,7 +17,7 @@ const MODE_DEFS = [
     subtitle: "Registers 20501 (fan) · 20502 (target)",
     fields: [
       { key: "fanSpeedPct", liveKey: "awaySpeedPct", label: "Fan Speed (Extract & Supply)", unit: "%", min: 10, max: 100, step: 1, ticks: ["10%", "55%", "100%"] },
-      { key: "targetTempC", liveKey: "awayTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 1, decimals: 1, ticks: ["5°", "12°", "18°"] }
+      { key: "targetTempC", liveKey: "awayTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 0.5, decimals: 1, ticks: ["5°", "12°", "18°"] }
     ]
   },
   {
@@ -42,7 +42,7 @@ const MODE_DEFS = [
         unit: "°C",
         min: 5,
         max: 18,
-        step: 1,
+        step: 0.5,
         decimals: 1,
         ticks: ["5°", "12°", "18°"]
       }

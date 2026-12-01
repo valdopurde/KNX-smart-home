@@ -180,8 +180,7 @@ public final class ValloxTempTimerService {
         String dayKey = CoolingTimerService.toDayKey(now.getDayOfWeek());
         int hour = now.getHour();
         int minute = now.getMinute();
-        String minuteKey = String.format("%04d-%02d-%02dT%02d:%02d",
-                now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
+        String minuteKey = null;
 
         boolean anyTriggered = false;
         for (ValloxTempTimer timer : snapshot) {
@@ -189,6 +188,10 @@ public final class ValloxTempTimerService {
             if (timer.hour() != hour || timer.minute() != minute) continue;
             if (!timer.daysOfWeek().contains(dayKey)) continue;
 
+            if (minuteKey == null) {
+                minuteKey = String.format(Locale.ROOT, "%04d-%02d-%02dT%02d:%02d",
+                        now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
+            }
             String prevKey = lastFiredMinuteKey.put(timer.id(), minuteKey);
             if (minuteKey.equals(prevKey)) {
                 continue;
@@ -196,7 +199,7 @@ public final class ValloxTempTimerService {
 
             anyTriggered = true;
             try {
-                coolingService.setHomeAwayTargetTemp(timer.targetTempC(), "Timer '" + timer.name() + "'");
+                coolingService.setHomeAwayTargetTemp(timer.targetTempC(), "Timer '" + timer.name() + "'", false);
                 String msg = String.format(Locale.ROOT, "Set %.1f °C", timer.targetTempC());
                 lastTriggerResults.put(timer.id(), new TriggerResult(now.toInstant(), true, msg));
                 LOG.info("Vallox target temp timer '" + timer.name() + "' applied " + msg);
@@ -255,7 +258,7 @@ public final class ValloxTempTimerService {
         Set<String> selected = new LinkedHashSet<>();
         for (String d : rawDays) {
             if (d == null) continue;
-            String clean = d.trim().toLowerCase();
+            String clean = d.trim().toLowerCase(Locale.ROOT);
             if (!VALID_DAYS.contains(clean)) {
                 throw new IllegalArgumentException("Invalid day of week: " + d);
             }

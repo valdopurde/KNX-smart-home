@@ -59,5 +59,15 @@ class JsonTest {
         assertThrows(IllegalArgumentException.class, () -> Json.parse("{\"a\":1} trailing"));
         assertThrows(IllegalArgumentException.class, () -> Json.parseObject("[1,2,3]"));
         assertThrows(IllegalArgumentException.class, () -> Json.parseArray("{\"a\":1}"));
+
+        // Hardening checks: depth limit, control chars, strict unicode hex, NaN/Infinity, primitive arrays
+        String tooDeep = "[".repeat(70) + "]".repeat(70);
+        assertThrows(IllegalArgumentException.class, () -> Json.parse(tooDeep));
+        assertThrows(IllegalArgumentException.class, () -> Json.parse("\"raw\nnewline\""));
+        assertThrows(IllegalArgumentException.class, () -> Json.parse("\"\\" + "u+041\""));
+        assertThrows(IllegalArgumentException.class, () -> Json.asDouble("NaN"));
+        assertThrows(IllegalArgumentException.class, () -> Json.asDouble(Double.POSITIVE_INFINITY));
+        assertEquals(Boolean.TRUE, Json.asBoolean(0.5));
+        assertEquals("[1,2,3]", Json.stringify(new int[] {1, 2, 3}));
     }
 }

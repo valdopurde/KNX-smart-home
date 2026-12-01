@@ -82,6 +82,7 @@ public final class BaosRestClient implements AutoCloseable {
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.secretFile = secretFile;
         this.http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
     }
@@ -141,7 +142,7 @@ public final class BaosRestClient implements AutoCloseable {
         Map<String, Object> roomsResp = getJson("/rest/structured/views/rooms");
         Map<String, Object> functionsResp = null;
         try {
-            functionsResp = getJson("/rest/structured/functions");
+            functionsResp = request("GET", "/rest/structured/functions", null, false);
         } catch (IOException ignored) {
         }
         return BaosStructuredViewParser.extract(roomsResp, functionsResp);
@@ -332,6 +333,12 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     private Map<String, Object> request(String method, String path, Map<String, Object> payload) throws IOException {
+        return request(method, path, payload, true);
+    }
+
+    private Map<String, Object> request(
+            String method, String path, Map<String, Object> payload, boolean updateConnectionOn4xx
+    ) throws IOException {
         for (int attempt = 0; attempt < 2; attempt++) {
             String currentToken = ensureToken();
             String body = payload != null ? Json.stringify(payload) : null;
@@ -353,14 +360,18 @@ public final class BaosRestClient implements AutoCloseable {
                 int code = resp.statusCode();
                 if ((code == 401 || code == 403) && attempt == 0) {
                     synchronized (authLock) {
-                        this.token = null;
+                        if (currentToken.equals(this.token)) {
+                            this.token = null;
+                        }
                     }
                     continue;
                 }
                 if (code < 200 || code >= 300) {
                     String err = "BAOS REST " + method + " " + path + " returned HTTP " + code + ": " + resp.body();
-                    this.connected = false;
-                    this.lastError = err;
+                    if (updateConnectionOn4xx || code >= 500) {
+                        this.connected = false;
+                        this.lastError = err;
+                    }
                     throw new IOException(err);
                 }
                 this.connected = true;
@@ -369,7 +380,12 @@ public final class BaosRestClient implements AutoCloseable {
                 if (respBody.isEmpty()) {
                     return Map.of();
                 }
-                Object parsed = Json.parse(respBody);
+                Object parsed;
+                try {
+                    parsed = Json.parse(respBody);
+                } catch (IllegalArgumentException parseEx) {
+                    throw new IOException("Invalid JSON from BAOS REST " + path + ": " + parseEx.getMessage(), parseEx);
+                }
                 if (parsed instanceof Map<?, ?>) {
                     return Json.asObject(parsed);
                 }
@@ -378,8 +394,10 @@ public final class BaosRestClient implements AutoCloseable {
                 Thread.currentThread().interrupt();
                 throw new IOException("BAOS REST request interrupted", ie);
             } catch (IOException ex) {
-                this.connected = false;
-                this.lastError = ex.getMessage();
+                if (updateConnectionOn4xx || !ex.getMessage().contains("returned HTTP 4")) {
+                    this.connected = false;
+                    this.lastError = ex.getMessage();
+                }
                 throw ex;
             }
         }
@@ -402,15 +420,26 @@ public final class BaosRestClient implements AutoCloseable {
                 throw new IOException(err);
             }
             String secretJson = Files.readString(secretFile, StandardCharsets.UTF_8).trim();
-            Map<String, Object> creds = Json.parseObject(secretJson);
+            Map<String, Object> creds;
+            try {
+                creds = Json.parseObject(secretJson);
+            } catch (IllegalArgumentException parseEx) {
+                String err = "Invalid JSON in credentials file: " + parseEx.getMessage();
+                this.connected = false;
+                this.lastError = err;
+                throw new IOException(err, parseEx);
+            }
             if (!creds.containsKey("username") || !creds.containsKey("password")) {
                 throw new IOException("secret.json must contain username and password");
             }
+            Map<String, Object> loginPayload = new LinkedHashMap<>();
+            loginPayload.put("username", creds.get("username"));
+            loginPayload.put("password", creds.get("password"));
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/rest/login"))
                     .timeout(Duration.ofSeconds(8))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(creds), StandardCharsets.UTF_8))
+                    .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(loginPayload), StandardCharsets.UTF_8))
                     .build();
             try {
                 HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -420,9 +449,15 @@ public final class BaosRestClient implements AutoCloseable {
                     this.lastError = err;
                     throw new IOException(err);
                 }
-                String tok = resp.body().trim();
+                String tok = resp.body() == null ? "" : resp.body().trim();
                 if (tok.startsWith("\"") && tok.endsWith("\"") && tok.length() >= 2) {
-                    tok = tok.substring(1, tok.length() - 1);
+                    tok = tok.substring(1, tok.length() - 1).trim();
+                }
+                if (tok.isBlank()) {
+                    String err = "BAOS login returned an empty token";
+                    this.connected = false;
+                    this.lastError = err;
+                    throw new IOException(err);
                 }
                 this.token = tok;
                 this.connected = true;
@@ -442,19 +477,28 @@ public final class BaosRestClient implements AutoCloseable {
 
     @Override
     public void close() {
-        String currentToken = this.token;
-        this.token = null;
-        if (currentToken != null && !currentToken.isBlank()) {
-            try {
-                HttpRequest req = HttpRequest.newBuilder()
-                        .uri(URI.create(baseUrl + "/rest/logout"))
-                        .timeout(Duration.ofSeconds(3))
-                        .header("Authorization", "Token token=" + currentToken)
-                        .POST(HttpRequest.BodyPublishers.noBody())
-                        .build();
-                http.send(req, HttpResponse.BodyHandlers.discarding());
-            } catch (Exception ignored) {
+        String currentToken;
+        synchronized (authLock) {
+            currentToken = this.token;
+            this.token = null;
+        }
+        try {
+            if (currentToken != null && !currentToken.isBlank()) {
+                try {
+                    HttpRequest req = HttpRequest.newBuilder()
+                            .uri(URI.create(baseUrl + "/rest/logout"))
+                            .timeout(Duration.ofSeconds(3))
+                            .header("Authorization", "Token token=" + currentToken)
+                            .POST(HttpRequest.BodyPublishers.noBody())
+                            .build();
+                    http.send(req, HttpResponse.BodyHandlers.discarding());
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                } catch (Exception ignored) {
+                }
             }
+        } finally {
+            http.close();
         }
     }
 }

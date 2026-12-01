@@ -3,41 +3,38 @@ package ee.knx.service;
 import java.time.Instant;
 
 /**
- * Mutable live value cache entry for a single KNX group address.
+ * Thread-safe live value cache entry for a single KNX group address.
+ * Stores all fields in an immutable snapshot to prevent torn multi-field reads.
  */
 public final class GaValueState {
-    volatile Object value;
-    volatile Instant updatedAt;
-    volatile String lastSource;
-    volatile String channel;
+
+    private record Snapshot(Object value, Instant updatedAt, String lastSource, String channel) {
+        static final Snapshot EMPTY = new Snapshot(null, null, null, null);
+    }
+
+    private volatile Snapshot state = Snapshot.EMPTY;
 
     public void update(Object value, String lastSource, String channel) {
-        this.value = value;
-        this.updatedAt = Instant.now();
-        this.lastSource = lastSource;
-        this.channel = channel;
+        this.state = new Snapshot(value, Instant.now(), lastSource, channel);
     }
 
     public void restore(Object value, Instant updatedAt, String lastSource, String channel) {
-        this.value = value;
-        this.updatedAt = updatedAt;
-        this.lastSource = lastSource;
-        this.channel = channel;
+        this.state = new Snapshot(value, updatedAt, lastSource, channel);
     }
 
     public Object value() {
-        return value;
+        return state.value();
     }
 
     public Instant updatedAt() {
-        return updatedAt;
+        return state.updatedAt();
     }
 
     public String lastSource() {
-        return lastSource;
+        return state.lastSource();
     }
 
     public String channel() {
-        return channel;
+        return state.channel();
     }
 }

@@ -46,6 +46,14 @@ class KnxValueCodecTest {
                 CemiFrame.L_DATA_IND, false, PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x0B),
                 GroupAddress.parse("5/1/9"), CemiFrame.APCI_GROUP_WRITE, 0, new byte[] { 0x0C });
         assertNull(KnxValueCodec.decodeForSpec(bathTemp, truncated));
+
+        // 0x7FFF KNX DPT 9 invalid sentinel decodes to null rather than +670760.96
+        CemiFrame invalidSentinel = new CemiFrame(
+                CemiFrame.L_DATA_IND, false, PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x0B),
+                GroupAddress.parse("5/1/9"), CemiFrame.APCI_GROUP_WRITE, 0, new byte[] { 0x7F, (byte) 0xFF });
+        assertNull(KnxValueCodec.decodeForSpec(bathTemp, invalidSentinel));
+        assertNull(KnxValueCodec.normalizeValue(DptType.DPT_9_001, Double.NaN));
+        assertNull(KnxValueCodec.normalizeValue(DptType.DPT_9_001, "not-a-number"));
     }
 
     @Test

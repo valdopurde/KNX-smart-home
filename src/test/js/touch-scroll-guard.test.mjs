@@ -76,4 +76,14 @@ describe("global touch-scroll click guard", () => {
     assert.equal(ev.defaultPrevented, false);
     assert.equal(stopped, false);
   });
+
+  it("never blocks keyboard-activated clicks (detail === 0) after a touch drag", () => {
+    fakeDoc.dispatch("touchstart", { touches: [{ clientX: 100, clientY: 200 }] });
+    fakeDoc.dispatch("touchmove", { touches: [{ clientX: 100, clientY: 260 }] });
+    fakeDoc.dispatch("touchend", { touches: [] });
+
+    const { ev, stopped } = fakeDoc.dispatch("click", { detail: 0 });
+    assert.equal(ev.defaultPrevented, false);
+    assert.equal(stopped, false);
+  });
 });
