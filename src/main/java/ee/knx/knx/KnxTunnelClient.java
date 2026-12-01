@@ -72,10 +72,12 @@ public final class KnxTunnelClient implements AutoCloseable {
     private volatile String tunnelAddress;
     private volatile boolean connected;
     private volatile String lastError;
+    private volatile String forcedDisconnectReason;
+    private volatile long reconnectBackoffMs = 2_000L;
 
     // Guarded by sendLock
     private int sendSeq = 0;
-    private long sessionGeneration = 0L;
+    private volatile long sessionGeneration = 0L;
 
     // Owned by workerThread
     private int expectedRecvSeq = 0;
@@ -180,7 +182,11 @@ public final class KnxTunnelClient implements AutoCloseable {
                     lastEx = new IOException("Timed out waiting for KNX TUNNELING_ACK (seq=" + seq + ")");
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
-                    throw new IOException("Interrupted waiting for KNX TUNNELING_ACK", ie);
+                    IOException ioe = new IOException("Interrupted waiting for KNX TUNNELING_ACK", ie);
+                    if (running.get()) {
+                        triggerReconnectAfterSendFailure(sock, gen, ioe.getMessage());
+                    }
+                    throw ioe;
                 } catch (ExecutionException ee) {
                     Throwable cause = ee.getCause();
                     throw (cause instanceof IOException ioe)
@@ -204,15 +210,15 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     private void triggerReconnectAfterSendFailure(DatagramSocket failedSocket, long failedGen, String reason) {
-        if (this.sessionGeneration != failedGen) {
-            return;
+        synchronized (lifecycleLock) {
+            if (this.sessionGeneration != failedGen) {
+                return;
+            }
+            this.forcedDisconnectReason = reason;
+            this.lastError = reason;
         }
-        this.lastError = reason;
-        this.connected = false;
         LOG.warning("KNX outbound ACK failed (" + reason + "); forcing tunnel reconnect to prevent sequence desync");
-        if (failedSocket != null && !failedSocket.isClosed()) {
-            failedSocket.close();
-        }
+        disconnectQuietly();
     }
 
     private void dispatchLoop() {
@@ -251,27 +257,35 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     private void runLoop() {
-        long backoffMs = 2_000L;
+        this.reconnectBackoffMs = 2_000L;
         while (running.get()) {
             try {
                 connectAndListen();
-                backoffMs = 2_000L;
+                this.reconnectBackoffMs = 2_000L;
             } catch (Exception ex) {
-                lastError = ex.getMessage();
-                LOG.log(Level.WARNING, "KNX tunnel disconnected/error: " + ex.getMessage());
+                String forced = this.forcedDisconnectReason;
+                if (forced != null) {
+                    this.lastError = forced;
+                } else {
+                    String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                    this.lastError = msg;
+                    LOG.log(Level.WARNING, "KNX tunnel disconnected/error: " + msg);
+                }
             } finally {
+                this.forcedDisconnectReason = null;
                 disconnectQuietly();
             }
             if (!running.get()) {
                 break;
             }
+            long delayMs = this.reconnectBackoffMs;
             try {
-                Thread.sleep(backoffMs);
+                Thread.sleep(delayMs);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 break;
             }
-            backoffMs = Math.min(backoffMs * 2, 30_000L);
+            this.reconnectBackoffMs = Math.min(delayMs * 2, 30_000L);
         }
     }
 
@@ -316,7 +330,9 @@ public final class KnxTunnelClient implements AutoCloseable {
             this.tunnelAddress = newTunnelAddr;
             this.sendSeq = 0;
             this.sessionGeneration++;
+            this.forcedDisconnectReason = null;
             this.lastError = null;
+            this.reconnectBackoffMs = 2_000L;
             this.connected = true;
         }
         this.expectedRecvSeq = 0;

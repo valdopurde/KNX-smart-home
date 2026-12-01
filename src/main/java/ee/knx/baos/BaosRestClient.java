@@ -109,7 +109,7 @@ public final class BaosRestClient implements AutoCloseable {
             for (Object item : addrList) {
                 Map<String, Object> m = Json.asObject(item);
                 if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
+                Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 List<Object> addrs = Json.asList(m.get("addresses"));
                 if (id != null) {
                     List<String> gaList = new ArrayList<>();
@@ -129,7 +129,7 @@ public final class BaosRestClient implements AutoCloseable {
             for (Object item : descList) {
                 Map<String, Object> m = Json.asObject(item);
                 if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
+                Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 if (id == null) continue;
                 String dpt = Json.asString(m.get("datapoint_type"));
                 result.put(id, new BaosDatapoint(id, dpt, addrMap.getOrDefault(id, List.of()), inferWritable(m)));
@@ -160,10 +160,10 @@ public final class BaosRestClient implements AutoCloseable {
         if (flagsObj == null) flagsObj = desc.get("flags");
         Map<String, Object> flags = Json.asObject(flagsObj);
         if (flags != null) {
-            if (Boolean.TRUE.equals(Json.asBoolean(flags.get("is_transmit")))) {
+            if (Boolean.TRUE.equals(BaosTimerCodec.safeBoolean(flags.get("is_transmit")))) {
                 return true;
             }
-            if (Boolean.TRUE.equals(Json.asBoolean(flags.get("transmit")))) {
+            if (Boolean.TRUE.equals(BaosTimerCodec.safeBoolean(flags.get("transmit")))) {
                 return true;
             }
         }
@@ -178,7 +178,7 @@ public final class BaosRestClient implements AutoCloseable {
             for (Object item : list) {
                 Map<String, Object> m = Json.asObject(item);
                 if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
+                Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 if (id != null) {
                     values.put(id, m.get("value"));
                 }
@@ -215,11 +215,11 @@ public final class BaosRestClient implements AutoCloseable {
                 if (m == null) continue;
                 String name = Json.asString(m.get("name"));
                 if ("BusConnectionState".equals(name)) {
-                    busConnected = Json.asBoolean(m.get("value"));
+                    busConnected = BaosTimerCodec.safeBoolean(m.get("value"));
                 } else if ("ConfiguredDatapoints".equals(name)) {
-                    configuredDps = Json.asInt(m.get("value"));
+                    configuredDps = BaosTimerCodec.safeInt(m.get("value"));
                 } else if ("MaxDatapoints".equals(name)) {
-                    maxDps = Json.asInt(m.get("value"));
+                    maxDps = BaosTimerCodec.safeInt(m.get("value"));
                 }
             }
         }
@@ -355,51 +355,58 @@ public final class BaosRestClient implements AutoCloseable {
                 reqBuilder.method(method, HttpRequest.BodyPublishers.noBody());
             }
 
+            HttpResponse<String> resp;
             try {
-                HttpResponse<String> resp = http.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                int code = resp.statusCode();
-                if ((code == 401 || code == 403) && attempt == 0) {
-                    synchronized (authLock) {
-                        if (currentToken.equals(this.token)) {
-                            this.token = null;
-                        }
-                    }
-                    continue;
-                }
-                if (code < 200 || code >= 300) {
-                    String err = "BAOS REST " + method + " " + path + " returned HTTP " + code + ": " + resp.body();
-                    if (updateConnectionOn4xx || code >= 500) {
-                        this.connected = false;
-                        this.lastError = err;
-                    }
-                    throw new IOException(err);
-                }
-                this.connected = true;
-                this.lastError = null;
-                String respBody = resp.body() == null ? "" : resp.body().trim();
-                if (respBody.isEmpty()) {
-                    return Map.of();
-                }
-                Object parsed;
-                try {
-                    parsed = Json.parse(respBody);
-                } catch (IllegalArgumentException parseEx) {
-                    throw new IOException("Invalid JSON from BAOS REST " + path + ": " + parseEx.getMessage(), parseEx);
-                }
-                if (parsed instanceof Map<?, ?>) {
-                    return Json.asObject(parsed);
-                }
-                return Map.of("value", parsed);
+                resp = http.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 throw new IOException("BAOS REST request interrupted", ie);
             } catch (IOException ex) {
-                if (updateConnectionOn4xx || !ex.getMessage().contains("returned HTTP 4")) {
-                    this.connected = false;
-                    this.lastError = ex.getMessage();
-                }
+                this.connected = false;
+                this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                 throw ex;
             }
+
+            int code = resp.statusCode();
+            if ((code == 401 || code == 403) && attempt == 0) {
+                synchronized (authLock) {
+                    if (currentToken.equals(this.token)) {
+                        this.token = null;
+                    }
+                }
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                String err = "BAOS REST " + method + " " + path + " returned HTTP " + code + ": " + resp.body();
+                if (updateConnectionOn4xx || code >= 500) {
+                    this.connected = false;
+                    this.lastError = err;
+                }
+                throw new IOException(err);
+            }
+            String respBody = resp.body() == null ? "" : resp.body().trim();
+            if (respBody.isEmpty()) {
+                this.connected = true;
+                this.lastError = null;
+                return Map.of();
+            }
+            Object parsed;
+            try {
+                parsed = Json.parse(respBody);
+            } catch (IllegalArgumentException parseEx) {
+                String err = "Invalid JSON from BAOS REST " + path + ": " + parseEx.getMessage();
+                if (updateConnectionOn4xx) {
+                    this.connected = false;
+                    this.lastError = err;
+                }
+                throw new IOException(err, parseEx);
+            }
+            this.connected = true;
+            this.lastError = null;
+            if (parsed instanceof Map<?, ?>) {
+                return Json.asObject(parsed);
+            }
+            return Map.of("value", parsed);
         }
         throw new IOException("BAOS REST authentication failed after retry");
     }

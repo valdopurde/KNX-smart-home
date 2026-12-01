@@ -22,8 +22,8 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile double homeTargetTempC = 18.0;
     private volatile double awayTargetTempC = 18.0;
     private volatile double extraTargetTempC = 5.0;
-    private volatile int extraExtractFanPct = 54;
-    private volatile int extraSupplyFanPct = 46;
+    private volatile int extraExtractFanPct = 48;
+    private volatile int extraSupplyFanPct = 48;
     private volatile boolean extraTimerEnabled = true;
     private volatile int fireplaceExtractFanPct = 40;
     private volatile int fireplaceSupplyFanPct = 70;

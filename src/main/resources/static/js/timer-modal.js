@@ -143,10 +143,15 @@ function updateAddTimerValueUI(presetValue = undefined) {
   const boolWrap = $("timer-val-bool-wrap");
   const valLabel = $("timer-val-label");
 
+  const tempInp = $("timer-temp-val");
+  const durInp = $("timer-dur-val");
+
   if (dp.kind === "cooling") {
     tempWrap.classList.add("hidden");
     boolWrap.classList.add("hidden");
     durWrap.classList.remove("hidden");
+    tempInp.disabled = true;
+    durInp.disabled = false;
     if (valLabel) {
       valLabel.textContent = "Duration (1–59 min)";
       valLabel.setAttribute("for", "timer-dur-val");
@@ -155,22 +160,23 @@ function updateAddTimerValueUI(presetValue = undefined) {
     const clamped = Number.isNaN(rawMin)
       ? COOLING_DEFAULT_MINUTES
       : Math.min(COOLING_MAX_MINUTES, Math.max(COOLING_MIN_MINUTES, rawMin));
-    $("timer-dur-val").value = String(clamped);
+    durInp.value = String(clamped);
   } else if (dp.kind === "valloxTemp" || dp.dpt === "9.001") {
     const isVx = dp.kind === "valloxTemp";
     tempWrap.classList.remove("hidden");
     durWrap.classList.add("hidden");
     boolWrap.classList.add("hidden");
+    tempInp.disabled = false;
+    durInp.disabled = true;
     if (valLabel) {
       valLabel.textContent = isVx ? "Target Temp (5–18 °C)" : "Target Value";
       valLabel.setAttribute("for", "timer-temp-val");
     }
     const minT = isVx ? VALLOX_TEMP_MIN : TEMP_MIN;
     const maxT = isVx ? VALLOX_TEMP_MAX : TEMP_MAX;
-    const inp = $("timer-temp-val");
-    inp.min = String(minT);
-    inp.max = String(maxT);
-    inp.step = "0.5";
+    tempInp.min = String(minT);
+    tempInp.max = String(maxT);
+    tempInp.step = isVx ? "0.5" : "0.1";
     let rawVal = typeof presetValue === "number" ? presetValue : Number(presetValue);
     if (presetValue === undefined || Number.isNaN(rawVal)) {
       if (isVx) {
@@ -181,11 +187,13 @@ function updateAddTimerValueUI(presetValue = undefined) {
         rawVal = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
       }
     }
-    inp.value = Math.min(maxT, Math.max(minT, rawVal)).toFixed(1);
+    tempInp.value = Math.min(maxT, Math.max(minT, rawVal)).toFixed(1);
   } else {
     tempWrap.classList.add("hidden");
     durWrap.classList.add("hidden");
     boolWrap.classList.remove("hidden");
+    tempInp.disabled = true;
+    durInp.disabled = true;
     if (valLabel) {
       valLabel.textContent = "Target Value";
       valLabel.removeAttribute("for");
@@ -438,12 +446,15 @@ export function initTimerModals(getState) {
     const days = getSelectedDays();
     const dp = getSelectedTimerDatapoint();
     const parts = ($("timer-time").value || "").split(":");
-    const hour = Number(parts[0]);
-    const minute = Number(parts[1]);
+    const hour = parts[0] !== "" ? Number(parts[0]) : Number.NaN;
+    const minute = parts.length === 2 && parts[1] !== "" ? Number(parts[1]) : Number.NaN;
 
     if (!name) return toast("Please enter a timer name", "err");
     if (!days.length) return toast("Select at least one day of the week", "err");
-    if (!dp || Number.isNaN(hour) || Number.isNaN(minute)) return toast("Please enter a valid time (HH:MM)", "err");
+    if (!dp || !Number.isInteger(hour) || !Number.isInteger(minute)
+        || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return toast("Please enter a valid time (HH:MM)", "err");
+    }
 
     const submitBtn = $("btn-submit-add-timer");
     submitBtn.disabled = true;

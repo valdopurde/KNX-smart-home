@@ -224,4 +224,38 @@ class BaosTimerPayloadTest {
         assertFalse(outTp.containsKey("end_date"));
         assertEquals("mon,tue", outTp.get("day_of_week"));
     }
+
+    @Test
+    void parsesNonIntegerCronFieldsWithoutThrowing() {
+        String wildcardJson = """
+                {
+                  "id": 12,
+                  "enabled": true,
+                  "configuration": {
+                    "description": "Every_15m",
+                    "trigger": {
+                      "type": "cron",
+                      "parameters": {
+                        "day_of_week": "mon,tue",
+                        "hour": "*",
+                        "minute": "*/15",
+                        "second": "0,30"
+                      }
+                    },
+                    "job": {
+                      "type": "set_datapoint_value",
+                      "parameters": { "id": 5, "value": 21.0 }
+                    }
+                  }
+                }
+                """;
+        BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(Json.parseObject(wildcardJson));
+        assertEquals(12, parsed.id());
+        assertTrue(parsed.enabled());
+        assertNull(parsed.hour());
+        assertNull(parsed.minute());
+        assertNull(parsed.second());
+        assertEquals("*:*/15:0,30 (mon,tue)", parsed.schedule());
+        assertEquals(5, parsed.targetDpId());
+    }
 }

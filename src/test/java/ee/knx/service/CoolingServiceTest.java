@@ -127,18 +127,18 @@ class CoolingServiceTest {
             svc.pollQuietly();
             setAllRoomsEligibleForCooling(states);
 
-            // Start cooling -> 25min, sets target temp 5.0 C (27815), extract 54%, supply 46%
+            // Start cooling -> 25min, sets target temp 5.0 C (27815), extract 48%, supply 48%
             CoolingService.CoolingStatus started = svc.startCooling();
             assertEquals(CoolingService.STATE_RUNNING, started.state());
             assertEquals(25, started.remainingMinutes());
             assertEquals("Cooling 25min", started.buttonLabel());
             ValloxProtocol.ValloxData afterStart = vallox.readTables();
             assertEquals(5.0, afterStart.extraTargetTempC(), 0.05);
-            assertEquals(54, afterStart.extraExtractFanPct());
-            assertEquals(46, afterStart.extraSupplyFanPct());
+            assertEquals(48, afterStart.extraExtractFanPct());
+            assertEquals(48, afterStart.extraSupplyFanPct());
             assertTrue(afterStart.extraTimerEnabled());
 
-            // Once Vallox already holds 5.0 C / 54% / 46% / timerEnabled=1, next start only sends 4614=25
+            // Once Vallox already holds 5.0 C / 48% / 48% / timerEnabled=1, next start only sends 4614=25
             Map<Integer, Integer> secondPayload = CoolingService.buildStartCoolingWrites(afterStart);
             assertEquals(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 25), secondPayload);
 
@@ -343,14 +343,22 @@ class CoolingServiceTest {
             assertTrue(svc.isPlugPollingActive());
             assertEquals(142.5, svc.lastPlugWatts(), 0.01);
 
-            // 3. Countdown reaches 1 minute remaining with NO OFF call and plug still > 100W -> renews to 59 min!
-            for (int i = 0; i < 57; i++) {
+            // 3. Countdown reaches renewal threshold (<= 3 min) with plug > 100W -> renews to 59 min!
+            for (int i = 0; i < 55; i++) {
                 vallox.tickMinute();
             }
-            assertEquals(1, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(3, vallox.readTables().fireplaceTimerMinutes());
             plug.setPowerWatts(105.0);
             svc.pollSmartPlugForFireplace();
-            // Seamlessly renews to 59 minutes without ever dropping out of Fireplace mode
+            // Seamlessly renews to 59 minutes with drift/retry margin before reaching 0
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            // 3b. If Fireplace timer hits 0 on Vallox while Shelly still reports > 100W -> turns Fireplace back ON!
+            vallox.writeRegisters(Map.of(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0));
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            svc.pollSmartPlugForFireplace();
             assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
             assertTrue(svc.isFireplaceActive());
             assertTrue(svc.isPlugPollingActive());
@@ -598,6 +606,68 @@ class CoolingServiceTest {
             assertNull(startErr.get());
             assertTrue(svc.isRunning(), "Slow poll must never overwrite post-write RUNNING cooling state");
             assertEquals(25, svc.latestData().extraTimerMinutes());
+        }
+    }
+
+    @Test
+    void staleInFlightSmartPlugPollDoesNotKillRestartedFireplaceSession() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        vallox.setBaseProfileHome(false);
+
+        java.util.concurrent.CountDownLatch pollInFlight = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releasePoll = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean blockNext = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<ee.knx.shelly.SmartPlugClient.PlugStatus> nextStatus =
+                new java.util.concurrent.atomic.AtomicReference<>(
+                        new ee.knx.shelly.SmartPlugClient.PlugStatus(true, 0.0));
+
+        ee.knx.shelly.SmartPlugClient blockingPlug = new ee.knx.shelly.SmartPlugClient() {
+            @Override
+            public String baseUrl() { return "http://192.168.0.190"; }
+            @Override
+            public PlugStatus readStatus() {
+                if (blockNext.compareAndSet(true, false)) {
+                    pollInFlight.countDown();
+                    try {
+                        releasePoll.await(3, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return nextStatus.get();
+            }
+        };
+
+        try (CoolingService svc = new CoolingService(vallox, blockingPlug, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            svc.startFireplaceFromApi();
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+
+            // Launch a poll that will block in readStatus() and eventually return 0.0W (<= 100W)
+            blockNext.set(true);
+            Thread stalePollThread = new Thread(svc::pollSmartPlugForFireplace);
+            stalePollThread.start();
+            assertTrue(pollInFlight.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            // While that poll is in flight, Fireplace is stopped and restarted as a fresh session
+            svc.stopFireplaceFromApi();
+            svc.startFireplaceFromApi();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+
+            // Release the stale 0.0W poll — it must be ignored and NOT kill the new Fireplace session
+            releasePoll.countDown();
+            stalePollThread.join(3000);
+
+            assertTrue(svc.isFireplaceActive(), "Stale plug poll must not stop a restarted Fireplace session");
+            assertTrue(svc.isPlugPollingActive(), "Stale plug poll must not cancel new plug polling");
+            assertEquals(59, vallox.readTables().fireplaceTimerMinutes());
+            assertNull(svc.lastPlugWatts(), "Stale plug poll must not overwrite new session telemetry");
         }
     }
 }

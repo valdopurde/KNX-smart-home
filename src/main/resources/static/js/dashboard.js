@@ -243,7 +243,15 @@ function createRoomCard(room) {
   card.querySelector('[data-action="step-up"]').addEventListener("click", () => stepSetpoint(room.id, 0.5));
 
   const slider = card.querySelector('[data-field="slider"]');
+  let releaseTimerId = null;
+  const clearReleaseTimer = () => {
+    if (releaseTimerId !== null) {
+      clearTimeout(releaseTimerId);
+      releaseTimerId = null;
+    }
+  };
   const releaseSliderWithoutCommit = () => {
+    clearReleaseTimer();
     if (!activeSliders.delete(room.id)) return;
     if (!pendingSetpoints.has(room.id)) {
       const latest = (getStateRef()?.rooms || []).find((r) => r.id === room.id);
@@ -252,19 +260,28 @@ function createRoomCard(room) {
       }
     }
   };
+  const scheduleReleaseWithoutCommit = () => {
+    clearReleaseTimer();
+    // Defer past pointerup/touchend -> change so committed drags set pendingSetpoints first.
+    releaseTimerId = setTimeout(releaseSliderWithoutCommit, 0);
+  };
   slider.addEventListener("pointerdown", () => {
+    clearReleaseTimer();
     cancelPendingSetpoint(room.id);
     activeSliders.add(room.id);
   });
   slider.addEventListener("touchstart", () => {
+    clearReleaseTimer();
     cancelPendingSetpoint(room.id);
     activeSliders.add(room.id);
   }, { passive: true });
   slider.addEventListener("input", () => {
+    clearReleaseTimer();
     activeSliders.add(room.id);
     card.querySelector('[data-field="setpoint"]').textContent = Number(slider.value).toFixed(1);
   });
   slider.addEventListener("change", () => {
+    clearReleaseTimer();
     const val = Number(slider.value);
     const reqId = ++nextSetpointReqId;
     cancelPendingSetpoint(room.id);
@@ -273,9 +290,9 @@ function createRoomCard(room) {
     activeSliders.delete(room.id);
     sendRoomSetpoint(room.id, val, reqId);
   });
-  slider.addEventListener("pointerup", releaseSliderWithoutCommit);
+  slider.addEventListener("pointerup", scheduleReleaseWithoutCommit);
   slider.addEventListener("pointercancel", releaseSliderWithoutCommit);
-  slider.addEventListener("touchend", releaseSliderWithoutCommit, { passive: true });
+  slider.addEventListener("touchend", scheduleReleaseWithoutCommit, { passive: true });
   slider.addEventListener("touchcancel", releaseSliderWithoutCommit, { passive: true });
   slider.addEventListener("blur", releaseSliderWithoutCommit);
 

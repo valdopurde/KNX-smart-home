@@ -20,8 +20,8 @@ public final class BaosTimerCodec {
     private BaosTimerCodec() {}
 
     public static BaosRestClient.BaosTimer parseTimer(Map<String, Object> t) {
-        Integer id = Json.asInt(t.get("id"));
-        Boolean enabled = Json.asBoolean(t.get("enabled"));
+        Integer id = safeInt(t.get("id"));
+        Boolean enabled = safeBoolean(t.get("enabled"));
         Map<String, Object> cfg = Json.asObject(t.get("configuration"));
         String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
         Map<String, Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
@@ -35,9 +35,12 @@ public final class BaosTimerCodec {
         List<String> days = List.of();
         String schedule = "";
         if (tp != null) {
-            h = Json.asInt(tp.get("hour"));
-            m = Json.asInt(tp.get("minute"));
-            s = Json.asInt(tp.get("second"));
+            Object rawH = tp.get("hour");
+            Object rawM = tp.get("minute");
+            Object rawS = tp.get("second");
+            h = safeInt(rawH);
+            m = safeInt(rawM);
+            s = safeInt(rawS);
             startDate = Json.asString(tp.get("start_date"));
             String dow = Json.asString(tp.get("day_of_week"));
             if (dow != null && !dow.isBlank()) {
@@ -48,15 +51,27 @@ public final class BaosTimerCodec {
                 }
                 days = List.copyOf(parsedDays);
             }
-            schedule = String.format("%02d:%02d:%02d (%s)",
-                    h != null ? h : 0,
-                    m != null ? m : 0,
-                    s != null ? s : 0,
-                    dow != null && !dow.isBlank() ? dow : "*");
+            String dowLabel = dow != null && !dow.isBlank() ? dow : "*";
+            boolean hasNonIntCron = (rawH != null && h == null)
+                    || (rawM != null && m == null)
+                    || (rawS != null && s == null);
+            if (hasNonIntCron) {
+                schedule = String.format(Locale.ROOT, "%s:%s:%s (%s)",
+                        formatCronField(h, rawH),
+                        formatCronField(m, rawM),
+                        formatCronField(s, rawS),
+                        dowLabel);
+            } else {
+                schedule = String.format(Locale.ROOT, "%02d:%02d:%02d (%s)",
+                        h != null ? h : 0,
+                        m != null ? m : 0,
+                        s != null ? s : 0,
+                        dowLabel);
+            }
         }
         Map<String, Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
         Map<String, Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
-        Integer targetDp = jp != null ? Json.asInt(jp.get("id")) : null;
+        Integer targetDp = jp != null ? safeInt(jp.get("id")) : null;
         Object targetVal = jp != null ? jp.get("value") : null;
 
         return new BaosRestClient.BaosTimer(
@@ -74,6 +89,37 @@ public final class BaosTimerCodec {
                 targetVal,
                 cfg
         );
+    }
+
+    private static String formatCronField(Integer parsed, Object raw) {
+        if (parsed != null) {
+            return String.format(Locale.ROOT, "%02d", parsed);
+        }
+        if (raw != null) {
+            String text = raw.toString().trim();
+            if (!text.isEmpty()) {
+                return text;
+            }
+        }
+        return "00";
+    }
+
+    static Integer safeInt(Object v) {
+        if (v == null) return null;
+        try {
+            return Json.asInt(v);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    static Boolean safeBoolean(Object v) {
+        if (v == null) return null;
+        try {
+            return Json.asBoolean(v);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**

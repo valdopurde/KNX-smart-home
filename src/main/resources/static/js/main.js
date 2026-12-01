@@ -137,7 +137,6 @@ function startSse() {
       if (Array.isArray(data.appLogs)) {
         setAppLogs(data.appLogs, true);
       }
-      invalidateScheduleChart();
       renderState(data);
     },
     onTelegram(rec) {

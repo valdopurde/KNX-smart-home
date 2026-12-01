@@ -1,7 +1,7 @@
 import { apiPost } from "./api.js";
 import { $, escapeHtml, setPill, toast } from "./ui.js";
 
-const MODE_DEFS = [
+export const MODE_DEFS = [
   {
     id: "home",
     title: "Home Mode",
@@ -64,7 +64,7 @@ let getStateRef = () => null;
 const modeState = new Map();
 
 for (const def of MODE_DEFS) {
-  modeState.set(def.id, { draft: {}, dirty: false, saving: false });
+  modeState.set(def.id, { draft: {}, touchedFields: new Set(), saving: false });
 }
 
 function getLiveVallox() {
@@ -207,7 +207,7 @@ function buildCards() {
     card.querySelector(`[data-reset="${def.id}"]`).addEventListener("click", () => {
       const st = modeState.get(def.id);
       const vallox = getLiveVallox();
-      st.dirty = false;
+      st.touchedFields.clear();
       syncDraftFromLive(def, vallox, true);
       updateModeCard(def, vallox);
     });
@@ -221,14 +221,14 @@ function buildCards() {
 function updateDraftField(def, field, rawVal) {
   const st = modeState.get(def.id);
   st.draft[field.key] = clampField(field, rawVal);
-  st.dirty = true;
+  st.touchedFields.add(field.key);
   updateModeCard(def, getLiveVallox());
 }
 
 function syncDraftFromLive(def, vallox, force = false) {
   const st = modeState.get(def.id);
-  if (!force && st.dirty) return;
   for (const f of def.fields) {
+    if (!force && st.touchedFields.has(f.key)) continue;
     const liveVal = getLiveCanonicalVal(f, vallox);
     if (typeof liveVal === "number") {
       st.draft[f.key] = clampField(f, liveVal);
@@ -236,14 +236,32 @@ function syncDraftFromLive(def, vallox, force = false) {
   }
 }
 
+export function fieldShouldApply(field, draftVal, touched, vallox) {
+  return Boolean(touched) && fieldDiffersFromLive(field, draftVal, vallox);
+}
+
+export function buildModeSettingsPayload(def, st, vallox) {
+  const payload = { mode: def.id };
+  for (const f of def.fields) {
+    if (fieldShouldApply(f, st.draft[f.key], st.touchedFields.has(f.key), vallox)) {
+      payload[f.key] = st.draft[f.key];
+    }
+  }
+  return payload;
+}
+
 function modeHasChanges(def, vallox) {
   const st = modeState.get(def.id);
-  return def.fields.some((f) => fieldDiffersFromLive(f, st.draft[f.key], vallox));
+  return def.fields.some((f) => fieldShouldApply(f, st.draft[f.key], st.touchedFields.has(f.key), vallox));
 }
 
 function modeCanReset(def, vallox) {
   const st = modeState.get(def.id);
-  return def.fields.some((f) => fieldDiffersFromCanonical(f, st.draft[f.key], vallox));
+  return def.fields.some((f) =>
+    st.touchedFields.has(f.key)
+    && (fieldDiffersFromCanonical(f, st.draft[f.key], vallox)
+        || fieldDiffersFromLive(f, st.draft[f.key], vallox))
+  );
 }
 
 function updateModeCard(def, vallox) {
@@ -298,18 +316,13 @@ async function applyMode(def) {
   const vallox = getLiveVallox();
   if (st.saving || !modeHasChanges(def, vallox)) return;
 
-  const payload = { mode: def.id };
-  for (const f of def.fields) {
-    if (fieldDiffersFromLive(f, st.draft[f.key], vallox)) {
-      payload[f.key] = st.draft[f.key];
-    }
-  }
+  const payload = buildModeSettingsPayload(def, st, vallox);
 
   st.saving = true;
   updateModeCard(def, vallox);
   try {
     const res = await apiPost("/api/vallox/mode-settings", payload);
-    st.dirty = false;
+    st.touchedFields.clear();
     syncDraftFromLive(def, res, true);
     toast(`Saved Vallox ${def.title}`);
   } catch (e) {

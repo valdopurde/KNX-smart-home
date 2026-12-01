@@ -33,12 +33,13 @@ public final class CoolingService implements AutoCloseable {
     public static final int COOLING_DURATION_MINUTES = 25;
     public static final int DEFAULT_FIREPLACE_DURATION_MINUTES = 15;
     public static final int API_FIREPLACE_DURATION_MINUTES = 59;
+    public static final int FIREPLACE_RENEW_THRESHOLD_MINUTES = 3;
     public static final double SMART_PLUG_POWER_THRESHOLD_W = 100.0;
     public static final long SMART_PLUG_POLL_INTERVAL_SECONDS = 60L;
     public static final int SMART_PLUG_MAX_CONSECUTIVE_FAILURES = 2;
     public static final double COOLING_TARGET_TEMP_C = 5.0;
-    public static final int COOLING_EXTRACT_FAN_PCT = 54;
-    public static final int COOLING_SUPPLY_FAN_PCT = 46;
+    public static final int COOLING_EXTRACT_FAN_PCT = 48;
+    public static final int COOLING_SUPPLY_FAN_PCT = 48;
     public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
     public static final double MIN_OUTDOOR_TEMP_C = 1.5;
 
@@ -116,6 +117,7 @@ public final class CoolingService implements AutoCloseable {
     private volatile String lastPlugError = null;
     private volatile int consecutivePlugFailures = 0;
     private ScheduledFuture<?> plugPollFuture = null;
+    private long fireplaceMonitorGeneration = 0L;
 
     public CoolingService(
             ValloxClient valloxClient,
@@ -444,12 +446,18 @@ public final class CoolingService implements AutoCloseable {
     }
 
     public FireplaceStatus stopFireplaceFromApi() throws IOException {
-        return exitFireplaceAndRestorePreviousProfile("API OFF");
+        return exitFireplaceAndRestorePreviousProfile("API OFF", null);
     }
 
-    private FireplaceStatus exitFireplaceAndRestorePreviousProfile(String reason) throws IOException {
+    private FireplaceStatus exitFireplaceAndRestorePreviousProfile(String reason, Long expectedMonitorGen) throws IOException {
+        boolean exited = false;
         lock.lock();
         try {
+            if (expectedMonitorGen != null
+                    && (this.fireplaceMonitorGeneration != expectedMonitorGen || !isFireplaceActive())) {
+                return evaluateFireplace();
+            }
+            exited = true;
             this.consecutivePlugFailures = 0;
             stopPlugPollingLocked();
             ValloxProtocol.ValloxData data = this.latestData;
@@ -474,20 +482,24 @@ public final class CoolingService implements AutoCloseable {
         } finally {
             lock.unlock();
         }
-        onStateChanged.run();
+        if (exited) {
+            onStateChanged.run();
+        }
         return evaluateFireplace();
     }
 
     public void pollSmartPlugForFireplace() {
-        if (!isFireplaceActive() || smartPlugClient == null) {
-            lock.lock();
-            try {
+        long monitorGen;
+        lock.lock();
+        try {
+            if (!isFireplaceActive() || smartPlugClient == null) {
                 stopPlugPollingLocked();
                 this.consecutivePlugFailures = 0;
-            } finally {
-                lock.unlock();
+                return;
             }
-            return;
+            monitorGen = this.fireplaceMonitorGeneration;
+        } finally {
+            lock.unlock();
         }
         SmartPlugClient.PlugStatus plug;
         try {
@@ -496,6 +508,9 @@ public final class CoolingService implements AutoCloseable {
             int failures;
             lock.lock();
             try {
+                if (this.fireplaceMonitorGeneration != monitorGen) {
+                    return;
+                }
                 if (!isFireplaceActive()) {
                     stopPlugPollingLocked();
                     this.consecutivePlugFailures = 0;
@@ -514,7 +529,7 @@ public final class CoolingService implements AutoCloseable {
             if (failures >= SMART_PLUG_MAX_CONSECUTIVE_FAILURES) {
                 try {
                     exitFireplaceAndRestorePreviousProfile(
-                            "Shelly unreachable (" + failures + " consecutive failures)");
+                            "Shelly unreachable (" + failures + " consecutive failures)", monitorGen);
                 } catch (IOException stopEx) {
                     LOG.log(Level.WARNING, "Failed stopping Vallox Fireplace after Shelly failures: " + stopEx.getMessage());
                 }
@@ -526,6 +541,9 @@ public final class CoolingService implements AutoCloseable {
 
         lock.lock();
         try {
+            if (this.fireplaceMonitorGeneration != monitorGen) {
+                return;
+            }
             this.lastPlugWatts = plug.activePowerWatts();
             this.lastPlugPollAt = Instant.now();
             this.lastPlugError = null;
@@ -547,7 +565,7 @@ public final class CoolingService implements AutoCloseable {
         if (!overThreshold) {
             try {
                 exitFireplaceAndRestorePreviousProfile(
-                        String.format(Locale.ROOT, "Shelly %.1f W <= 100W", plug.activePowerWatts()));
+                        String.format(Locale.ROOT, "Shelly %.1f W <= 100W", plug.activePowerWatts()), monitorGen);
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "Failed stopping Vallox Fireplace on low smart-plug wattage: " + ex.getMessage());
             }
@@ -556,6 +574,9 @@ public final class CoolingService implements AutoCloseable {
 
         lock.lock();
         try {
+            if (this.fireplaceMonitorGeneration != monitorGen) {
+                return;
+            }
             if (!isFireplaceActive()) {
                 stopPlugPollingLocked();
                 return;
@@ -564,7 +585,8 @@ public final class CoolingService implements AutoCloseable {
                 ValloxProtocol.ValloxData current = valloxClient.readTables();
                 this.latestData = current;
                 recordReadEvent(current);
-                if (!current.isFireplaceIndefinite() && current.fireplaceTimerMinutes() <= 1) {
+                if (!current.isFireplaceIndefinite()
+                        && current.fireplaceTimerMinutes() <= FIREPLACE_RENEW_THRESHOLD_MINUTES) {
                     Map<Integer, Integer> writes = new LinkedHashMap<>();
                     if (current.extraTimerMinutes() > 0) {
                         writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
@@ -704,6 +726,7 @@ public final class CoolingService implements AutoCloseable {
     }
 
     private void stopPlugPollingLocked() {
+        this.fireplaceMonitorGeneration++;
         if (plugPollFuture != null) {
             plugPollFuture.cancel(false);
             plugPollFuture = null;
