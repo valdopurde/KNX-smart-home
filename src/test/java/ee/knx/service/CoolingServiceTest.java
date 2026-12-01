@@ -521,4 +521,81 @@ class CoolingServiceTest {
             assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("away", null, null, null, 19.0));
         }
     }
+
+    @Test
+    void serializesPollWithStartCoolingAndBroadcastsExternalProfileSpeedChanges() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        setAllRoomsEligibleForCooling(states);
+
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        java.util.concurrent.CountDownLatch pollStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowPollFinish = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean delayNextRead = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicInteger stateChangeCount = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        ee.knx.vallox.ValloxClient slowVallox = new ee.knx.vallox.ValloxClient() {
+            @Override
+            public String host() { return delegate.host(); }
+            @Override
+            public int port() { return delegate.port(); }
+            @Override
+            public boolean isConnected() { return delegate.isConnected(); }
+            @Override
+            public String lastError() { return delegate.lastError(); }
+            @Override
+            public ValloxProtocol.ValloxData readTables() {
+                if (delayNextRead.compareAndSet(true, false)) {
+                    pollStarted.countDown();
+                    try {
+                        allowPollFinish.await(3, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return delegate.readTables();
+            }
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) {
+                delegate.writeRegisters(registerValues);
+            }
+        };
+
+        try (CoolingService svc = new CoolingService(slowVallox, states, Map.of(), stateChangeCount::incrementAndGet)) {
+            svc.pollQuietly();
+            int beforeExtChange = stateChangeCount.get();
+
+            // External change to Home speed (20507) must be detected by hasMeaningfulChange() and broadcast
+            delegate.writeRegisters(Map.of(ValloxProtocol.A_CYC_HOME_SPEED_SETTING, 52));
+            svc.pollQuietly();
+            assertEquals(52, svc.latestData().homeSpeedPct());
+            assertTrue(stateChangeCount.get() > beforeExtChange, "External homeSpeedPct change must trigger onStateChanged");
+
+            // Slow poll running concurrently with startCooling must serialize cleanly so latestData ends up RUNNING
+            delayNextRead.set(true);
+            Thread pollThread = new Thread(svc::pollQuietly);
+            pollThread.start();
+            assertTrue(pollStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            java.util.concurrent.atomic.AtomicReference<Throwable> startErr = new java.util.concurrent.atomic.AtomicReference<>();
+            Thread startThread = new Thread(() -> {
+                try {
+                    svc.startCooling();
+                } catch (Throwable t) {
+                    startErr.set(t);
+                }
+            });
+            startThread.start();
+            Thread.sleep(30);
+            allowPollFinish.countDown();
+
+            pollThread.join(3000);
+            startThread.join(3000);
+            assertNull(startErr.get());
+            assertTrue(svc.isRunning(), "Slow poll must never overwrite post-write RUNNING cooling state");
+            assertEquals(25, svc.latestData().extraTimerMinutes());
+        }
+    }
 }

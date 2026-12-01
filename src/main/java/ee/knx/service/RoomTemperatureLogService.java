@@ -3,10 +3,10 @@ package ee.knx.service;
 import ee.knx.json.Json;
 import ee.knx.model.GroupAddressRegistry;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,20 +15,23 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
  * Logs room temperatures into an in-memory 7-day rolling buffer (10-minute accuracy)
- * backed by an atomic JSON cache file on disk.
+ * backed by a crash-safe atomic JSON cache file on disk.
  *
  * <ul>
  *   <li>Loads cached entries from disk once on startup; all runtime reads come strictly from memory.</li>
  *   <li>Quantizes timestamps into 10-minute buckets (600s) and retains the previous 7 days.</li>
  *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
+ *   <li>Serializes disk writes and flushes on bucket rollover or {@link #close()} to avoid SD wear
+ *       and concurrent temp-file races.</li>
  * </ul>
  */
-public final class RoomTemperatureLogService {
+public final class RoomTemperatureLogService implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(RoomTemperatureLogService.class.getName());
 
@@ -58,8 +61,10 @@ public final class RoomTemperatureLogService {
 
     private final Path file;
     private final boolean diskEnabled;
-    private final Object lock = new Object();
+    private final Object dataLock = new Object();
+    private final ReentrantLock ioLock = new ReentrantLock();
     private final NavigableMap<Long, TempSample> samples = new TreeMap<>();
+    private boolean dirty = false;
 
     public RoomTemperatureLogService(Path file, boolean diskEnabled) {
         this.file = file;
@@ -94,17 +99,18 @@ public final class RoomTemperatureLogService {
         if (!diskEnabled || !Files.exists(file)) {
             return;
         }
-        synchronized (lock) {
-            try {
-                String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-                if (content.isEmpty()) return;
-                Map<String, Object> root = Json.parseObject(content);
-                List<Object> rawList = Json.asList(root.get("samples"));
-                if (rawList == null) return;
+        ioLock.lock();
+        try {
+            String content = Files.readString(file, StandardCharsets.UTF_8).trim();
+            if (content.isEmpty()) return;
+            Map<String, Object> root = Json.parseObject(content);
+            List<Object> rawList = Json.asList(root.get("samples"));
+            if (rawList == null) return;
 
-                long cutoff = cutoffEpochSec(now);
-                samples.clear();
-                for (Object item : rawList) {
+            long cutoff = cutoffEpochSec(now);
+            NavigableMap<Long, TempSample> loaded = new TreeMap<>();
+            for (Object item : rawList) {
+                try {
                     Map<String, Object> m = Json.asObject(item);
                     if (m == null) continue;
                     Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
@@ -117,13 +123,22 @@ public final class RoomTemperatureLogService {
                     Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
                     TempSample sample = new TempSample(bucket, van, elu, mag);
                     if (sample.hasAnyReading()) {
-                        samples.put(bucket, sample);
+                        loaded.put(bucket, sample);
                     }
+                } catch (RuntimeException ignored) {
+                    // Skip individual malformed entries rather than aborting load
                 }
-                LOG.info("Restored " + samples.size() + " room temperature log sample(s) from " + file);
-            } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Could not load room temperature log from " + file + ": " + ex.getMessage());
             }
+            synchronized (dataLock) {
+                samples.clear();
+                samples.putAll(loaded);
+                dirty = false;
+            }
+            LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not load room temperature log from " + file + ": " + ex.getMessage());
+        } finally {
+            ioLock.unlock();
         }
     }
 
@@ -149,29 +164,69 @@ public final class RoomTemperatureLogService {
                 cleanTemp(magamistuba)
         );
 
-        boolean changed = false;
-        List<TempSample> toPersist = null;
-        synchronized (lock) {
+        boolean changed;
+        boolean newBucket = false;
+        synchronized (dataLock) {
             changed = pruneOlderThanLocked(cutoffEpochSec(now));
 
             if (incoming.hasAnyReading()) {
                 TempSample existing = samples.get(bucket);
                 TempSample merged = mergeBucket(existing, incoming);
                 if (!Objects.equals(existing, merged)) {
+                    if (existing == null) {
+                        newBucket = true;
+                    }
                     samples.put(bucket, merged);
                     changed = true;
                 }
             }
 
             if (changed && diskEnabled) {
-                toPersist = new ArrayList<>(samples.values());
+                dirty = true;
             }
         }
 
-        if (toPersist != null) {
-            writeAtomically(toPersist);
+        if (newBucket && diskEnabled) {
+            flushIfDirty();
         }
         return changed;
+    }
+
+    /**
+     * Flush any pending in-memory temperature log changes to disk atomically.
+     * Always acquires {@code ioLock} before {@code dataLock} so concurrent flushes
+     * are strictly serialized and never overwrite newer state with an older snapshot.
+     */
+    public void flushIfDirty() {
+        if (!diskEnabled) {
+            return;
+        }
+        ioLock.lock();
+        try {
+            List<TempSample> snapshot;
+            synchronized (dataLock) {
+                if (!dirty) {
+                    return;
+                }
+                snapshot = new ArrayList<>(samples.values());
+                dirty = false;
+            }
+            try {
+                writeAtomically(snapshot);
+            } catch (IOException ex) {
+                synchronized (dataLock) {
+                    dirty = true;
+                }
+                LOG.log(Level.WARNING, "Could not persist room temperature log to " + file + ": " + ex.getMessage());
+            }
+        } finally {
+            ioLock.unlock();
+        }
+    }
+
+    @Override
+    public void close() {
+        flushIfDirty();
     }
 
     /**
@@ -180,7 +235,7 @@ public final class RoomTemperatureLogService {
     public void initDemoHistory(Instant now) {
         long curBucket = alignToBucket(now.getEpochSecond());
         int totalBuckets = (int) (RETENTION_SECONDS / BUCKET_SECONDS);
-        synchronized (lock) {
+        synchronized (dataLock) {
             samples.clear();
             for (int i = totalBuckets - 1; i >= 0; i--) {
                 long ts = curBucket - i * BUCKET_SECONDS;
@@ -191,6 +246,7 @@ public final class RoomTemperatureLogService {
                 double mag = round1(20.2 + 0.40 * Math.sin(phase - 1.3));
                 samples.put(ts, new TempSample(ts, van, elu, mag));
             }
+            dirty = false;
         }
     }
 
@@ -203,7 +259,7 @@ public final class RoomTemperatureLogService {
 
     public List<Map<String, Object>> recentMaps(Instant now) {
         long cutoff = cutoffEpochSec(now);
-        synchronized (lock) {
+        synchronized (dataLock) {
             pruneOlderThanLocked(cutoff);
             List<Map<String, Object>> out = new ArrayList<>(samples.size());
             for (TempSample s : samples.values()) {
@@ -214,7 +270,7 @@ public final class RoomTemperatureLogService {
     }
 
     public int size() {
-        synchronized (lock) {
+        synchronized (dataLock) {
             return samples.size();
         }
     }
@@ -248,27 +304,16 @@ public final class RoomTemperatureLogService {
         return alignToBucket(now.getEpochSecond()) - RETENTION_SECONDS + BUCKET_SECONDS;
     }
 
-    private void writeAtomically(List<TempSample> snapshot) {
-        try {
-            List<Map<String, Object>> serialized = new ArrayList<>(snapshot.size());
-            for (TempSample s : snapshot) {
-                serialized.add(s.toMap());
-            }
-            Map<String, Object> root = new LinkedHashMap<>();
-            root.put("savedAt", Instant.now().toString());
-            root.put("bucketSeconds", BUCKET_SECONDS);
-            root.put("samples", serialized);
-
-            Path parent = file.toAbsolutePath().getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Path tmp = file.resolveSibling(file.getFileName().toString() + ".tmp");
-            Files.writeString(tmp, Json.stringify(root), StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Could not persist room temperature log to " + file + ": " + ex.getMessage());
+    private void writeAtomically(List<TempSample> snapshot) throws IOException {
+        List<Map<String, Object>> serialized = new ArrayList<>(snapshot.size());
+        for (TempSample s : snapshot) {
+            serialized.add(s.toMap());
         }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("savedAt", Instant.now().toString());
+        root.put("bucketSeconds", BUCKET_SECONDS);
+        root.put("samples", serialized);
+        AtomicJsonFile.write(file, Json.stringify(root));
     }
 
     private static Double doubleVal(Map<String, GaValueState> states, String ga) {

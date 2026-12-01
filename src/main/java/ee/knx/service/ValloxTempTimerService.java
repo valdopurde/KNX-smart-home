@@ -80,8 +80,9 @@ public final class ValloxTempTimerService {
             id = timers.stream().mapToInt(ValloxTempTimer::id).max().orElse(0) + 1;
             List<ValloxTempTimer> updated = new ArrayList<>(timers);
             updated.add(new ValloxTempTimer(id, v.name(), true, v.targetTempC(), v.days(), v.hour(), v.minute()));
-            this.timers = List.copyOf(updated);
-            stateStore.saveValloxTempTimers(this.timers);
+            List<ValloxTempTimer> next = List.copyOf(updated);
+            stateStore.saveValloxTempTimers(next);
+            this.timers = next;
         }
         onStateChanged.run();
         return id;
@@ -112,9 +113,10 @@ public final class ValloxTempTimerService {
             if (!found) {
                 throw new IllegalArgumentException("Vallox target temperature timer not found: " + timerId);
             }
-            this.timers = List.copyOf(updated);
+            List<ValloxTempTimer> next = List.copyOf(updated);
+            stateStore.saveValloxTempTimers(next);
+            this.timers = next;
             lastFiredMinuteKey.remove(timerId);
-            stateStore.saveValloxTempTimers(this.timers);
         }
         onStateChanged.run();
     }
@@ -136,8 +138,9 @@ public final class ValloxTempTimerService {
             if (!found) {
                 throw new IllegalArgumentException("Vallox target temperature timer not found: " + timerId);
             }
-            this.timers = List.copyOf(updated);
-            stateStore.saveValloxTempTimers(this.timers);
+            List<ValloxTempTimer> next = List.copyOf(updated);
+            stateStore.saveValloxTempTimers(next);
+            this.timers = next;
         }
         onStateChanged.run();
     }
@@ -156,10 +159,11 @@ public final class ValloxTempTimerService {
             if (!found) {
                 throw new IllegalArgumentException("Vallox target temperature timer not found: " + timerId);
             }
-            this.timers = List.copyOf(updated);
+            List<ValloxTempTimer> next = List.copyOf(updated);
+            stateStore.saveValloxTempTimers(next);
+            this.timers = next;
             lastFiredMinuteKey.remove(timerId);
             lastTriggerResults.remove(timerId);
-            stateStore.saveValloxTempTimers(this.timers);
         }
         onStateChanged.run();
     }

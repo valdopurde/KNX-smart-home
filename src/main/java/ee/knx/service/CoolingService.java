@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -102,7 +103,7 @@ public final class CoolingService implements AutoCloseable {
     private final ValloxEventLog eventLog;
     private final SseHub sseHub;
     private final Runnable onStateChanged;
-    private final Object lock = new Object();
+    private final ReentrantLock lock = new ReentrantLock();
     private final ScheduledExecutorService plugScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "shelly-plug-poller");
         t.setDaemon(true);
@@ -175,8 +176,11 @@ public final class CoolingService implements AutoCloseable {
     }
 
     public boolean isPlugPollingActive() {
-        synchronized (lock) {
+        lock.lock();
+        try {
             return plugPollFuture != null && !plugPollFuture.isCancelled() && !plugPollFuture.isDone();
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -211,13 +215,18 @@ public final class CoolingService implements AutoCloseable {
 
     /**
      * Poll Vallox via READ_TABLES (called every 1 minute and after mutations).
+     * Serialized with mutations via {@code lock} so an in-flight poll can never overwrite
+     * newer post-write state with stale pre-write register values.
      */
     public void pollQuietly() {
         try {
-            ValloxProtocol.ValloxData prev = this.latestData;
-            ValloxProtocol.ValloxData next = valloxClient.readTables();
+            ValloxProtocol.ValloxData prev;
+            ValloxProtocol.ValloxData next;
             boolean startedMonitoringExternally = false;
-            synchronized (lock) {
+            lock.lock();
+            try {
+                prev = this.latestData;
+                next = valloxClient.readTables();
                 this.latestData = next;
                 if (next.extraTimerMinutes() == 0 && !next.isFireplaceActive()) {
                     this.previousProfileHome = next.state() == ValloxProtocol.STATE_HOME;
@@ -232,6 +241,8 @@ public final class CoolingService implements AutoCloseable {
                     stopPlugPollingLocked();
                     this.consecutivePlugFailures = 0;
                 }
+            } finally {
+                lock.unlock();
             }
             recordReadEvent(next);
             if (startedMonitoringExternally) {
@@ -271,7 +282,8 @@ public final class CoolingService implements AutoCloseable {
                 || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
             throw new IllegalArgumentException("Cooling duration must be between 1 and 59 minutes");
         }
-        synchronized (lock) {
+        lock.lock();
+        try {
             CoolingStatus current = evaluate();
             if (STATE_RUNNING.equals(current.state())) {
                 return current;
@@ -280,6 +292,8 @@ public final class CoolingService implements AutoCloseable {
                 throw new IllegalArgumentException(String.join(" · ", current.disabledReasons()));
             }
             executeStartCoolingLocked(durationMinutes, sourceLabel);
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return evaluate();
@@ -294,7 +308,8 @@ public final class CoolingService implements AutoCloseable {
                 || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
             throw new IllegalArgumentException("Cooling duration must be between 1 and 59 minutes");
         }
-        synchronized (lock) {
+        lock.lock();
+        try {
             CoolingStatus current = evaluate();
             if (STATE_RUNNING.equals(current.state())) {
                 String msg = "Already running (" + current.remainingMinutes() + " min left)";
@@ -307,6 +322,8 @@ public final class CoolingService implements AutoCloseable {
                 return new TimerTriggerOutcome(false, msg);
             }
             executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return new TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
@@ -380,7 +397,8 @@ public final class CoolingService implements AutoCloseable {
         }
         String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
         ValloxProtocol.ValloxData result;
-        synchronized (lock) {
+        lock.lock();
+        try {
             ValloxProtocol.ValloxData data = this.latestData;
             if (data == null) {
                 data = valloxClient.readTables();
@@ -483,6 +501,8 @@ public final class CoolingService implements AutoCloseable {
                 recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
                 throw ex;
             }
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return result;
@@ -503,7 +523,8 @@ public final class CoolingService implements AutoCloseable {
         double targetC = ValloxTempTimerService.validateAndRoundTemp(rawTempC);
         int rawCk = ValloxProtocol.celsiusToCentiKelvin(targetC);
         ValloxProtocol.ValloxData result;
-        synchronized (lock) {
+        lock.lock();
+        try {
             ValloxProtocol.ValloxData data = this.latestData;
             if (data == null) {
                 data = valloxClient.readTables();
@@ -537,6 +558,8 @@ public final class CoolingService implements AutoCloseable {
                 recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
                 throw ex;
             }
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return result;
@@ -548,7 +571,8 @@ public final class CoolingService implements AutoCloseable {
      * Clicking while Fireplace is already running is a no-op.
      */
     public FireplaceStatus startFireplace() throws IOException {
-        synchronized (lock) {
+        lock.lock();
+        try {
             FireplaceStatus current = evaluateFireplace();
             if (STATE_RUNNING.equals(current.state())) {
                 return current;
@@ -588,6 +612,8 @@ public final class CoolingService implements AutoCloseable {
                 this.consecutivePlugFailures = 0;
                 startPlugPollingLocked();
             }
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return evaluateFireplace();
@@ -598,7 +624,8 @@ public final class CoolingService implements AutoCloseable {
      * and enter 1-minute smart-plug polling mode to verify load stays > 100W and renew if needed.
      */
     public FireplaceStatus startFireplaceFromApi() throws IOException {
-        synchronized (lock) {
+        lock.lock();
+        try {
             ValloxProtocol.ValloxData data = this.latestData;
             if (data == null) {
                 data = valloxClient.readTables();
@@ -631,6 +658,8 @@ public final class CoolingService implements AutoCloseable {
             this.lastPlugError = null;
             this.consecutivePlugFailures = 0;
             startPlugPollingLocked();
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return evaluateFireplace();
@@ -645,7 +674,8 @@ public final class CoolingService implements AutoCloseable {
     }
 
     private FireplaceStatus exitFireplaceAndRestorePreviousProfile(String reason) throws IOException {
-        synchronized (lock) {
+        lock.lock();
+        try {
             this.consecutivePlugFailures = 0;
             stopPlugPollingLocked();
             ValloxProtocol.ValloxData data = this.latestData;
@@ -679,6 +709,8 @@ public final class CoolingService implements AutoCloseable {
                     throw ex;
                 }
             }
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
         return evaluateFireplace();
@@ -694,28 +726,31 @@ public final class CoolingService implements AutoCloseable {
      */
     public void pollSmartPlugForFireplace() {
         if (!isFireplaceActive() || smartPlugClient == null) {
-            synchronized (lock) {
+            lock.lock();
+            try {
                 stopPlugPollingLocked();
                 this.consecutivePlugFailures = 0;
+            } finally {
+                lock.unlock();
             }
             return;
         }
         SmartPlugClient.PlugStatus plug;
         try {
             plug = smartPlugClient.readStatus();
-            this.lastPlugWatts = plug.activePowerWatts();
-            this.lastPlugPollAt = Instant.now();
-            this.lastPlugError = null;
-            this.consecutivePlugFailures = 0;
         } catch (Exception ex) {
             int failures;
-            synchronized (lock) {
+            lock.lock();
+            try {
                 if (!isFireplaceActive()) {
                     stopPlugPollingLocked();
+                    this.consecutivePlugFailures = 0;
                     return;
                 }
                 this.lastPlugError = ex.getMessage();
                 failures = ++this.consecutivePlugFailures;
+            } finally {
+                lock.unlock();
             }
             LOG.log(Level.WARNING, "Shelly smart plug poll failed (" + failures + "/"
                     + SMART_PLUG_MAX_CONSECUTIVE_FAILURES + "): " + ex.getMessage());
@@ -735,6 +770,20 @@ public final class CoolingService implements AutoCloseable {
             return;
         }
 
+        lock.lock();
+        try {
+            this.lastPlugWatts = plug.activePowerWatts();
+            this.lastPlugPollAt = Instant.now();
+            this.lastPlugError = null;
+            this.consecutivePlugFailures = 0;
+            if (!isFireplaceActive()) {
+                stopPlugPollingLocked();
+                return;
+            }
+        } finally {
+            lock.unlock();
+        }
+
         boolean overThreshold = plug.activePowerWatts() > SMART_PLUG_POWER_THRESHOLD_W;
         recordEvent("RX", "PLUG_POLL",
                 String.format(Locale.ROOT, "Shelly %.1f W (%s)",
@@ -751,7 +800,8 @@ public final class CoolingService implements AutoCloseable {
             return;
         }
 
-        synchronized (lock) {
+        lock.lock();
+        try {
             if (!isFireplaceActive()) {
                 stopPlugPollingLocked();
                 return;
@@ -784,6 +834,8 @@ public final class CoolingService implements AutoCloseable {
                 LOG.log(Level.WARNING, "Vallox check/renew during smart plug poll failed: " + ex.getMessage());
                 recordEvent("ERR", "WRITE_DATA", "4613=" + API_FIREPLACE_DURATION_MINUTES, ex.getMessage());
             }
+        } finally {
+            lock.unlock();
         }
         onStateChanged.run();
     }
@@ -890,7 +942,8 @@ public final class CoolingService implements AutoCloseable {
      * Cancels active EXTRA cooling and/or Fireplace timer and sets Vallox profile accordingly.
      */
     public void onVentilationProfileSelected(boolean home) throws IOException {
-        synchronized (lock) {
+        lock.lock();
+        try {
             this.previousProfileHome = home;
             this.consecutivePlugFailures = 0;
             stopPlugPollingLocked();
@@ -927,6 +980,8 @@ public final class CoolingService implements AutoCloseable {
                     throw ex;
                 }
             }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -943,7 +998,8 @@ public final class CoolingService implements AutoCloseable {
 
     private void stopCoolingAndRestorePreviousProfile(String reason) {
         boolean stopped = false;
-        synchronized (lock) {
+        lock.lock();
+        try {
             ValloxProtocol.ValloxData data = this.latestData;
             if (data == null || data.extraTimerMinutes() <= 0 || !anyRoomHeating(states)) {
                 return;
@@ -970,6 +1026,8 @@ public final class CoolingService implements AutoCloseable {
                         "4614=0, 4609=" + targetState,
                         "Safety stop failed: " + ex.getMessage());
             }
+        } finally {
+            lock.unlock();
         }
         if (stopped) {
             onStateChanged.run();
@@ -1142,17 +1200,26 @@ public final class CoolingService implements AutoCloseable {
         if (a == null || b == null) return true;
         return a.state() != b.state()
                 || a.extraTimerMinutes() != b.extraTimerMinutes()
+                || a.extraTimerEnabled() != b.extraTimerEnabled()
                 || a.fireplaceTimerMinutes() != b.fireplaceTimerMinutes()
+                || a.fireplaceTimeMinutes() != b.fireplaceTimeMinutes()
                 || a.fireplaceExtractFanPct() != b.fireplaceExtractFanPct()
                 || a.fireplaceSupplyFanPct() != b.fireplaceSupplyFanPct()
+                || a.homeSpeedPct() != b.homeSpeedPct()
+                || a.awaySpeedPct() != b.awaySpeedPct()
+                || a.extraExtractFanPct() != b.extraExtractFanPct()
+                || a.extraSupplyFanPct() != b.extraSupplyFanPct()
                 || a.cellState() != b.cellState()
                 || a.fanSpeedPct() != b.fanSpeedPct()
                 || a.ioHeater() != b.ioHeater()
                 || Double.compare(a.outdoorAirTempC(), b.outdoorAirTempC()) != 0
                 || Double.compare(a.supplyAirTempC(), b.supplyAirTempC()) != 0
+                || Double.compare(a.supplyCellAirTempC(), b.supplyCellAirTempC()) != 0
                 || Double.compare(a.extractAirTempC(), b.extractAirTempC()) != 0
+                || Double.compare(a.exhaustAirTempC(), b.exhaustAirTempC()) != 0
                 || Double.compare(a.homeTargetTempC(), b.homeTargetTempC()) != 0
                 || Double.compare(a.awayTargetTempC(), b.awayTargetTempC()) != 0
+                || Double.compare(a.extraTargetTempC(), b.extraTargetTempC()) != 0
                 || a.rhPct() != b.rhPct();
     }
 
@@ -1168,9 +1235,12 @@ public final class CoolingService implements AutoCloseable {
 
     @Override
     public void close() {
-        synchronized (lock) {
+        lock.lock();
+        try {
             this.consecutivePlugFailures = 0;
             stopPlugPollingLocked();
+        } finally {
+            lock.unlock();
         }
         plugScheduler.shutdownNow();
         valloxClient.close();

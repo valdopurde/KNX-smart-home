@@ -8,6 +8,8 @@ import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,7 +19,8 @@ import java.util.logging.Logger;
 
 /**
  * Lightweight KNXnet/IP Tunnelling client (UDP 3671) for Weinzierl KNX IP BAOS 777.
- * Handles connect, keepalive heartbeats, inbound indications/confirmations, outbound reads/writes,
+ * Handles connect, monotonic keepalive heartbeats, strict KNXnet/IP sequence validation,
+ * FIFO inbound frame dispatch, outbound reads/writes with reconnect-on-ACK-failure,
  * automatic reconnect with backoff, and clean disconnect on close.
  */
 public final class KnxTunnelClient implements AutoCloseable {
@@ -33,8 +36,15 @@ public final class KnxTunnelClient implements AutoCloseable {
     private static final int SVC_TUNNELING_REQUEST = 0x0420;
     private static final int SVC_TUNNELING_ACK = 0x0421;
 
-    private static final long HEARTBEAT_INTERVAL_MS = 45_000L;
-    private static final long HEARTBEAT_TIMEOUT_MS = 100_000L;
+    private static final long HEARTBEAT_INTERVAL_NS = TimeUnit.SECONDS.toNanos(45L);
+    private static final long HEARTBEAT_TIMEOUT_NS = TimeUnit.SECONDS.toNanos(100L);
+    private static final int MAX_QUEUED_FRAMES = 512;
+
+    enum InboundSeqAction {
+        PROCESS_AND_ACK,
+        DUPLICATE_ACK_ONLY,
+        DISCARD_NO_ACK
+    }
 
     public record TunnelStatus(
             boolean connected,
@@ -52,6 +62,8 @@ public final class KnxTunnelClient implements AutoCloseable {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Object sendLock = new Object();
+    private final Object lifecycleLock = new Object();
+    private final LinkedBlockingQueue<CemiFrame> frameQueue = new LinkedBlockingQueue<>(MAX_QUEUED_FRAMES);
 
     private volatile DatagramSocket socket;
     private volatile InetSocketAddress remoteAddress;
@@ -61,17 +73,25 @@ public final class KnxTunnelClient implements AutoCloseable {
     private volatile boolean connected;
     private volatile String lastError;
 
+    // Guarded by sendLock
     private int sendSeq = 0;
-    private int lastRecvSeq = -1;
+    private long sessionGeneration = 0L;
+
+    // Owned by workerThread
+    private int expectedRecvSeq = 0;
+
     private volatile PendingAck pendingAck;
-    private volatile long lastHeartbeatOkMs;
-    private Thread workerThread;
+    private volatile long lastHeartbeatOkNs;
+    private volatile Thread workerThread;
+    private volatile Thread dispatchThread;
 
     private static final class PendingAck {
+        final int channelId;
         final int seq;
         final CompletableFuture<Integer> status = new CompletableFuture<>();
 
-        PendingAck(int seq) {
+        PendingAck(int channelId, int seq) {
+            this.channelId = channelId;
             this.seq = seq;
         }
     }
@@ -92,6 +112,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         if (!running.compareAndSet(false, true)) {
             return;
         }
+        dispatchThread = Thread.ofPlatform().name("knx-frame-dispatch").daemon(true).start(this::dispatchLoop);
         workerThread = Thread.ofPlatform().name("knx-tunnel").daemon(true).start(this::runLoop);
     }
 
@@ -131,7 +152,8 @@ public final class KnxTunnelClient implements AutoCloseable {
             DatagramSocket sock = this.socket;
             InetSocketAddress remote = this.remoteAddress;
             int chan = this.channelId;
-            if (!connected || sock == null || remote == null || chan < 0) {
+            long gen = this.sessionGeneration;
+            if (!connected || sock == null || sock.isClosed() || remote == null || chan < 0) {
                 throw new IOException("KNXnet/IP tunnel is not connected");
             }
             int seq = sendSeq & 0xFF;
@@ -139,13 +161,18 @@ public final class KnxTunnelClient implements AutoCloseable {
 
             IOException lastEx = null;
             for (int attempt = 0; attempt < 2; attempt++) {
-                PendingAck ack = new PendingAck(seq);
+                if (!connected || this.sessionGeneration != gen || sock.isClosed()) {
+                    throw lastEx != null ? lastEx : new IOException("KNXnet/IP tunnel disconnected during send");
+                }
+                PendingAck ack = new PendingAck(chan, seq);
                 this.pendingAck = ack;
                 try {
                     sock.send(new DatagramPacket(packet, packet.length, remote));
                     int ackStatus = ack.status.get(1500, TimeUnit.MILLISECONDS);
                     if (ackStatus == 0) {
-                        sendSeq = (sendSeq + 1) & 0xFF;
+                        if (this.sessionGeneration == gen) {
+                            sendSeq = (sendSeq + 1) & 0xFF;
+                        }
                         return;
                     }
                     lastEx = new IOException(String.format("KNX TUNNELING_ACK error status=0x%02x", ackStatus));
@@ -154,14 +181,72 @@ public final class KnxTunnelClient implements AutoCloseable {
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     throw new IOException("Interrupted waiting for KNX TUNNELING_ACK", ie);
-                } catch (Exception ex) {
-                    lastEx = new IOException("Failed sending KNX telegram: " + ex.getMessage(), ex);
+                } catch (ExecutionException ee) {
+                    Throwable cause = ee.getCause();
+                    throw (cause instanceof IOException ioe)
+                            ? ioe
+                            : new IOException("KNX tunnel disconnected while awaiting ACK", cause);
+                } catch (IOException ioe) {
+                    lastEx = ioe;
+                    break;
                 } finally {
-                    this.pendingAck = null;
+                    if (this.pendingAck == ack) {
+                        this.pendingAck = null;
+                    }
                 }
             }
-            sendSeq = (sendSeq + 1) & 0xFF;
-            throw lastEx != null ? lastEx : new IOException("Failed sending KNX telegram");
+            // Per KNXnet/IP Tunnelling spec (03_08_04 §2.6): if retry also fails/times out,
+            // do NOT advance sendSeq on a desynchronized channel — force a clean reconnect.
+            IOException failure = lastEx != null ? lastEx : new IOException("Failed sending KNX telegram");
+            triggerReconnectAfterSendFailure(sock, gen, failure.getMessage());
+            throw failure;
+        }
+    }
+
+    private void triggerReconnectAfterSendFailure(DatagramSocket failedSocket, long failedGen, String reason) {
+        if (this.sessionGeneration != failedGen) {
+            return;
+        }
+        this.lastError = reason;
+        this.connected = false;
+        LOG.warning("KNX outbound ACK failed (" + reason + "); forcing tunnel reconnect to prevent sequence desync");
+        if (failedSocket != null && !failedSocket.isClosed()) {
+            failedSocket.close();
+        }
+    }
+
+    private void dispatchLoop() {
+        while (running.get() || !frameQueue.isEmpty()) {
+            try {
+                CemiFrame frame = frameQueue.poll(250, TimeUnit.MILLISECONDS);
+                if (frame == null) {
+                    continue;
+                }
+                if (onFrame != null) {
+                    try {
+                        onFrame.accept(frame);
+                    } catch (Exception ex) {
+                        LOG.log(Level.WARNING, "Error in KNX frame listener", ex);
+                    }
+                }
+            } catch (InterruptedException ie) {
+                if (!running.get()) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+    }
+
+    void enqueueFrame(CemiFrame frame) {
+        if (frame == null || onFrame == null) {
+            return;
+        }
+        if (!frameQueue.offer(frame)) {
+            frameQueue.poll();
+            if (frameQueue.offer(frame)) {
+                LOG.warning("KNX inbound frame queue full (" + MAX_QUEUED_FRAMES + "); dropped oldest frame");
+            }
         }
     }
 
@@ -219,38 +304,44 @@ public final class KnxTunnelClient implements AutoCloseable {
         sock.receive(respPkt);
 
         int len = respPkt.getLength();
-        if (len < 8 || readU16(buf, 2) != SVC_CONNECT_RESPONSE || (buf[7] & 0xFF) != 0) {
+        if (len < 8 || !hasValidHeader(buf, len) || readU16(buf, 2) != SVC_CONNECT_RESPONSE || (buf[7] & 0xFF) != 0) {
             int status = len >= 8 ? (buf[7] & 0xFF) : -1;
             throw new IOException(String.format("KNXnet/IP CONNECT_RESPONSE failed (len=%d, status=0x%02x)", len, status));
         }
 
-        this.channelId = buf[6] & 0xFF;
-        this.tunnelAddress = (len >= 20) ? PhysicalAddress.fromBytes(buf[18], buf[19]).toString() : null;
-        this.sendSeq = 0;
-        this.lastRecvSeq = -1;
-        this.lastError = null;
-        this.lastHeartbeatOkMs = System.currentTimeMillis();
-        this.connected = true;
+        int newChan = buf[6] & 0xFF;
+        String newTunnelAddr = (len >= 20) ? PhysicalAddress.fromBytes(buf[18], buf[19]).toString() : null;
+        synchronized (sendLock) {
+            this.channelId = newChan;
+            this.tunnelAddress = newTunnelAddr;
+            this.sendSeq = 0;
+            this.sessionGeneration++;
+            this.lastError = null;
+            this.connected = true;
+        }
+        this.expectedRecvSeq = 0;
+        long nowNs = System.nanoTime();
+        this.lastHeartbeatOkNs = nowNs;
 
         sock.setSoTimeout(1000);
         LOG.info("Connected to KNXnet/IP tunnel " + host + ":" + port
-                + " (channel=" + channelId + ", PA=" + tunnelAddress + ")");
+                + " (channel=" + newChan + ", PA=" + newTunnelAddr + ")");
         notifyStatus();
 
-        long lastHeartbeatSent = System.currentTimeMillis();
+        long lastHeartbeatSentNs = nowNs;
         while (running.get() && connected) {
-            long now = System.currentTimeMillis();
-            if (now - lastHeartbeatOkMs > HEARTBEAT_TIMEOUT_MS) {
+            long currentNs = System.nanoTime();
+            if (currentNs - lastHeartbeatOkNs > HEARTBEAT_TIMEOUT_NS) {
                 throw new IOException("KNXnet/IP heartbeat timeout");
             }
-            if (now - lastHeartbeatSent >= HEARTBEAT_INTERVAL_MS) {
+            if (currentNs - lastHeartbeatSentNs >= HEARTBEAT_INTERVAL_NS) {
                 byte[] hbBody = new byte[2 + hpai.length];
                 hbBody[0] = (byte) channelId;
                 hbBody[1] = 0x00;
                 System.arraycopy(hpai, 0, hbBody, 2, hpai.length);
                 byte[] hbPkt = makeFrame(SVC_CONNECTIONSTATE_REQUEST, hbBody);
                 sock.send(new DatagramPacket(hbPkt, hbPkt.length, remote));
-                lastHeartbeatSent = now;
+                lastHeartbeatSentNs = currentNs;
             }
 
             DatagramPacket pkt = new DatagramPacket(buf, buf.length);
@@ -261,25 +352,26 @@ public final class KnxTunnelClient implements AutoCloseable {
             }
 
             int pktLen = pkt.getLength();
-            if (pktLen < 6) {
+            if (!hasValidHeader(buf, pktLen)) {
                 continue;
             }
+            int frameLen = readU16(buf, 4);
             int svc = readU16(buf, 2);
             switch (svc) {
-                case SVC_TUNNELING_REQUEST -> handleTunnelingRequest(sock, pkt, buf, pktLen);
-                case SVC_TUNNELING_ACK -> handleTunnelingAck(buf, pktLen);
+                case SVC_TUNNELING_REQUEST -> handleTunnelingRequest(sock, pkt, buf, frameLen);
+                case SVC_TUNNELING_ACK -> handleTunnelingAck(buf, frameLen);
                 case SVC_CONNECTIONSTATE_RESPONSE -> {
-                    if (pktLen >= 8 && (buf[6] & 0xFF) == channelId) {
+                    if (frameLen >= 8 && (buf[6] & 0xFF) == channelId) {
                         int st = buf[7] & 0xFF;
                         if (st == 0) {
-                            lastHeartbeatOkMs = System.currentTimeMillis();
+                            lastHeartbeatOkNs = System.nanoTime();
                         } else {
                             throw new IOException(String.format("KNX heartbeat rejected (status=0x%02x)", st));
                         }
                     }
                 }
                 case SVC_DISCONNECT_REQUEST -> {
-                    if (pktLen >= 8 && (buf[6] & 0xFF) == channelId) {
+                    if (frameLen >= 8 && (buf[6] & 0xFF) == channelId) {
                         byte[] discResp = makeFrame(SVC_DISCONNECT_RESPONSE, new byte[] {(byte) channelId, 0x00});
                         sock.send(new DatagramPacket(discResp, discResp.length, pkt.getSocketAddress()));
                         throw new IOException("Gateway requested disconnect");
@@ -290,76 +382,120 @@ public final class KnxTunnelClient implements AutoCloseable {
         }
     }
 
+    static boolean hasValidHeader(byte[] buf, int pktLen) {
+        if (buf == null || pktLen < 6) {
+            return false;
+        }
+        if ((buf[0] & 0xFF) != 0x06 || (buf[1] & 0xFF) != 0x10) {
+            return false;
+        }
+        int totalLen = readU16(buf, 4);
+        return totalLen >= 6 && totalLen <= pktLen;
+    }
+
+    /**
+     * Evaluates an inbound TUNNELING_REQUEST sequence number per KNXnet/IP spec 03_08_04 §2.6:
+     * - seq == expected: ACK and process (advance expected)
+     * - seq == (expected - 1) & 0xFF: duplicate retransmission -> ACK only, do not process
+     * - any other seq: out-of-sequence -> discard without ACK
+     */
+    static InboundSeqAction classifyInboundSequence(int seq, int expectedSeq) {
+        int s = seq & 0xFF;
+        int exp = expectedSeq & 0xFF;
+        if (s == exp) {
+            return InboundSeqAction.PROCESS_AND_ACK;
+        }
+        if (s == ((exp - 1) & 0xFF)) {
+            return InboundSeqAction.DUPLICATE_ACK_ONLY;
+        }
+        return InboundSeqAction.DISCARD_NO_ACK;
+    }
+
     private void handleTunnelingRequest(DatagramSocket sock, DatagramPacket pkt, byte[] buf, int pktLen) throws IOException {
         if (pktLen < 10) {
             return;
         }
+        // Validate connection header length (must be 4) and channel ID before ACKing
+        if ((buf[6] & 0xFF) != 0x04) {
+            return;
+        }
         int reqChan = buf[7] & 0xFF;
-        int seq = buf[8] & 0xFF;
-        byte[] ack = makeFrame(SVC_TUNNELING_ACK, new byte[] {0x04, (byte) reqChan, (byte) seq, 0x00});
-        sock.send(new DatagramPacket(ack, ack.length, pkt.getSocketAddress()));
-
         if (reqChan != channelId) {
             return;
         }
-        if (seq == lastRecvSeq) {
-            // Duplicate retransmission already handled
+        int seq = buf[8] & 0xFF;
+        InboundSeqAction action = classifyInboundSequence(seq, expectedRecvSeq);
+        if (action == InboundSeqAction.DISCARD_NO_ACK) {
+            LOG.fine("Discarding out-of-sequence KNX TUNNELING_REQUEST seq=" + seq + " (expected=" + expectedRecvSeq + ")");
             return;
         }
-        lastRecvSeq = seq;
+
+        byte[] ack = makeFrame(SVC_TUNNELING_ACK, new byte[] {0x04, (byte) reqChan, (byte) seq, 0x00});
+        sock.send(new DatagramPacket(ack, ack.length, pkt.getSocketAddress()));
+
+        if (action == InboundSeqAction.DUPLICATE_ACK_ONLY) {
+            return;
+        }
+        expectedRecvSeq = (expectedRecvSeq + 1) & 0xFF;
 
         byte[] cemiCopy = Arrays.copyOfRange(buf, 10, pktLen);
         CemiFrame frame = CemiFrame.parse(cemiCopy, 0, cemiCopy.length);
-        if (frame != null && onFrame != null) {
-            Thread.ofVirtual().start(() -> {
-                try {
-                    onFrame.accept(frame);
-                } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Error in KNX frame listener", ex);
-                }
-            });
+        if (frame != null) {
+            enqueueFrame(frame);
         }
     }
 
     private void handleTunnelingAck(byte[] buf, int pktLen) {
-        if (pktLen < 10) {
+        if (pktLen < 10 || (buf[6] & 0xFF) != 0x04) {
             return;
         }
         int ackChan = buf[7] & 0xFF;
         int ackSeq = buf[8] & 0xFF;
         int ackStatus = buf[9] & 0xFF;
         PendingAck pending = this.pendingAck;
-        if (pending != null && ackChan == channelId && ackSeq == pending.seq) {
+        if (pending != null && ackChan == pending.channelId && ackSeq == pending.seq) {
             pending.status.complete(ackStatus);
         }
     }
 
     private void disconnectQuietly() {
-        boolean wasConnected = connected;
-        connected = false;
-        DatagramSocket sock = this.socket;
-        InetSocketAddress remote = this.remoteAddress;
-        byte[] hpai = this.localHpai;
-        int chan = this.channelId;
-        this.channelId = -1;
-        this.socket = null;
+        boolean shouldNotify = false;
+        synchronized (lifecycleLock) {
+            boolean wasConnected = connected;
+            connected = false;
+            DatagramSocket sock = this.socket;
+            InetSocketAddress remote = this.remoteAddress;
+            byte[] hpai = this.localHpai;
+            int chan = this.channelId;
+            this.channelId = -1;
+            this.socket = null;
 
-        if (sock != null && !sock.isClosed()) {
-            try {
-                if (wasConnected && chan >= 0 && remote != null && hpai != null) {
-                    byte[] body = new byte[2 + hpai.length];
-                    body[0] = (byte) chan;
-                    body[1] = 0x00;
-                    System.arraycopy(hpai, 0, body, 2, hpai.length);
-                    byte[] disc = makeFrame(SVC_DISCONNECT_REQUEST, body);
-                    sock.send(new DatagramPacket(disc, disc.length, remote));
-                }
-            } catch (Exception ignored) {
-            } finally {
-                sock.close();
+            PendingAck pending = this.pendingAck;
+            this.pendingAck = null;
+            if (pending != null) {
+                pending.status.completeExceptionally(new IOException("KNXnet/IP tunnel disconnected"));
             }
+
+            if (sock != null && !sock.isClosed()) {
+                try {
+                    if (wasConnected && chan >= 0 && remote != null && hpai != null) {
+                        byte[] body = new byte[2 + hpai.length];
+                        body[0] = (byte) chan;
+                        body[1] = 0x00;
+                        System.arraycopy(hpai, 0, body, 2, hpai.length);
+                        byte[] disc = makeFrame(SVC_DISCONNECT_REQUEST, body);
+                        sock.send(new DatagramPacket(disc, disc.length, remote));
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    sock.close();
+                }
+            }
+            shouldNotify = wasConnected || sock != null;
         }
-        notifyStatus();
+        if (shouldNotify) {
+            notifyStatus();
+        }
     }
 
     private void notifyStatus() {
@@ -427,8 +563,13 @@ public final class KnxTunnelClient implements AutoCloseable {
     public void close() {
         running.set(false);
         disconnectQuietly();
-        if (workerThread != null) {
-            workerThread.interrupt();
+        Thread worker = this.workerThread;
+        if (worker != null) {
+            worker.interrupt();
+        }
+        Thread dispatcher = this.dispatchThread;
+        if (dispatcher != null) {
+            dispatcher.interrupt();
         }
     }
 }

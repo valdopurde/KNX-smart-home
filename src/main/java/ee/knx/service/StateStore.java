@@ -6,30 +6,42 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Atomically persists and restores bus-only KNX states (e.g. per-room Away/Home) and
- * app-managed Vallox Cooling timers in knx-state.json so startup stays strictly passive
+ * Crash-safely persists and restores bus-only KNX states (e.g. per-room Away/Home) and
+ * app-managed Vallox timers in knx-state.json so startup stays strictly passive
  * and local schedules survive restarts.
  */
-public final class StateStore {
+public final class StateStore implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(StateStore.class.getName());
+    public static final long DEFAULT_ASYNC_DEBOUNCE_MS = 15_000L;
 
     private final Path file;
     private final boolean enabled;
-    private final Object fileLock = new Object();
+    private final long asyncDebounceMs;
+    private final ReentrantLock fileLock = new ReentrantLock();
+    private final ScheduledExecutorService asyncSaver;
+    private final AtomicBoolean asyncSavePending = new AtomicBoolean(false);
+    private volatile Map<String, GaValueState> pendingStates;
+    private volatile boolean closed = false;
 
     private Map<String, Object> cachedBusOnlyStates = new LinkedHashMap<>();
     private List<CoolingTimer> cachedCoolingTimers = List.of();
@@ -37,55 +49,68 @@ public final class StateStore {
     private boolean initializedFromDisk = false;
 
     public StateStore(Path file, boolean enabled) {
+        this(file, enabled, DEFAULT_ASYNC_DEBOUNCE_MS);
+    }
+
+    StateStore(Path file, boolean enabled, long asyncDebounceMs) {
         this.file = file;
         this.enabled = enabled && file != null;
+        this.asyncDebounceMs = Math.max(0L, asyncDebounceMs);
+        this.asyncSaver = this.enabled
+                ? Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "knx-state-saver");
+                    t.setDaemon(true);
+                    return t;
+                })
+                : null;
     }
 
     public void loadInto(Map<String, GaValueState> states) {
         if (!enabled || !Files.exists(file)) {
             return;
         }
-        synchronized (fileLock) {
-            try {
-                Map<String, Object> root = readRootQuietly();
-                if (root == null) return;
-                this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
-                this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
-                this.initializedFromDisk = true;
+        fileLock.lock();
+        try {
+            Map<String, Object> root = readRootQuietly();
+            if (root == null) return;
+            this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
+            this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
+            this.initializedFromDisk = true;
 
-                Map<String, Object> entries = Json.asObject(root.get("busOnlyStates"));
-                if (entries == null) return;
-                Map<String, Object> retained = new LinkedHashMap<>();
-                int restored = 0;
-                for (Map.Entry<String, Object> e : entries.entrySet()) {
-                    GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
-                    if (spec == null || spec.isBaosExposed()) continue;
-                    Map<String, Object> item = Json.asObject(e.getValue());
-                    if (item == null) continue;
-                    Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), item.get("value"));
-                    if (normalized == null) continue;
-                    retained.put(spec.ga(), item);
-                    GaValueState st = states.get(spec.ga());
-                    if (st != null && st.value() == null) {
-                        String ts = Json.asString(item.get("updatedAt"));
-                        Instant updated;
-                        try {
-                            updated = ts != null ? Instant.parse(ts) : Instant.now();
-                        } catch (Exception ignored) {
-                            updated = Instant.now();
-                        }
-                        String src = Json.asString(item.get("lastSource"));
-                        st.restore(normalized, updated, src != null ? src : "cache", "CACHE");
-                        restored++;
+            Map<String, Object> entries = Json.asObject(root.get("busOnlyStates"));
+            if (entries == null) return;
+            Map<String, Object> retained = new LinkedHashMap<>();
+            int restored = 0;
+            for (Map.Entry<String, Object> e : entries.entrySet()) {
+                GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
+                if (spec == null || spec.isBaosExposed()) continue;
+                Map<String, Object> item = Json.asObject(e.getValue());
+                if (item == null) continue;
+                Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), item.get("value"));
+                if (normalized == null) continue;
+                retained.put(spec.ga(), item);
+                GaValueState st = states.get(spec.ga());
+                if (st != null && st.value() == null) {
+                    String ts = Json.asString(item.get("updatedAt"));
+                    Instant updated;
+                    try {
+                        updated = ts != null ? Instant.parse(ts) : Instant.now();
+                    } catch (Exception ignored) {
+                        updated = Instant.now();
                     }
+                    String src = Json.asString(item.get("lastSource"));
+                    st.restore(normalized, updated, src != null ? src : "cache", "CACHE");
+                    restored++;
                 }
-                this.cachedBusOnlyStates = retained;
-                if (restored > 0) {
-                    LOG.info("Restored " + restored + " cached bus-only KNX state(s) from " + file);
-                }
-            } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Could not load persisted KNX state from " + file + ": " + ex.getMessage());
             }
+            this.cachedBusOnlyStates = retained;
+            if (restored > 0) {
+                LOG.info("Restored " + restored + " cached bus-only KNX state(s) from " + file);
+            }
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not load persisted KNX state from " + file + ": " + ex.getMessage());
+        } finally {
+            fileLock.unlock();
         }
     }
 
@@ -93,28 +118,29 @@ public final class StateStore {
         if (!enabled || !Files.exists(file)) {
             return List.of();
         }
-        synchronized (fileLock) {
-            try {
-                Map<String, Object> root = readRootQuietly();
-                if (root == null) return List.of();
-                List<CoolingTimer> timers = parseCoolingTimers(root.get("coolingTimers"));
-                this.cachedCoolingTimers = timers;
-                if (this.cachedValloxTempTimers.isEmpty()) {
-                    this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
-                }
-                Map<String, Object> bus = Json.asObject(root.get("busOnlyStates"));
-                if (bus != null && this.cachedBusOnlyStates.isEmpty()) {
-                    this.cachedBusOnlyStates = new LinkedHashMap<>(bus);
-                }
-                this.initializedFromDisk = true;
-                if (!timers.isEmpty()) {
-                    LOG.info("Restored " + timers.size() + " Cooling timer(s) from " + file);
-                }
-                return timers;
-            } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Could not load Cooling timers from " + file + ": " + ex.getMessage());
-                return List.of();
+        fileLock.lock();
+        try {
+            Map<String, Object> root = readRootQuietly();
+            if (root == null) return List.of();
+            List<CoolingTimer> timers = parseCoolingTimers(root.get("coolingTimers"));
+            this.cachedCoolingTimers = timers;
+            if (this.cachedValloxTempTimers.isEmpty()) {
+                this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
             }
+            Map<String, Object> bus = Json.asObject(root.get("busOnlyStates"));
+            if (bus != null && this.cachedBusOnlyStates.isEmpty()) {
+                this.cachedBusOnlyStates = new LinkedHashMap<>(bus);
+            }
+            this.initializedFromDisk = true;
+            if (!timers.isEmpty()) {
+                LOG.info("Restored " + timers.size() + " Cooling timer(s) from " + file);
+            }
+            return timers;
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not load Cooling timers from " + file + ": " + ex.getMessage());
+            return List.of();
+        } finally {
+            fileLock.unlock();
         }
     }
 
@@ -122,40 +148,66 @@ public final class StateStore {
         if (!enabled || !Files.exists(file)) {
             return List.of();
         }
-        synchronized (fileLock) {
+        fileLock.lock();
+        try {
+            Map<String, Object> root = readRootQuietly();
+            if (root == null) return List.of();
+            List<ValloxTempTimer> timers = parseValloxTempTimers(root.get("valloxTempTimers"));
+            this.cachedValloxTempTimers = timers;
+            if (this.cachedCoolingTimers.isEmpty()) {
+                this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
+            }
+            Map<String, Object> bus = Json.asObject(root.get("busOnlyStates"));
+            if (bus != null && this.cachedBusOnlyStates.isEmpty()) {
+                this.cachedBusOnlyStates = new LinkedHashMap<>(bus);
+            }
+            this.initializedFromDisk = true;
+            if (!timers.isEmpty()) {
+                LOG.info("Restored " + timers.size() + " Vallox target temp timer(s) from " + file);
+            }
+            return timers;
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not load Vallox target temp timers from " + file + ": " + ex.getMessage());
+            return List.of();
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
+    /**
+     * Schedules a coalesced, debounced persistence of bus-only states to avoid SD card write bursts.
+     * Pending changes are flushed synchronously on {@link #close()}.
+     */
+    public void saveAsync(Map<String, GaValueState> states) {
+        if (!enabled || closed || asyncSaver == null) return;
+        this.pendingStates = states;
+        if (asyncSavePending.compareAndSet(false, true)) {
             try {
-                Map<String, Object> root = readRootQuietly();
-                if (root == null) return List.of();
-                List<ValloxTempTimer> timers = parseValloxTempTimers(root.get("valloxTempTimers"));
-                this.cachedValloxTempTimers = timers;
-                if (this.cachedCoolingTimers.isEmpty()) {
-                    this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
-                }
-                Map<String, Object> bus = Json.asObject(root.get("busOnlyStates"));
-                if (bus != null && this.cachedBusOnlyStates.isEmpty()) {
-                    this.cachedBusOnlyStates = new LinkedHashMap<>(bus);
-                }
-                this.initializedFromDisk = true;
-                if (!timers.isEmpty()) {
-                    LOG.info("Restored " + timers.size() + " Vallox target temp timer(s) from " + file);
-                }
-                return timers;
-            } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Could not load Vallox target temp timers from " + file + ": " + ex.getMessage());
-                return List.of();
+                asyncSaver.schedule(this::flushPendingAsync, asyncDebounceMs, TimeUnit.MILLISECONDS);
+            } catch (RuntimeException ignored) {
+                asyncSavePending.set(false);
             }
         }
     }
 
-    public void saveAsync(Map<String, GaValueState> states) {
-        if (!enabled) return;
-        Thread.ofVirtual().name("knx-state-save").start(() -> save(states));
+    private void flushPendingAsync() {
+        if (!asyncSavePending.getAndSet(false)) {
+            return;
+        }
+        Map<String, GaValueState> target = this.pendingStates;
+        if (target != null) {
+            save(target);
+        }
     }
 
     public void save(Map<String, GaValueState> states) {
         if (!enabled) return;
-        synchronized (fileLock) {
-            ensureDiskSectionHydrated();
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                LOG.warning("Skipping KNX state save to " + file + " because existing file could not be read");
+                return;
+            }
             Map<String, Object> entries = new LinkedHashMap<>();
             for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
                 if (spec.isBaosExposed()) continue;
@@ -168,32 +220,75 @@ public final class StateStore {
                 entries.put(spec.ga(), item);
             }
             this.cachedBusOnlyStates = entries;
-            writeAtomically();
+            writeAtomically(false);
+        } finally {
+            fileLock.unlock();
         }
     }
 
     public void saveCoolingTimers(List<CoolingTimer> timers) {
         if (!enabled) return;
-        synchronized (fileLock) {
-            ensureDiskSectionHydrated();
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                throw new UncheckedIOException(new IOException(
+                        "Cannot persist Cooling timers because existing state file " + file + " could not be read"));
+            }
+            List<CoolingTimer> prev = this.cachedCoolingTimers;
             this.cachedCoolingTimers = timers != null ? List.copyOf(timers) : List.of();
-            writeAtomically();
+            try {
+                writeAtomically(true);
+            } catch (RuntimeException ex) {
+                this.cachedCoolingTimers = prev;
+                throw ex;
+            }
+        } finally {
+            fileLock.unlock();
         }
     }
 
     public void saveValloxTempTimers(List<ValloxTempTimer> timers) {
         if (!enabled) return;
-        synchronized (fileLock) {
-            ensureDiskSectionHydrated();
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                throw new UncheckedIOException(new IOException(
+                        "Cannot persist Vallox temp timers because existing state file " + file + " could not be read"));
+            }
+            List<ValloxTempTimer> prev = this.cachedValloxTempTimers;
             this.cachedValloxTempTimers = timers != null ? List.copyOf(timers) : List.of();
-            writeAtomically();
+            try {
+                writeAtomically(true);
+            } catch (RuntimeException ex) {
+                this.cachedValloxTempTimers = prev;
+                throw ex;
+            }
+        } finally {
+            fileLock.unlock();
         }
     }
 
-    private void ensureDiskSectionHydrated() {
-        if (initializedFromDisk || !Files.exists(file)) {
+    @Override
+    public void close() {
+        closed = true;
+        if (asyncSaver != null) {
+            asyncSaver.shutdownNow();
+        }
+        flushPendingAsync();
+    }
+
+    /**
+     * Hydrates previously saved sections from disk before the first write.
+     * Returns {@code false} if an existing file could not be read due to an I/O error
+     * (preventing callers from clobbering saved timers with empty lists).
+     */
+    private boolean ensureDiskSectionHydrated() {
+        if (initializedFromDisk) {
+            return true;
+        }
+        if (!Files.exists(file)) {
             initializedFromDisk = true;
-            return;
+            return true;
         }
         try {
             Map<String, Object> root = readRootQuietly();
@@ -211,39 +306,42 @@ public final class StateStore {
                     cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
                 }
             }
-        } catch (Exception ignored) {
-        } finally {
             initializedFromDisk = true;
+            return true;
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Could not hydrate existing KNX state from " + file + ": " + ex.getMessage());
+            return false;
+        } catch (RuntimeException ex) {
+            LOG.log(Level.WARNING, "Existing KNX state file " + file + " is corrupt (" + ex.getMessage() + "); backing up before rewrite");
+            AtomicJsonFile.backupCorruptFileQuietly(file);
+            initializedFromDisk = true;
+            return true;
         }
     }
 
-    private Map<String, Object> readRootQuietly() throws Exception {
+    private Map<String, Object> readRootQuietly() throws IOException {
         String content = Files.readString(file, StandardCharsets.UTF_8).trim();
         if (content.isEmpty()) return null;
         return Json.parseObject(content);
     }
 
-    private void writeAtomically() {
+    private void writeAtomically(boolean throwOnError) {
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("savedAt", Instant.now().toString());
+        root.put("busOnlyStates", cachedBusOnlyStates);
+        if (!cachedCoolingTimers.isEmpty()) {
+            root.put("coolingTimers", serializeCoolingTimers(cachedCoolingTimers));
+        }
+        if (!cachedValloxTempTimers.isEmpty()) {
+            root.put("valloxTempTimers", serializeValloxTempTimers(cachedValloxTempTimers));
+        }
         try {
-            Map<String, Object> root = new LinkedHashMap<>();
-            root.put("savedAt", Instant.now().toString());
-            root.put("busOnlyStates", cachedBusOnlyStates);
-            if (!cachedCoolingTimers.isEmpty()) {
-                root.put("coolingTimers", serializeCoolingTimers(cachedCoolingTimers));
-            }
-            if (!cachedValloxTempTimers.isEmpty()) {
-                root.put("valloxTempTimers", serializeValloxTempTimers(cachedValloxTempTimers));
-            }
-
-            Path parent = file.toAbsolutePath().getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Path tmp = file.resolveSibling(file.getFileName().toString() + ".tmp");
-            Files.writeString(tmp, Json.stringify(root), StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception ex) {
+            AtomicJsonFile.write(file, Json.stringify(root));
+        } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not persist KNX state to " + file + ": " + ex.getMessage());
+            if (throwOnError) {
+                throw new UncheckedIOException("Could not persist KNX state to " + file, ex);
+            }
         }
     }
 

@@ -162,4 +162,53 @@ class RoomTemperatureLogServiceTest {
             }
         }
     }
+
+    @Test
+    void serializesConcurrentDiskWritesWithoutCorruptingFile() throws Exception {
+        Path dir = Files.createTempDirectory("temp-log-concurrent-");
+        Path logFile = dir.resolve("knx-temp-log.json");
+        try (RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true)) {
+            Instant base = Instant.parse("2026-11-29T10:00:00Z");
+            int threads = 4;
+            int bucketsPerThread = 15;
+            List<Thread> workers = new java.util.ArrayList<>();
+            java.util.concurrent.atomic.AtomicReference<Throwable> err = new java.util.concurrent.atomic.AtomicReference<>();
+            for (int t = 0; t < threads; t++) {
+                final int tid = t;
+                Thread worker = new Thread(() -> {
+                    try {
+                        for (int i = 0; i < bucketsPerThread; i++) {
+                            Instant ts = base.plusSeconds((tid * bucketsPerThread + i) * 600L);
+                            svc.recordSample(ts, 24.0 + (i % 3) * 0.1, 21.5, 20.0);
+                            svc.flushIfDirty();
+                        }
+                    } catch (Throwable ex) {
+                        err.compareAndSet(null, ex);
+                    }
+                });
+                workers.add(worker);
+                worker.start();
+            }
+            for (Thread w : workers) {
+                w.join(5000);
+            }
+            assertNull(err.get(), () -> "Unexpected concurrent error: " + err.get());
+        } finally {
+            // Verify written file is valid JSON and no orphan .tmp files remain
+            if (Files.exists(logFile)) {
+                Map<String, Object> parsed = Json.parseObject(Files.readString(logFile));
+                assertEquals(60, Json.asList(parsed.get("samples")).size());
+            }
+            try (var stream = Files.list(dir)) {
+                assertTrue(stream.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                        "No orphan .tmp files should remain after concurrent writes");
+            }
+            try (var stream = Files.list(dir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
 }

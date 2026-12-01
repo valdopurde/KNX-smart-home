@@ -216,7 +216,10 @@ public final class ApartmentController implements AutoCloseable {
             if (st != null) {
                 boolean valueChanged = !decoded.equals(st.value());
                 st.update(decoded, frame.source().toString(), "KNX_BUS");
-                if (valueChanged && !spec.isBaosExposed()) {
+                // Skip triggering StateStore rewrites on ~10s floor-temp broadcasts to reduce SD wear;
+                // floor temp is already persisted in the 10-minute RoomTemperatureLogService.
+                if (valueChanged && !spec.isBaosExposed()
+                        && !GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP.equals(gaStr)) {
                     stateStore.saveAsync(states);
                 }
                 if (GroupAddressRegistry.GA_VENTILATION.equals(gaStr) && decoded instanceof Boolean ventHome) {
@@ -226,7 +229,7 @@ public final class ApartmentController implements AutoCloseable {
                         LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
                     }
                 }
-                if (spec.dpt() == DptType.DPT_9_001) {
+                if (isRoomTempSensorGa(gaStr)) {
                     roomTempLogService.recordFromStates(states, Instant.now());
                 }
                 coolingService.enforceSafetyStopIfHeating();
@@ -654,6 +657,9 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private void broadcastState() {
+        if (!sseHub.hasClients()) {
+            return;
+        }
         sseHub.broadcast("state", Json.stringify(snapshot()));
     }
 
@@ -662,6 +668,13 @@ public final class ApartmentController implements AutoCloseable {
             return knxTunnel.status().tunnelAddress();
         }
         return "tunnel";
+    }
+
+    private static boolean isRoomTempSensorGa(String ga) {
+        return GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP.equals(ga)
+                || GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP.equals(ga)
+                || GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP.equals(ga)
+                || GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP.equals(ga);
     }
 
     @Override
@@ -674,5 +687,7 @@ public final class ApartmentController implements AutoCloseable {
         if (baosClient != null) {
             baosClient.close();
         }
+        roomTempLogService.close();
+        stateStore.close();
     }
 }

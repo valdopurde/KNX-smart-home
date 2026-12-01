@@ -528,9 +528,7 @@ public final class WebServer implements AutoCloseable {
         SseHub.Client client = sseHub.register(out);
         try {
             sseHub.sendEvent(client, "state", Json.stringify(controller.snapshot()));
-            while (client.isOpen()) {
-                Thread.sleep(1000);
-            }
+            client.awaitClose();
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
         } finally {

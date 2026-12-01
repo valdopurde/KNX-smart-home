@@ -79,8 +79,9 @@ public final class CoolingTimerService {
             id = timers.stream().mapToInt(CoolingTimer::id).max().orElse(0) + 1;
             List<CoolingTimer> updated = new ArrayList<>(timers);
             updated.add(new CoolingTimer(id, v.name(), true, v.durationMinutes(), v.days(), v.hour(), v.minute()));
-            this.timers = List.copyOf(updated);
-            stateStore.saveCoolingTimers(this.timers);
+            List<CoolingTimer> next = List.copyOf(updated);
+            stateStore.saveCoolingTimers(next);
+            this.timers = next;
         }
         onStateChanged.run();
         return id;
@@ -111,9 +112,10 @@ public final class CoolingTimerService {
             if (!found) {
                 throw new IllegalArgumentException("Cooling timer not found: " + timerId);
             }
-            this.timers = List.copyOf(updated);
+            List<CoolingTimer> next = List.copyOf(updated);
+            stateStore.saveCoolingTimers(next);
+            this.timers = next;
             lastFiredMinuteKey.remove(timerId);
-            stateStore.saveCoolingTimers(this.timers);
         }
         onStateChanged.run();
     }
@@ -135,8 +137,9 @@ public final class CoolingTimerService {
             if (!found) {
                 throw new IllegalArgumentException("Cooling timer not found: " + timerId);
             }
-            this.timers = List.copyOf(updated);
-            stateStore.saveCoolingTimers(this.timers);
+            List<CoolingTimer> next = List.copyOf(updated);
+            stateStore.saveCoolingTimers(next);
+            this.timers = next;
         }
         onStateChanged.run();
     }
@@ -155,10 +158,11 @@ public final class CoolingTimerService {
             if (!found) {
                 throw new IllegalArgumentException("Cooling timer not found: " + timerId);
             }
-            this.timers = List.copyOf(updated);
+            List<CoolingTimer> next = List.copyOf(updated);
+            stateStore.saveCoolingTimers(next);
+            this.timers = next;
             lastFiredMinuteKey.remove(timerId);
             lastTriggerResults.remove(timerId);
-            stateStore.saveCoolingTimers(this.timers);
         }
         onStateChanged.run();
     }

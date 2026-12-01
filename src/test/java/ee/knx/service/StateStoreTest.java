@@ -66,5 +66,38 @@ class StateStoreTest {
         states.get("5/1/5").restore(true, Instant.now(), "1.1.11", "KNX_BUS");
         disabledStore.save(states);
         assertFalse(Files.exists(disabledFile), "Disabled StateStore must not write to disk");
+
+        // Writing over a corrupt file backs it up to .corrupt first and leaves no temp files behind
+        corruptStore.save(states);
+        assertTrue(Files.exists(dir.resolve("corrupt.json.corrupt")), "Corrupt file must be backed up before rewrite");
+        try (var stream = Files.list(dir)) {
+            assertTrue(stream.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                    "No orphan .tmp files should remain");
+        }
+        corruptStore.close();
+        disabledStore.close();
+    }
+
+    @Test
+    void coalescesAsyncSavesAndFlushesSynchronouslyOnClose(@TempDir Path dir) {
+        Path stateFile = dir.resolve("debounced-state.json");
+        Map<String, GaValueState> states = emptyStates();
+        try (StateStore store = new StateStore(stateFile, true, 60_000L)) {
+            states.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
+            store.saveAsync(states);
+            states.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
+            store.saveAsync(states);
+            // Debounce window (60s) has not elapsed yet -> file not written on every rapid change
+            assertFalse(Files.exists(stateFile));
+        }
+        // close() flushes pending coalesced save synchronously
+        assertTrue(Files.exists(stateFile));
+
+        Map<String, GaValueState> restored = emptyStates();
+        try (StateStore reader = new StateStore(stateFile, true)) {
+            reader.loadInto(restored);
+        }
+        assertEquals(Boolean.TRUE, restored.get("5/1/5").value());
+        assertEquals(Boolean.FALSE, restored.get("5/2/3").value());
     }
 }
