@@ -141,4 +141,27 @@ class ValloxProtocolTest {
         byte[] multiBytes = ValloxProtocol.encodeWriteRequest(multi);
         assertEquals(14, multiBytes.length);
     }
+
+    @Test
+    void preservesIndefiniteBoostAndDemoExtraTimers() throws Exception {
+        ByteBuffer buf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
+        short[] words = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_STATE)] = ValloxProtocol.STATE_HOME;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_BOOST_TIMER)] = (short) ValloxProtocol.TIMER_INDEFINITE;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET)] = (short) 29115; // 18.0 C
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_BOOST_AIR_TEMP_TARGET)] = (short) 28815; // 15.0 C
+        for (short w : words) {
+            buf.putShort(w);
+        }
+        ValloxProtocol.ValloxData data = ValloxProtocol.decodeReadTablesResponse(buf.array());
+        assertEquals(ValloxProtocol.TIMER_INDEFINITE, data.boostTimerMinutes());
+        assertTrue(data.isBoostIndefinite());
+        assertEquals(15.0, data.activeTargetTempC(), 0.05);
+
+        DemoValloxClient demo = new DemoValloxClient("127.0.0.1", 80);
+        demo.writeRegisters(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, ValloxProtocol.TIMER_INDEFINITE));
+        assertFalse(demo.tickMinute(), "Indefinite extra timer must not decrement on tickMinute");
+        assertEquals(ValloxProtocol.TIMER_INDEFINITE, demo.readTables().extraTimerMinutes());
+        assertTrue(demo.readTables().isExtraIndefinite());
+    }
 }

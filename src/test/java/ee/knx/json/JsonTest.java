@@ -67,6 +67,12 @@ class JsonTest {
         assertThrows(IllegalArgumentException.class, () -> Json.parse("\"\\" + "u+041\""));
         assertThrows(IllegalArgumentException.class, () -> Json.asDouble("NaN"));
         assertThrows(IllegalArgumentException.class, () -> Json.asDouble(Double.POSITIVE_INFINITY));
+        assertEquals(12, Json.asInt(12.0));
+        assertEquals(42, Json.asInt(42L));
+        assertThrows(IllegalArgumentException.class, () -> Json.asInt(12.9));
+        assertThrows(IllegalArgumentException.class, () -> Json.asInt(4294967308L));
+        assertThrows(IllegalArgumentException.class, () -> Json.asInt(Double.POSITIVE_INFINITY));
+        assertThrows(IllegalArgumentException.class, () -> Json.parse("1e309"));
         assertEquals(Boolean.TRUE, Json.asBoolean(0.5));
         assertEquals("[1,2,3]", Json.stringify(new int[] {1, 2, 3}));
     }

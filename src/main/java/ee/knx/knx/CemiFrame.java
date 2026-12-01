@@ -52,7 +52,7 @@ public record CemiFrame(
      * Parse a cEMI buffer starting at offset. Returns null if not a group-addressed L_Data.ind/L_Data.con frame.
      */
     public static CemiFrame parse(byte[] buf, int offset, int length) {
-        if (length < 11 || offset + length > buf.length) {
+        if (buf == null || offset < 0 || length < 11 || offset + length > buf.length) {
             return null;
         }
         int msgCode = buf[offset] & 0xFF;
@@ -75,12 +75,22 @@ public record CemiFrame(
         int dstRaw = ((buf[tpduOffset + 4] & 0xFF) << 8) | (buf[tpduOffset + 5] & 0xFF);
         GroupAddress dst = GroupAddress.fromRaw(dstRaw);
         int npduLen = buf[tpduOffset + 6] & 0xFF;
+        if (npduLen < 1) {
+            return null;
+        }
+        int extraEnd = tpduOffset + 8 + npduLen;
+        if (extraEnd > offset + length) {
+            return null;
+        }
         int tpciApci = ((buf[tpduOffset + 7] & 0xFF) << 8) | (buf[tpduOffset + 8] & 0xFF);
+        // Require T_Data_Group TPCI (top 6 bits must be 0)
+        if ((tpciApci & 0xFC00) != 0) {
+            return null;
+        }
         int apci = tpciApci & 0x03C0;
         int apciSmall = tpciApci & 0x003F;
 
         int extraStart = tpduOffset + 9;
-        int extraEnd = Math.min(offset + length, tpduOffset + 7 + npduLen + 1);
         byte[] extra = (extraEnd > extraStart)
                 ? Arrays.copyOfRange(buf, extraStart, extraEnd)
                 : new byte[0];

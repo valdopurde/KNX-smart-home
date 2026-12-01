@@ -82,8 +82,27 @@ class CemiFrameTest {
         assertThrows(IllegalArgumentException.class, () -> GroupAddress.parse("5/1/256"));
         assertThrows(IllegalArgumentException.class, () -> GroupAddress.parse("5/1"));
 
-        // Truncated buffer
+        // Truncated buffer, null buffer, negative offset
         assertNull(CemiFrame.parse(new byte[5], 0, 5));
+        assertNull(CemiFrame.parse(null, 0, 11));
+        byte[] valid = CemiFrame.buildGroupWriteBit(GroupAddress.parse("5/2/3"), true);
+        valid[0] = (byte) CemiFrame.L_DATA_IND;
+        assertNull(CemiFrame.parse(valid, -1, valid.length));
+
+        // npduLen == 0 -> null
+        byte[] zeroNpdu = valid.clone();
+        zeroNpdu[8] = 0x00;
+        assertNull(CemiFrame.parse(zeroNpdu, 0, zeroNpdu.length));
+
+        // Declared npduLen exceeds available buffer bytes -> null (no silent truncation)
+        byte[] truncatedPayload = valid.clone();
+        truncatedPayload[8] = 0x03; // expects 2 extra payload bytes, none present
+        assertNull(CemiFrame.parse(truncatedPayload, 0, truncatedPayload.length));
+
+        // Non-T_Data_Group TPCI (top 6 bits non-zero) -> null
+        byte[] badTpci = valid.clone();
+        badTpci[9] = 0x04;
+        assertNull(CemiFrame.parse(badTpci, 0, badTpci.length));
 
         // L_DATA_REQ is not an inbound frame -> null
         byte[] req = CemiFrame.buildGroupRead(GroupAddress.parse("5/1/8"));

@@ -113,7 +113,11 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}) {
     {
       title: "Cooling Profile",
       active: isCooling,
-      badge: isCooling ? `Active · ${vallox.extraTimerMinutes}m` : null,
+      badge: isCooling
+        ? (vallox.extraIndefinite || vallox.extraTimerMinutes === 65535
+          ? "Active"
+          : `Active · ${vallox.extraTimerMinutes}m`)
+        : null,
       badgeCls: "pill-cool",
       extractFan: fmtPct(vallox.extraExtractFanPct),
       supplyFan: fmtPct(vallox.extraSupplyFanPct),

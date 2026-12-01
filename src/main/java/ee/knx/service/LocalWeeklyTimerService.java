@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -46,6 +47,7 @@ final class LocalWeeklyTimerService<T> {
 
     private final Object lock = new Object();
     private volatile List<T> timers = List.of();
+    private int nextId = 1;
     private final Map<Integer, String> lastFiredMinuteKey = new ConcurrentHashMap<>();
     private final Map<Integer, TriggerRecord> lastTriggerRecords = new ConcurrentHashMap<>();
 
@@ -87,20 +89,25 @@ final class LocalWeeklyTimerService<T> {
 
     void loadFromStore() {
         synchronized (lock) {
-            this.timers = List.copyOf(loadFn.get());
+            List<T> loaded = List.copyOf(loadFn.get());
+            this.timers = loaded;
+            advanceNextIdLocked(loaded);
         }
     }
 
     void setTimers(List<T> initialTimers) {
         synchronized (lock) {
-            this.timers = List.copyOf(initialTimers);
+            List<T> next = List.copyOf(initialTimers);
+            this.timers = next;
+            advanceNextIdLocked(next);
         }
     }
 
     int createTimer(IntFunction<T> factory) {
         int id;
         synchronized (lock) {
-            id = timers.stream().mapToInt(idFn::apply).max().orElse(0) + 1;
+            advanceNextIdLocked(timers);
+            id = nextId++;
             List<T> updated = new ArrayList<>(timers.size() + 1);
             updated.addAll(timers);
             updated.add(factory.apply(id));
@@ -115,11 +122,16 @@ final class LocalWeeklyTimerService<T> {
     void updateTimer(int timerId, UnaryOperator<T> updater) {
         synchronized (lock) {
             boolean found = false;
+            boolean scheduleChanged = false;
             List<T> updated = new ArrayList<>(timers.size());
             for (T t : timers) {
                 if (idFn.apply(t) == timerId) {
                     found = true;
-                    updated.add(updater.apply(t));
+                    T nextTimer = updater.apply(t);
+                    scheduleChanged = !Objects.equals(hourFn.apply(t), hourFn.apply(nextTimer))
+                            || !Objects.equals(minuteFn.apply(t), minuteFn.apply(nextTimer))
+                            || !Objects.equals(daysFn.apply(t), daysFn.apply(nextTimer));
+                    updated.add(nextTimer);
                 } else {
                     updated.add(t);
                 }
@@ -130,7 +142,9 @@ final class LocalWeeklyTimerService<T> {
             List<T> next = List.copyOf(updated);
             saveFn.accept(next);
             this.timers = next;
-            lastFiredMinuteKey.remove(timerId);
+            if (scheduleChanged) {
+                lastFiredMinuteKey.remove(timerId);
+            }
         }
         onStateChanged.run();
     }
@@ -209,16 +223,36 @@ final class LocalWeeklyTimerService<T> {
             anyTriggered = true;
             try {
                 TriggerOutcome outcome = action.execute(timer);
-                lastTriggerRecords.put(id, new TriggerRecord(now.toInstant(), outcome.succeeded(), outcome.message()));
+                recordTriggerIfPresent(id, new TriggerRecord(now.toInstant(), outcome.succeeded(), outcome.message()));
             } catch (Exception ex) {
                 String detail = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                 String msg = "Failed: " + detail;
-                lastTriggerRecords.put(id, new TriggerRecord(now.toInstant(), false, msg));
+                recordTriggerIfPresent(id, new TriggerRecord(now.toInstant(), false, msg));
                 log.log(Level.WARNING, entityLabel + " '" + nameFn.apply(timer) + "' failed: " + detail);
             }
         }
         if (anyTriggered) {
             onStateChanged.run();
+        }
+    }
+
+    private void advanceNextIdLocked(List<T> list) {
+        int maxId = list.stream().mapToInt(idFn::apply).max().orElse(0);
+        if (maxId >= nextId) {
+            nextId = maxId + 1;
+        }
+    }
+
+    private void recordTriggerIfPresent(int timerId, TriggerRecord record) {
+        synchronized (lock) {
+            for (T t : timers) {
+                if (idFn.apply(t) == timerId) {
+                    lastTriggerRecords.put(timerId, record);
+                    return;
+                }
+            }
+            lastFiredMinuteKey.remove(timerId);
+            lastTriggerRecords.remove(timerId);
         }
     }
 }

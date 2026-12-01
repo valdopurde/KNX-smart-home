@@ -139,9 +139,11 @@ export function renderApartment(apt) {
 
   const ventPill = $("vent-status-pill");
   if (isCoolingRunning) {
-    setPill(ventPill, "pill-cool", `❄️ Cooling · ${cooling.remainingMinutes}m`);
+    const coolIndef = Boolean(cooling.indefinite) || cooling.remainingMinutes === 65535;
+    setPill(ventPill, "pill-cool", coolIndef ? "❄️ Cooling" : `❄️ Cooling · ${cooling.remainingMinutes}m`);
   } else if (isFireplaceRunning) {
-    const fpLabel = fireplace.indefinite ? "🔥 Fireplace" : `🔥 Fireplace · ${fireplace.remainingMinutes}m`;
+    const fpIndef = Boolean(fireplace.indefinite) || fireplace.remainingMinutes === 65535;
+    const fpLabel = fpIndef ? "🔥 Fireplace" : `🔥 Fireplace · ${fireplace.remainingMinutes}m`;
     setPill(ventPill, "pill-fireplace", fpLabel);
   } else if (apt.ventilationHome === true) {
     setPill(ventPill, "pill-ok", "Home");

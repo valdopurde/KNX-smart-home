@@ -28,7 +28,9 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
   function set(list, onlyIfEmpty = false) {
     if (onlyIfEmpty && items.length > 0) return;
     items = Array.isArray(list) ? list.slice(0, maxItems) : [];
-    renderAll();
+    if (!paused) {
+      renderAll();
+    }
   }
 
   function push(rec) {

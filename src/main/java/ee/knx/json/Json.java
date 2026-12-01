@@ -64,8 +64,26 @@ public final class Json {
 
     public static Integer asInt(Object v) {
         if (v == null) return null;
-        if (v instanceof Number n) return n.intValue();
-        return Integer.parseInt(v.toString().trim());
+        if (v instanceof Integer i) return i;
+        if (v instanceof Short || v instanceof Byte) return ((Number) v).intValue();
+        if (v instanceof Long l) {
+            if (l < Integer.MIN_VALUE || l > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("Integer out of range: " + l);
+            }
+            return l.intValue();
+        }
+        if (v instanceof Number n) {
+            double d = n.doubleValue();
+            if (!Double.isFinite(d) || Math.rint(d) != d || d < Integer.MIN_VALUE || d > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("Not an exact 32-bit integer: " + v);
+            }
+            return (int) d;
+        }
+        try {
+            return Integer.parseInt(v.toString().trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Not an integer: " + v, ex);
+        }
     }
 
     public static Double asDouble(Object v) {
@@ -368,13 +386,25 @@ public final class Json {
             }
             String numStr = s.substring(start, pos);
             if (isFloat) {
-                return Double.parseDouble(numStr);
+                double d = Double.parseDouble(numStr);
+                if (!Double.isFinite(d)) {
+                    throw new IllegalArgumentException("Number out of range at " + start + ": " + numStr);
+                }
+                return d;
             }
-            long l = Long.parseLong(numStr);
-            if (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
-                return (int) l;
+            try {
+                long l = Long.parseLong(numStr);
+                if (l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) {
+                    return (int) l;
+                }
+                return l;
+            } catch (NumberFormatException ex) {
+                double d = Double.parseDouble(numStr);
+                if (!Double.isFinite(d)) {
+                    throw new IllegalArgumentException("Number out of range at " + start + ": " + numStr);
+                }
+                return d;
             }
-            return l;
         }
 
         private Object parseLiteral(String expected, Object value) {

@@ -18,6 +18,7 @@ import {
 let state = null;
 let sseLost = false;
 let hasReceivedSseState = false;
+let stateVersion = 0;
 let lastStateAtMs = 0;
 let esRef = null;
 let wakeFetchInFlight = false;
@@ -43,7 +44,20 @@ function updateConnectionBadges() {
   }
 }
 
+function syncLogsFromSnapshot(data, onlyIfEmpty) {
+  if (Array.isArray(data.telegrams)) {
+    setTelegrams(data.telegrams, onlyIfEmpty);
+  }
+  if (Array.isArray(data.valloxEvents)) {
+    setValloxEvents(data.valloxEvents, onlyIfEmpty);
+  }
+  if (Array.isArray(data.appLogs)) {
+    setAppLogs(data.appLogs, onlyIfEmpty);
+  }
+}
+
 function renderState(nextState) {
+  stateVersion++;
   state = nextState;
   lastStateAtMs = Date.now();
   const baos = nextState.connections?.baosRest || {};
@@ -68,9 +82,7 @@ async function loadInitial() {
     if (hasReceivedSseState) {
       return;
     }
-    setTelegrams(data.telegrams || [], true);
-    setValloxEvents(data.valloxEvents || [], true);
-    setAppLogs(data.appLogs || [], true);
+    syncLogsFromSnapshot(data, true);
     renderState(data);
   } catch (e) {
     if (!hasReceivedSseState) {
@@ -119,7 +131,9 @@ function startSse() {
   esRef = connectSse({
     onOpen() {
       sseLost = false;
-      updateConnectionBadges();
+      if (state) {
+        updateConnectionBadges();
+      }
     },
     onError() {
       sseLost = true;
@@ -128,15 +142,8 @@ function startSse() {
     onState(data) {
       hasReceivedSseState = true;
       sseLost = false;
-      if (Array.isArray(data.telegrams)) {
-        setTelegrams(data.telegrams, true);
-      }
-      if (Array.isArray(data.valloxEvents)) {
-        setValloxEvents(data.valloxEvents, true);
-      }
-      if (Array.isArray(data.appLogs)) {
-        setAppLogs(data.appLogs, true);
-      }
+      // Full snapshots (initial connect / reconnect) include log arrays; resync to close any disconnect gaps.
+      syncLogsFromSnapshot(data, false);
       renderState(data);
     },
     onTelegram(rec) {
@@ -164,8 +171,17 @@ async function refreshStateAfterWake() {
   }
   if ((stale || sseLost) && !wakeFetchInFlight) {
     wakeFetchInFlight = true;
+    const versionBeforeFetch = stateVersion;
     try {
       const data = await apiGet("/api/state");
+      // Discard stale /api/state if a newer SSE state arrived while this request was in flight.
+      if (stateVersion !== versionBeforeFetch) {
+        return;
+      }
+      if (state?.timestamp && data?.timestamp && data.timestamp < state.timestamp) {
+        return;
+      }
+      syncLogsFromSnapshot(data, false);
       invalidateScheduleChart();
       renderState(data);
     } catch {

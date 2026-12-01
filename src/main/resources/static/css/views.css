@@ -390,12 +390,17 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 1000;
 }
 
 .modal-card {
   width: 100%;
   max-width: 500px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   background: var(--bg-elev);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -571,7 +576,7 @@
 
 @media (max-width: 720px) {
   .tg-line {
-    grid-template-columns: 64px 36px 1fr;
+    grid-template-columns: 58px 34px minmax(0, 1fr) auto;
   }
   .tg-line .tg-apci,
   .tg-line .tg-label {

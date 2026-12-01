@@ -225,4 +225,25 @@ describe("schedule-chart pure scheduling logic", () => {
       rolledOver: true
     });
   });
+
+  it("keeps repeated local-hour points distinct and avoids backwards slash on DST fall-back", () => {
+    // 2026-10-25 in Europe/Tallinn (or any DST fall-back day): find a day where local offset changes,
+    // or verify monotonic-ts deduplication when two distinct epochs map to the same calendar day.
+    const day = new Date(2026, 9, 25, 12, 0, 0);
+    const nowMs = day.getTime();
+    const t0 = Math.floor(new Date(2026, 9, 25, 2, 40, 0).getTime() / 1000);
+    // Construct 10-minute epoch sequence spanning 02:40 through +2h (covers repeated hour in DST zones,
+    // and stays monotonic in non-DST zones).
+    const log = [];
+    for (let i = 0; i <= 12; i++) {
+      log.push({ ts: t0 + i * 600, vannituba: 21.0 + i * 0.1 });
+    }
+    const series = buildRoomTempSeries(log, "vannituba", "sun", nowMs);
+    assert.equal(series.points.length, 13, "Distinct epoch samples must not overwrite each other");
+    for (const run of series.runs) {
+      for (let i = 1; i < run.length; i++) {
+        assert.ok(run[i].min >= run[i - 1].min, "Runs must never step backward in x-axis minutes");
+      }
+    }
+  });
 });

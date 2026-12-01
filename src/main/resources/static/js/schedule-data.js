@@ -251,11 +251,14 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
     const min = d.getHours() * 60 + d.getMinutes();
     rawPoints.push({ ts: entry.ts, min, temp: val });
   }
-  rawPoints.sort((a, b) => a.min - b.min || a.ts - b.ts);
+  // Sort chronologically so repeated local hours during DST fall-back remain distinct
+  // instead of overwriting the first pass and falsely splitting at the hour boundary.
+  rawPoints.sort((a, b) => a.ts - b.ts);
 
   const points = [];
   for (const pt of rawPoints) {
-    if (points.length && points[points.length - 1].min === pt.min) {
+    const prev = points.length ? points[points.length - 1] : null;
+    if (prev && (prev.ts === pt.ts || (prev.min === pt.min && Math.abs(pt.ts - prev.ts) < 1800))) {
       points[points.length - 1] = pt;
     } else {
       points.push(pt);
@@ -270,7 +273,9 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
     }
     const curRun = runs[runs.length - 1];
     const prev = curRun[curRun.length - 1];
-    if (Math.abs(pt.ts - prev.ts) > MAX_TEMP_LOG_GAP_SEC || pt.min - prev.min > 20) {
+    // Start a new run on outage gaps (>20m) or when local clock steps backward across DST fall-back
+    // so SVG polylines never slash backward horizontally.
+    if (Math.abs(pt.ts - prev.ts) > MAX_TEMP_LOG_GAP_SEC || pt.min < prev.min || pt.min - prev.min > 20) {
       runs.push([pt]);
     } else {
       curRun.push(pt);
@@ -295,7 +300,7 @@ export function loggedTempAtMinute(points, min, maxDistMin = 9) {
   let bestDist = maxDistMin + 0.001;
   for (const pt of points) {
     const dist = Math.abs(pt.min - min);
-    if (dist < bestDist) {
+    if (dist <= bestDist) {
       bestDist = dist;
       best = pt;
     }

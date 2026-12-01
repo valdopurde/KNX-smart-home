@@ -194,6 +194,52 @@ class BaosRestClientHttpTest {
         }
     }
 
+    @Test
+    void doesNotReauthenticateOn403AndRejectsOversizedOrPostCloseRequests(@TempDir Path dir) throws Exception {
+        Path secret = dir.resolve("secret.json");
+        Files.writeString(secret, "{\"username\":\"admin\",\"password\":\"pw\"}");
+
+        AtomicInteger loginCalls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/rest/", ex -> {
+            String path = ex.getRequestURI().getPath();
+            if ("/rest/login".equals(path)) {
+                loginCalls.incrementAndGet();
+                reply(ex, 200, "\"tok-403\"");
+                return;
+            }
+            if ("/rest/logout".equals(path)) {
+                reply(ex, 200, "");
+                return;
+            }
+            if ("/rest/forbidden".equals(path)) {
+                reply(ex, 403, "{\"error\":\"forbidden\"}");
+                return;
+            }
+            if ("/rest/huge".equals(path)) {
+                reply(ex, 200, "x".repeat(300 * 1024));
+                return;
+            }
+            reply(ex, 404, "{}");
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        try (BaosRestClient client = new BaosRestClient(base, secret)) {
+            IOException forbidden = assertThrows(IOException.class, () -> client.getJson("/rest/forbidden"));
+            assertTrue(forbidden.getMessage().contains("HTTP 403"));
+            assertEquals(1, loginCalls.get(), "HTTP 403 must not drop token and re-login");
+
+            IOException huge = assertThrows(IOException.class, () -> client.getJson("/rest/huge"));
+            assertTrue(huge.getMessage().contains("exceeded"), huge.getMessage());
+
+            client.close();
+            assertThrows(IOException.class, () -> client.getJson("/rest/device"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void reply(HttpExchange ex, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json");

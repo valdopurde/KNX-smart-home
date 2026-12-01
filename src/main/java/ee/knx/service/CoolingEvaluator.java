@@ -127,9 +127,10 @@ final class CoolingEvaluator {
             Map<String, String> discoveredRoomNames
     ) {
         if (vallox != null && vallox.extraTimerMinutes() > 0) {
+            boolean indefinite = vallox.isExtraIndefinite();
             int mins = vallox.extraTimerMinutes();
-            String label = vallox.isExtraIndefinite() ? "Cooling" : ("Cooling " + mins + "min");
-            return new CoolingService.CoolingStatus(CoolingService.STATE_RUNNING, mins, label, List.of());
+            String label = indefinite ? "Cooling" : ("Cooling " + mins + "min");
+            return new CoolingService.CoolingStatus(CoolingService.STATE_RUNNING, mins, indefinite, label, List.of());
         }
 
         List<String> reasons = new ArrayList<>();
@@ -169,9 +170,9 @@ final class CoolingEvaluator {
 
         String defaultLabel = "Cooling " + CoolingService.COOLING_DURATION_MINUTES + "min";
         if (reasons.isEmpty()) {
-            return new CoolingService.CoolingStatus(CoolingService.STATE_ENABLED, 0, defaultLabel, List.of());
+            return new CoolingService.CoolingStatus(CoolingService.STATE_ENABLED, 0, false, defaultLabel, List.of());
         }
-        return new CoolingService.CoolingStatus(CoolingService.STATE_DISABLED, 0, defaultLabel, List.copyOf(reasons));
+        return new CoolingService.CoolingStatus(CoolingService.STATE_DISABLED, 0, false, defaultLabel, List.copyOf(reasons));
     }
 
     static CoolingService.FireplaceStatus evaluateFireplace(
@@ -231,6 +232,7 @@ final class CoolingEvaluator {
         if (a == null || b == null) return true;
         return a.state() != b.state()
                 || a.extraTimerMinutes() != b.extraTimerMinutes()
+                || a.boostTimerMinutes() != b.boostTimerMinutes()
                 || a.extraTimerEnabled() != b.extraTimerEnabled()
                 || a.fireplaceTimerMinutes() != b.fireplaceTimerMinutes()
                 || a.fireplaceTimeMinutes() != b.fireplaceTimeMinutes()
@@ -250,6 +252,7 @@ final class CoolingEvaluator {
                 || Double.compare(a.exhaustAirTempC(), b.exhaustAirTempC()) != 0
                 || Double.compare(a.homeTargetTempC(), b.homeTargetTempC()) != 0
                 || Double.compare(a.awayTargetTempC(), b.awayTargetTempC()) != 0
+                || Double.compare(a.boostTargetTempC(), b.boostTargetTempC()) != 0
                 || Double.compare(a.extraTargetTempC(), b.extraTargetTempC()) != 0
                 || a.rhPct() != b.rhPct();
     }

@@ -2,7 +2,9 @@ package ee.knx.baos;
 
 import ee.knx.json.Json;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -17,6 +19,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 
 /**
@@ -26,6 +32,8 @@ import java.util.logging.Logger;
 public final class BaosRestClient implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(BaosRestClient.class.getName());
+    private static final int MAX_RESPONSE_BYTES = 256 * 1024;
+    private static final int MAX_ERROR_BODY_CHARS = 512;
 
     public record DeviceInfo(
             String name,
@@ -73,8 +81,10 @@ public final class BaosRestClient implements AutoCloseable {
     private final Path secretFile;
     private final HttpClient http;
     private final Object authLock = new Object();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final AtomicReference<String> token = new AtomicReference<>();
 
-    private volatile String token;
+    private CompletableFuture<String> inFlightLogin;
     private volatile String lastError;
     private volatile boolean connected;
 
@@ -339,6 +349,9 @@ public final class BaosRestClient implements AutoCloseable {
     private Map<String, Object> request(
             String method, String path, Map<String, Object> payload, boolean updateConnectionOn4xx
     ) throws IOException {
+        if (closed.get()) {
+            throw new IOException("BAOS REST client is closed");
+        }
         for (int attempt = 0; attempt < 2; attempt++) {
             String currentToken = ensureToken();
             String body = payload != null ? Json.stringify(payload) : null;
@@ -355,9 +368,9 @@ public final class BaosRestClient implements AutoCloseable {
                 reqBuilder.method(method, HttpRequest.BodyPublishers.noBody());
             }
 
-            HttpResponse<String> resp;
+            BoundedResponse resp;
             try {
-                resp = http.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                resp = sendBounded(reqBuilder.build(), method + " " + path);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 throw new IOException("BAOS REST request interrupted", ie);
@@ -368,16 +381,15 @@ public final class BaosRestClient implements AutoCloseable {
             }
 
             int code = resp.statusCode();
-            if ((code == 401 || code == 403) && attempt == 0) {
-                synchronized (authLock) {
-                    if (currentToken.equals(this.token)) {
-                        this.token = null;
-                    }
+            if (code == 401) {
+                token.compareAndSet(currentToken, null);
+                if (attempt == 0) {
+                    continue;
                 }
-                continue;
             }
             if (code < 200 || code >= 300) {
-                String err = "BAOS REST " + method + " " + path + " returned HTTP " + code + ": " + resp.body();
+                String err = "BAOS REST " + method + " " + path + " returned HTTP " + code
+                        + ": " + truncate(resp.body(), MAX_ERROR_BODY_CHARS);
                 if (updateConnectionOn4xx || code >= 500) {
                     this.connected = false;
                     this.lastError = err;
@@ -412,82 +424,189 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     private String ensureToken() throws IOException {
-        String t = this.token;
+        if (closed.get()) {
+            throw new IOException("BAOS REST client is closed");
+        }
+        String t = token.get();
         if (t != null && !t.isBlank()) {
             return t;
         }
+        CompletableFuture<String> loginFuture;
+        boolean leader;
         synchronized (authLock) {
-            if (this.token != null && !this.token.isBlank()) {
-                return this.token;
+            if (closed.get()) {
+                throw new IOException("BAOS REST client is closed");
             }
-            if (!Files.exists(secretFile)) {
-                String err = "Credentials file not found: " + secretFile.toAbsolutePath();
+            t = token.get();
+            if (t != null && !t.isBlank()) {
+                return t;
+            }
+            if (inFlightLogin != null) {
+                loginFuture = inFlightLogin;
+                leader = false;
+            } else {
+                loginFuture = new CompletableFuture<>();
+                inFlightLogin = loginFuture;
+                leader = true;
+            }
+        }
+        if (!leader) {
+            try {
+                return loginFuture.get();
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("BAOS login interrupted", ie);
+            } catch (ExecutionException ee) {
+                Throwable cause = ee.getCause();
+                if (cause instanceof IOException ioe) {
+                    throw ioe;
+                }
+                throw new IOException("BAOS login failed", cause);
+            }
+        }
+        try {
+            String tok = performLogin();
+            synchronized (authLock) {
+                if (inFlightLogin == loginFuture) {
+                    inFlightLogin = null;
+                }
+                if (closed.get()) {
+                    IOException closedEx = new IOException("BAOS REST client is closed");
+                    loginFuture.completeExceptionally(closedEx);
+                    throw closedEx;
+                }
+                token.set(tok);
+                this.connected = true;
+                this.lastError = null;
+            }
+            loginFuture.complete(tok);
+            LOG.info("Authenticated to BAOS REST API at " + baseUrl);
+            return tok;
+        } catch (IOException ex) {
+            synchronized (authLock) {
+                if (inFlightLogin == loginFuture) {
+                    inFlightLogin = null;
+                }
+            }
+            loginFuture.completeExceptionally(ex);
+            throw ex;
+        } catch (RuntimeException ex) {
+            synchronized (authLock) {
+                if (inFlightLogin == loginFuture) {
+                    inFlightLogin = null;
+                }
+            }
+            loginFuture.completeExceptionally(ex);
+            throw ex;
+        }
+    }
+
+    private String performLogin() throws IOException {
+        if (!Files.exists(secretFile)) {
+            String err = "Credentials file not found: " + secretFile.toAbsolutePath();
+            this.connected = false;
+            this.lastError = err;
+            throw new IOException(err);
+        }
+        String secretJson = Files.readString(secretFile, StandardCharsets.UTF_8).trim();
+        Map<String, Object> creds;
+        try {
+            creds = Json.parseObject(secretJson);
+        } catch (IllegalArgumentException parseEx) {
+            String err = "Invalid JSON in credentials file: " + parseEx.getMessage();
+            this.connected = false;
+            this.lastError = err;
+            throw new IOException(err, parseEx);
+        }
+        String username = Json.asString(creds.get("username"));
+        String password = Json.asString(creds.get("password"));
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            String err = "secret.json must contain non-blank username and password";
+            this.connected = false;
+            this.lastError = err;
+            throw new IOException(err);
+        }
+        Map<String, Object> loginPayload = new LinkedHashMap<>();
+        loginPayload.put("username", username);
+        loginPayload.put("password", password);
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/rest/login"))
+                .timeout(Duration.ofSeconds(8))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(loginPayload), StandardCharsets.UTF_8))
+                .build();
+        try {
+            BoundedResponse resp = sendBounded(req, "POST /rest/login");
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                String err = "BAOS login failed with HTTP " + resp.statusCode();
                 this.connected = false;
                 this.lastError = err;
                 throw new IOException(err);
             }
-            String secretJson = Files.readString(secretFile, StandardCharsets.UTF_8).trim();
-            Map<String, Object> creds;
-            try {
-                creds = Json.parseObject(secretJson);
-            } catch (IllegalArgumentException parseEx) {
-                String err = "Invalid JSON in credentials file: " + parseEx.getMessage();
+            String tok = resp.body() == null ? "" : resp.body().trim();
+            if (tok.startsWith("\"") && tok.endsWith("\"") && tok.length() >= 2) {
+                tok = tok.substring(1, tok.length() - 1).trim();
+            }
+            if (tok.isBlank()) {
+                String err = "BAOS login returned an empty token";
                 this.connected = false;
                 this.lastError = err;
-                throw new IOException(err, parseEx);
+                throw new IOException(err);
             }
-            if (!creds.containsKey("username") || !creds.containsKey("password")) {
-                throw new IOException("secret.json must contain username and password");
-            }
-            Map<String, Object> loginPayload = new LinkedHashMap<>();
-            loginPayload.put("username", creds.get("username"));
-            loginPayload.put("password", creds.get("password"));
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + "/rest/login"))
-                    .timeout(Duration.ofSeconds(8))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(loginPayload), StandardCharsets.UTF_8))
-                    .build();
-            try {
-                HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                    String err = "BAOS login failed with HTTP " + resp.statusCode();
-                    this.connected = false;
-                    this.lastError = err;
-                    throw new IOException(err);
-                }
-                String tok = resp.body() == null ? "" : resp.body().trim();
-                if (tok.startsWith("\"") && tok.endsWith("\"") && tok.length() >= 2) {
-                    tok = tok.substring(1, tok.length() - 1).trim();
-                }
-                if (tok.isBlank()) {
-                    String err = "BAOS login returned an empty token";
-                    this.connected = false;
-                    this.lastError = err;
-                    throw new IOException(err);
-                }
-                this.token = tok;
-                this.connected = true;
-                this.lastError = null;
-                LOG.info("Authenticated to BAOS REST API at " + baseUrl);
-                return tok;
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                throw new IOException("BAOS login interrupted", ie);
-            } catch (IOException ex) {
-                this.connected = false;
-                this.lastError = ex.getMessage();
-                throw ex;
-            }
+            return tok;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new IOException("BAOS login interrupted", ie);
+        } catch (IOException ex) {
+            this.connected = false;
+            this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            throw ex;
         }
+    }
+
+    private record BoundedResponse(int statusCode, String body) {}
+
+    private BoundedResponse sendBounded(HttpRequest req, String context) throws IOException, InterruptedException {
+        HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+        try (InputStream in = resp.body()) {
+            if (in == null) {
+                return new BoundedResponse(resp.statusCode(), "");
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(4096, MAX_RESPONSE_BYTES));
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > MAX_RESPONSE_BYTES) {
+                    throw new IOException("BAOS REST " + context + " response exceeded " + MAX_RESPONSE_BYTES + " bytes");
+                }
+                baos.write(buf, 0, n);
+            }
+            return new BoundedResponse(resp.statusCode(), baos.toString(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String truncate(String s, int maxChars) {
+        if (s == null) return "";
+        if (s.length() <= maxChars) return s;
+        return s.substring(0, maxChars) + "...(truncated)";
     }
 
     @Override
     public void close() {
-        String currentToken;
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        this.connected = false;
+        String currentToken = token.getAndSet(null);
+        CompletableFuture<String> pending;
         synchronized (authLock) {
-            currentToken = this.token;
-            this.token = null;
+            pending = inFlightLogin;
+            inFlightLogin = null;
+        }
+        if (pending != null) {
+            pending.completeExceptionally(new IOException("BAOS REST client closed"));
         }
         try {
             if (currentToken != null && !currentToken.isBlank()) {

@@ -87,6 +87,7 @@ let editingTimerKind = null; // "baos" | "cooling" | "valloxTemp" | null
 let addTimerRoomId = "vannituba";
 let addTimerBoolValue = true;
 let activeModalToken = 0;
+let activeDeleteModalToken = 0;
 
 function getDatapointKey(dp) {
   if (!dp) return "";
@@ -287,7 +288,9 @@ export function openAddTimerModal(preferredRoomId) {
 
   $("add-timer-title").textContent = "Add Weekly Timer";
   $("add-timer-subtitle").textContent = "Created active · Starts immediately";
-  $("btn-submit-add-timer").textContent = "Create Timer";
+  const submitBtn = $("btn-submit-add-timer");
+  submitBtn.textContent = "Create Timer";
+  submitBtn.disabled = false;
   $("timer-name").value = "";
   $("timer-time").value = "07:00";
   setSelectedDays(ALL_DAYS);
@@ -318,7 +321,9 @@ export function openEditTimerModal(timer) {
 
   $("add-timer-title").textContent = kindCfg.editTitle;
   $("add-timer-subtitle").textContent = kindCfg.editSubtitle;
-  $("btn-submit-add-timer").textContent = "Save Changes";
+  const submitBtn = $("btn-submit-add-timer");
+  submitBtn.textContent = "Save Changes";
+  submitBtn.disabled = false;
   $("timer-name").value = timer.description || "";
 
   const hh = String(timer.hour != null ? timer.hour : 7).padStart(2, "0");
@@ -340,13 +345,17 @@ export function openEditTimerModal(timer) {
 }
 
 function closeAddTimerModal() {
+  activeModalToken++;
   editingTimerId = null;
   editingTimerKind = null;
+  $("btn-submit-add-timer").disabled = false;
   $("modal-add-timer").classList.add("hidden");
 }
 
 export function openDeleteTimerModal(timer) {
+  activeDeleteModalToken++;
   pendingDeleteTimer = timer;
+  $("btn-confirm-delete-timer").disabled = false;
   const kindCfg = TIMER_KINDS[timer.kind] || TIMER_KINDS.baos;
   const name = timer.description || ("Timer #" + timer.id);
   const detail = `${timer.timeFormatted || "—"} · ${timer.formattedValue || timer.targetValue}`;
@@ -355,7 +364,9 @@ export function openDeleteTimerModal(timer) {
 }
 
 function closeDeleteTimerModal() {
+  activeDeleteModalToken++;
   pendingDeleteTimer = null;
+  $("btn-confirm-delete-timer").disabled = false;
   $("modal-delete-timer").classList.add("hidden");
 }
 
@@ -476,7 +487,9 @@ export function initTimerModals(getState) {
     } catch (err) {
       toast(err.message, "err");
     } finally {
-      submitBtn.disabled = false;
+      if (modalToken === activeModalToken) {
+        submitBtn.disabled = false;
+      }
     }
   });
 
@@ -490,15 +503,20 @@ export function initTimerModals(getState) {
     const t = pendingDeleteTimer;
     const kindCfg = TIMER_KINDS[t.kind] || TIMER_KINDS.baos;
     const btn = $("btn-confirm-delete-timer");
+    const deleteToken = activeDeleteModalToken;
     btn.disabled = true;
     try {
       await apiDelete(kindCfg.itemEndpoint(t.id));
-      closeDeleteTimerModal();
+      if (deleteToken === activeDeleteModalToken) {
+        closeDeleteTimerModal();
+      }
       toast(`Deleted timer "${t.description || t.id}"`);
     } catch (err) {
       toast(err.message, "err");
     } finally {
-      btn.disabled = false;
+      if (deleteToken === activeDeleteModalToken) {
+        btn.disabled = false;
+      }
     }
   });
 

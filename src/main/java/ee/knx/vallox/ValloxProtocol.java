@@ -127,6 +127,10 @@ public final class ValloxProtocol {
             return extraTimerMinutes == TIMER_INDEFINITE;
         }
 
+        public boolean isBoostIndefinite() {
+            return boostTimerMinutes == TIMER_INDEFINITE;
+        }
+
         public double activeTargetTempC() {
             if (extraTimerMinutes > 0) {
                 return extraTargetTempC;
@@ -189,7 +193,7 @@ public final class ValloxProtocol {
         return new ValloxData(
                 readReg(words, A_CYC_STATE),
                 extraTimer,
-                normalizeTimer(readReg(words, A_CYC_BOOST_TIMER)),
+                readReg(words, A_CYC_BOOST_TIMER),
                 readReg(words, A_CYC_FIREPLACE_TIMER),
                 readReg(words, A_CYC_CELL_STATE),
                 readReg(words, A_CYC_FAN_SPEED),
@@ -284,10 +288,6 @@ public final class ValloxProtocol {
 
     private static int readReg(int[] words, int addr) {
         return words[calculateOffset(addr)];
-    }
-
-    private static int normalizeTimer(int val) {
-        return val == 65535 ? 0 : val;
     }
 
     private static byte[] packLittleEndianWords(int[] words) {

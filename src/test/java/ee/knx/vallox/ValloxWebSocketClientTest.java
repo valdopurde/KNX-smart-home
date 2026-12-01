@@ -94,6 +94,46 @@ class ValloxWebSocketClientTest {
         }
     }
 
+    @Test
+    void rejectsUnexpectedOpcodeAndMaskedServerFrameAndClosedClient() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            int port = server.getLocalPort();
+            Thread serverThread = Thread.ofVirtual().start(() -> {
+                try {
+                    // Connection 1: send unexpected text frame (0x81)
+                    try (Socket s = server.accept()) {
+                        acceptHandshake(s);
+                        readClientBinaryFrame(s.getInputStream());
+                        OutputStream out = s.getOutputStream();
+                        out.write(new byte[] {(byte) 0x81, 0x02, 'h', 'i'});
+                        out.flush();
+                    }
+                    // Connection 2: send masked server binary frame (forbidden by RFC 6455 §5.1)
+                    try (Socket s = server.accept()) {
+                        acceptHandshake(s);
+                        readClientBinaryFrame(s.getInputStream());
+                        OutputStream out = s.getOutputStream();
+                        out.write(new byte[] {(byte) 0x82, (byte) 0x82, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00});
+                        out.flush();
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+
+            try (ValloxWebSocketClient client = new ValloxWebSocketClient("127.0.0.1", port)) {
+                Exception ex1 = assertThrows(java.io.IOException.class, client::readTables);
+                assertTrue(ex1.getMessage().contains("Unexpected WebSocket opcode"), ex1.getMessage());
+
+                Exception ex2 = assertThrows(java.io.IOException.class, client::readTables);
+                assertTrue(ex2.getMessage().contains("masked"), ex2.getMessage());
+
+                client.close();
+                assertThrows(java.io.IOException.class, client::readTables);
+            }
+            serverThread.join(3000);
+        }
+    }
+
     private static List<String> acceptHandshake(Socket s) throws Exception {
         BufferedReader reader = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
         List<String> headers = new ArrayList<>();

@@ -263,7 +263,7 @@ export function renderScheduleChart(
     minT = 18;
     maxT = 25;
   }
-  const yMin = Math.max(4, Math.floor(minT - 1));
+  const yMin = Math.min(33, Math.max(4, Math.floor(minT - 1)));
   const yMax = Math.min(35, Math.max(yMin + 2, Math.ceil(maxT + 1)));
 
   const xOf = (min) => padL + (min / 1440) * plotW;
@@ -340,9 +340,13 @@ export function renderScheduleChart(
   }
 
   if (isToday) {
-    const nowX = xOf(curMin).toFixed(1);
+    const rawNowX = xOf(curMin);
+    const nowX = rawNowX.toFixed(1);
+    const nowTagX = (plotW > 68
+      ? Math.min(W - padR - 34, Math.max(padL + 34, rawNowX))
+      : rawNowX).toFixed(1);
     parts.push(`<line class="chart-now-line" x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH}"/>`);
-    parts.push(`<text class="chart-now-tag" x="${nowX}" y="${padT - 5}" text-anchor="middle">NOW ${fmtMinutes(curMin)}</text>`);
+    parts.push(`<text class="chart-now-tag" x="${nowTagX}" y="${padT - 5}" text-anchor="middle">NOW ${fmtMinutes(curMin)}</text>`);
     for (const s of visibleSeries) {
       const seg = valueAtMinute(s.effectiveSegments, curMin);
       if (seg) {

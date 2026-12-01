@@ -7,6 +7,8 @@ import ee.knx.service.AppLog;
 import ee.knx.web.SseHub;
 import ee.knx.web.WebServer;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.concurrent.CountDownLatch;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.Formatter;
@@ -70,11 +72,19 @@ public final class Main {
         ch.setFormatter(new Formatter() {
             @Override
             public String format(LogRecord r) {
-                return String.format("%1$tF %1$tT [%2$-7s] %3$s - %4$s%n",
+                String line = String.format("%1$tF %1$tT [%2$-7s] %3$s - %4$s%n",
                         r.getMillis(),
                         r.getLevel().getName(),
                         AppLog.shortName(r.getLoggerName()),
                         formatMessage(r));
+                Throwable thrown = r.getThrown();
+                if (thrown == null) {
+                    return line;
+                }
+                StringWriter sw = new StringWriter();
+                sw.write(line);
+                thrown.printStackTrace(new PrintWriter(sw));
+                return sw.toString();
             }
         });
         root.addHandler(ch);

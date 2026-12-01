@@ -9,10 +9,14 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Minimal, zero-dependency RFC 6455 WebSocket client tailored for Vallox MV units (port 80).
@@ -26,12 +30,15 @@ public final class ValloxWebSocketClient implements ValloxClient {
     private static final long MAX_MESSAGE_READ_NS = TimeUnit.MILLISECONDS.toNanos(10_000L);
     private static final int MAX_MESSAGE_BYTES = 131_072;
     private static final int MAX_HANDSHAKE_HEADER_BYTES = 8_192;
+    private static final String WS_ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
     private final String host;
     private final int port;
     private final Object ioLock = new Object();
     private final SecureRandom random = new SecureRandom();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
+    private volatile Socket activeSocket = null;
     private volatile boolean connected = false;
     private volatile String lastError = null;
 
@@ -93,24 +100,47 @@ public final class ValloxWebSocketClient implements ValloxClient {
         }
     }
 
+    @Override
+    public void close() {
+        closed.set(true);
+        connected = false;
+        Socket sock = this.activeSocket;
+        if (sock != null) {
+            try {
+                sock.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
     private byte[] exchangeLocked(byte[] requestPayload) throws IOException {
+        if (closed.get()) {
+            throw new IOException("Vallox WebSocket client is closed");
+        }
         try (Socket socket = new Socket()) {
+            this.activeSocket = socket;
+            if (closed.get()) {
+                throw new IOException("Vallox WebSocket client is closed");
+            }
             socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-            socket.setSoTimeout(READ_TIMEOUT_MS);
+            long deadlineNs = System.nanoTime() + MAX_MESSAGE_READ_NS;
+            updateSoTimeout(socket, deadlineNs);
             socket.setTcpNoDelay(true);
 
             InputStream in = new BufferedInputStream(socket.getInputStream(), 4096);
             OutputStream out = socket.getOutputStream();
 
-            performHandshake(in, out);
+            performHandshake(socket, in, out, deadlineNs);
             sendMaskedFrame(out, 0x02, requestPayload);
-            byte[] response = readBinaryMessage(in, out);
+            byte[] response = readBinaryMessage(socket, in, out, deadlineNs);
             sendCloseQuietly(out);
             return response;
+        } finally {
+            this.activeSocket = null;
         }
     }
 
-    private void performHandshake(InputStream in, OutputStream out) throws IOException {
+    private void performHandshake(Socket socket, InputStream in, OutputStream out, long deadlineNs) throws IOException {
         byte[] keyBytes = new byte[16];
         random.nextBytes(keyBytes);
         String wsKey = Base64.getEncoder().encodeToString(keyBytes);
@@ -128,6 +158,9 @@ public final class ValloxWebSocketClient implements ValloxClient {
         ByteArrayOutputStream headerBuf = new ByteArrayOutputStream(256);
         int matchState = 0;
         while (headerBuf.size() < MAX_HANDSHAKE_HEADER_BYTES) {
+            if (in.available() == 0) {
+                updateSoTimeout(socket, deadlineNs);
+            }
             int b = in.read();
             if (b < 0) {
                 throw new EOFException("Vallox closed connection during WebSocket handshake");
@@ -148,10 +181,35 @@ public final class ValloxWebSocketClient implements ValloxClient {
             throw new IOException("Vallox WebSocket handshake headers exceeded " + MAX_HANDSHAKE_HEADER_BYTES + " bytes");
         }
         String headers = headerBuf.toString(StandardCharsets.US_ASCII);
-        int lineEnd = headers.indexOf("\r\n");
-        String statusLine = lineEnd > 0 ? headers.substring(0, lineEnd) : headers;
+        String[] lines = headers.split("\r\n");
+        String statusLine = lines.length > 0 ? lines[0] : headers;
         if (!statusLine.contains(" 101 ")) {
             throw new IOException("Vallox WebSocket upgrade failed: " + statusLine);
+        }
+        boolean hasUpgrade = false;
+        boolean hasConnection = false;
+        String acceptHeader = null;
+        for (int i = 1; i < lines.length; i++) {
+            int colon = lines[i].indexOf(':');
+            if (colon <= 0) continue;
+            String name = lines[i].substring(0, colon).trim().toLowerCase(Locale.ROOT);
+            String val = lines[i].substring(colon + 1).trim();
+            if ("upgrade".equals(name) && val.toLowerCase(Locale.ROOT).contains("websocket")) {
+                hasUpgrade = true;
+            } else if ("connection".equals(name) && val.toLowerCase(Locale.ROOT).contains("upgrade")) {
+                hasConnection = true;
+            } else if ("sec-websocket-accept".equals(name)) {
+                acceptHeader = val;
+            }
+        }
+        if (!hasUpgrade || !hasConnection) {
+            throw new IOException("Vallox WebSocket handshake missing Upgrade/Connection headers");
+        }
+        if (acceptHeader != null) {
+            String expectedAccept = computeWebSocketAccept(wsKey);
+            if (!expectedAccept.equals(acceptHeader)) {
+                throw new IOException("Vallox WebSocket handshake Sec-WebSocket-Accept mismatch");
+            }
         }
     }
 
@@ -186,36 +244,29 @@ public final class ValloxWebSocketClient implements ValloxClient {
         out.flush();
     }
 
-    private byte[] readBinaryMessage(InputStream in, OutputStream out) throws IOException {
+    private byte[] readBinaryMessage(Socket socket, InputStream in, OutputStream out, long deadlineNs) throws IOException {
         ByteArrayOutputStream message = new ByteArrayOutputStream(ValloxProtocol.READ_TABLES_BYTE_LEN);
         boolean collecting = false;
-        long deadlineNs = System.nanoTime() + MAX_MESSAGE_READ_NS;
 
         while (true) {
-            if (System.nanoTime() > deadlineNs) {
-                throw new IOException("Timed out reading complete Vallox WebSocket message");
-            }
-            int b0 = in.read();
-            if (b0 < 0) {
-                throw new EOFException("Unexpected EOF reading Vallox WebSocket frame");
-            }
-            int b1 = in.read();
-            if (b1 < 0) {
-                throw new EOFException("Unexpected EOF reading Vallox WebSocket length");
-            }
+            int b0 = readByte(socket, in, deadlineNs);
+            int b1 = readByte(socket, in, deadlineNs);
             if ((b0 & 0x70) != 0) {
                 throw new IOException("Unsupported WebSocket RSV bits from Vallox: 0x" + Integer.toHexString(b0 & 0x70));
             }
             boolean fin = (b0 & 0x80) != 0;
             int opcode = b0 & 0x0F;
             boolean masked = (b1 & 0x80) != 0;
+            if (masked) {
+                throw new IOException("Vallox server sent masked WebSocket frame");
+            }
             long len = b1 & 0x7F;
             if (len == 126) {
-                len = ((readByte(in) & 0xFF) << 8) | (readByte(in) & 0xFF);
+                len = ((readByte(socket, in, deadlineNs) & 0xFF) << 8) | (readByte(socket, in, deadlineNs) & 0xFF);
             } else if (len == 127) {
                 long l = 0;
                 for (int i = 0; i < 8; i++) {
-                    l = (l << 8) | (readByte(in) & 0xFF);
+                    l = (l << 8) | (readByte(socket, in, deadlineNs) & 0xFF);
                 }
                 len = l;
             }
@@ -225,16 +276,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
             if (opcode >= 0x08 && (!fin || len > 125)) {
                 throw new IOException("Invalid WebSocket control frame from Vallox (opcode=" + opcode + ", fin=" + fin + ", len=" + len + ")");
             }
-            byte[] mask = null;
-            if (masked) {
-                mask = readFully(in, 4);
-            }
-            byte[] payload = readFully(in, (int) len);
-            if (masked && mask != null) {
-                for (int i = 0; i < payload.length; i++) {
-                    payload[i] = (byte) (payload[i] ^ mask[i & 3]);
-                }
-            }
+            byte[] payload = readFully(socket, in, (int) len, deadlineNs);
 
             if (opcode == 0x08) { // Close
                 throw new EOFException("Vallox closed WebSocket before sending reply");
@@ -262,6 +304,9 @@ public final class ValloxWebSocketClient implements ValloxClient {
                 if (fin) {
                     return message.toByteArray();
                 }
+            } else {
+                throw new IOException("Unexpected WebSocket opcode from Vallox: 0x" + Integer.toHexString(opcode)
+                        + (collecting ? " during fragmented message" : ""));
             }
         }
     }
@@ -273,7 +318,29 @@ public final class ValloxWebSocketClient implements ValloxClient {
         }
     }
 
-    private static int readByte(InputStream in) throws IOException {
+    private static void updateSoTimeout(Socket socket, long deadlineNs) throws IOException {
+        long remainingNs = deadlineNs - System.nanoTime();
+        if (remainingNs <= 0) {
+            throw new IOException("Timed out reading complete Vallox WebSocket message");
+        }
+        int timeoutMs = (int) Math.min(READ_TIMEOUT_MS, Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNs)));
+        socket.setSoTimeout(timeoutMs);
+    }
+
+    private static String computeWebSocketAccept(String wsKey) {
+        try {
+            MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+            byte[] digest = sha1.digest((wsKey + WS_ACCEPT_GUID).getBytes(StandardCharsets.US_ASCII));
+            return Base64.getEncoder().encodeToString(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-1 unavailable", ex);
+        }
+    }
+
+    private static int readByte(Socket socket, InputStream in, long deadlineNs) throws IOException {
+        if (in.available() == 0) {
+            updateSoTimeout(socket, deadlineNs);
+        }
         int b = in.read();
         if (b < 0) {
             throw new EOFException("Unexpected EOF from Vallox socket");
@@ -281,10 +348,13 @@ public final class ValloxWebSocketClient implements ValloxClient {
         return b;
     }
 
-    private static byte[] readFully(InputStream in, int length) throws IOException {
+    private static byte[] readFully(Socket socket, InputStream in, int length, long deadlineNs) throws IOException {
         byte[] buf = new byte[length];
         int off = 0;
         while (off < length) {
+            if (in.available() == 0) {
+                updateSoTimeout(socket, deadlineNs);
+            }
             int n = in.read(buf, off, length - off);
             if (n < 0) {
                 throw new EOFException("Unexpected EOF after " + off + "/" + length + " bytes");

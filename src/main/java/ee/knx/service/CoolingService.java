@@ -50,6 +50,7 @@ public final class CoolingService implements AutoCloseable {
     public record CoolingStatus(
             String state,
             int remainingMinutes,
+            boolean indefinite,
             String buttonLabel,
             List<String> disabledReasons
     ) {
@@ -57,6 +58,7 @@ public final class CoolingService implements AutoCloseable {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("state", state);
             m.put("remainingMinutes", remainingMinutes);
+            m.put("indefinite", indefinite);
             m.put("buttonLabel", buttonLabel);
             m.put("disabledReasons", disabledReasons);
             return m;
@@ -764,7 +766,7 @@ public final class CoolingService implements AutoCloseable {
     private void recordReadEvent(ValloxProtocol.ValloxData d) {
         String summary = CoolingEvaluator.formatProfileLabel(d)
                 + " · " + d.cellStateLabel()
-                + " · Extra=" + d.extraTimerMinutes() + "m"
+                + " · Extra=" + (d.isExtraIndefinite() ? "∞" : d.extraTimerMinutes() + "m")
                 + (d.isFireplaceActive()
                         ? (" · Fp=" + (d.isFireplaceIndefinite() ? "∞" : d.fireplaceTimerMinutes() + "m"))
                         : "");

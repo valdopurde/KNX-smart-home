@@ -128,6 +128,12 @@ class CoolingTimerServiceTest {
             svc.checkAndTriggerDueTimers(thu2);
             assertEquals(41, vallox.readTables().extraTimerMinutes());
 
+            // Renaming the timer without changing schedule must NOT re-fire it in the same minute
+            svc.updateTimer(id, "Afternoon Cool Renamed", 42, List.of("thu"), 15, 20);
+            ZonedDateTime thu3 = ZonedDateTime.of(2026, 11, 26, 15, 20, 50, 0, ZoneId.of("UTC"));
+            svc.checkAndTriggerDueTimers(thu3);
+            assertEquals(41, vallox.readTables().extraTimerMinutes());
+
             // Safety guard: when a room is heating, a due timer skips safely and records reason
             vallox.writeRegisters(Map.of(ee.knx.vallox.ValloxProtocol.A_CYC_EXTRA_TIMER, 0));
             cooling.pollQuietly();
@@ -140,6 +146,21 @@ class CoolingTimerServiceTest {
 
             svc.deleteTimer(id2);
             assertEquals(1, svc.timers().size());
+
+            // Monotonic ID allocation: deleting the highest-ID timer must NOT reuse its ID
+            int id3 = svc.createTimer("Fresh Timer", 15, List.of("thu"), 17, 0);
+            assertTrue(id3 > id2, "Expected monotonic timer ID > " + id2 + " but got " + id3);
+            assertNull(svc.lastTriggerResult(id3), "New timer must not inherit deleted timer's trigger record");
+
+            // Indefinite Cooling status exposes indefinite=true and clean label
+            states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(false, "1.1.12", "KNX_BUS");
+            vallox.writeRegisters(Map.of(ee.knx.vallox.ValloxProtocol.A_CYC_EXTRA_TIMER,
+                    ee.knx.vallox.ValloxProtocol.TIMER_INDEFINITE));
+            cooling.pollQuietly();
+            CoolingService.CoolingStatus indefStatus = cooling.evaluate();
+            assertTrue(indefStatus.indefinite());
+            assertEquals("Cooling", indefStatus.buttonLabel());
+            assertEquals(Boolean.TRUE, indefStatus.toMap().get("indefinite"));
         }
     }
 }

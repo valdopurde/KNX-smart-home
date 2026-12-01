@@ -121,7 +121,7 @@ public final class DemoValloxClient implements ValloxClient {
 
     public synchronized boolean tickMinute() {
         boolean changed = false;
-        if (extraTimerMinutes > 0) {
+        if (extraTimerMinutes > 0 && extraTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
             extraTimerMinutes--;
             if (extraTimerMinutes == 0) {
                 cellState = ValloxProtocol.CELL_HEAT_RECOVERY;

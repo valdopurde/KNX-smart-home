@@ -157,7 +157,9 @@ public final class SnapshotBuilder {
                 vallox.put("state", vd.state());
                 vallox.put("profile", CoolingEvaluator.formatProfileLabel(vd));
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
+                vallox.put("extraIndefinite", vd.isExtraIndefinite());
                 vallox.put("fireplaceTimerMinutes", vd.fireplaceTimerMinutes());
+                vallox.put("fireplaceIndefinite", vd.isFireplaceIndefinite());
                 vallox.put("fireplaceActive", vd.isFireplaceActive());
                 vallox.put("fireplaceExtractFanPct", vd.fireplaceExtractFanPct());
                 vallox.put("fireplaceSupplyFanPct", vd.fireplaceSupplyFanPct());
