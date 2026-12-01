@@ -120,6 +120,8 @@ def write_registers(host: str, port: int, pairs: list[tuple[int, int]], timeout:
             if not chunk:
                 raise EOFError("Vallox closed socket during WebSocket handshake")
             resp_hdr.extend(chunk)
+            if len(resp_hdr) > 8192:
+                raise RuntimeError("Vallox HTTP handshake header too large")
         status_line = resp_hdr.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
         if " 101 " not in status_line:
             raise RuntimeError(f"WebSocket upgrade failed: {status_line}")
@@ -262,9 +264,9 @@ def cmd_extra_config(
 
 def cmd_faults(host: str, port: int) -> None:
     words = read_tables(host, port)
-    # g_faults block: 36865..37063 (200 words, 8 words per fault entry = 25 slots)
-    base = calculate_offset(36865)
-    fault_words = words[base : base + 199]
+    # g_faults block: 200 words (25 slots x 8 words) starting at block base offset 297 (36864..37063)
+    base = calculate_offset(36865) - 1
+    fault_words = words[base : base + 200]
     non_zero_slots = []
     for slot in range(0, len(fault_words), 8):
         entry = fault_words[slot : slot + 8]
@@ -288,6 +290,14 @@ def cmd_read_reg(host: str, port: int, addrs: list[int]) -> None:
 
 
 def cmd_write_reg(host: str, port: int, addr: int, value: int, confirmed: bool) -> None:
+    if not (0 <= value <= 65535):
+        print(f"Value {value} out of uint16 range (0..65535).", file=sys.stderr)
+        sys.exit(2)
+    try:
+        offset = calculate_offset(addr)
+    except KeyError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(2)
     if (20480 < addr <= 21782 or 40960 < addr <= 41128) and not confirmed:
         print(
             f"Refusing write to persistent settings register {addr} without --yes (flash-wear guard).",
@@ -299,7 +309,7 @@ def cmd_write_reg(host: str, port: int, addr: int, value: int, confirmed: bool) 
         sys.exit(2)
     write_registers(host, port, [(addr, value)])
     words = read_tables(host, port)
-    actual = words[calculate_offset(addr)]
+    actual = words[offset]
     print(f"Wrote register {addr} = {value} -> read back {actual}")
 
 

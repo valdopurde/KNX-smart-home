@@ -1,11 +1,6 @@
 package ee.knx.service;
 
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,8 +16,6 @@ import java.util.logging.SimpleFormatter;
 public final class AppLog {
 
     private static final int MAX_ENTRIES = 200;
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
-            .withZone(ZoneId.systemDefault());
     private static final AppLog GLOBAL = new AppLog();
 
     public record AppLogRecord(
@@ -43,10 +36,9 @@ public final class AppLog {
         }
     }
 
-    private final Deque<AppLogRecord> entries = new ArrayDeque<>(MAX_ENTRIES);
-    private final Object lock = new Object();
+    private final RingLog<AppLogRecord> ring = new RingLog<>(MAX_ENTRIES);
     private final SimpleFormatter messageFormatter = new SimpleFormatter();
-    private final ThreadLocal<Boolean> dispatching = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private final ThreadLocal<Boolean> dispatching = new ThreadLocal<>();
     private volatile Consumer<AppLogRecord> listener;
 
     public static AppLog global() {
@@ -64,46 +56,29 @@ public final class AppLog {
     public AppLogRecord record(Instant when, String level, String loggerName, String message) {
         Instant ts = when != null ? when : Instant.now();
         AppLogRecord rec = new AppLogRecord(
-                TIME_FMT.format(ts),
+                RingLog.formatTime(ts),
                 ts.toEpochMilli(),
                 level != null ? level : "INFO",
                 shortName(loggerName),
                 message != null ? message : ""
         );
-        synchronized (lock) {
-            entries.addFirst(rec);
-            while (entries.size() > MAX_ENTRIES) {
-                entries.removeLast();
-            }
-        }
+        ring.append(rec);
         Consumer<AppLogRecord> l = this.listener;
-        if (l != null && !dispatching.get()) {
-            dispatching.set(true);
+        if (l != null && !Boolean.TRUE.equals(dispatching.get())) {
+            dispatching.set(Boolean.TRUE);
             try {
                 l.accept(rec);
             } catch (Exception ignored) {
                 // Never break JUL logging if SSE broadcast throws
             } finally {
-                dispatching.set(false);
+                dispatching.remove();
             }
         }
         return rec;
     }
 
     public List<Map<String, Object>> recentMaps() {
-        synchronized (lock) {
-            List<Map<String, Object>> list = new ArrayList<>(entries.size());
-            for (AppLogRecord r : entries) {
-                list.add(r.toMap());
-            }
-            return list;
-        }
-    }
-
-    public void clear() {
-        synchronized (lock) {
-            entries.clear();
-        }
+        return ring.recentMaps(AppLogRecord::toMap);
     }
 
     public Handler createHandler() {

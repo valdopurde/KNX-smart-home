@@ -1,0 +1,148 @@
+import { $, escapeHtml, setPill } from "./ui.js";
+
+export function renderGatewayInfo(baos, tunnel, vallox = {}) {
+  setPill($("info-baos-badge"), baos.connected ? "pill-ok" : "pill-err",
+    baos.connected ? "Connected" : "Offline");
+  setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok" : "pill-err",
+    tunnel.connected ? "Connected" : "Offline");
+  if ($("info-vallox-badge")) {
+    setPill($("info-vallox-badge"), vallox.connected ? "pill-ok" : "pill-err",
+      vallox.connected ? "Connected" : "Offline");
+  }
+
+  const baosRows = [
+    ["Endpoint", baos.host || "—"],
+    ["Device", baos.deviceName || "—"],
+    ["Build", baos.buildVersion || "—"],
+    ["KNX Bus State", baos.busConnected === true ? "Connected" : (baos.busConnected === false ? "Disconnected" : "—")],
+    ["Datapoints", baos.configuredDatapoints != null ? `${baos.configuredDatapoints} / ${baos.maxDatapoints}` : "—"],
+    ["Device Time", baos.systemTime || "—"],
+    ["Time Mode / TZ", (baos.timeMode || "—") + " / " + (baos.timezone || "—")],
+    ["Last Error", baos.error || "None"]
+  ];
+  $("baos-info-dl").innerHTML = baosRows
+    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+    .join("");
+
+  const tunnelRows = [
+    ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
+    ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
+    ["Assigned Tunnel PA", tunnel.tunnelAddress || "—"],
+    ["Last Error", tunnel.error || "None"]
+  ];
+  $("tunnel-info-dl").innerHTML = tunnelRows
+    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+    .join("");
+
+  const valloxEndpoint = $("info-vallox-endpoint");
+  if (valloxEndpoint) {
+    valloxEndpoint.textContent = vallox.host ? `ws://${vallox.host}:${vallox.port || 80}/` : "—";
+  }
+
+  const valloxGeneralEl = $("vallox-general-grid");
+  const valloxModesEl = $("vallox-modes-grid");
+  if (!valloxGeneralEl || !valloxModesEl) return;
+
+  const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
+  const fmtPct = (v) => (typeof v === "number" ? `${v} %` : "—");
+  const isCooling = (vallox.extraTimerMinutes || 0) > 0;
+  const isFireplace = !isCooling && Boolean(vallox.fireplaceActive);
+  const isAwayBase = vallox.state === 1;
+  const isHomeActive = !isCooling && !isFireplace && vallox.state === 0;
+  const isAwayActive = !isCooling && !isFireplace && isAwayBase;
+
+  let plugText = null;
+  if (isFireplace) {
+    if (vallox.smartPlugError) {
+      plugText = `Polling 1m · Error: ${vallox.smartPlugError}`;
+    } else if (typeof vallox.smartPlugWatts === "number") {
+      plugText = `${vallox.smartPlugWatts.toFixed(1)} W (polling 1m)`;
+    } else {
+      plugText = "Polling every 1m (> 100W)";
+    }
+  } else if (typeof vallox.smartPlugWatts === "number") {
+    plugText = `${vallox.smartPlugWatts.toFixed(1)} W (idle)`;
+  }
+
+  const heaterText = vallox.heaterOn === true ? "Heating ON" : (vallox.heaterOn === false ? "Idle" : "—");
+  const generalItems = [
+    { label: "Active Profile", value: vallox.profile || "—" },
+    { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
+    { label: "Heater Status", value: heaterText, cls: vallox.heaterOn === true ? "is-heat" : "" },
+    { label: "Live Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
+    { label: "Outdoor Air", value: fmtDeg(vallox.outdoorAirTempC) },
+    { label: "Supply Air", value: fmtDeg(vallox.supplyAirTempC) },
+    { label: "Extract Air", value: fmtDeg(vallox.extractAirTempC) },
+    { label: "Humidity", value: vallox.rhPct != null ? `${vallox.rhPct} % RH` : "—" },
+    ...(plugText ? [{ label: "Smart Plug", value: plugText }] : []),
+    ...(vallox.error ? [{ label: "Last Error", value: vallox.error, cls: "is-err" }] : [])
+  ];
+  valloxGeneralEl.innerHTML = generalItems
+    .map((item) => `
+      <div class="vallox-stat">
+        <div class="vallox-stat-label">${escapeHtml(item.label)}</div>
+        <div class="vallox-stat-val ${item.cls || ""}">${escapeHtml(String(item.value))}</div>
+      </div>
+    `)
+    .join("");
+
+  const fpTargetBase = isAwayBase ? vallox.awayTargetTempC : vallox.homeTargetTempC;
+  const fpTargetLabel = typeof fpTargetBase === "number"
+    ? `${fpTargetBase.toFixed(1)} °C (${isAwayBase ? "Away" : "Home"})`
+    : "—";
+
+  const modes = [
+    {
+      title: "Home",
+      active: isHomeActive,
+      badge: isHomeActive ? "Active" : null,
+      badgeCls: "pill-ok",
+      extractFan: fmtPct(vallox.homeSpeedPct),
+      supplyFan: fmtPct(vallox.homeSpeedPct),
+      targetTemp: fmtDeg(vallox.homeTargetTempC)
+    },
+    {
+      title: "Away",
+      active: isAwayActive,
+      badge: isAwayActive ? "Active" : null,
+      badgeCls: "pill-away",
+      extractFan: fmtPct(vallox.awaySpeedPct),
+      supplyFan: fmtPct(vallox.awaySpeedPct),
+      targetTemp: fmtDeg(vallox.awayTargetTempC)
+    },
+    {
+      title: "Cooling Profile",
+      active: isCooling,
+      badge: isCooling ? `Active · ${vallox.extraTimerMinutes}m` : null,
+      badgeCls: "pill-cool",
+      extractFan: fmtPct(vallox.extraExtractFanPct),
+      supplyFan: fmtPct(vallox.extraSupplyFanPct),
+      targetTemp: fmtDeg(vallox.extraTargetTempC)
+    },
+    {
+      title: "Fireplace Mode",
+      active: isFireplace,
+      badge: isFireplace ? (vallox.profile || "Active") : null,
+      badgeCls: "pill-heat",
+      extractFan: fmtPct(vallox.fireplaceExtractFanPct),
+      supplyFan: fmtPct(vallox.fireplaceSupplyFanPct),
+      targetTemp: fpTargetLabel
+    }
+  ];
+
+  valloxModesEl.innerHTML = modes
+    .map((m) => `
+      <div class="vallox-mode-card ${m.active ? "is-active" : ""}">
+        <div class="vallox-mode-head">
+          <span class="vallox-mode-title">${escapeHtml(m.title)}</span>
+          ${m.badge ? `<span class="pill ${m.badgeCls}">${escapeHtml(m.badge)}</span>` : ""}
+        </div>
+        <dl class="vallox-mode-kv">
+          <dt>Extract Fan</dt><dd>${escapeHtml(m.extractFan)}</dd>
+          <dt>Supply Fan</dt><dd>${escapeHtml(m.supplyFan)}</dd>
+          <dt>Target Temp</dt><dd>${escapeHtml(m.targetTemp)}</dd>
+        </dl>
+      </div>
+    `)
+    .join("");
+}

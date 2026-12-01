@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { describe, it, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 
 function createFakeTarget() {
@@ -33,10 +33,23 @@ const fakeWin = createFakeTarget();
 globalThis.document = fakeDoc;
 globalThis.window = fakeWin;
 
+const realDateNow = Date.now;
+let fakeNow = 10_000;
+Date.now = () => fakeNow;
+
 const { initTouchScrollGuard } = await import("../../main/resources/static/js/ui.js");
 initTouchScrollGuard();
 
 describe("global touch-scroll click guard", () => {
+  beforeEach(() => {
+    // Advance clock past the 280ms cooldown and reset pointer session between tests
+    fakeNow += 1_000;
+    fakeDoc.dispatch("pointerdown", { pointerType: "mouse" });
+  });
+
+  after(() => {
+    Date.now = realDateNow;
+  });
   it("allows clean stationary touch taps", () => {
     fakeDoc.dispatch("touchstart", { touches: [{ clientX: 100, clientY: 200 }] });
     fakeDoc.dispatch("touchmove", { touches: [{ clientX: 103, clientY: 202 }] });

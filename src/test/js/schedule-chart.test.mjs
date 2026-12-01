@@ -1,13 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-
-// Provide minimal browser globals so schedule-chart.js can be imported directly under Node.
-globalThis.document ??= {
-  getElementById: () => null,
-  querySelectorAll: () => []
-};
-
-const {
+import {
   areaPathFromSegments,
   buildCoolingSchedule,
   buildRoomSchedule,
@@ -20,7 +13,7 @@ const {
   resolveScheduleDay,
   stepPathFromSegments,
   valueAtMinute
-} = await import("../../main/resources/static/js/schedule-chart.js");
+} from "../../main/resources/static/js/schedule-data.js";
 
 describe("schedule-chart pure scheduling logic", () => {
   it("returns constant line when a room has no active setpoint timers", () => {

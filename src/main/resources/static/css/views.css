@@ -30,16 +30,6 @@
   gap: 6px;
 }
 
-.inline-input {
-  width: 68px;
-  padding: 4px 7px;
-  border-radius: 7px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-subtle);
-  color: var(--text);
-  font-size: 0.8rem;
-}
-
 .telegram-log {
   background: #070c18;
   color: #cbd5e1;
@@ -101,6 +91,14 @@
 .app-lvl-FINE,
 .app-lvl-FINER,
 .app-lvl-FINEST  { color: #94a3b8; }
+
+.log-empty {
+  color: #64748b;
+}
+
+.log-muted {
+  color: #94a3b8;
+}
 
 .info-grid {
   display: grid;
@@ -342,6 +340,11 @@
 .switch input:checked + .switch-track::before {
   transform: translateX(18px);
   background: #ffffff;
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .timer-row-disabled {
@@ -586,9 +589,6 @@
   }
   .app-log-line .app-log-logger {
     display: none;
-  }
-  .temps-row.dual {
-    grid-template-columns: 1fr 1fr;
   }
   .form-row-2 {
     grid-template-columns: 1fr;

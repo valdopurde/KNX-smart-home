@@ -50,16 +50,16 @@ def extract_sample(words: tuple[int, ...]) -> dict:
 
     state_raw = reg(4609)
     cell_raw = reg(4616)
-    extra_min = 0 if reg(4614) == 65535 else reg(4614)
-    boost_min = 0 if reg(4612) == 65535 else reg(4612)
-    fp_min = 0 if reg(4613) == 65535 else reg(4613)
+    extra_min = reg(4614)
+    boost_min = reg(4612)
+    fp_min = reg(4613)
 
     if extra_min > 0:
-        profile = f"Extra({extra_min}m)"
+        profile = "Extra(inf)" if extra_min == 65535 else f"Extra({extra_min}m)"
     elif boost_min > 0:
-        profile = f"Boost({boost_min}m)"
+        profile = "Boost(inf)" if boost_min == 65535 else f"Boost({boost_min}m)"
     elif fp_min > 0:
-        profile = f"Fire({fp_min}m)"
+        profile = "Fire(inf)" if fp_min == 65535 else f"Fire({fp_min}m)"
     else:
         profile = STATE_NAMES.get(state_raw, f"State({state_raw})")
 

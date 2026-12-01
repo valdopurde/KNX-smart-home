@@ -120,6 +120,9 @@ public final class StateStore implements AutoCloseable {
         }
         fileLock.lock();
         try {
+            if (initializedFromDisk) {
+                return cachedCoolingTimers;
+            }
             Map<String, Object> root = readRootQuietly();
             if (root == null) return List.of();
             List<CoolingTimer> timers = parseCoolingTimers(root.get("coolingTimers"));
@@ -150,6 +153,9 @@ public final class StateStore implements AutoCloseable {
         }
         fileLock.lock();
         try {
+            if (initializedFromDisk) {
+                return cachedValloxTempTimers;
+            }
             Map<String, Object> root = readRootQuietly();
             if (root == null) return List.of();
             List<ValloxTempTimer> timers = parseValloxTempTimers(root.get("valloxTempTimers"));
@@ -368,33 +374,27 @@ public final class StateStore implements AutoCloseable {
         }
         List<CoolingTimer> out = new ArrayList<>(list.size());
         for (Object item : list) {
-            Map<String, Object> m = Json.asObject(item);
-            if (m == null) continue;
-            Integer id = Json.asInt(m.get("id"));
-            String name = Json.asString(m.get("name"));
-            Boolean enabled = Json.asBoolean(m.get("enabled"));
-            Integer duration = Json.asInt(m.get("durationMinutes"));
-            Integer hour = Json.asInt(m.get("hour"));
-            Integer minute = Json.asInt(m.get("minute"));
-            List<Object> rawDays = Json.asList(m.get("daysOfWeek"));
-            if (id == null || name == null || name.isBlank() || duration == null
-                    || duration < CoolingTimer.MIN_DURATION_MINUTES || duration > CoolingTimer.MAX_DURATION_MINUTES
-                    || hour == null || hour < 0 || hour > 23
-                    || minute == null || minute < 0 || minute > 59
-                    || rawDays == null || rawDays.isEmpty()) {
-                continue;
-            }
-            List<String> days = new ArrayList<>();
-            for (Object d : rawDays) {
-                if (d != null) {
-                    String s = d.toString().trim().toLowerCase(java.util.Locale.ROOT);
-                    if (TimerService.ORDERED_DAYS.contains(s) && !days.contains(s)) {
-                        days.add(s);
-                    }
+            try {
+                Map<String, Object> m = Json.asObject(item);
+                if (m == null) continue;
+                Integer id = Json.asInt(m.get("id"));
+                String name = Json.asString(m.get("name"));
+                Boolean enabled = Json.asBoolean(m.get("enabled"));
+                Integer duration = Json.asInt(m.get("durationMinutes"));
+                Integer hour = Json.asInt(m.get("hour"));
+                Integer minute = Json.asInt(m.get("minute"));
+                List<String> days = WeeklySchedule.normalizeLenientDays(Json.asList(m.get("daysOfWeek")));
+                if (id == null || name == null || name.isBlank() || name.trim().length() > 64 || duration == null
+                        || duration < CoolingTimer.MIN_DURATION_MINUTES || duration > CoolingTimer.MAX_DURATION_MINUTES
+                        || hour == null || hour < 0 || hour > 23
+                        || minute == null || minute < 0 || minute > 59
+                        || days.isEmpty()) {
+                    continue;
                 }
+                out.add(new CoolingTimer(id, name.trim(), !Boolean.FALSE.equals(enabled), duration, days, hour, minute));
+            } catch (RuntimeException ignored) {
+                // Skip individual malformed entry
             }
-            if (days.isEmpty()) continue;
-            out.add(new CoolingTimer(id, name.trim(), !Boolean.FALSE.equals(enabled), duration, List.copyOf(days), hour, minute));
         }
         return List.copyOf(out);
     }
@@ -422,34 +422,29 @@ public final class StateStore implements AutoCloseable {
         }
         List<ValloxTempTimer> out = new ArrayList<>(list.size());
         for (Object item : list) {
-            Map<String, Object> m = Json.asObject(item);
-            if (m == null) continue;
-            Integer id = Json.asInt(m.get("id"));
-            String name = Json.asString(m.get("name"));
-            Boolean enabled = Json.asBoolean(m.get("enabled"));
-            Double tempC = Json.asDouble(m.get("targetTempC"));
-            Integer hour = Json.asInt(m.get("hour"));
-            Integer minute = Json.asInt(m.get("minute"));
-            List<Object> rawDays = Json.asList(m.get("daysOfWeek"));
-            if (id == null || name == null || name.isBlank() || tempC == null
-                    || tempC < ValloxTempTimer.MIN_TEMP_C || tempC > ValloxTempTimer.MAX_TEMP_C
-                    || hour == null || hour < 0 || hour > 23
-                    || minute == null || minute < 0 || minute > 59
-                    || rawDays == null || rawDays.isEmpty()) {
-                continue;
-            }
-            List<String> days = new ArrayList<>();
-            for (Object d : rawDays) {
-                if (d != null) {
-                    String s = d.toString().trim().toLowerCase(java.util.Locale.ROOT);
-                    if (TimerService.ORDERED_DAYS.contains(s) && !days.contains(s)) {
-                        days.add(s);
-                    }
+            try {
+                Map<String, Object> m = Json.asObject(item);
+                if (m == null) continue;
+                Integer id = Json.asInt(m.get("id"));
+                String name = Json.asString(m.get("name"));
+                Boolean enabled = Json.asBoolean(m.get("enabled"));
+                Double tempC = Json.asDouble(m.get("targetTempC"));
+                Integer hour = Json.asInt(m.get("hour"));
+                Integer minute = Json.asInt(m.get("minute"));
+                List<String> days = WeeklySchedule.normalizeLenientDays(Json.asList(m.get("daysOfWeek")));
+                if (id == null || name == null || name.isBlank() || name.trim().length() > 64 || tempC == null
+                        || !Double.isFinite(tempC)
+                        || tempC < ValloxTempTimer.MIN_TEMP_C || tempC > ValloxTempTimer.MAX_TEMP_C
+                        || hour == null || hour < 0 || hour > 23
+                        || minute == null || minute < 0 || minute > 59
+                        || days.isEmpty()) {
+                    continue;
                 }
+                double rounded = Math.round(tempC * 2.0) / 2.0;
+                out.add(new ValloxTempTimer(id, name.trim(), !Boolean.FALSE.equals(enabled), rounded, days, hour, minute));
+            } catch (RuntimeException ignored) {
+                // Skip individual malformed entry
             }
-            if (days.isEmpty()) continue;
-            double rounded = Math.round(tempC * 2.0) / 2.0;
-            out.add(new ValloxTempTimer(id, name.trim(), !Boolean.FALSE.equals(enabled), rounded, List.copyOf(days), hour, minute));
         }
         return List.copyOf(out);
     }

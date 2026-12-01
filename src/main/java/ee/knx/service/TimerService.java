@@ -12,11 +12,9 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -25,8 +23,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class TimerService {
 
-    public static final List<String> ORDERED_DAYS = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun");
-    private static final Set<String> VALID_DAYS = Set.copyOf(ORDERED_DAYS);
+    public static final List<String> ORDERED_DAYS = WeeklySchedule.ORDERED_DAYS;
 
     private record ValidatedWeeklyTimer(
             String name,
@@ -293,23 +290,7 @@ public final class TimerService {
     private ValidatedWeeklyTimer validateWeeklyTimer(
             String rawName, int dpId, Object rawValue, List<String> rawDays, int hour, int minute
     ) {
-        String name = rawName == null ? "" : rawName.trim();
-        if (name.isEmpty()) {
-            throw new IllegalArgumentException("Timer name is required");
-        }
-        if (name.length() > 64) {
-            throw new IllegalArgumentException("Timer name must be 64 characters or fewer");
-        }
-        if (hour < 0 || hour > 23) {
-            throw new IllegalArgumentException("Hour must be between 0 and 23");
-        }
-        if (minute < 0 || minute > 59) {
-            throw new IllegalArgumentException("Minute must be between 0 and 59");
-        }
-        List<String> normalizedDays = normalizeDays(rawDays);
-        if (normalizedDays.isEmpty()) {
-            throw new IllegalArgumentException("Select at least one day of the week");
-        }
+        WeeklySchedule.ValidatedCommon common = WeeklySchedule.validateCommon(rawName, rawDays, hour, minute);
 
         GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(dpId);
         if (spec == null || !spec.writable()) {
@@ -325,10 +306,13 @@ public final class TimerService {
         if (spec.dpt() == DptType.DPT_9_001) {
             double v = (Double) normalizedVal;
             if (v < ApartmentController.MIN_SETPOINT_C || v > ApartmentController.MAX_SETPOINT_C) {
-                throw new IllegalArgumentException("Target temperature must be between 18.0 and 26.0 °C");
+                throw new IllegalArgumentException(String.format(Locale.ROOT,
+                        "Target temperature must be between %.1f and %.1f °C",
+                        ApartmentController.MIN_SETPOINT_C, ApartmentController.MAX_SETPOINT_C));
             }
         }
-        return new ValidatedWeeklyTimer(name, spec, effectiveDpId, normalizedVal, normalizedDays, hour, minute);
+        return new ValidatedWeeklyTimer(
+                common.name(), spec, effectiveDpId, normalizedVal, common.days(), common.hour(), common.minute());
     }
 
     private List<BaosRestClient.BaosTimer> safeFetchTimers() {
@@ -348,28 +332,6 @@ public final class TimerService {
             }
         }
         return true;
-    }
-
-    private static List<String> normalizeDays(List<String> rawDays) {
-        if (rawDays == null || rawDays.isEmpty()) {
-            return List.of();
-        }
-        Set<String> selected = new LinkedHashSet<>();
-        for (String d : rawDays) {
-            if (d == null) continue;
-            String clean = d.trim().toLowerCase(Locale.ROOT);
-            if (!VALID_DAYS.contains(clean)) {
-                throw new IllegalArgumentException("Invalid day of week: " + d);
-            }
-            selected.add(clean);
-        }
-        List<String> ordered = new ArrayList<>();
-        for (String day : ORDERED_DAYS) {
-            if (selected.contains(day)) {
-                ordered.add(day);
-            }
-        }
-        return List.copyOf(ordered);
     }
 
     private static BaosRestClient.BaosTimer demoTimer(

@@ -13,7 +13,6 @@ public final class ValloxProtocol {
 
     public static final int CMD_READ_TABLES = 246;
     public static final int CMD_WRITE_DATA = 249;
-    public static final int CMD_READ_DATA = 250;
 
     public static final int REPLY_ACK = 245;
     public static final int REPLY_DATA_SEND = 248;
@@ -42,7 +41,6 @@ public final class ValloxProtocol {
     public static final int A_CYC_EXTRA_AIR_TEMP_TARGET = 20493;
     public static final int A_CYC_EXTRA_EXTR_FAN = 20494;
     public static final int A_CYC_EXTRA_SUPP_FAN = 20495;
-    public static final int A_CYC_EXTRA_TIME = 20496;
     public static final int A_CYC_AWAY_SPEED_SETTING = 20501;
     public static final int A_CYC_AWAY_AIR_TEMP_TARGET = 20502;
     public static final int A_CYC_HOME_SPEED_SETTING = 20507;

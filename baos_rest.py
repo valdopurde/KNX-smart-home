@@ -29,7 +29,7 @@ class BaosRestClient:
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.read().decode("utf-8").strip()
+            return resp.read().decode("utf-8").strip().strip('"')
 
     def request(self, method: str, path: str, payload: dict | None = None) -> dict:
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -62,8 +62,8 @@ class BaosRestClient:
 def parse_value(raw: str) -> bool | int | float | str:
     """Parse CLI string into bool, int, float, or string."""
     lower = raw.lower()
-    if lower in ("true", "on", "1"):
-        return True if lower in ("true", "on") else 1
+    if lower in ("true", "on"):
+        return True
     if lower in ("false", "off"):
         return False
     try:
@@ -145,9 +145,17 @@ def cmd_set_dp(client: BaosRestClient, dp_id: int, raw_value: str) -> None:
     print(f"Set DP {dp_id} = {val!r} -> {res}")
 
 
+UNSAFE_BUS_READ_DPS = frozenset({1, 2})  # GA 5/0/2 (Comfort mode): bus read can overwrite Bathroom to Away
+
+
 def cmd_read_dp(client: BaosRestClient, dp_id: int, bus_read: bool) -> None:
     """Read a datapoint value, optionally requesting a KNX bus read (command=4)."""
     if bus_read:
+        if dp_id in UNSAFE_BUS_READ_DPS:
+            raise ValueError(
+                f"Refusing --bus-read on DP {dp_id} (5/0/2 Comfort mode): "
+                "BAOS GroupValueResponse can overwrite Bathroom to Away. Read without --bus-read instead."
+            )
         client.put("/rest/datapoints/values", {"datapoints_values": [{"id": dp_id, "value": 0}], "command": 4})
     res = client.get(f"/rest/datapoints/values?start={dp_id}&count=1")
     print(json.dumps(res.get("datapoints_values", []), indent=2))

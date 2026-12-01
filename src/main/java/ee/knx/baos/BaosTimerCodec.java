@@ -7,6 +7,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -42,7 +43,7 @@ public final class BaosTimerCodec {
             if (dow != null && !dow.isBlank()) {
                 List<String> parsedDays = new ArrayList<>();
                 for (String part : dow.split(",")) {
-                    String clean = part.trim().toLowerCase();
+                    String clean = part.trim().toLowerCase(Locale.ROOT);
                     if (!clean.isEmpty()) parsedDays.add(clean);
                 }
                 days = List.copyOf(parsedDays);
@@ -107,17 +108,22 @@ public final class BaosTimerCodec {
             boolean enabled,
             Map<String, Object> configuration
     ) {
-        // Strip empty end_date ("") if present — BAOS 777 does not fire cron timers that contain end_date: "".
-        Map<String, Object> trig = Json.asObject(configuration.get("trigger"));
+        // Strip empty end_date ("") on a shallow copy so caller-owned maps are never mutated in place.
+        Map<String, Object> configCopy = new LinkedHashMap<>(configuration);
+        Map<String, Object> trig = Json.asObject(configCopy.get("trigger"));
         Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
         if (tp != null && "".equals(tp.get("end_date"))) {
-            tp.remove("end_date");
+            Map<String, Object> tpCopy = new LinkedHashMap<>(tp);
+            tpCopy.remove("end_date");
+            Map<String, Object> trigCopy = new LinkedHashMap<>(trig);
+            trigCopy.put("parameters", tpCopy);
+            configCopy.put("trigger", trigCopy);
         }
 
         Map<String, Object> timer = new LinkedHashMap<>();
         timer.put("id", timerId);
         timer.put("enabled", enabled);
-        timer.put("configuration", configuration);
+        timer.put("configuration", configCopy);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("timers", List.of(timer));

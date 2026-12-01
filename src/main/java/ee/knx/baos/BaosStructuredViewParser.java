@@ -1,10 +1,14 @@
 package ee.knx.baos;
 
 import ee.knx.json.Json;
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.GroupAddressSpec;
+import ee.knx.model.RoomId;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -26,11 +30,11 @@ public final class BaosStructuredViewParser {
             for (Object item : rawGroups) {
                 Map<String, Object> m = Json.asObject(item);
                 if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
+                Integer id = safeInt(m.get("id"));
                 String name = Json.asString(m.get("name"));
                 if (name != null) name = name.trim();
-                Integer parent = m.containsKey("parent") ? Json.asInt(m.get("parent"))
-                        : (m.containsKey("parent_id") ? Json.asInt(m.get("parent_id")) : null);
+                Integer parent = m.containsKey("parent") ? safeInt(m.get("parent"))
+                        : (m.containsKey("parent_id") ? safeInt(m.get("parent_id")) : null);
                 if (id != null && name != null && !name.isEmpty()) {
                     groups.add(new BaosRestClient.RoomGroup(id, name, parent));
                     namesById.put(id, name);
@@ -46,21 +50,21 @@ public final class BaosStructuredViewParser {
             for (Object item : rawFunctions) {
                 Map<String, Object> fn = Json.asObject(item);
                 if (fn == null) continue;
-                Integer roomId = Json.asInt(fn.get("room"));
-                if (roomId == null || !namesById.containsKey(roomId)) continue;
+                Integer roomGroupId = safeInt(fn.get("room"));
+                if (roomGroupId == null || !namesById.containsKey(roomGroupId)) continue;
                 List<Object> dps = Json.asList(fn.get("function_datapoints"));
                 if (dps == null) continue;
                 for (Object dpObj : dps) {
-                    Integer dp = Json.asInt(dpObj);
+                    Integer dp = safeInt(dpObj);
                     if (dp == null) continue;
-                    if (dp == 4 || dp == 5) {
-                        roomGroupIds.putIfAbsent("vannituba", roomId);
-                    } else if (dp == 7 || dp == 8) {
-                        roomGroupIds.putIfAbsent("elutuba", roomId);
-                    } else if (dp == 10 || dp == 11) {
-                        roomGroupIds.putIfAbsent("magamistuba", roomId);
-                    } else if ((dp == 1 || dp == 2 || dp == 19 || dp == 20) && apartmentGroupId == null) {
-                        apartmentGroupId = roomId;
+                    GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(dp);
+                    if (spec == null) continue;
+                    if (spec.room() == RoomId.APARTMENT) {
+                        if (apartmentGroupId == null) {
+                            apartmentGroupId = roomGroupId;
+                        }
+                    } else {
+                        roomGroupIds.putIfAbsent(spec.room().id(), roomGroupId);
                     }
                 }
             }
@@ -86,6 +90,14 @@ public final class BaosStructuredViewParser {
 
         String apartmentName = resolveApartmentName(roomsResp, groups, namesById, apartmentGroupId);
         return new BaosRestClient.StructuredView(apartmentName, List.copyOf(groups), Map.copyOf(roomDisplayNames));
+    }
+
+    private static Integer safeInt(Object v) {
+        try {
+            return Json.asInt(v);
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     private static String resolveApartmentName(
@@ -130,12 +142,15 @@ public final class BaosStructuredViewParser {
     }
 
     private static boolean isKnownSpecificRoom(String name) {
-        String lower = name.trim().toLowerCase();
-        return "vannituba".equals(lower)
-                || "bathroom".equals(lower)
-                || "elutuba".equals(lower)
-                || "living room".equals(lower)
-                || "magamistuba".equals(lower)
-                || "bedroom".equals(lower);
+        String lower = name.trim().toLowerCase(Locale.ROOT);
+        for (RoomId room : RoomId.values()) {
+            if (room == RoomId.APARTMENT) continue;
+            if (room.id().equals(lower)
+                    || room.displayName().toLowerCase(Locale.ROOT).equals(lower)
+                    || room.englishName().toLowerCase(Locale.ROOT).equals(lower)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

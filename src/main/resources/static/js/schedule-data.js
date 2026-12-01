@@ -1,0 +1,304 @@
+import { ALL_DAYS, DAY_LABELS } from "./ui.js";
+
+export const VALLOX_TARGET_ID = "vallox-target";
+export const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve if samples are > 20 min apart
+export const TEMP_LOG_RETENTION_MS = 7 * 24 * 3600 * 1000;
+export const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+export function resolveScheduleDay(selectedDay, lastTodayKey, currentTodayKey) {
+  if (currentTodayKey !== lastTodayKey) {
+    return { selectedDay: currentTodayKey, lastTodayKey: currentTodayKey, rolledOver: true };
+  }
+  return { selectedDay, lastTodayKey, rolledOver: false };
+}
+
+export function fmtMinutes(min) {
+  const clamped = Math.max(0, Math.min(1440, Math.round(min)));
+  if (clamped === 1440) return "24:00";
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function timerRunsOnDay(t, dayKey) {
+  if (!Array.isArray(t.daysOfWeek) || t.daysOfWeek.length === 0) return true;
+  return t.daysOfWeek.some((d) => String(d).toLowerCase() === dayKey);
+}
+
+function timerSortKey(t) {
+  return (t.hour || 0) * 3600 + (t.minute || 0) * 60 + (typeof t.second === "number" ? t.second : 0);
+}
+
+export function buildRoomSchedule(room, allTimers, dayKey, isToday, curMin) {
+  const roomTimers = (allTimers || []).filter((t) =>
+    t.enabled === true &&
+    t.roomId === room.id &&
+    t.dpt === "9.001" &&
+    typeof t.targetValue === "number" &&
+    typeof t.hour === "number" &&
+    typeof t.minute === "number"
+  );
+
+  if (!roomTimers.length) {
+    const sp = typeof room.setpoint === "number" ? room.setpoint : null;
+    const segs = sp != null
+      ? [{ start: 0, end: 1440, temp: sp, label: "No active timers (constant)", isManual: false }]
+      : [];
+    return { room, timerCount: 0, scheduledSegments: segs, effectiveSegments: segs, transitions: [] };
+  }
+
+  const dayIdx = ALL_DAYS.indexOf(dayKey);
+  let initialTemp = typeof room.setpoint === "number" ? room.setpoint : roomTimers[0].targetValue;
+  let initialLabel = "Carry-over";
+  for (let offset = 1; offset <= 7; offset++) {
+    const prevKey = ALL_DAYS[(dayIdx - offset + 7) % 7];
+    const prevTimers = roomTimers.filter((t) => timerRunsOnDay(t, prevKey));
+    if (prevTimers.length) {
+      prevTimers.sort((a, b) => timerSortKey(a) - timerSortKey(b));
+      const lastPrev = prevTimers[prevTimers.length - 1];
+      initialTemp = lastPrev.targetValue;
+      initialLabel = `${lastPrev.description || "Timer"} (${DAY_LABELS[prevKey]} ${fmtMinutes(lastPrev.hour * 60 + lastPrev.minute)})`;
+      break;
+    }
+  }
+
+  const dayTimers = roomTimers
+    .filter((t) => timerRunsOnDay(t, dayKey))
+    .sort((a, b) => timerSortKey(a) - timerSortKey(b));
+
+  const dedupEvents = [];
+  for (const t of dayTimers) {
+    const min = Math.max(0, Math.min(1439, t.hour * 60 + t.minute));
+    const ev = { min, temp: t.targetValue, label: t.description || `Timer #${t.id}` };
+    if (dedupEvents.length && dedupEvents[dedupEvents.length - 1].min === min) {
+      dedupEvents[dedupEvents.length - 1] = ev;
+    } else {
+      dedupEvents.push(ev);
+    }
+  }
+
+  const scheduled = [];
+  let curStart = 0;
+  let curTemp = initialTemp;
+  let curLabel = initialLabel;
+  for (const ev of dedupEvents) {
+    if (ev.min > curStart) {
+      scheduled.push({ start: curStart, end: ev.min, temp: curTemp, label: curLabel, isManual: false });
+    }
+    curStart = ev.min;
+    curTemp = ev.temp;
+    curLabel = `${ev.label} (${fmtMinutes(ev.min)})`;
+  }
+  if (curStart < 1440) {
+    scheduled.push({ start: curStart, end: 1440, temp: curTemp, label: curLabel, isManual: false });
+  }
+
+  let effective = scheduled;
+  if (isToday && typeof room.setpoint === "number") {
+    const activeIdx = scheduled.findIndex((seg) => curMin >= seg.start && curMin < seg.end);
+    if (activeIdx >= 0 && Math.abs(room.setpoint - scheduled[activeIdx].temp) >= 0.05) {
+      const seg = scheduled[activeIdx];
+      const nextSegs = [];
+      for (let i = 0; i < scheduled.length; i++) {
+        if (i !== activeIdx) {
+          nextSegs.push(scheduled[i]);
+        } else {
+          if (curMin > seg.start) nextSegs.push({ ...seg, end: curMin });
+          const untilText = seg.end < 1440 ? `Manual override until ${fmtMinutes(seg.end)}` : "Manual override";
+          nextSegs.push({ start: curMin, end: seg.end, temp: room.setpoint, label: untilText, isManual: true });
+        }
+      }
+      effective = nextSegs;
+    }
+  }
+
+  return {
+    room,
+    timerCount: roomTimers.length,
+    scheduledSegments: scheduled,
+    effectiveSegments: effective,
+    transitions: dedupEvents
+  };
+}
+
+export function stepPathFromSegments(segments, xOf, yOf) {
+  if (!segments.length) return "";
+  let d = `M ${xOf(segments[0].start).toFixed(1)} ${yOf(segments[0].temp).toFixed(1)}`;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (i > 0) d += ` L ${xOf(seg.start).toFixed(1)} ${yOf(seg.temp).toFixed(1)}`;
+    d += ` L ${xOf(seg.end).toFixed(1)} ${yOf(seg.temp).toFixed(1)}`;
+  }
+  return d;
+}
+
+export function areaPathFromSegments(segments, xOf, yOf, baseY) {
+  if (!segments.length) return "";
+  const line = stepPathFromSegments(segments, xOf, yOf);
+  const lastEnd = xOf(segments[segments.length - 1].end).toFixed(1);
+  const firstStart = xOf(segments[0].start).toFixed(1);
+  return `${line} L ${lastEnd} ${baseY.toFixed(1)} L ${firstStart} ${baseY.toFixed(1)} Z`;
+}
+
+export function valueAtMinute(segments, min) {
+  if (!segments.length) return null;
+  for (const seg of segments) {
+    if (min >= seg.start && min < seg.end) return seg;
+  }
+  return segments[segments.length - 1];
+}
+
+export function buildValloxTempSchedule(valloxInfo, valloxTempTimers, dayKey, isToday, curMin) {
+  const currentTarget = typeof valloxInfo?.homeTargetTempC === "number"
+    ? valloxInfo.homeTargetTempC
+    : (typeof valloxInfo?.targetTempC === "number" ? valloxInfo.targetTempC : null);
+  const pseudoRoom = {
+    id: VALLOX_TARGET_ID,
+    name: "Vallox Target",
+    setpoint: currentTarget
+  };
+  const normalizedTimers = (valloxTempTimers || []).map((t) => ({
+    ...t,
+    roomId: VALLOX_TARGET_ID,
+    dpt: "9.001",
+    targetValue: typeof t.targetTempC === "number" ? t.targetTempC : t.targetValue
+  }));
+  return buildRoomSchedule(pseudoRoom, normalizedTimers, dayKey, isToday, curMin);
+}
+
+export function buildCoolingSchedule(coolingTimers, dayKey) {
+  const active = (coolingTimers || []).filter((t) =>
+    t.enabled === true &&
+    typeof t.hour === "number" &&
+    typeof t.minute === "number" &&
+    typeof t.durationMinutes === "number" &&
+    t.durationMinutes > 0
+  );
+  if (!active.length) return [];
+
+  const windows = [];
+  const dayIdx = ALL_DAYS.indexOf(dayKey);
+  if (dayIdx >= 0) {
+    const prevKey = ALL_DAYS[(dayIdx - 1 + 7) % 7];
+    for (const t of active) {
+      if (!timerRunsOnDay(t, prevKey)) continue;
+      const startMin = t.hour * 60 + t.minute;
+      const endMin = startMin + t.durationMinutes;
+      if (endMin > 1440) {
+        const carryEnd = Math.min(1440, endMin - 1440);
+        windows.push({
+          id: t.id,
+          start: 0,
+          end: carryEnd,
+          durationMinutes: t.durationMinutes,
+          label: t.description || `Cooling #${t.id}`,
+          fullRangeLabel: `${DAY_LABELS[prevKey]} ${fmtMinutes(startMin)}–${fmtMinutes(carryEnd)}`,
+          isCarryOver: true
+        });
+      }
+    }
+  }
+
+  for (const t of active) {
+    if (!timerRunsOnDay(t, dayKey)) continue;
+    const startMin = Math.max(0, Math.min(1439, t.hour * 60 + t.minute));
+    const rawEnd = startMin + t.durationMinutes;
+    const endMin = Math.min(1440, rawEnd);
+    const rangeEndLabel = rawEnd > 1440 ? `${fmtMinutes(rawEnd - 1440)} (+1d)` : fmtMinutes(endMin);
+    windows.push({
+      id: t.id,
+      start: startMin,
+      end: endMin,
+      durationMinutes: t.durationMinutes,
+      label: t.description || `Cooling #${t.id}`,
+      fullRangeLabel: `${fmtMinutes(startMin)}–${rangeEndLabel}`,
+      isCarryOver: false
+    });
+  }
+
+  windows.sort((a, b) => a.start - b.start || a.end - b.end || (a.id || 0) - (b.id || 0));
+  return windows;
+}
+
+export function coolingAtMinute(coolingWindows, min) {
+  if (!Array.isArray(coolingWindows) || !coolingWindows.length) return [];
+  return coolingWindows.filter((w) => min >= w.start && min < w.end);
+}
+
+export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
+  if (!Array.isArray(roomTempLog) || !roomTempLog.length) {
+    return { roomId, points: [], runs: [] };
+  }
+  const targetDayIdx = JS_DAY_TO_KEY.indexOf(dayKey);
+  if (targetDayIdx < 0) {
+    return { roomId, points: [], runs: [] };
+  }
+  const nowDate = new Date(nowMs);
+  const daysBack = (nowDate.getDay() - targetDayIdx + 7) % 7;
+  const targetDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - daysBack);
+  const targetY = targetDate.getFullYear();
+  const targetM = targetDate.getMonth();
+  const targetD = targetDate.getDate();
+
+  const cutoffSec = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 1000);
+  const rawPoints = [];
+  for (const entry of roomTempLog) {
+    if (!entry || typeof entry.ts !== "number" || entry.ts < cutoffSec) continue;
+    const val = entry[roomId];
+    if (typeof val !== "number" || Number.isNaN(val)) continue;
+    const d = new Date(entry.ts * 1000);
+    if (d.getFullYear() !== targetY || d.getMonth() !== targetM || d.getDate() !== targetD) continue;
+    const min = d.getHours() * 60 + d.getMinutes();
+    rawPoints.push({ ts: entry.ts, min, temp: val });
+  }
+  rawPoints.sort((a, b) => a.min - b.min || a.ts - b.ts);
+
+  const points = [];
+  for (const pt of rawPoints) {
+    if (points.length && points[points.length - 1].min === pt.min) {
+      points[points.length - 1] = pt;
+    } else {
+      points.push(pt);
+    }
+  }
+
+  const runs = [];
+  for (const pt of points) {
+    if (!runs.length) {
+      runs.push([pt]);
+      continue;
+    }
+    const curRun = runs[runs.length - 1];
+    const prev = curRun[curRun.length - 1];
+    if (Math.abs(pt.ts - prev.ts) > MAX_TEMP_LOG_GAP_SEC || pt.min - prev.min > 20) {
+      runs.push([pt]);
+    } else {
+      curRun.push(pt);
+    }
+  }
+
+  return { roomId, points, runs };
+}
+
+export function polylinePathFromPoints(points, xOf, yOf) {
+  if (!Array.isArray(points) || points.length < 2) return "";
+  let d = `M ${xOf(points[0].min).toFixed(1)} ${yOf(points[0].temp).toFixed(1)}`;
+  for (let i = 1; i < points.length; i++) {
+    d += ` L ${xOf(points[i].min).toFixed(1)} ${yOf(points[i].temp).toFixed(1)}`;
+  }
+  return d;
+}
+
+export function loggedTempAtMinute(points, min, maxDistMin = 9) {
+  if (!Array.isArray(points) || !points.length) return null;
+  let best = null;
+  let bestDist = maxDistMin + 0.001;
+  for (const pt of points) {
+    const dist = Math.abs(pt.min - min);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = pt;
+    }
+  }
+  return best;
+}

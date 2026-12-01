@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import urllib.error
 import urllib.request
 
 
@@ -31,7 +30,17 @@ def login(base_url: str, secret_path: Path) -> str:
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
-        return resp.read().decode("utf-8").strip()
+        return resp.read().decode("utf-8").strip().strip('"')
+
+
+def logout(base_url: str, headers: dict[str, str]) -> None:
+    """Best-effort logout from /rest/logout so BAOS session slots are freed."""
+    try:
+        req = urllib.request.Request(f"{base_url}/rest/logout", headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except Exception:
+        pass
 
 
 def get_datapoint_value(base_url: str, dp_id: int) -> dict | None:
@@ -53,43 +62,46 @@ def main() -> None:
     token = login(base_url, args.secret)
     headers = {"Authorization": f"Token token={token}"}
 
-    rooms = {
-        r["id"]: r["name"]
-        for r in api_get(f"{base_url}/rest/structured/views/rooms", headers).get("groups", [])
-    }
-    functions = api_get(f"{base_url}/rest/structured/functions", headers).get("functions", [])
-    descriptions = {
-        d["id"]: d
-        for d in api_get(f"{base_url}/rest/datapoints/descriptions", headers).get("datapoints_descriptions", [])
-    }
-    addresses = {
-        a["id"]: a.get("addresses", [])
-        for a in api_get(f"{base_url}/rest/datapoints/addresses", headers).get("datapoints_addresses", [])
-    }
+    try:
+        rooms = {
+            r["id"]: r["name"]
+            for r in api_get(f"{base_url}/rest/structured/views/rooms", headers).get("groups", [])
+        }
+        functions = api_get(f"{base_url}/rest/structured/functions", headers).get("functions", [])
+        descriptions = {
+            d["id"]: d
+            for d in api_get(f"{base_url}/rest/datapoints/descriptions", headers).get("datapoints_descriptions", [])
+        }
+        addresses = {
+            a["id"]: a.get("addresses", [])
+            for a in api_get(f"{base_url}/rest/datapoints/addresses", headers).get("datapoints_addresses", [])
+        }
 
-    print("Functions & Datapoints:")
-    seen_dps: set[int] = set()
-    for fn in functions:
-        room_name = rooms.get(fn.get("room"), f"Room {fn.get('room')}")
-        print(f"\n[{fn['id']}] {fn['name']} (room: {room_name}, type: {fn['type']})")
-        for dp_id in fn.get("function_datapoints", []):
-            seen_dps.add(dp_id)
-            desc = descriptions.get(dp_id, {})
-            addrs = ", ".join(addresses.get(dp_id, [])) or "-"
-            val_info = get_datapoint_value(base_url, dp_id)
-            val = val_info.get("Value") if val_info else "?"
-            dpt = desc.get("datapoint_type", "?")
-            print(f"  DP {dp_id:>2} | GA: {addrs:<8} | DPT: {dpt:<6} | Value: {val}")
+        print("Functions & Datapoints:")
+        seen_dps: set[int] = set()
+        for fn in functions:
+            room_name = rooms.get(fn.get("room"), f"Room {fn.get('room')}")
+            print(f"\n[{fn['id']}] {fn['name']} (room: {room_name}, type: {fn['type']})")
+            for dp_id in fn.get("function_datapoints", []):
+                seen_dps.add(dp_id)
+                desc = descriptions.get(dp_id, {})
+                addrs = ", ".join(addresses.get(dp_id, [])) or "-"
+                val_info = get_datapoint_value(base_url, dp_id)
+                val = val_info.get("Value") if val_info else "?"
+                dpt = desc.get("datapoint_type", "?")
+                print(f"  DP {dp_id:>2} | GA: {addrs:<8} | DPT: {dpt:<6} | Value: {val}")
 
-    unassigned = sorted(set(descriptions) - seen_dps)
-    if unassigned:
-        print("\nUnassigned Datapoints:")
-        for dp_id in unassigned:
-            desc = descriptions[dp_id]
-            addrs = ", ".join(addresses.get(dp_id, [])) or "-"
-            val_info = get_datapoint_value(base_url, dp_id)
-            val = val_info.get("Value") if val_info else "?"
-            print(f"  DP {dp_id:>2} | GA: {addrs:<8} | DPT: {desc.get('datapoint_type', '?'):<6} | Value: {val}")
+        unassigned = sorted(set(descriptions) - seen_dps)
+        if unassigned:
+            print("\nUnassigned Datapoints:")
+            for dp_id in unassigned:
+                desc = descriptions[dp_id]
+                addrs = ", ".join(addresses.get(dp_id, [])) or "-"
+                val_info = get_datapoint_value(base_url, dp_id)
+                val = val_info.get("Value") if val_info else "?"
+                print(f"  DP {dp_id:>2} | GA: {addrs:<8} | DPT: {desc.get('datapoint_type', '?'):<6} | Value: {val}")
+    finally:
+        logout(base_url, headers)
 
 
 if __name__ == "__main__":

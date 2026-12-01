@@ -51,30 +51,6 @@ export function fmtTemp(v) {
   return typeof v === "number" ? v.toFixed(1) : "—";
 }
 
-export function fmtTime(iso) {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  } catch {
-    return iso;
-  }
-}
-
-export function fmtRelativeTime(iso) {
-  if (!iso) return "—";
-  const ts = new Date(iso).getTime();
-  if (Number.isNaN(ts)) return "—";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec === 0) return "now";
-  if (diffSec < 60) return `${diffSec} sec ago`;
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return mins === 1 ? "1 min ago" : `${mins} mins ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return hrs === 1 ? "1 hr ago" : `${hrs} hrs ago`;
-  const days = Math.floor(hrs / 24);
-  return days === 1 ? "1 day ago" : `${days} days ago`;
-}
-
 export function initThemeAndTabs() {
   const savedTheme = localStorage.getItem("knx-theme") || "dark";
   document.documentElement.setAttribute("data-theme", savedTheme);

@@ -24,6 +24,7 @@ class ValloxWebSocketClientTest {
     void exchangesMinimalRfc6455ReadTablesAndWriteExtraTimerFrames() throws Exception {
         AtomicReference<List<String>> capturedHeaders = new AtomicReference<>();
         AtomicReference<byte[]> capturedWritePayload = new AtomicReference<>();
+        AtomicReference<Throwable> serverErr = new AtomicReference<>();
 
         try (ServerSocket server = new ServerSocket(0)) {
             int port = server.getLocalPort();
@@ -64,8 +65,8 @@ class ValloxWebSocketClientTest {
                                 .array();
                         sendServerBinaryFrame(s.getOutputStream(), ack);
                     }
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
+                } catch (Throwable t) {
+                    serverErr.set(t);
                 }
             });
 
@@ -88,6 +89,8 @@ class ValloxWebSocketClientTest {
                 assertEquals(25, le.getShort() & 0xFFFF);
             }
             serverThread.join(3000);
+            assertFalse(serverThread.isAlive(), "Mock Vallox server thread should have terminated");
+            assertNull(serverErr.get(), "Mock Vallox server thread failed");
         }
     }
 

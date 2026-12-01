@@ -1,15 +1,15 @@
 import { apiGet, apiPost, connectSse } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
-import { initScheduleChart, invalidateScheduleChart, renderScheduleChart } from "./schedule-chart.js";
+import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
 import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
+import { renderGatewayInfo } from "./gateway-info.js";
 import {
   initBusMonitor,
   pushAppLog,
   pushTelegram,
   pushValloxEvent,
-  renderBaosInfo,
   setAppLogs,
   setTelegrams,
   setValloxEvents
@@ -55,17 +55,10 @@ function renderState(nextState) {
 
   renderApartment(nextState.apartment || {});
   renderRooms(nextState.rooms || []);
-  renderScheduleChart(
-    nextState.rooms || [],
-    nextState.timers || [],
-    nextState.coolingTimers || [],
-    nextState.valloxTempTimers || [],
-    vallox,
-    nextState.roomTempLog || []
-  );
+  renderScheduleChartFromState(nextState);
   renderTimers(nextState.timers || [], nextState.coolingTimers || [], nextState.valloxTempTimers || []);
   renderSettings(vallox);
-  renderBaosInfo(baos, tunnel, vallox);
+  renderGatewayInfo(baos, tunnel, vallox);
 }
 
 async function loadInitial() {
@@ -111,14 +104,7 @@ refreshBtn.addEventListener("click", async () => {
 
 setInterval(() => {
   if (state) {
-    renderScheduleChart(
-      state.rooms || [],
-      state.timers || [],
-      state.coolingTimers || [],
-      state.valloxTempTimers || [],
-      state.connections?.vallox || null,
-      state.roomTempLog || []
-    );
+    renderScheduleChartFromState(state);
   }
 }, 60000);
 
@@ -169,14 +155,7 @@ function startSse() {
 async function refreshStateAfterWake() {
   invalidateScheduleChart();
   if (state) {
-    renderScheduleChart(
-      state.rooms || [],
-      state.timers || [],
-      state.coolingTimers || [],
-      state.valloxTempTimers || [],
-      state.connections?.vallox || null,
-      state.roomTempLog || []
-    );
+    renderScheduleChartFromState(state);
   }
   const stale = Date.now() - lastStateAtMs > 65000;
   // On mobile sleep/network handoff, EventSource may stay stuck in OPEN on a dead TCP socket:

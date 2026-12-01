@@ -18,34 +18,46 @@ function findRoomCard(roomId) {
   return document.querySelector(`.room-card[data-room="${escapeSelectorVal(roomId)}"]`);
 }
 
+async function setVentilationMode(home) {
+  const modeLabel = home ? "Home" : "Away";
+  const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
+  const wasFireplace = getStateRef()?.apartment?.fireplace?.state === "RUNNING";
+  try {
+    await apiPost("/api/apartment/ventilation", { home });
+    if (wasCooling) toast(`Stopped Cooling & set Ventilation to ${modeLabel}`);
+    else if (wasFireplace) toast(`Stopped Fireplace & set Ventilation to ${modeLabel}`);
+    else toast(`Ventilation set to ${modeLabel} (5/0/3)`);
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
+function renderVentActionBtn(btn, { isRunning, isEnabled, label, activeClass, tooltipText }) {
+  if (!btn) return;
+  btn.textContent = label;
+  if (isRunning) {
+    btn.className = `seg-btn ${activeClass}`;
+    btn.setAttribute("aria-disabled", "false");
+    btn.setAttribute("aria-pressed", "true");
+    btn.removeAttribute("data-tooltip");
+  } else if (isEnabled) {
+    btn.className = "seg-btn";
+    btn.setAttribute("aria-disabled", "false");
+    btn.setAttribute("aria-pressed", "false");
+    btn.removeAttribute("data-tooltip");
+  } else {
+    btn.className = "seg-btn seg-btn-disabled";
+    btn.setAttribute("aria-disabled", "true");
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("data-tooltip", tooltipText);
+  }
+}
+
 export function initDashboard(getState) {
   getStateRef = getState;
 
-  $("btn-vent-home").addEventListener("click", async () => {
-    const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
-    const wasFireplace = getStateRef()?.apartment?.fireplace?.state === "RUNNING";
-    try {
-      await apiPost("/api/apartment/ventilation", { home: true });
-      if (wasCooling) toast("Stopped Cooling & set Ventilation to Home");
-      else if (wasFireplace) toast("Stopped Fireplace & set Ventilation to Home");
-      else toast("Ventilation set to Home (5/0/3)");
-    } catch (e) {
-      toast(e.message, "err");
-    }
-  });
-
-  $("btn-vent-away").addEventListener("click", async () => {
-    const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
-    const wasFireplace = getStateRef()?.apartment?.fireplace?.state === "RUNNING";
-    try {
-      await apiPost("/api/apartment/ventilation", { home: false });
-      if (wasCooling) toast("Stopped Cooling & set Ventilation to Away");
-      else if (wasFireplace) toast("Stopped Fireplace & set Ventilation to Away");
-      else toast("Ventilation set to Away (5/0/3)");
-    } catch (e) {
-      toast(e.message, "err");
-    }
-  });
+  $("btn-vent-home").addEventListener("click", () => setVentilationMode(true));
+  $("btn-vent-away").addEventListener("click", () => setVentilationMode(false));
 
   $("btn-vent-cooling").addEventListener("click", async () => {
     const cooling = getStateRef()?.apartment?.cooling;
@@ -141,48 +153,24 @@ export function renderApartment(apt) {
   $("btn-vent-home").className = "seg-btn" + (!isCoolingRunning && !isFireplaceRunning && apt.ventilationHome === true ? " active-home" : "");
   $("btn-vent-away").className = "seg-btn" + (!isCoolingRunning && !isFireplaceRunning && apt.ventilationHome === false ? " active-away" : "");
 
-  const coolBtn = $("btn-vent-cooling");
-  coolBtn.textContent = cooling.buttonLabel || "Cooling 25min";
-  if (isCoolingRunning) {
-    coolBtn.className = "seg-btn active-cooling";
-    coolBtn.setAttribute("aria-disabled", "false");
-    coolBtn.setAttribute("aria-pressed", "true");
-    coolBtn.removeAttribute("data-tooltip");
-  } else if (cooling.state === "ENABLED") {
-    coolBtn.className = "seg-btn";
-    coolBtn.setAttribute("aria-disabled", "false");
-    coolBtn.setAttribute("aria-pressed", "false");
-    coolBtn.removeAttribute("data-tooltip");
-  } else {
-    coolBtn.className = "seg-btn seg-btn-disabled";
-    coolBtn.setAttribute("aria-disabled", "true");
-    coolBtn.setAttribute("aria-pressed", "false");
-    const reasons = cooling.disabledReasons?.length
-      ? cooling.disabledReasons.map((r) => `• ${r}`).join("\n")
-      : "• Cooling conditions not met";
-    coolBtn.setAttribute("data-tooltip", `Cooling disabled:\n${reasons}`);
-  }
+  const coolingReasons = cooling.disabledReasons?.length
+    ? cooling.disabledReasons.map((r) => `• ${r}`).join("\n")
+    : "• Cooling conditions not met";
+  renderVentActionBtn($("btn-vent-cooling"), {
+    isRunning: isCoolingRunning,
+    isEnabled: cooling.state === "ENABLED",
+    label: cooling.buttonLabel || "Cooling 25min",
+    activeClass: "active-cooling",
+    tooltipText: `Cooling disabled:\n${coolingReasons}`
+  });
 
-  const fpBtn = $("btn-vent-fireplace");
-  if (fpBtn) {
-    fpBtn.textContent = fireplace.buttonLabel || "Fireplace";
-    if (isFireplaceRunning) {
-      fpBtn.className = "seg-btn active-fireplace";
-      fpBtn.setAttribute("aria-disabled", "false");
-      fpBtn.setAttribute("aria-pressed", "true");
-      fpBtn.removeAttribute("data-tooltip");
-    } else if (fireplace.state === "ENABLED") {
-      fpBtn.className = "seg-btn";
-      fpBtn.setAttribute("aria-disabled", "false");
-      fpBtn.setAttribute("aria-pressed", "false");
-      fpBtn.removeAttribute("data-tooltip");
-    } else {
-      fpBtn.className = "seg-btn seg-btn-disabled";
-      fpBtn.setAttribute("aria-disabled", "true");
-      fpBtn.setAttribute("aria-pressed", "false");
-      fpBtn.setAttribute("data-tooltip", `Fireplace disabled:\n• ${fireplace.disabledReason || "Vallox ventilation data is missing"}`);
-    }
-  }
+  renderVentActionBtn($("btn-vent-fireplace"), {
+    isRunning: isFireplaceRunning,
+    isEnabled: fireplace.state === "ENABLED",
+    label: fireplace.buttonLabel || "Fireplace",
+    activeClass: "active-fireplace",
+    tooltipText: `Fireplace disabled:\n• ${fireplace.disabledReason || "Vallox ventilation data is missing"}`
+  });
   refreshActiveTooltip();
 }
 

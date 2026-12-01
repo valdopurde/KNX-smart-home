@@ -126,19 +126,7 @@ public final class SnapshotBuilder {
             vallox.put("error", vc.lastError());
             if (vd != null) {
                 vallox.put("state", vd.state());
-                String profile;
-                if (vd.isExtraIndefinite()) {
-                    profile = "Cooling";
-                } else if (vd.extraTimerMinutes() > 0) {
-                    profile = "Cooling (" + vd.extraTimerMinutes() + "m)";
-                } else if (vd.isFireplaceIndefinite()) {
-                    profile = "Fireplace";
-                } else if (vd.isFireplaceActive()) {
-                    profile = "Fireplace (" + vd.fireplaceTimerMinutes() + "m)";
-                } else {
-                    profile = vd.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away";
-                }
-                vallox.put("profile", profile);
+                vallox.put("profile", CoolingEvaluator.formatProfileLabel(vd));
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
                 vallox.put("fireplaceTimerMinutes", vd.fireplaceTimerMinutes());
                 vallox.put("fireplaceActive", vd.isFireplaceActive());
@@ -204,9 +192,7 @@ public final class SnapshotBuilder {
                 if (b) homeCount++;
             }
         }
-        boolean anyHeating = Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HEATING))
-                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HEATING))
-                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_HEATING));
+        boolean anyHeating = CoolingEvaluator.anyRoomHeating(states);
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("title", apartmentTitle);

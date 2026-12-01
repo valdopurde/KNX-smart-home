@@ -310,211 +310,177 @@ public final class WebServer implements AutoCloseable {
         }
     }
 
-    private record TimerRequest(
-            String name,
-            int dpId,
-            Object value,
-            List<String> days,
-            int hour,
-            int minute) {
+    private record TimerCommonFields(String name, List<String> days, int hour, int minute) {}
+
+    private interface TimerItemOps {
+        void update(int id, Map<String, Object> body) throws IOException;
+        void setEnabled(int id, boolean enabled) throws IOException;
+        void delete(int id) throws IOException;
     }
 
-    private static TimerRequest parseTimerRequest(HttpExchange ex) throws IOException {
-        Map<String, Object> body = readJsonBody(ex);
+    private static TimerCommonFields parseTimerCommon(Map<String, Object> body, String requiredMsg) {
         String name = Json.asString(body.get("name"));
-        Integer dpId = Json.asInt(body.get("dpId"));
-        Object value = body.get("value");
         Integer hour = Json.asInt(body.get("hour"));
         Integer minute = Json.asInt(body.get("minute"));
         List<Object> rawDays = Json.asList(body.get("days"));
-        if (name == null || dpId == null || value == null || hour == null || minute == null || rawDays == null) {
-            throw new IllegalArgumentException(
-                    "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required");
+        if (name == null || hour == null || minute == null || rawDays == null) {
+            throw new IllegalArgumentException(requiredMsg);
         }
         List<String> days = rawDays.stream().map(String::valueOf).toList();
-        return new TimerRequest(name, dpId, value, days, hour, minute);
+        return new TimerCommonFields(name, days, hour, minute);
+    }
+
+    private void handleTimerCrudItem(
+            HttpExchange ex, String method, String path, String prefix, String idLabel, TimerItemOps ops
+    ) throws IOException {
+        String rest = path.substring(prefix.length());
+        String[] parts = rest.split("/");
+        int timerId;
+        try {
+            timerId = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException nfe) {
+            sendError(ex, 400, "Invalid " + idLabel + ": " + parts[0]);
+            return;
+        }
+        if (parts.length == 1 && "PUT".equals(method)) {
+            ops.update(timerId, readJsonBody(ex));
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
+            return;
+        }
+        if (parts.length == 1 && "DELETE".equals(method)) {
+            ops.delete(timerId);
+            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
+            return;
+        }
+        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
+            Map<String, Object> body = readJsonBody(ex);
+            Boolean enabled = Json.asBoolean(body.get("enabled"));
+            if (enabled == null) {
+                sendError(ex, 400, "Missing boolean field 'enabled'");
+                return;
+            }
+            ops.setEnabled(timerId, enabled);
+            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
+            return;
+        }
+        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
     }
 
     private void handleCreateTimer(HttpExchange ex) throws IOException {
-        TimerRequest req = parseTimerRequest(ex);
-        int id = controller.createWeeklyTimer(req.name(), req.dpId(), req.value(), req.days(), req.hour(),
-                req.minute());
-        Map<String, Object> resp = new LinkedHashMap<>();
-        resp.put("ok", true);
-        resp.put("id", id);
-        sendJson(ex, 201, resp);
+        Map<String, Object> body = readJsonBody(ex);
+        String msg = "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required";
+        TimerCommonFields c = parseTimerCommon(body, msg);
+        Integer dpId = Json.asInt(body.get("dpId"));
+        Object value = body.get("value");
+        if (dpId == null || value == null) {
+            throw new IllegalArgumentException(msg);
+        }
+        int id = controller.createWeeklyTimer(c.name(), dpId, value, c.days(), c.hour(), c.minute());
+        sendJson(ex, 201, Map.of("ok", true, "id", id));
     }
 
     private void handleTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        String rest = path.substring("/api/timers/".length());
-        String[] parts = rest.split("/");
-        int timerId;
-        try {
-            timerId = Integer.parseInt(parts[0]);
-        } catch (NumberFormatException nfe) {
-            sendError(ex, 400, "Invalid timer id: " + parts[0]);
-            return;
-        }
-        if (parts.length == 1 && "PUT".equals(method)) {
-            TimerRequest req = parseTimerRequest(ex);
-            controller.updateWeeklyTimer(timerId, req.name(), req.dpId(), req.value(), req.days(), req.hour(),
-                    req.minute());
-            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
-            return;
-        }
-        if (parts.length == 1 && "DELETE".equals(method)) {
-            controller.deleteTimer(timerId);
-            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
-            return;
-        }
-        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
-            Map<String, Object> body = readJsonBody(ex);
-            Boolean enabled = Json.asBoolean(body.get("enabled"));
-            if (enabled == null) {
-                sendError(ex, 400, "Missing boolean field 'enabled'");
-                return;
+        String msg = "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required";
+        handleTimerCrudItem(ex, method, path, "/api/timers/", "timer id", new TimerItemOps() {
+            @Override
+            public void update(int id, Map<String, Object> body) throws IOException {
+                TimerCommonFields c = parseTimerCommon(body, msg);
+                Integer dpId = Json.asInt(body.get("dpId"));
+                Object value = body.get("value");
+                if (dpId == null || value == null) {
+                    throw new IllegalArgumentException(msg);
+                }
+                controller.updateWeeklyTimer(id, c.name(), dpId, value, c.days(), c.hour(), c.minute());
             }
-            controller.setTimerEnabled(timerId, enabled);
-            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
-            return;
-        }
-        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
-    }
 
-    private record CoolingTimerRequest(
-            String name,
-            int durationMinutes,
-            List<String> days,
-            int hour,
-            int minute) {
-    }
+            @Override
+            public void setEnabled(int id, boolean enabled) throws IOException {
+                controller.setTimerEnabled(id, enabled);
+            }
 
-    private static CoolingTimerRequest parseCoolingTimerRequest(HttpExchange ex) throws IOException {
-        Map<String, Object> body = readJsonBody(ex);
-        String name = Json.asString(body.get("name"));
-        Integer duration = Json.asInt(body.get("durationMinutes"));
-        Integer hour = Json.asInt(body.get("hour"));
-        Integer minute = Json.asInt(body.get("minute"));
-        List<Object> rawDays = Json.asList(body.get("days"));
-        if (name == null || duration == null || hour == null || minute == null || rawDays == null) {
-            throw new IllegalArgumentException(
-                    "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required");
-        }
-        List<String> days = rawDays.stream().map(String::valueOf).toList();
-        return new CoolingTimerRequest(name, duration, days, hour, minute);
+            @Override
+            public void delete(int id) throws IOException {
+                controller.deleteTimer(id);
+            }
+        });
     }
 
     private void handleCreateCoolingTimer(HttpExchange ex) throws IOException {
-        CoolingTimerRequest req = parseCoolingTimerRequest(ex);
-        int id = controller.createCoolingTimer(req.name(), req.durationMinutes(), req.days(), req.hour(), req.minute());
-        Map<String, Object> resp = new LinkedHashMap<>();
-        resp.put("ok", true);
-        resp.put("id", id);
-        sendJson(ex, 201, resp);
+        Map<String, Object> body = readJsonBody(ex);
+        String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
+        TimerCommonFields c = parseTimerCommon(body, msg);
+        Integer duration = Json.asInt(body.get("durationMinutes"));
+        if (duration == null) {
+            throw new IllegalArgumentException(msg);
+        }
+        int id = controller.createCoolingTimer(c.name(), duration, c.days(), c.hour(), c.minute());
+        sendJson(ex, 201, Map.of("ok", true, "id", id));
     }
 
     private void handleCoolingTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        String rest = path.substring("/api/cooling-timers/".length());
-        String[] parts = rest.split("/");
-        int timerId;
-        try {
-            timerId = Integer.parseInt(parts[0]);
-        } catch (NumberFormatException nfe) {
-            sendError(ex, 400, "Invalid cooling timer id: " + parts[0]);
-            return;
-        }
-        if (parts.length == 1 && "PUT".equals(method)) {
-            CoolingTimerRequest req = parseCoolingTimerRequest(ex);
-            controller.updateCoolingTimer(timerId, req.name(), req.durationMinutes(), req.days(), req.hour(), req.minute());
-            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
-            return;
-        }
-        if (parts.length == 1 && "DELETE".equals(method)) {
-            controller.deleteCoolingTimer(timerId);
-            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
-            return;
-        }
-        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
-            Map<String, Object> body = readJsonBody(ex);
-            Boolean enabled = Json.asBoolean(body.get("enabled"));
-            if (enabled == null) {
-                sendError(ex, 400, "Missing boolean field 'enabled'");
-                return;
+        String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
+        handleTimerCrudItem(ex, method, path, "/api/cooling-timers/", "cooling timer id", new TimerItemOps() {
+            @Override
+            public void update(int id, Map<String, Object> body) {
+                TimerCommonFields c = parseTimerCommon(body, msg);
+                Integer duration = Json.asInt(body.get("durationMinutes"));
+                if (duration == null) {
+                    throw new IllegalArgumentException(msg);
+                }
+                controller.updateCoolingTimer(id, c.name(), duration, c.days(), c.hour(), c.minute());
             }
-            controller.setCoolingTimerEnabled(timerId, enabled);
-            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
-            return;
-        }
-        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
-    }
 
-    private record ValloxTempTimerRequest(
-            String name,
-            double targetTemp,
-            List<String> days,
-            int hour,
-            int minute) {
-    }
+            @Override
+            public void setEnabled(int id, boolean enabled) {
+                controller.setCoolingTimerEnabled(id, enabled);
+            }
 
-    private static ValloxTempTimerRequest parseValloxTempTimerRequest(HttpExchange ex) throws IOException {
-        Map<String, Object> body = readJsonBody(ex);
-        String name = Json.asString(body.get("name"));
-        Double targetTemp = body.containsKey("targetTemp")
-                ? Json.asDouble(body.get("targetTemp"))
-                : Json.asDouble(body.get("value"));
-        Integer hour = Json.asInt(body.get("hour"));
-        Integer minute = Json.asInt(body.get("minute"));
-        List<Object> rawDays = Json.asList(body.get("days"));
-        if (name == null || targetTemp == null || hour == null || minute == null || rawDays == null) {
-            throw new IllegalArgumentException(
-                    "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required");
-        }
-        List<String> days = rawDays.stream().map(String::valueOf).toList();
-        return new ValloxTempTimerRequest(name, targetTemp, days, hour, minute);
+            @Override
+            public void delete(int id) {
+                controller.deleteCoolingTimer(id);
+            }
+        });
     }
 
     private void handleCreateValloxTempTimer(HttpExchange ex) throws IOException {
-        ValloxTempTimerRequest req = parseValloxTempTimerRequest(ex);
-        int id = controller.createValloxTempTimer(req.name(), req.targetTemp(), req.days(), req.hour(), req.minute());
-        Map<String, Object> resp = new LinkedHashMap<>();
-        resp.put("ok", true);
-        resp.put("id", id);
-        sendJson(ex, 201, resp);
+        Map<String, Object> body = readJsonBody(ex);
+        String msg = "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required";
+        TimerCommonFields c = parseTimerCommon(body, msg);
+        Double targetTemp = body.containsKey("targetTemp")
+                ? Json.asDouble(body.get("targetTemp"))
+                : Json.asDouble(body.get("value"));
+        if (targetTemp == null) {
+            throw new IllegalArgumentException(msg);
+        }
+        int id = controller.createValloxTempTimer(c.name(), targetTemp, c.days(), c.hour(), c.minute());
+        sendJson(ex, 201, Map.of("ok", true, "id", id));
     }
 
     private void handleValloxTempTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        String rest = path.substring("/api/vallox-temp-timers/".length());
-        String[] parts = rest.split("/");
-        int timerId;
-        try {
-            timerId = Integer.parseInt(parts[0]);
-        } catch (NumberFormatException nfe) {
-            sendError(ex, 400, "Invalid Vallox temp timer id: " + parts[0]);
-            return;
-        }
-        if (parts.length == 1 && "PUT".equals(method)) {
-            ValloxTempTimerRequest req = parseValloxTempTimerRequest(ex);
-            controller.updateValloxTempTimer(timerId, req.name(), req.targetTemp(), req.days(), req.hour(), req.minute());
-            sendJson(ex, 200, Map.of("ok", true, "id", timerId));
-            return;
-        }
-        if (parts.length == 1 && "DELETE".equals(method)) {
-            controller.deleteValloxTempTimer(timerId);
-            sendJson(ex, 200, Map.of("ok", true, "deletedId", timerId));
-            return;
-        }
-        if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
-            Map<String, Object> body = readJsonBody(ex);
-            Boolean enabled = Json.asBoolean(body.get("enabled"));
-            if (enabled == null) {
-                sendError(ex, 400, "Missing boolean field 'enabled'");
-                return;
+        String msg = "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required";
+        handleTimerCrudItem(ex, method, path, "/api/vallox-temp-timers/", "Vallox temp timer id", new TimerItemOps() {
+            @Override
+            public void update(int id, Map<String, Object> body) {
+                TimerCommonFields c = parseTimerCommon(body, msg);
+                Double targetTemp = body.containsKey("targetTemp")
+                        ? Json.asDouble(body.get("targetTemp"))
+                        : Json.asDouble(body.get("value"));
+                if (targetTemp == null) {
+                    throw new IllegalArgumentException(msg);
+                }
+                controller.updateValloxTempTimer(id, c.name(), targetTemp, c.days(), c.hour(), c.minute());
             }
-            controller.setValloxTempTimerEnabled(timerId, enabled);
-            sendJson(ex, 200, Map.of("ok", true, "id", timerId, "enabled", enabled));
-            return;
-        }
-        sendError(ex, 404, "Endpoint not found: " + method + " " + path);
+
+            @Override
+            public void setEnabled(int id, boolean enabled) {
+                controller.setValloxTempTimerEnabled(id, enabled);
+            }
+
+            @Override
+            public void delete(int id) {
+                controller.deleteValloxTempTimer(id);
+            }
+        });
     }
 
     private void handleSse(HttpExchange ex) throws IOException {

@@ -49,70 +49,71 @@ class CoolingServiceTest {
             states.put(spec.ga(), new GaValueState());
         }
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
-        CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {});
+        try (CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {})) {
 
-        // (d) Initially missing both Vallox poll and KNX room readings -> DISABLED
-        CoolingService.CoolingStatus missingAll = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, missingAll.state());
-        assertFalse(missingAll.disabledReasons().isEmpty());
+            // (d) Initially missing both Vallox poll and KNX room readings -> DISABLED
+            CoolingService.CoolingStatus missingAll = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, missingAll.state());
+            assertFalse(missingAll.disabledReasons().isEmpty());
 
-        svc.pollQuietly();
-        setAllRoomsEligibleForCooling(states);
-        assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
+            svc.pollQuietly();
+            setAllRoomsEligibleForCooling(states);
+            assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
 
-        // (a) Any room in heating mode -> DISABLED
-        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(true, "1.1.13", "KNX_BUS");
-        CoolingService.CoolingStatus heatingFail = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, heatingFail.state());
-        assertTrue(heatingFail.disabledReasons().stream().anyMatch(r -> r.contains("Magamistuba is in heating mode")));
-        states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(false, "1.1.13", "KNX_BUS");
+            // (a) Any room in heating mode -> DISABLED
+            states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(true, "1.1.13", "KNX_BUS");
+            CoolingService.CoolingStatus heatingFail = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, heatingFail.state());
+            assertTrue(heatingFail.disabledReasons().stream().anyMatch(r -> r.contains("Magamistuba is in heating mode")));
+            states.get(GroupAddressRegistry.GA_MAGAMISTUBA_HEATING).update(false, "1.1.13", "KNX_BUS");
 
-        // (b) Bathroom checks LOWER of airTemp and floorTemp:
-        // Setpoint = 22.0 -> needs >= 23.0. Floor = 25.0 (ok), Air = 22.9 (too low) -> DISABLED
-        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(25.0, "1.1.1", "KNX_BUS");
-        states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(22.9, "1.1.11", "BAOS_REST");
-        CoolingService.CoolingStatus bathAirLow = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, bathAirLow.state());
-        assertTrue(bathAirLow.disabledReasons().stream().anyMatch(r -> r.contains("Vannituba lower temp (22.9 °C)")));
+            // (b) Bathroom checks LOWER of airTemp and floorTemp:
+            // Setpoint = 22.0 -> needs >= 23.0. Floor = 25.0 (ok), Air = 22.9 (too low) -> DISABLED
+            states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(25.0, "1.1.1", "KNX_BUS");
+            states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(22.9, "1.1.11", "BAOS_REST");
+            CoolingService.CoolingStatus bathAirLow = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, bathAirLow.state());
+            assertTrue(bathAirLow.disabledReasons().stream().anyMatch(r -> r.contains("Vannituba lower temp (22.9 °C)")));
 
-        // Reverse: Air = 24.5 (ok), Floor = 22.8 (too low) -> DISABLED
-        states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(24.5, "1.1.11", "BAOS_REST");
-        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(22.8, "1.1.1", "KNX_BUS");
-        CoolingService.CoolingStatus bathFloorLow = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, bathFloorLow.state());
-        assertTrue(bathFloorLow.disabledReasons().stream().anyMatch(r -> r.contains("Vannituba lower temp (22.8 °C)")));
+            // Reverse: Air = 24.5 (ok), Floor = 22.8 (too low) -> DISABLED
+            states.get(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP).update(24.5, "1.1.11", "BAOS_REST");
+            states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(22.8, "1.1.1", "KNX_BUS");
+            CoolingService.CoolingStatus bathFloorLow = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, bathFloorLow.state());
+            assertTrue(bathFloorLow.disabledReasons().stream().anyMatch(r -> r.contains("Vannituba lower temp (22.8 °C)")));
 
-        // Restore Bathroom floor to 23.0 -> ENABLED again
-        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(23.0, "1.1.1", "KNX_BUS");
-        assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
+            // Restore Bathroom floor to 23.0 -> ENABLED again
+            states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(23.0, "1.1.1", "KNX_BUS");
+            assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
 
-        // (c) Vallox already in bypass mode -> DISABLED
-        vallox.setCellState(ValloxProtocol.CELL_BYPASS);
-        svc.pollQuietly();
-        CoolingService.CoolingStatus bypassFail = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, bypassFail.state());
-        assertTrue(bypassFail.disabledReasons().stream().anyMatch(r -> r.contains("bypass")));
+            // (c) Vallox already in bypass mode -> DISABLED
+            vallox.setCellState(ValloxProtocol.CELL_BYPASS);
+            svc.pollQuietly();
+            CoolingService.CoolingStatus bypassFail = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, bypassFail.state());
+            assertTrue(bypassFail.disabledReasons().stream().anyMatch(r -> r.contains("bypass")));
 
-        // Frost guard: outdoor temp < 1.5 °C -> DISABLED; exactly 1.5 °C -> ENABLED
-        vallox.setCellState(ValloxProtocol.CELL_HEAT_RECOVERY);
-        vallox.setOutdoorAirTempC(1.4);
-        svc.pollQuietly();
-        CoolingService.CoolingStatus outdoorTooCold = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, outdoorTooCold.state());
-        assertTrue(outdoorTooCold.disabledReasons().stream().anyMatch(r -> r.contains("Outdoor temp (1.4 °C)")));
-        assertThrows(IllegalArgumentException.class, svc::startCooling);
+            // Frost guard: outdoor temp < 1.5 °C -> DISABLED; exactly 1.5 °C -> ENABLED
+            vallox.setCellState(ValloxProtocol.CELL_HEAT_RECOVERY);
+            vallox.setOutdoorAirTempC(1.4);
+            svc.pollQuietly();
+            CoolingService.CoolingStatus outdoorTooCold = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, outdoorTooCold.state());
+            assertTrue(outdoorTooCold.disabledReasons().stream().anyMatch(r -> r.contains("Outdoor temp (1.4 °C)")));
+            assertThrows(IllegalArgumentException.class, svc::startCooling);
 
-        vallox.setOutdoorAirTempC(1.5);
-        svc.pollQuietly();
-        assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
+            vallox.setOutdoorAirTempC(1.5);
+            svc.pollQuietly();
+            assertEquals(CoolingService.STATE_ENABLED, svc.evaluate().state());
 
-        // (d) Missing Bathroom floor temp -> DISABLED
-        vallox.setOutdoorAirTempC(11.5);
-        svc.pollQuietly();
-        states.put(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP, new GaValueState());
-        CoolingService.CoolingStatus missingFloor = svc.evaluate();
-        assertEquals(CoolingService.STATE_DISABLED, missingFloor.state());
-        assertTrue(missingFloor.disabledReasons().stream().anyMatch(r -> r.contains("floor temperature is missing")));
+            // (d) Missing Bathroom floor temp -> DISABLED
+            vallox.setOutdoorAirTempC(11.5);
+            svc.pollQuietly();
+            states.put(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP, new GaValueState());
+            CoolingService.CoolingStatus missingFloor = svc.evaluate();
+            assertEquals(CoolingService.STATE_DISABLED, missingFloor.state());
+            assertTrue(missingFloor.disabledReasons().stream().anyMatch(r -> r.contains("floor temperature is missing")));
+        }
     }
 
     @Test
@@ -122,53 +123,54 @@ class CoolingServiceTest {
             states.put(spec.ga(), new GaValueState());
         }
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
-        CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {});
-        svc.pollQuietly();
-        setAllRoomsEligibleForCooling(states);
+        try (CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            setAllRoomsEligibleForCooling(states);
 
-        // Start cooling -> 25min, sets target temp 5.0 C (27815), extract 54%, supply 46%
-        CoolingService.CoolingStatus started = svc.startCooling();
-        assertEquals(CoolingService.STATE_RUNNING, started.state());
-        assertEquals(25, started.remainingMinutes());
-        assertEquals("Cooling 25min", started.buttonLabel());
-        ValloxProtocol.ValloxData afterStart = vallox.readTables();
-        assertEquals(5.0, afterStart.extraTargetTempC(), 0.05);
-        assertEquals(54, afterStart.extraExtractFanPct());
-        assertEquals(46, afterStart.extraSupplyFanPct());
-        assertTrue(afterStart.extraTimerEnabled());
+            // Start cooling -> 25min, sets target temp 5.0 C (27815), extract 54%, supply 46%
+            CoolingService.CoolingStatus started = svc.startCooling();
+            assertEquals(CoolingService.STATE_RUNNING, started.state());
+            assertEquals(25, started.remainingMinutes());
+            assertEquals("Cooling 25min", started.buttonLabel());
+            ValloxProtocol.ValloxData afterStart = vallox.readTables();
+            assertEquals(5.0, afterStart.extraTargetTempC(), 0.05);
+            assertEquals(54, afterStart.extraExtractFanPct());
+            assertEquals(46, afterStart.extraSupplyFanPct());
+            assertTrue(afterStart.extraTimerEnabled());
 
-        // Once Vallox already holds 5.0 C / 54% / 46% / timerEnabled=1, next start only sends 4614=25
-        Map<Integer, Integer> secondPayload = CoolingService.buildStartCoolingWrites(afterStart);
-        assertEquals(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 25), secondPayload);
+            // Once Vallox already holds 5.0 C / 54% / 46% / timerEnabled=1, next start only sends 4614=25
+            Map<Integer, Integer> secondPayload = CoolingService.buildStartCoolingWrites(afterStart);
+            assertEquals(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 25), secondPayload);
 
-        // Tick 1 minute -> 24min
-        vallox.tickMinute();
-        svc.pollQuietly();
-        assertEquals("Cooling 24min", svc.evaluate().buttonLabel());
-
-        // Clicking startCooling while RUNNING does nothing (stays at 24min, does not reset to 25min)
-        CoolingService.CoolingStatus duplicateClick = svc.startCooling();
-        assertEquals(CoolingService.STATE_RUNNING, duplicateClick.state());
-        assertEquals(24, duplicateClick.remainingMinutes());
-
-        // Room temperature dropping below setpoint + 1.0 °C while RUNNING does NOT stop Cooling
-        states.get(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP).update(20.5, "1.1.12", "BAOS_REST");
-        svc.pollQuietly();
-        assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
-        assertEquals(24, svc.evaluate().remainingMinutes());
-
-        // Count down all the way to 1min, then 0 -> exits RUNNING into DISABLED (since Elutuba temp is 20.5)
-        for (int i = 0; i < 23; i++) {
+            // Tick 1 minute -> 24min
             vallox.tickMinute();
-        }
-        svc.pollQuietly();
-        assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
-        assertEquals("Cooling 1min", svc.evaluate().buttonLabel());
+            svc.pollQuietly();
+            assertEquals("Cooling 24min", svc.evaluate().buttonLabel());
 
-        vallox.tickMinute();
-        svc.pollQuietly();
-        assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
-        assertEquals("Cooling 25min", svc.evaluate().buttonLabel());
+            // Clicking startCooling while RUNNING does nothing (stays at 24min, does not reset to 25min)
+            CoolingService.CoolingStatus duplicateClick = svc.startCooling();
+            assertEquals(CoolingService.STATE_RUNNING, duplicateClick.state());
+            assertEquals(24, duplicateClick.remainingMinutes());
+
+            // Room temperature dropping below setpoint + 1.0 °C while RUNNING does NOT stop Cooling
+            states.get(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP).update(20.5, "1.1.12", "BAOS_REST");
+            svc.pollQuietly();
+            assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
+            assertEquals(24, svc.evaluate().remainingMinutes());
+
+            // Count down all the way to 1min, then 0 -> exits RUNNING into DISABLED (since Elutuba temp is 20.5)
+            for (int i = 0; i < 23; i++) {
+                vallox.tickMinute();
+            }
+            svc.pollQuietly();
+            assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
+            assertEquals("Cooling 1min", svc.evaluate().buttonLabel());
+
+            vallox.tickMinute();
+            svc.pollQuietly();
+            assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
+            assertEquals("Cooling 25min", svc.evaluate().buttonLabel());
+        }
     }
 
     @Test
@@ -265,48 +267,48 @@ class CoolingServiceTest {
         states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
         vallox.setOutdoorAirTempC(-5.0);
-        CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {});
+        try (CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {})) {
 
-        // Before first poll -> DISABLED
-        assertEquals(CoolingService.STATE_DISABLED, svc.evaluateFireplace().state());
+            // Before first poll -> DISABLED
+            assertEquals(CoolingService.STATE_DISABLED, svc.evaluateFireplace().state());
 
-        svc.pollQuietly();
-        assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
-        CoolingService.FireplaceStatus ready = svc.evaluateFireplace();
-        assertEquals(CoolingService.STATE_ENABLED, ready.state());
-        assertEquals("Fireplace", ready.buttonLabel());
+            svc.pollQuietly();
+            assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
+            CoolingService.FireplaceStatus ready = svc.evaluateFireplace();
+            assertEquals(CoolingService.STATE_ENABLED, ready.state());
+            assertEquals("Fireplace", ready.buttonLabel());
 
-        // Start Fireplace -> 15 min countdown
-        CoolingService.FireplaceStatus started = svc.startFireplace();
-        assertEquals(CoolingService.STATE_RUNNING, started.state());
-        assertEquals(15, started.remainingMinutes());
-        assertEquals("Fireplace 15min", started.buttonLabel());
-        assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
+            // Start Fireplace -> 15 min countdown
+            CoolingService.FireplaceStatus started = svc.startFireplace();
+            assertEquals(CoolingService.STATE_RUNNING, started.state());
+            assertEquals(15, started.remainingMinutes());
+            assertEquals("Fireplace 15min", started.buttonLabel());
+            assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
 
-        // Tick 1 min -> 14 min; duplicate click while running does not reset; room heating does NOT stop Fireplace
-        vallox.tickMinute();
-        svc.pollQuietly();
-        assertEquals("Fireplace 14min", svc.evaluateFireplace().buttonLabel());
-        assertEquals(14, svc.startFireplace().remainingMinutes());
-        svc.enforceSafetyStopIfHeating();
-        assertEquals(14, vallox.readTables().fireplaceTimerMinutes());
+            // Tick 1 min -> 14 min; duplicate click while running does not reset; room heating does NOT stop Fireplace
+            vallox.tickMinute();
+            svc.pollQuietly();
+            assertEquals("Fireplace 14min", svc.evaluateFireplace().buttonLabel());
+            assertEquals(14, svc.startFireplace().remainingMinutes());
+            svc.enforceSafetyStopIfHeating();
+            assertEquals(14, vallox.readTables().fireplaceTimerMinutes());
 
-        // Switching Ventilation to Away stops Fireplace and sets Away profile
-        svc.onVentilationProfileSelected(false);
-        assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
-        assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
-        assertEquals(CoolingService.STATE_ENABLED, svc.evaluateFireplace().state());
+            // Switching Ventilation to Away stops Fireplace and sets Away profile
+            svc.onVentilationProfileSelected(false);
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+            assertEquals(CoolingService.STATE_ENABLED, svc.evaluateFireplace().state());
 
-        // Starting Fireplace while Cooling is running stops Cooling (4614=0) and activates Fireplace (4613=15)
-        vallox.setOutdoorAirTempC(11.5);
-        setAllRoomsEligibleForCooling(states);
-        svc.pollQuietly();
-        svc.startCooling();
-        assertEquals(25, vallox.readTables().extraTimerMinutes());
-        svc.startFireplace();
-        assertEquals(0, vallox.readTables().extraTimerMinutes());
-        assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
-        svc.close();
+            // Starting Fireplace while Cooling is running stops Cooling (4614=0) and activates Fireplace (4613=15)
+            vallox.setOutdoorAirTempC(11.5);
+            setAllRoomsEligibleForCooling(states);
+            svc.pollQuietly();
+            svc.startCooling();
+            assertEquals(25, vallox.readTables().extraTimerMinutes());
+            svc.startFireplace();
+            assertEquals(0, vallox.readTables().extraTimerMinutes());
+            assertEquals(15, vallox.readTables().fireplaceTimerMinutes());
+        }
     }
 
     @Test

@@ -1,291 +1,138 @@
-import { $, escapeHtml, setPill } from "./ui.js";
+import { $, escapeHtml } from "./ui.js";
 
 const safeClassToken = (v) => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
 
-let telegrams = [];
-let logPaused = false;
-let valloxEvents = [];
-let valloxLogPaused = false;
-let appLogs = [];
-let appLogPaused = false;
+function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, renderRowHtml, filter = null }) {
+  let items = [];
+  let paused = false;
+
+  function getVisible() {
+    return filter ? items.filter(filter) : items;
+  }
+
+  function renderEmpty(el) {
+    el.innerHTML = `<div class="log-empty">${escapeHtml(typeof emptyText === "function" ? emptyText() : emptyText)}</div>`;
+  }
+
+  function renderAll() {
+    const el = $(elId);
+    if (!el) return;
+    const visible = getVisible();
+    if (!visible.length) {
+      renderEmpty(el);
+      return;
+    }
+    el.innerHTML = visible.map(renderRowHtml).join("");
+  }
+
+  function set(list, onlyIfEmpty = false) {
+    if (onlyIfEmpty && items.length > 0) return;
+    items = Array.isArray(list) ? list.slice(0, maxItems) : [];
+    renderAll();
+  }
+
+  function push(rec) {
+    items.unshift(rec);
+    if (items.length > maxItems) items.pop();
+    if (paused) return;
+    if (filter && !filter(rec)) return;
+    const el = $(elId);
+    if (!el) return;
+    if (el.firstElementChild?.classList.contains("log-empty")) {
+      el.innerHTML = "";
+    }
+    const tpl = document.createElement("template");
+    tpl.innerHTML = renderRowHtml(rec).trim();
+    const node = tpl.content.firstElementChild;
+    if (node) {
+      el.prepend(node);
+      while (el.children.length > maxItems) {
+        el.lastElementChild.remove();
+      }
+    }
+  }
+
+  function bindControls() {
+    $(pauseBtnId)?.addEventListener("click", () => {
+      paused = !paused;
+      $(pauseBtnId).textContent = paused ? "Resume" : "Pause";
+      if (!paused) renderAll();
+    });
+    $(clearBtnId)?.addEventListener("click", () => {
+      items = [];
+      renderAll();
+    });
+  }
+
+  return { set, push, renderAll, bindControls };
+}
+
 let appLogWarnOnly = false;
 
-export function setTelegrams(list, onlyIfEmpty = false) {
-  if (onlyIfEmpty && telegrams.length > 0) return;
-  telegrams = Array.isArray(list) ? list.slice() : [];
-  renderTelegrams();
-}
-
-export function pushTelegram(rec) {
-  telegrams.unshift(rec);
-  if (telegrams.length > 100) telegrams.pop();
-  if (!logPaused) renderTelegrams();
-}
-
-export function setValloxEvents(list, onlyIfEmpty = false) {
-  if (onlyIfEmpty && valloxEvents.length > 0) return;
-  valloxEvents = Array.isArray(list) ? list.slice() : [];
-  renderValloxEvents();
-}
-
-export function pushValloxEvent(rec) {
-  valloxEvents.unshift(rec);
-  if (valloxEvents.length > 100) valloxEvents.pop();
-  if (!valloxLogPaused) renderValloxEvents();
-}
-
-export function setAppLogs(list, onlyIfEmpty = false) {
-  if (onlyIfEmpty && appLogs.length > 0) return;
-  appLogs = Array.isArray(list) ? list.slice() : [];
-  renderAppLogs();
-}
-
-export function pushAppLog(rec) {
-  appLogs.unshift(rec);
-  if (appLogs.length > 200) appLogs.pop();
-  if (!appLogPaused) renderAppLogs();
-}
-
-export function renderAppLogs() {
-  const log = $("app-log");
-  if (!log) return;
-  const visible = appLogWarnOnly
-    ? appLogs.filter((e) => e.level === "WARNING" || e.level === "SEVERE")
-    : appLogs;
-  if (!visible.length) {
-    log.innerHTML = `<div style="color:#64748b">${appLogWarnOnly ? "No warnings or errors logged yet…" : "No server logs captured yet…"}</div>`;
-    return;
-  }
-  log.innerHTML = visible.map((e) => `
-    <div class="app-log-line">
-      <span>${escapeHtml(e.time)}</span>
-      <span class="app-lvl-${safeClassToken(e.level || "INFO")}">${escapeHtml(e.level || "INFO")}</span>
-      <span class="app-log-logger" style="color:#94a3b8">${escapeHtml(e.logger || "app")}</span>
-      <span class="app-log-msg">${escapeHtml(e.message || "")}</span>
-    </div>
-  `).join("");
-}
-
-export function renderValloxEvents() {
-  const log = $("vallox-log");
-  if (!log) return;
-  if (!valloxEvents.length) {
-    log.innerHTML = `<div style="color:#64748b">No Vallox WebSocket events captured yet…</div>`;
-    return;
-  }
-  log.innerHTML = valloxEvents.map((e) => `
-    <div class="vx-line">
-      <span>${escapeHtml(e.time)}</span>
-      <span class="vx-kind-${safeClassToken(e.kind)}">${escapeHtml(e.kind)}</span>
-      <span class="vx-cmd">${escapeHtml(e.command || "")}</span>
-      <span><strong>${escapeHtml(e.summary || "")}</strong></span>
-      <span class="vx-details" style="color:#94a3b8">${escapeHtml(e.details || "")}</span>
-    </div>
-  `).join("");
-}
-
-export function renderTelegrams() {
-  const log = $("telegram-log");
-  if (!telegrams.length) {
-    log.innerHTML = `<div style="color:#64748b">No KNX telegrams captured yet…</div>`;
-    return;
-  }
-  log.innerHTML = telegrams.map((t) => `
+const telegramStream = createLogStream({
+  elId: "telegram-log",
+  pauseBtnId: "btn-pause-log",
+  clearBtnId: "btn-clear-log",
+  maxItems: 100,
+  emptyText: "No KNX telegrams captured yet…",
+  renderRowHtml: (t) => `
     <div class="tg-line">
       <span>${escapeHtml(t.time)}</span>
       <span class="tg-kind-${safeClassToken(t.kind)}">${escapeHtml(t.kind)}</span>
       <span>${escapeHtml(t.source)} → ${escapeHtml(t.destination)}</span>
       <span class="tg-apci">${escapeHtml(t.apci)}</span>
       <span><strong>${escapeHtml(t.decoded || "")}</strong></span>
-      <span class="tg-label" style="color:#94a3b8">${escapeHtml(t.label || "")}</span>
-    </div>
-  `).join("");
-}
+      <span class="tg-label log-muted">${escapeHtml(t.label || "")}</span>
+    </div>`
+});
 
-export function renderBaosInfo(baos, tunnel, vallox = {}) {
-  setPill($("info-baos-badge"), baos.connected ? "pill-ok" : "pill-err",
-    baos.connected ? "Connected" : "Offline");
-  setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok" : "pill-err",
-    tunnel.connected ? "Connected" : "Offline");
-  if ($("info-vallox-badge")) {
-    setPill($("info-vallox-badge"), vallox.connected ? "pill-ok" : "pill-err",
-      vallox.connected ? "Connected" : "Offline");
-  }
+const valloxStream = createLogStream({
+  elId: "vallox-log",
+  pauseBtnId: "btn-pause-vallox-log",
+  clearBtnId: "btn-clear-vallox-log",
+  maxItems: 100,
+  emptyText: "No Vallox WebSocket events captured yet…",
+  renderRowHtml: (e) => `
+    <div class="vx-line">
+      <span>${escapeHtml(e.time)}</span>
+      <span class="vx-kind-${safeClassToken(e.kind)}">${escapeHtml(e.kind)}</span>
+      <span class="vx-cmd">${escapeHtml(e.command || "")}</span>
+      <span><strong>${escapeHtml(e.summary || "")}</strong></span>
+      <span class="vx-details log-muted">${escapeHtml(e.details || "")}</span>
+    </div>`
+});
 
-  const baosRows = [
-    ["Endpoint", baos.host || "—"],
-    ["Device", baos.deviceName || "—"],
-    ["Build", baos.buildVersion || "—"],
-    ["KNX Bus State", baos.busConnected === true ? "Connected" : (baos.busConnected === false ? "Disconnected" : "—")],
-    ["Datapoints", baos.configuredDatapoints != null ? `${baos.configuredDatapoints} / ${baos.maxDatapoints}` : "—"],
-    ["Device Time", baos.systemTime || "—"],
-    ["Time Mode / TZ", (baos.timeMode || "—") + " / " + (baos.timezone || "—")],
-    ["Last Error", baos.error || "None"]
-  ];
-  $("baos-info-dl").innerHTML = baosRows
-    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
-    .join("");
+const appLogStream = createLogStream({
+  elId: "app-log",
+  pauseBtnId: "btn-pause-app-log",
+  clearBtnId: "btn-clear-app-log",
+  maxItems: 200,
+  emptyText: () => (appLogWarnOnly ? "No warnings or errors logged yet…" : "No server logs captured yet…"),
+  filter: (e) => !appLogWarnOnly || e.level === "WARNING" || e.level === "SEVERE",
+  renderRowHtml: (e) => `
+    <div class="app-log-line">
+      <span>${escapeHtml(e.time)}</span>
+      <span class="app-lvl-${safeClassToken(e.level || "INFO")}">${escapeHtml(e.level || "INFO")}</span>
+      <span class="app-log-logger log-muted">${escapeHtml(e.logger || "app")}</span>
+      <span class="app-log-msg">${escapeHtml(e.message || "")}</span>
+    </div>`
+});
 
-  const tunnelRows = [
-    ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
-    ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
-    ["Assigned Tunnel PA", tunnel.tunnelAddress || "—"],
-    ["Last Error", tunnel.error || "None"]
-  ];
-  $("tunnel-info-dl").innerHTML = tunnelRows
-    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
-    .join("");
-
-  const valloxEndpoint = $("info-vallox-endpoint");
-  if (valloxEndpoint) {
-    valloxEndpoint.textContent = `ws://${vallox.host || "192.168.0.193"}:${vallox.port || 80}/`;
-  }
-
-  const valloxGeneralEl = $("vallox-general-grid");
-  const valloxModesEl = $("vallox-modes-grid");
-  if (valloxGeneralEl && valloxModesEl) {
-    const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
-    const fmtPct = (v) => (typeof v === "number" ? `${v} %` : "—");
-    const isCooling = (vallox.extraTimerMinutes || 0) > 0;
-    const isFireplace = !isCooling && Boolean(vallox.fireplaceActive);
-    const isAwayBase = vallox.state === 1;
-    const isHomeActive = !isCooling && !isFireplace && vallox.state === 0;
-    const isAwayActive = !isCooling && !isFireplace && isAwayBase;
-
-    let plugText = null;
-    if (isFireplace) {
-      if (vallox.smartPlugError) {
-        plugText = `Polling 1m · Error: ${vallox.smartPlugError}`;
-      } else if (typeof vallox.smartPlugWatts === "number") {
-        plugText = `${vallox.smartPlugWatts.toFixed(1)} W (polling 1m)`;
-      } else {
-        plugText = "Polling every 1m (> 100W)";
-      }
-    } else if (typeof vallox.smartPlugWatts === "number") {
-      plugText = `${vallox.smartPlugWatts.toFixed(1)} W (idle)`;
-    }
-
-    const heaterText = vallox.heaterOn === true ? "Heating ON" : (vallox.heaterOn === false ? "Idle" : "—");
-    const generalItems = [
-      { label: "Active Profile", value: vallox.profile || "—" },
-      { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
-      { label: "Heater Status", value: heaterText, cls: vallox.heaterOn === true ? "is-heat" : "" },
-      { label: "Live Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
-      { label: "Outdoor Air", value: fmtDeg(vallox.outdoorAirTempC) },
-      { label: "Supply Air", value: fmtDeg(vallox.supplyAirTempC) },
-      { label: "Extract Air", value: fmtDeg(vallox.extractAirTempC) },
-      { label: "Humidity", value: vallox.rhPct != null ? `${vallox.rhPct} % RH` : "—" },
-      ...(plugText ? [{ label: "Smart Plug", value: plugText }] : []),
-      ...(vallox.error ? [{ label: "Last Error", value: vallox.error, cls: "is-err" }] : [])
-    ];
-    valloxGeneralEl.innerHTML = generalItems
-      .map((item) => `
-        <div class="vallox-stat">
-          <div class="vallox-stat-label">${escapeHtml(item.label)}</div>
-          <div class="vallox-stat-val ${item.cls || ""}">${escapeHtml(String(item.value))}</div>
-        </div>
-      `)
-      .join("");
-
-    const fpTargetBase = isAwayBase ? vallox.awayTargetTempC : vallox.homeTargetTempC;
-    const fpTargetLabel = typeof fpTargetBase === "number"
-      ? `${fpTargetBase.toFixed(1)} °C (${isAwayBase ? "Away" : "Home"})`
-      : "—";
-
-    const modes = [
-      {
-        title: "Home",
-        active: isHomeActive,
-        badge: isHomeActive ? "Active" : null,
-        badgeCls: "pill-ok",
-        extractFan: fmtPct(vallox.homeSpeedPct),
-        supplyFan: fmtPct(vallox.homeSpeedPct),
-        targetTemp: fmtDeg(vallox.homeTargetTempC)
-      },
-      {
-        title: "Away",
-        active: isAwayActive,
-        badge: isAwayActive ? "Active" : null,
-        badgeCls: "pill-away",
-        extractFan: fmtPct(vallox.awaySpeedPct),
-        supplyFan: fmtPct(vallox.awaySpeedPct),
-        targetTemp: fmtDeg(vallox.awayTargetTempC)
-      },
-      {
-        title: "Cooling Profile",
-        active: isCooling,
-        badge: isCooling ? `Active · ${vallox.extraTimerMinutes}m` : null,
-        badgeCls: "pill-cool",
-        extractFan: fmtPct(vallox.extraExtractFanPct),
-        supplyFan: fmtPct(vallox.extraSupplyFanPct),
-        targetTemp: fmtDeg(vallox.extraTargetTempC)
-      },
-      {
-        title: "Fireplace Mode",
-        active: isFireplace,
-        badge: isFireplace ? (vallox.profile || "Active") : null,
-        badgeCls: "pill-heat",
-        extractFan: fmtPct(vallox.fireplaceExtractFanPct),
-        supplyFan: fmtPct(vallox.fireplaceSupplyFanPct),
-        targetTemp: fpTargetLabel
-      }
-    ];
-
-    valloxModesEl.innerHTML = modes
-      .map((m) => `
-        <div class="vallox-mode-card ${m.active ? "is-active" : ""}">
-          <div class="vallox-mode-head">
-            <span class="vallox-mode-title">${escapeHtml(m.title)}</span>
-            ${m.badge ? `<span class="pill ${m.badgeCls}">${escapeHtml(m.badge)}</span>` : ""}
-          </div>
-          <dl class="vallox-mode-kv">
-            <dt>Extract Fan</dt><dd>${escapeHtml(m.extractFan)}</dd>
-            <dt>Supply Fan</dt><dd>${escapeHtml(m.supplyFan)}</dd>
-            <dt>Target Temp</dt><dd>${escapeHtml(m.targetTemp)}</dd>
-          </dl>
-        </div>
-      `)
-      .join("");
-  }
-}
+export const setTelegrams = telegramStream.set;
+export const pushTelegram = telegramStream.push;
+export const setValloxEvents = valloxStream.set;
+export const pushValloxEvent = valloxStream.push;
+export const setAppLogs = appLogStream.set;
+export const pushAppLog = appLogStream.push;
 
 export function initBusMonitor() {
-  $("btn-pause-log").addEventListener("click", () => {
-    logPaused = !logPaused;
-    $("btn-pause-log").textContent = logPaused ? "Resume" : "Pause";
-    if (!logPaused) renderTelegrams();
-  });
-
-  $("btn-clear-log").addEventListener("click", () => {
-    telegrams = [];
-    renderTelegrams();
-  });
-
-  $("btn-pause-vallox-log")?.addEventListener("click", () => {
-    valloxLogPaused = !valloxLogPaused;
-    $("btn-pause-vallox-log").textContent = valloxLogPaused ? "Resume" : "Pause";
-    if (!valloxLogPaused) renderValloxEvents();
-  });
-
-  $("btn-clear-vallox-log")?.addEventListener("click", () => {
-    valloxEvents = [];
-    renderValloxEvents();
-  });
+  telegramStream.bindControls();
+  valloxStream.bindControls();
+  appLogStream.bindControls();
 
   $("btn-filter-app-log")?.addEventListener("click", () => {
     appLogWarnOnly = !appLogWarnOnly;
     $("btn-filter-app-log").textContent = appLogWarnOnly ? "Warn / Err" : "All Levels";
-    renderAppLogs();
-  });
-
-  $("btn-pause-app-log")?.addEventListener("click", () => {
-    appLogPaused = !appLogPaused;
-    $("btn-pause-app-log").textContent = appLogPaused ? "Resume" : "Pause";
-    if (!appLogPaused) renderAppLogs();
-  });
-
-  $("btn-clear-app-log")?.addEventListener("click", () => {
-    appLogs = [];
-    renderAppLogs();
+    appLogStream.renderAll();
   });
 }

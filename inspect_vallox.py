@@ -180,8 +180,8 @@ def build_summary(words: tuple[int, ...], extra_addrs: list[int]) -> dict:
             "base_state_raw": state_raw,
             "cell_state": CELL_STATE_NAMES.get(cell_raw, f"Unknown ({cell_raw})"),
             "cell_state_raw": cell_raw,
-            "boost_timer_min": 0 if reg(4612) == 65535 else reg(4612),
-            "fireplace_timer_min": 0 if reg(4613) == 65535 else reg(4613),
+            "boost_timer_min": reg(4612),
+            "fireplace_timer_min": reg(4613),
             "extra_timer_min": reg(4614),
         },
         "airflow_and_sensors": {
@@ -223,6 +223,10 @@ def build_summary(words: tuple[int, ...], extra_addrs: list[int]) -> dict:
     return summary
 
 
+def _fmt_timer(val: int) -> str:
+    return "indefinite" if val == 65535 else str(val)
+
+
 def print_human(host: str, port: int, summary: dict) -> None:
     st = summary["state"]
     af = summary["airflow_and_sensors"]
@@ -233,8 +237,8 @@ def print_human(host: str, port: int, summary: dict) -> None:
     print(f"Vallox 096 MV L ({host}:{port}) — SW {summary['sw_version']}")
     print(f"  Base Profile : {st['base_profile']} (raw={st['base_state_raw']}) | Cell: {st['cell_state']} (raw={st['cell_state_raw']})")
     print(
-        f"  Timers (min) : Extra={st['extra_timer_min']}, Boost={st['boost_timer_min']}, "
-        f"Fireplace={st['fireplace_timer_min']}"
+        f"  Timers (min) : Extra={_fmt_timer(st['extra_timer_min'])}, Boost={_fmt_timer(st['boost_timer_min'])}, "
+        f"Fireplace={_fmt_timer(st['fireplace_timer_min'])}"
     )
     print(
         f"  Fans & Air   : Speed={af['fan_speed_pct']}% "

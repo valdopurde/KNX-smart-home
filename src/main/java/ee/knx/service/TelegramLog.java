@@ -1,11 +1,6 @@
 package ee.knx.service;
 
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,8 +11,6 @@ import java.util.Map;
 public final class TelegramLog {
 
     private static final int MAX_TELEGRAMS = 100;
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
-            .withZone(ZoneId.systemDefault());
 
     public record TelegramRecord(
             String time,
@@ -43,8 +36,7 @@ public final class TelegramLog {
         }
     }
 
-    private final Deque<TelegramRecord> telegrams = new ArrayDeque<>(MAX_TELEGRAMS);
-    private final Object lock = new Object();
+    private final RingLog<TelegramRecord> ring = new RingLog<>(MAX_TELEGRAMS);
 
     public TelegramRecord record(
             String kind,
@@ -56,7 +48,7 @@ public final class TelegramLog {
     ) {
         Instant now = Instant.now();
         TelegramRecord rec = new TelegramRecord(
-                TIME_FMT.format(now),
+                RingLog.formatTime(now),
                 now.toEpochMilli(),
                 kind,
                 source,
@@ -65,22 +57,11 @@ public final class TelegramLog {
                 decoded,
                 label
         );
-        synchronized (lock) {
-            telegrams.addFirst(rec);
-            while (telegrams.size() > MAX_TELEGRAMS) {
-                telegrams.removeLast();
-            }
-        }
+        ring.append(rec);
         return rec;
     }
 
     public List<Map<String, Object>> recentMaps() {
-        synchronized (lock) {
-            List<Map<String, Object>> list = new ArrayList<>(telegrams.size());
-            for (TelegramRecord r : telegrams) {
-                list.add(r.toMap());
-            }
-            return list;
-        }
+        return ring.recentMaps(TelegramRecord::toMap);
     }
 }

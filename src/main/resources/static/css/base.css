@@ -241,12 +241,6 @@ body {
   transform: scale(0.97);
 }
 
-.status-strip .icon-btn {
-  height: 32px;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
 .icon-only-btn {
   justify-content: center;
   width: 32px;

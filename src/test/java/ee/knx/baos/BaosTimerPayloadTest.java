@@ -198,4 +198,30 @@ class BaosTimerPayloadTest {
         assertFalse(startDate.isBlank());
         assertEquals(5, Json.asInt(updatedTp.get("second")));
     }
+
+    @Test
+    void buildUpdateTimerEnabledPayloadDoesNotMutateUnmodifiableCallerMaps() {
+        Map<String, Object> triggerParams = Map.of(
+                "day_of_week", "mon,tue",
+                "start_date", "2026-11-21T13:57:01",
+                "end_date", "",
+                "hour", 7,
+                "minute", 0,
+                "second", 15
+        );
+        Map<String, Object> trigger = Map.of("type", "cron", "parameters", triggerParams);
+        Map<String, Object> job = Map.of("type", "set_datapoint_value", "parameters", Map.of("id", 5, "value", 24.0));
+        Map<String, Object> rawConfig = Map.of("description", "Immutable_Timer", "trigger", trigger, "job", job);
+
+        Map<String, Object> payload = BaosTimerCodec.buildUpdateTimerEnabledPayload(9, true, rawConfig);
+
+        // Caller map remained untouched
+        assertEquals("", triggerParams.get("end_date"));
+        // Returned payload stripped blank end_date without throwing UnsupportedOperationException
+        Map<String, Object> outTimer = Json.asObject(Json.asList(payload.get("timers")).get(0));
+        Map<String, Object> outTp = Json.asObject(
+                Json.asObject(Json.asObject(outTimer.get("configuration")).get("trigger")).get("parameters"));
+        assertFalse(outTp.containsKey("end_date"));
+        assertEquals("mon,tue", outTp.get("day_of_week"));
+    }
 }

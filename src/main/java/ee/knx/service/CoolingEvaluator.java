@@ -1,0 +1,324 @@
+package ee.knx.service;
+
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.RoomId;
+import ee.knx.vallox.ValloxProtocol;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Pure stateless rules for Vallox Cooling eligibility, Fireplace status evaluation,
+ * profile register diffing, and change detection.
+ */
+final class CoolingEvaluator {
+
+    private static final double EPSILON = 1e-6;
+
+    private CoolingEvaluator() {}
+
+    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
+        Map<Integer, Integer> writes = new LinkedHashMap<>();
+        if (data == null || !data.extraTimerEnabled()) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
+        }
+        if (data != null && data.isFireplaceActive()) {
+            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+        }
+        writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, durationMinutes);
+        return writes;
+    }
+
+    static Map<Integer, Integer> buildModeSettingsWrites(
+            ValloxProtocol.ValloxData data,
+            String normalizedMode,
+            Integer fanSpeedPct,
+            Integer extractFanPct,
+            Integer supplyFanPct,
+            Double targetTempC
+    ) {
+        Map<Integer, Integer> writes = new LinkedHashMap<>();
+        switch (normalizedMode) {
+            case "home" -> {
+                if (fanSpeedPct != null) {
+                    int pct = validateFanPct("Home fan speed", fanSpeedPct, 10, 100);
+                    if (data.homeSpeedPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_HOME_SPEED_SETTING, pct);
+                    }
+                }
+                if (targetTempC != null) {
+                    double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                    if (Math.abs(data.homeTargetTempC() - t) > 0.05) {
+                        writes.put(ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                    }
+                }
+            }
+            case "away" -> {
+                if (fanSpeedPct != null) {
+                    int pct = validateFanPct("Away fan speed", fanSpeedPct, 10, 100);
+                    if (data.awaySpeedPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_AWAY_SPEED_SETTING, pct);
+                    }
+                }
+                if (targetTempC != null) {
+                    double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                    if (Math.abs(data.awayTargetTempC() - t) > 0.05) {
+                        writes.put(ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                    }
+                }
+            }
+            case "cooling" -> {
+                if (fanSpeedPct != null) {
+                    int pct = validateFanPct("Cooling fan speed", fanSpeedPct, 10, 100);
+                    if (data.extraExtractFanPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, pct);
+                    }
+                    if (data.extraSupplyFanPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, pct);
+                    }
+                } else {
+                    if (extractFanPct != null) {
+                        int pct = validateFanPct("Cooling extract fan", extractFanPct, 10, 100);
+                        if (data.extraExtractFanPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, pct);
+                        }
+                    }
+                    if (supplyFanPct != null) {
+                        int pct = validateFanPct("Cooling supply fan", supplyFanPct, 10, 100);
+                        if (data.extraSupplyFanPct() != pct) {
+                            writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, pct);
+                        }
+                    }
+                }
+                if (targetTempC != null) {
+                    double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                    if (Math.abs(data.extraTargetTempC() - t) > 0.05) {
+                        writes.put(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                    }
+                }
+            }
+            case "fireplace" -> {
+                if (extractFanPct != null) {
+                    int pct = validateFanPct("Fireplace extract fan", extractFanPct, 0, 100);
+                    if (data.fireplaceExtractFanPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, pct);
+                    }
+                }
+                if (supplyFanPct != null) {
+                    int pct = validateFanPct("Fireplace supply fan", supplyFanPct, 0, 100);
+                    if (data.fireplaceSupplyFanPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN, pct);
+                    }
+                }
+            }
+            default -> throw new IllegalArgumentException(
+                    "Unknown Vallox mode: " + normalizedMode + " (expected home, away, cooling, or fireplace)");
+        }
+        return writes;
+    }
+
+    static CoolingService.CoolingStatus evaluateCooling(
+            ValloxProtocol.ValloxData vallox,
+            boolean valloxConnected,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames
+    ) {
+        if (vallox != null && vallox.extraTimerMinutes() > 0) {
+            int mins = vallox.extraTimerMinutes();
+            String label = vallox.isExtraIndefinite() ? "Cooling" : ("Cooling " + mins + "min");
+            return new CoolingService.CoolingStatus(CoolingService.STATE_RUNNING, mins, label, List.of());
+        }
+
+        List<String> reasons = new ArrayList<>();
+        if (!valloxConnected || vallox == null) {
+            reasons.add("Vallox ventilation data is missing");
+        } else {
+            if (vallox.isBypass()) {
+                reasons.add("Vallox is already in bypass (cooling) mode");
+            }
+            if (vallox.outdoorAirTempC() + EPSILON < CoolingService.MIN_OUTDOOR_TEMP_C) {
+                reasons.add(String.format(Locale.ROOT,
+                        "Outdoor temp (%.1f °C) must be ≥ %.1f °C",
+                        vallox.outdoorAirTempC(), CoolingService.MIN_OUTDOOR_TEMP_C));
+            }
+        }
+
+        checkRoom(RoomId.VANNITUBA, true,
+                GroupAddressRegistry.GA_VANNITUBA_HEATING,
+                GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP,
+                GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
+                GroupAddressRegistry.GA_VANNITUBA_SETPOINT,
+                states, discoveredRoomNames, reasons);
+
+        checkRoom(RoomId.ELUTUBA, false,
+                GroupAddressRegistry.GA_ELUTUBA_HEATING,
+                GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP,
+                null,
+                GroupAddressRegistry.GA_ELUTUBA_SETPOINT,
+                states, discoveredRoomNames, reasons);
+
+        checkRoom(RoomId.MAGAMISTUBA, false,
+                GroupAddressRegistry.GA_MAGAMISTUBA_HEATING,
+                GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP,
+                null,
+                GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT,
+                states, discoveredRoomNames, reasons);
+
+        String defaultLabel = "Cooling " + CoolingService.COOLING_DURATION_MINUTES + "min";
+        if (reasons.isEmpty()) {
+            return new CoolingService.CoolingStatus(CoolingService.STATE_ENABLED, 0, defaultLabel, List.of());
+        }
+        return new CoolingService.CoolingStatus(CoolingService.STATE_DISABLED, 0, defaultLabel, List.copyOf(reasons));
+    }
+
+    static CoolingService.FireplaceStatus evaluateFireplace(
+            ValloxProtocol.ValloxData vallox,
+            boolean valloxConnected,
+            Double lastPlugWatts,
+            String lastPlugPollAt,
+            String lastPlugError
+    ) {
+        int configured = resolveFireplaceDuration(vallox);
+        if (vallox != null && vallox.isFireplaceActive()) {
+            boolean indefinite = vallox.isFireplaceIndefinite();
+            int mins = vallox.fireplaceTimerMinutes();
+            String label = indefinite ? "Fireplace" : ("Fireplace " + mins + "min");
+            return new CoolingService.FireplaceStatus(CoolingService.STATE_RUNNING, mins, indefinite, configured,
+                    label, null, lastPlugWatts, lastPlugPollAt, lastPlugError);
+        }
+        if (!valloxConnected || vallox == null) {
+            return new CoolingService.FireplaceStatus(CoolingService.STATE_DISABLED, 0, false, configured,
+                    "Fireplace", "Vallox ventilation data is missing",
+                    lastPlugWatts, lastPlugPollAt, lastPlugError);
+        }
+        return new CoolingService.FireplaceStatus(CoolingService.STATE_ENABLED, 0, false, configured,
+                "Fireplace", null, lastPlugWatts, lastPlugPollAt, lastPlugError);
+    }
+
+    static int resolveFireplaceDuration(ValloxProtocol.ValloxData data) {
+        if (data != null && data.fireplaceTimeMinutes() > 0 && data.fireplaceTimeMinutes() <= 480) {
+            return data.fireplaceTimeMinutes();
+        }
+        return CoolingService.DEFAULT_FIREPLACE_DURATION_MINUTES;
+    }
+
+    static boolean anyRoomHeating(Map<String, GaValueState> states) {
+        return Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HEATING))
+                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HEATING))
+                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_HEATING));
+    }
+
+    static String formatProfileLabel(ValloxProtocol.ValloxData d) {
+        if (d.isExtraIndefinite()) {
+            return "Cooling";
+        }
+        if (d.extraTimerMinutes() > 0) {
+            return "Cooling (" + d.extraTimerMinutes() + "m)";
+        }
+        if (d.isFireplaceIndefinite()) {
+            return "Fireplace";
+        }
+        if (d.isFireplaceActive()) {
+            return "Fireplace (" + d.fireplaceTimerMinutes() + "m)";
+        }
+        return d.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away";
+    }
+
+    static boolean hasMeaningfulChange(ValloxProtocol.ValloxData a, ValloxProtocol.ValloxData b) {
+        if (a == null || b == null) return true;
+        return a.state() != b.state()
+                || a.extraTimerMinutes() != b.extraTimerMinutes()
+                || a.extraTimerEnabled() != b.extraTimerEnabled()
+                || a.fireplaceTimerMinutes() != b.fireplaceTimerMinutes()
+                || a.fireplaceTimeMinutes() != b.fireplaceTimeMinutes()
+                || a.fireplaceExtractFanPct() != b.fireplaceExtractFanPct()
+                || a.fireplaceSupplyFanPct() != b.fireplaceSupplyFanPct()
+                || a.homeSpeedPct() != b.homeSpeedPct()
+                || a.awaySpeedPct() != b.awaySpeedPct()
+                || a.extraExtractFanPct() != b.extraExtractFanPct()
+                || a.extraSupplyFanPct() != b.extraSupplyFanPct()
+                || a.cellState() != b.cellState()
+                || a.fanSpeedPct() != b.fanSpeedPct()
+                || a.ioHeater() != b.ioHeater()
+                || Double.compare(a.outdoorAirTempC(), b.outdoorAirTempC()) != 0
+                || Double.compare(a.supplyAirTempC(), b.supplyAirTempC()) != 0
+                || Double.compare(a.supplyCellAirTempC(), b.supplyCellAirTempC()) != 0
+                || Double.compare(a.extractAirTempC(), b.extractAirTempC()) != 0
+                || Double.compare(a.exhaustAirTempC(), b.exhaustAirTempC()) != 0
+                || Double.compare(a.homeTargetTempC(), b.homeTargetTempC()) != 0
+                || Double.compare(a.awayTargetTempC(), b.awayTargetTempC()) != 0
+                || Double.compare(a.extraTargetTempC(), b.extraTargetTempC()) != 0
+                || a.rhPct() != b.rhPct();
+    }
+
+    static Boolean boolVal(Map<String, GaValueState> states, String ga) {
+        GaValueState st = states.get(ga);
+        return (st != null && st.value() instanceof Boolean b) ? b : null;
+    }
+
+    static Double doubleVal(Map<String, GaValueState> states, String ga) {
+        GaValueState st = states.get(ga);
+        return (st != null && st.value() instanceof Number n) ? n.doubleValue() : null;
+    }
+
+    private static int validateFanPct(String label, int pct, int min, int max) {
+        if (pct < min || pct > max) {
+            throw new IllegalArgumentException(label + " must be between " + min + "% and " + max + "%");
+        }
+        return pct;
+    }
+
+    private static void checkRoom(
+            RoomId room,
+            boolean hasFloor,
+            String heatingGa,
+            String airGa,
+            String floorGa,
+            String setpointGa,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            List<String> reasons
+    ) {
+        String name = discoveredRoomNames.getOrDefault(room.id(), room.displayName());
+
+        Boolean heating = boolVal(states, heatingGa);
+        if (heating == null) {
+            reasons.add(name + " heating status is missing");
+        } else if (heating) {
+            reasons.add(name + " is in heating mode");
+        }
+
+        Double air = doubleVal(states, airGa);
+        Double floor = hasFloor ? doubleVal(states, floorGa) : null;
+        Double sp = doubleVal(states, setpointGa);
+
+        boolean missingTempOrSetpoint = false;
+        if (air == null) {
+            reasons.add(name + " air temperature is missing");
+            missingTempOrSetpoint = true;
+        }
+        if (hasFloor && floor == null) {
+            reasons.add(name + " floor temperature is missing");
+            missingTempOrSetpoint = true;
+        }
+        if (sp == null) {
+            reasons.add(name + " setpoint is missing");
+            missingTempOrSetpoint = true;
+        }
+        if (missingTempOrSetpoint) {
+            return;
+        }
+
+        double checkTemp = hasFloor ? Math.min(air, floor) : air;
+        double minRequired = sp + CoolingService.MIN_TEMP_ABOVE_SETPOINT_C;
+        if (checkTemp + EPSILON < minRequired) {
+            String sensorLabel = hasFloor ? "lower temp" : "temp";
+            reasons.add(String.format(Locale.ROOT,
+                    "%s %s (%.1f °C) must be ≥ %.1f °C (setpoint %.1f °C + 1.0°)",
+                    name, sensorLabel, checkTemp, minRequired, sp));
+        }
+    }
+}

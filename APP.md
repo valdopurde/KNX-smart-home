@@ -4,18 +4,26 @@ A lightweight, zero-runtime-dependency Java 21 web application designed for a **
 
 ## Architecture
 
-- **Zero external runtime dependencies** — uses only the Java 21 standard library (`jdk.httpserver`, `java.net.http`, `DatagramSocket`, virtual threads). Single ~60 KB JAR, ~35–50 MB RAM on Raspberry Pi 3 B.
+- **Zero external runtime dependencies** — uses only the Java 21 standard library (`jdk.httpserver`, `java.net.http`, `DatagramSocket`, `Socket`, virtual threads). Single ~250 KB JAR, ~35–50 MB RAM on Raspberry Pi 3 B (`-Xmx64m`).
 - **Hybrid KNX communication** (covering all 18 group addresses in `Readme.md`):
   - **BAOS 777 REST API** (`http://192.168.0.18/rest/`, authenticated with `secret.json`) — reads/writes the 10 ETS-configured datapoints (air temperatures, setpoints, Ventilation `5/0/3`, Comfort mode `5/0/2`), device status, and configured BAOS cron timers.
-  - **KNXnet/IP Tunnelling** (`192.168.0.18:3671`, UDP) — real-time bus listener + active reads/writes for bus-only group addresses (per-room Away/Home `5/1/5`, `5/2/3`, `5/3/3`; Bathroom floor temperature `5/1/6`; heating demand/valve states `5/1/8`, `5/2/0`, `5/3/0`; setpoint mirror `5/1/0`; status flags `5/0/1`, `5/1/1`), plus automatic fallback if BAOS REST is unavailable.
-- **Live Web UI** — offline-ready HTML/CSS/JS with Server-Sent Events (`/api/events`) for instant updates whenever a wall controller, floor sensor, or heating valve changes.
+  - **KNXnet/IP Tunnelling** (`192.168.0.18:3671`, UDP) — passive real-time bus listener + writes for bus-only group addresses (per-room Away/Home `5/1/5`, `5/2/3`, `5/3/3`; Bathroom floor temperature `5/1/6`; heating demand/valve states `5/1/8`, `5/2/0`, `5/3/0`; setpoint mirror `5/1/0`; status flags `5/0/1`, `5/1/1`), plus fallback if BAOS REST is unavailable.
+- **Vallox 096 MV L & Shelly Plug S Gen3 integration:**
+  - Minimal RFC 6455 binary WebSocket client (`ws://192.168.0.193:80/`) for live ventilation telemetry, Cooling (`EXTRA`), Fireplace, and per-mode settings.
+  - Shelly Plug S Gen3 HTTP RPC client (`http://192.168.0.190/rpc/Switch.GetStatus?id=0`) supervising active Fireplace sessions every minute.
+- **Local persistence:** Atomically persists bus-only states and app-managed Cooling / Vallox Target Temp timers in `knx-state.json`, and 7-day 10-minute room temperature history in `knx-temp-log.json` (next to `knx-state.json`).
+- **Live Web UI** — offline-ready ES-module HTML/CSS/JS with Server-Sent Events (`/api/events`) for instant updates whenever a wall controller, floor sensor, heating valve, or Vallox unit changes.
 
-## Build
+## Build & Test
 
-Requires JDK 21+ and Maven:
+Requires JDK 21+ and Maven (plus Node.js 20+ for frontend unit tests):
 
 ```bash
+# Build executable JAR and run all Java unit & integration tests
 mvn clean package
+
+# Run frontend JavaScript unit tests
+node --test src/test/js/*.mjs
 ```
 
 Produces `target/knx-control.jar` compiled with `--release 21`.
@@ -44,10 +52,15 @@ java -jar target/knx-control.jar --demo --port 8080
 | `--knx-port` | `KNX_TUNNEL_PORT` | `3671` | KNXnet/IP Tunnelling UDP port |
 | `--baos-url` | `KNX_BAOS_URL` | `http://<host>` | BAOS 777 REST base URL |
 | `--secret` | `KNX_SECRET_FILE` | `./secret.json` | Credentials JSON (`username`, `password`) |
+| `--state-file` | `KNX_STATE_FILE` | `<secret-dir>/knx-state.json` | Persistent bus-only state & local timers file (`knx-temp-log.json` sits alongside it) |
 | `--bind` | `HTTP_BIND` | `0.0.0.0` | HTTP server bind address |
 | `--port` | `HTTP_PORT` | `8080` | HTTP web UI port |
 | `--poll-seconds` | `KNX_POLL_SECONDS` | `300` | BAOS REST background refresh interval |
-| `--demo` | `KNX_DEMO` | `false` | Simulated KNX bus & BAOS gateway |
+| `--vallox-host` | `VALLOX_HOST` | `192.168.0.193` | Vallox 096 MV L IP address |
+| `--vallox-port` | `VALLOX_PORT` | `80` | Vallox WebSocket port |
+| `--vallox-poll-seconds` | `VALLOX_POLL_SECONDS` | `60` | Vallox `READ_TABLES` poll interval (minimum 20s) |
+| `--shelly-url` | `SHELLY_PLUG_URL` | `http://192.168.0.190` | Shelly Plug S Gen3 base URL for Fireplace supervision |
+| `--demo` | `KNX_DEMO` | `false` | Simulated KNX bus, BAOS gateway, Vallox, and Shelly Plug |
 
 ## Deploy on Raspberry Pi 3 B
 

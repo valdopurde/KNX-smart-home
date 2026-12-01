@@ -98,26 +98,30 @@ def parse_cemi(cemi: bytes) -> str | None:
 def sniff(host: str, port: int, duration: float | None) -> None:
     local_ip = get_local_ip(host, port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(1.0)
-    sock.bind(("0.0.0.0", 0))
-    _, local_port = sock.getsockname()
-    hpai = make_hpai(local_ip, local_port)
-
-    # CONNECT_REQUEST (0x0205) -> TUNNEL_CONNECTION (0x04), TUNNEL_LINKLAYER (0x02)
-    cri = bytes([0x04, 0x04, 0x02, 0x00])
-    conn_pkt = make_header(0x0205, len(hpai) * 2 + len(cri)) + hpai + hpai + cri
-    sock.sendto(conn_pkt, (host, port))
-    resp, _ = sock.recvfrom(1024)
-    if len(resp) < 8 or struct.unpack(">H", resp[2:4])[0] != 0x0206 or resp[7] != 0:
-        raise RuntimeError(f"KNXnet/IP connect failed: {resp.hex()}")
-
-    channel = resp[6]
-    tunnel_pa = fmt_pa(resp[18:20]) if len(resp) >= 20 else "?"
-    print(f"Connected to {host}:{port} (channel={channel}, tunnel PA={tunnel_pa}). Listening for KNX telegrams...")
-
-    start = time.monotonic()
-    last_hb = start
+    channel: int | None = None
+    hpai: bytes | None = None
+    disconnected_by_gateway = False
     try:
+        sock.settimeout(1.0)
+        sock.bind(("0.0.0.0", 0))
+        _, local_port = sock.getsockname()
+        hpai = make_hpai(local_ip, local_port)
+
+        # CONNECT_REQUEST (0x0205) -> TUNNEL_CONNECTION (0x04), TUNNEL_LINKLAYER (0x02)
+        cri = bytes([0x04, 0x04, 0x02, 0x00])
+        conn_pkt = make_header(0x0205, len(hpai) * 2 + len(cri)) + hpai + hpai + cri
+        sock.sendto(conn_pkt, (host, port))
+        resp, _ = sock.recvfrom(1024)
+        if len(resp) < 8 or struct.unpack(">H", resp[2:4])[0] != 0x0206 or resp[7] != 0:
+            raise RuntimeError(f"KNXnet/IP connect failed: {resp.hex()}")
+
+        channel = resp[6]
+        tunnel_pa = fmt_pa(resp[18:20]) if len(resp) >= 20 else "?"
+        print(f"Connected to {host}:{port} (channel={channel}, tunnel PA={tunnel_pa}). Listening for KNX telegrams...")
+
+        start = time.monotonic()
+        last_hb = start
+        last_seq: int | None = None
         while True:
             now = time.monotonic()
             if duration is not None and (now - start) >= duration:
@@ -136,25 +140,38 @@ def sniff(host: str, port: int, duration: float | None) -> None:
                 continue
             svc = struct.unpack(">H", pkt[2:4])[0]
             if svc == 0x0420 and len(pkt) >= 10:
-                # TUNNELING_REQUEST: acknowledge immediately, then decode cEMI
+                # TUNNELING_REQUEST: acknowledge immediately, deduplicate retransmissions, then decode cEMI
                 req_chan = pkt[7]
+                if req_chan != channel:
+                    continue
                 seq = pkt[8]
                 ack = make_header(0x0421, 4) + bytes([0x04, req_chan, seq, 0x00])
                 sock.sendto(ack, addr)
+                if last_seq is not None and seq == last_seq:
+                    continue
+                last_seq = seq
                 line = parse_cemi(pkt[10:])
                 if line:
                     ts = time.strftime("%H:%M:%S")
                     print(f"{ts} {line}", flush=True)
-            elif svc == 0x020A:
-                # DISCONNECT_REQUEST from gateway
+            elif svc == 0x0209 and len(pkt) >= 8 and pkt[6] == channel:
+                # DISCONNECT_REQUEST from gateway: reply with DISCONNECT_RESPONSE (0x020A)
+                disc_resp = make_header(0x020A, 2) + bytes([channel, 0x00])
+                sock.sendto(disc_resp, addr)
+                disconnected_by_gateway = True
                 break
     except KeyboardInterrupt:
         pass
     finally:
-        disc = make_header(0x0209, 2 + len(hpai)) + bytes([channel, 0x00]) + hpai
-        sock.sendto(disc, (host, port))
+        if channel is not None and hpai is not None and not disconnected_by_gateway:
+            try:
+                disc = make_header(0x0209, 2 + len(hpai)) + bytes([channel, 0x00]) + hpai
+                sock.sendto(disc, (host, port))
+            except OSError:
+                pass
         sock.close()
-        print("Disconnected.")
+        if channel is not None:
+            print("Disconnected.")
 
 
 def main() -> None:

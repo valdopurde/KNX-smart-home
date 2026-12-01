@@ -70,14 +70,8 @@ public final class Main {
                 return String.format("%1$tF %1$tT [%2$-7s] %3$s - %4$s%n",
                         r.getMillis(),
                         r.getLevel().getName(),
-                        shortName(r.getLoggerName()),
+                        AppLog.shortName(r.getLoggerName()),
                         formatMessage(r));
-            }
-
-            private String shortName(String name) {
-                if (name == null) return "app";
-                int idx = name.lastIndexOf('.');
-                return idx >= 0 ? name.substring(idx + 1) : name;
             }
         });
         root.addHandler(ch);
