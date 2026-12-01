@@ -1,5 +1,5 @@
 import { apiPost } from "./api.js";
-import { $, escapeHtml, fmtRelativeTime, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+import { $, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
 
 const STEPPER_DEBOUNCE_MS = 700;
 const activeSliders = new Set();
@@ -186,15 +186,6 @@ export function renderRooms(rooms) {
   }
 }
 
-export function refreshRelativeTimes() {
-  document.querySelectorAll(".room-card").forEach((card) => {
-    const el = card.querySelector('[data-field="updated"]');
-    if (el) {
-      el.textContent = "Updated " + fmtRelativeTime(card.dataset.updatedAt);
-    }
-  });
-}
-
 function createRoomCard(room) {
   const card = document.createElement("article");
   card.className = "card room-card";
@@ -243,10 +234,6 @@ function createRoomCard(room) {
       </div>
       <input class="sp-slider" type="range" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
       <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
-    </div>
-
-    <div class="room-meta">
-      <span data-field="updated">Updated —</span>
     </div>
   `;
 
@@ -308,12 +295,6 @@ function updateRoomCard(card, room) {
       const slider = card.querySelector('[data-field="slider"]');
       slider.value = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
     }
-  }
-
-  const nextUpdated = room.updatedAt || "";
-  if (card.dataset.updatedAt !== nextUpdated) {
-    card.dataset.updatedAt = nextUpdated;
-    card.querySelector('[data-field="updated"]').textContent = "Updated " + fmtRelativeTime(room.updatedAt);
   }
 }
 

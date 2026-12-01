@@ -1,6 +1,6 @@
 import { apiGet, apiPost, connectSse } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
-import { initDashboard, refreshRelativeTimes, renderApartment, renderRooms } from "./dashboard.js";
+import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChart } from "./schedule-chart.js";
 import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
@@ -99,7 +99,6 @@ $("btn-refresh").addEventListener("click", async () => {
 });
 
 setInterval(() => {
-  refreshRelativeTimes();
   if (state) {
     renderScheduleChart(
       state.rooms || [],
@@ -160,7 +159,6 @@ function startSse() {
 }
 
 async function refreshStateAfterWake(fromSseOpen = false) {
-  refreshRelativeTimes();
   invalidateScheduleChart();
   if (state) {
     renderScheduleChart(

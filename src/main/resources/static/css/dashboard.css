@@ -255,15 +255,6 @@
   }
 }
 
-.room-meta {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 0.73rem;
-  color: var(--text-muted);
-}
-
 /* Set Temperature Schedule Graph */
 .schedule-card {
   padding: 16px 18px 14px;
