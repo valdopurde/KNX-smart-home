@@ -10,7 +10,6 @@ import {
   pushTelegram,
   pushValloxEvent,
   renderBaosInfo,
-  renderGaTable,
   setAppLogs,
   setTelegrams,
   setValloxEvents
@@ -58,7 +57,6 @@ function renderState(nextState) {
   );
   renderTimers(nextState.timers || [], nextState.coolingTimers || [], nextState.valloxTempTimers || []);
   renderSettings(vallox);
-  renderGaTable(nextState.groupAddresses || []);
   renderBaosInfo(baos, tunnel, vallox);
 }
 
