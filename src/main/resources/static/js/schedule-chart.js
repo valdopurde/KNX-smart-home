@@ -446,12 +446,9 @@ export function renderScheduleChart(
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "legend-chip" + (s.hidden ? " off" : "");
-    const spText = typeof s.room.setpoint === "number" ? `${s.room.setpoint.toFixed(1)}°` : "—";
-    const metaText = s.timerCount > 0 ? `${spText} · ${s.timerCount} timer${s.timerCount === 1 ? "" : "s"}` : `${spText} · constant`;
     btn.innerHTML = `
       <span class="legend-swatch" style="background:${s.color}"></span>
       <span>${escapeHtml(s.room.name)}</span>
-      <span class="legend-meta mono">${escapeHtml(metaText)}</span>
     `;
     btn.addEventListener("click", () => {
       if (hiddenScheduleRooms.has(s.room.id)) hiddenScheduleRooms.delete(s.room.id);
@@ -467,12 +464,9 @@ export function renderScheduleChart(
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "legend-chip" + (actualHidden ? " off" : "");
-    const daySamples = Math.max(0, ...series.map((s) => s.tempSeries?.points?.length || 0));
-    const metaText = daySamples > 0 ? `${daySamples}×10m` : `none ${DAY_LABELS[selectedScheduleDay]}`;
     btn.innerHTML = `
       <span class="legend-dots"></span>
       <span>Actual (7d)</span>
-      <span class="legend-meta mono">${escapeHtml(metaText)}</span>
     `;
     btn.addEventListener("click", () => {
       if (hiddenScheduleRooms.has(ACTUAL_TEMPS_ID)) hiddenScheduleRooms.delete(ACTUAL_TEMPS_ID);
@@ -487,14 +481,9 @@ export function renderScheduleChart(
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "legend-chip" + (coolingHidden ? " off" : "");
-    const dayCount = coolingWindows.length;
-    const metaText = dayCount > 0
-      ? `${dayCount} run${dayCount === 1 ? "" : "s"}`
-      : `none ${DAY_LABELS[selectedScheduleDay]}`;
     btn.innerHTML = `
       <span class="legend-swatch" style="background:${COOLING_COLOR}"></span>
       <span>Cooling</span>
-      <span class="legend-meta mono">${escapeHtml(metaText)}</span>
     `;
     btn.addEventListener("click", () => {
       if (hiddenScheduleRooms.has("cooling")) hiddenScheduleRooms.delete("cooling");
