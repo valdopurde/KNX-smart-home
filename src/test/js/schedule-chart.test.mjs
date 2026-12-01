@@ -154,36 +154,50 @@ describe("schedule-chart pure scheduling logic", () => {
     );
   });
 
-  it("builds 24h room temperature series by day, splits gaps > 20m, and looks up hover points", () => {
+  it("builds 7-day room temperature series by day, excludes 7d-ago afternoon from today, splits gaps > 20m, and looks up hover points", () => {
     // Local Sunday 2026-11-29 10:30:00
     const sun1030 = new Date(2026, 10, 29, 10, 30, 0);
     const nowMs = sun1030.getTime();
     const sec = (y, m, d, hh, mm) => Math.floor(new Date(y, m, d, hh, mm, 0).getTime() / 1000);
 
     const log = [
-      // Older than 24h -> excluded (Sat 09:00)
+      // Older than 7 days (> 168h): Sat Nov 21 22:00 -> excluded
+      { ts: sec(2026, 10, 21, 22, 0), vannituba: 23.8, elutuba: 20.8, magamistuba: 19.3 },
+      // 7 days ago on the SAME weekday (Sun Nov 22 14:00, 164.5h < 168h ago) -> excluded when viewing Today ("sun")
+      { ts: sec(2026, 10, 22, 14, 0), vannituba: 26.4, elutuba: 22.4, magamistuba: 20.8 },
+      // 6 days ago (Monday Nov 23 15:00) -> mapped to "mon"
+      { ts: sec(2026, 10, 23, 15, 0), vannituba: 24.7, elutuba: 21.4, magamistuba: 19.9 },
+      { ts: sec(2026, 10, 23, 15, 10), vannituba: 24.8, elutuba: 21.5, magamistuba: 20.0 },
+      // Yesterday (Saturday Nov 28, > 24h ago at 09:00 and evening at 22:00..22:10) -> mapped to "sat"
       { ts: sec(2026, 10, 28, 9, 0), vannituba: 24.0, elutuba: 21.0, magamistuba: 19.5 },
-      // Yesterday (Saturday) within 24h -> mapped to "sat"
       { ts: sec(2026, 10, 28, 22, 0), vannituba: 25.1, elutuba: 21.6, magamistuba: 20.1 },
       { ts: sec(2026, 10, 28, 22, 10), vannituba: 25.2, elutuba: 21.5, magamistuba: 20.0 },
-      // Today (Sunday) run 1: 08:00, 08:10
+      // Today (Sunday Nov 29) run 1: 08:00, 08:10
       { ts: sec(2026, 10, 29, 8, 0), vannituba: 25.3, elutuba: 21.8, magamistuba: 20.2 },
       { ts: sec(2026, 10, 29, 8, 10), vannituba: 25.5, elutuba: 21.9, magamistuba: 20.3 },
-      // 50-minute outage gap ->Today run 2: 09:00, 09:10
+      // 50-minute outage gap -> Today run 2: 09:00, 09:10
       { ts: sec(2026, 10, 29, 9, 0), vannituba: 25.0, elutuba: 21.7, magamistuba: 20.1 },
       { ts: sec(2026, 10, 29, 9, 10), vannituba: 25.1, elutuba: 21.7, magamistuba: 20.2 }
     ];
 
+    const monBath = buildRoomTempSeries(log, "vannituba", "mon", nowMs);
+    assert.equal(monBath.points.length, 2);
+    assert.deepEqual(monBath.points.map((p) => [p.min, p.temp]), [
+      [15 * 60, 24.7],
+      [15 * 60 + 10, 24.8]
+    ]);
+
     const satBath = buildRoomTempSeries(log, "vannituba", "sat", nowMs);
-    assert.equal(satBath.points.length, 2);
-    assert.equal(satBath.runs.length, 1);
+    assert.equal(satBath.points.length, 3);
+    assert.equal(satBath.runs.length, 2);
     assert.deepEqual(satBath.points.map((p) => [p.min, p.temp]), [
+      [9 * 60, 24.0],
       [22 * 60, 25.1],
       [22 * 60 + 10, 25.2]
     ]);
 
     const sunBath = buildRoomTempSeries(log, "vannituba", "sun", nowMs);
-    assert.equal(sunBath.points.length, 4);
+    assert.equal(sunBath.points.length, 4, "7-days-ago Sunday 14:00 sample must not appear on Today");
     assert.equal(sunBath.runs.length, 2, "50-minute gap must split into 2 contiguous runs");
     assert.equal(sunBath.runs[0].length, 2);
     assert.equal(sunBath.runs[1].length, 2);
@@ -193,6 +207,7 @@ describe("schedule-chart pure scheduling logic", () => {
 
     assert.equal(loggedTempAtMinute(sunBath.points, 488).temp, 25.5);
     assert.equal(loggedTempAtMinute(sunBath.points, 515), null, "Mid-outage minute has no logged sample");
+    assert.equal(loggedTempAtMinute(sunBath.points, 14 * 60), null, "Future minute on Today has no logged sample");
   });
 
   it("rolls selected schedule day forward to today after overnight sleep / midnight rollover", () => {

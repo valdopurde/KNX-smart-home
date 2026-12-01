@@ -127,7 +127,7 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
 
-        // Restore last known bus-only states, local app timers & 24h room temperature log from disk.
+        // Restore last known bus-only states, local app timers & 7-day room temperature log from disk.
         stateStore.loadInto(states);
         roomTempLogService.loadFromDisk();
         coolingTimerService.loadFromStore();
@@ -149,7 +149,7 @@ public final class ApartmentController implements AutoCloseable {
         scheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
         // Check app-managed Cooling & Vallox target-temp timers every 15 seconds.
         scheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
-        // Sample room temperatures every 60s into 10-minute rolling 24h buckets.
+        // Sample room temperatures every 60s into 10-minute rolling 7-day buckets.
         scheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
     }
 

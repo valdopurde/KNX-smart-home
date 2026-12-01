@@ -10,7 +10,7 @@ const ACTUAL_TEMPS_ID = "actual-temps";
 const VALLOX_TARGET_COLOR = "#ec4899";
 const COOLING_COLOR = "#06b6d4";
 const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve if samples are > 20 min apart
-const TWENTY_FOUR_HOURS_MS = 24 * 3600 * 1000;
+const TEMP_LOG_RETENTION_MS = 7 * 24 * 3600 * 1000;
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -260,14 +260,25 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
   if (!Array.isArray(roomTempLog) || !roomTempLog.length) {
     return { roomId, points: [], runs: [] };
   }
-  const cutoffSec = Math.floor((nowMs - TWENTY_FOUR_HOURS_MS) / 1000);
+  const targetDayIdx = JS_DAY_TO_KEY.indexOf(dayKey);
+  if (targetDayIdx < 0) {
+    return { roomId, points: [], runs: [] };
+  }
+  const nowDate = new Date(nowMs);
+  const daysBack = (nowDate.getDay() - targetDayIdx + 7) % 7;
+  const targetDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - daysBack);
+  const targetY = targetDate.getFullYear();
+  const targetM = targetDate.getMonth();
+  const targetD = targetDate.getDate();
+
+  const cutoffSec = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 1000);
   const rawPoints = [];
   for (const entry of roomTempLog) {
     if (!entry || typeof entry.ts !== "number" || entry.ts < cutoffSec) continue;
     const val = entry[roomId];
     if (typeof val !== "number" || Number.isNaN(val)) continue;
     const d = new Date(entry.ts * 1000);
-    if (JS_DAY_TO_KEY[d.getDay()] !== dayKey) continue;
+    if (d.getFullYear() !== targetY || d.getMonth() !== targetM || d.getDate() !== targetD) continue;
     const min = d.getHours() * 60 + d.getMinutes();
     rawPoints.push({ ts: entry.ts, min, temp: val });
   }
@@ -290,7 +301,7 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
     }
     const curRun = runs[runs.length - 1];
     const prev = curRun[curRun.length - 1];
-    if (pt.ts - prev.ts > MAX_TEMP_LOG_GAP_SEC || pt.min - prev.min > 20) {
+    if (Math.abs(pt.ts - prev.ts) > MAX_TEMP_LOG_GAP_SEC || pt.min - prev.min > 20) {
       runs.push([pt]);
     } else {
       curRun.push(pt);
@@ -379,7 +390,7 @@ export function renderScheduleChart(
   lastObservedTodayKey = dayState.lastTodayKey;
   const isToday = selectedScheduleDay === today;
   const curMin = nowMinutes();
-  const cutoffBucket = Math.floor((nowMs - TWENTY_FOUR_HOURS_MS) / 600000);
+  const cutoffBucket = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 600000);
 
   const sig = JSON.stringify({
     W,
@@ -460,7 +471,7 @@ export function renderScheduleChart(
     const metaText = daySamples > 0 ? `${daySamples}×10m` : `none ${DAY_LABELS[selectedScheduleDay]}`;
     btn.innerHTML = `
       <span class="legend-dots"></span>
-      <span>Actual (24h)</span>
+      <span>Actual (7d)</span>
       <span class="legend-meta mono">${escapeHtml(metaText)}</span>
     `;
     btn.addEventListener("click", () => {

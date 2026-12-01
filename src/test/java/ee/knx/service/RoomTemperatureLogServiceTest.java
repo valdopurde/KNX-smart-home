@@ -67,36 +67,38 @@ class RoomTemperatureLogServiceTest {
     }
 
     @Test
-    void maintains24hRollingBufferPersistsToDiskAndReadsFromMemory() throws Exception {
+    void maintains7DayRollingBufferPersistsToDiskAndReadsFromMemory() throws Exception {
         Path logFile = Files.createTempFile("temp-log-rolling-", ".json");
         try {
             Files.deleteIfExists(logFile);
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
-            Instant base = Instant.parse("2026-11-28T08:00:00Z");
-            // Write 150 samples spaced 10 minutes apart (25 hours total)
-            for (int i = 0; i < 150; i++) {
+            Instant base = Instant.parse("2026-11-22T08:00:00Z");
+            // Write 1,020 samples spaced 10 minutes apart (170 hours total > 168h / 7 days)
+            for (int i = 0; i < 1020; i++) {
                 Instant ts = base.plusSeconds(i * 600L);
                 writer.recordSample(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0);
             }
 
-            Instant latest = base.plusSeconds(149 * 600L);
-            // Rolling 24h buffer holds strictly the previous 24 hours = 144 10-minute buckets
+            Instant latest = base.plusSeconds(1019 * 600L);
+            // Rolling 7-day buffer holds strictly the previous 7 days = 1,008 10-minute buckets
             List<Map<String, Object>> inMem = writer.recentMaps(latest);
-            assertEquals(144, inMem.size());
-            long oldestExpected = RoomTemperatureLogService.alignToBucket(latest.getEpochSecond()) - 24L * 3600L + 600L;
+            assertEquals(1008, inMem.size());
+            long oldestExpected = RoomTemperatureLogService.alignToBucket(latest.getEpochSecond())
+                    - RoomTemperatureLogService.RETENTION_SECONDS
+                    + RoomTemperatureLogService.BUCKET_SECONDS;
             assertEquals(oldestExpected, ((Number) inMem.get(0).get("ts")).longValue());
             assertTrue(Files.exists(logFile), "Disk cache file must be written");
 
-            // Simulate app restart 2 hours later: loadFromDisk prunes entries now older than 24h
+            // Simulate app restart 2 hours later: loadFromDisk prunes entries now older than 7 days
             Instant restartTime = latest.plusSeconds(2 * 3600L);
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(restartTime);
-            assertEquals(132, reader.size(), "2 hours (12 buckets) expired during 2h downtime");
+            assertEquals(996, reader.size(), "2 hours (12 buckets) expired during 2h downtime");
 
             // Delete disk file after startup -> runtime reads come strictly from memory cache
             Files.deleteIfExists(logFile);
-            assertEquals(132, reader.recentMaps(restartTime).size());
+            assertEquals(996, reader.recentMaps(restartTime).size());
         } finally {
             Files.deleteIfExists(logFile);
             Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
@@ -105,7 +107,7 @@ class RoomTemperatureLogServiceTest {
 
     @Test
     void integratesWithApartmentControllerInLiveAndDemoModes() throws Exception {
-        // Demo mode initializes 144 10-minute samples in snapshot
+        // Demo mode initializes 1,008 10-minute samples (7 days) in snapshot
         AppConfig demoCfg = new AppConfig(
                 "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
                 "127.0.0.1", 0, 30, true
@@ -115,7 +117,7 @@ class RoomTemperatureLogServiceTest {
             demoCtrl.start();
             List<Object> demoLog = Json.asList(demoCtrl.snapshot().get("roomTempLog"));
             assertNotNull(demoLog);
-            assertEquals(144, demoLog.size());
+            assertEquals(1008, demoLog.size());
         }
 
         // Live mode logs inbound KNX temperatures and restores across restart

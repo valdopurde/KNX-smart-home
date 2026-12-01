@@ -19,12 +19,12 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Logs room temperatures into an in-memory 24h rolling buffer (10-minute accuracy)
+ * Logs room temperatures into an in-memory 7-day rolling buffer (10-minute accuracy)
  * backed by an atomic JSON cache file on disk.
  *
  * <ul>
  *   <li>Loads cached entries from disk once on startup; all runtime reads come strictly from memory.</li>
- *   <li>Quantizes timestamps into 10-minute buckets (600s) and retains the previous 24 hours.</li>
+ *   <li>Quantizes timestamps into 10-minute buckets (600s) and retains the previous 7 days.</li>
  *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
  * </ul>
  */
@@ -32,8 +32,9 @@ public final class RoomTemperatureLogService {
 
     private static final Logger LOG = Logger.getLogger(RoomTemperatureLogService.class.getName());
 
-    public static final long BUCKET_SECONDS = 600L;           // 10 minutes
-    public static final long RETENTION_SECONDS = 24L * 3600L; // 24 hours
+    public static final long BUCKET_SECONDS = 600L;                            // 10 minutes
+    public static final long RETENTION_DAYS = 7L;                              // 7 days
+    public static final long RETENTION_SECONDS = RETENTION_DAYS * 24L * 3600L; // 604,800s (1,008 buckets)
 
     public record TempSample(
             long bucketEpochSec,
@@ -83,7 +84,7 @@ public final class RoomTemperatureLogService {
     }
 
     /**
-     * Load the 24h rolling buffer from disk into memory on startup, pruning stale (> 24h) entries.
+     * Load the 7-day rolling buffer from disk into memory on startup, pruning stale (> 7d) entries.
      */
     public void loadFromDisk() {
         loadFromDisk(Instant.now());
@@ -174,13 +175,14 @@ public final class RoomTemperatureLogService {
     }
 
     /**
-     * Populate realistic 24h synthetic history (144 points at 10-min intervals) for --demo mode.
+     * Populate realistic 7-day synthetic history (1,008 points at 10-min intervals) for --demo mode.
      */
     public void initDemoHistory(Instant now) {
         long curBucket = alignToBucket(now.getEpochSecond());
+        int totalBuckets = (int) (RETENTION_SECONDS / BUCKET_SECONDS);
         synchronized (lock) {
             samples.clear();
-            for (int i = 143; i >= 0; i--) {
+            for (int i = totalBuckets - 1; i >= 0; i--) {
                 long ts = curBucket - i * BUCKET_SECONDS;
                 double phase = (ts % 86_400L) / 86_400.0 * Math.PI * 2.0;
                 // Vannituba higher sensor (floor ~25.0..25.6 °C), Elutuba ~21.2..22.2 °C, Magamistuba ~19.8..20.6 °C
@@ -193,7 +195,7 @@ public final class RoomTemperatureLogService {
     }
 
     /**
-     * Read the previous 24 hours of samples strictly from memory cache (no disk I/O).
+     * Read the previous 7 days of samples strictly from memory cache (no disk I/O).
      */
     public List<Map<String, Object>> recentMaps() {
         return recentMaps(Instant.now());
