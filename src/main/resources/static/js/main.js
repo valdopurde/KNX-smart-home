@@ -27,8 +27,8 @@ function updateConnectionBadges() {
   const baosOk = !sseLost && Boolean(baos.connected);
   const knxOk = !sseLost && Boolean(tunnel.connected);
   const valloxOk = !sseLost && Boolean(vallox.connected);
-  setPill($("badge-baos"), baosOk ? "pill-ok" : "pill-err", `<span class="dot"></span>BAOS REST`);
-  setPill($("badge-knx"), knxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>KNX Bus`);
+  setPill($("badge-baos"), baosOk ? "pill-ok" : "pill-err", `<span class="dot"></span>BAOS`);
+  setPill($("badge-knx"), knxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>KNX`);
   setPill($("badge-vallox"), valloxOk ? "pill-ok" : "pill-err", `<span class="dot"></span>Vallox`);
 }
 
