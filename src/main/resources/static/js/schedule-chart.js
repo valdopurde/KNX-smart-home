@@ -11,6 +11,7 @@ import {
   loggedTempAtMinute,
   polylinePathFromPoints,
   resolveScheduleDay,
+  shouldRecomputeScheduleForTimeChange,
   stepPathFromSegments,
   TEMP_LOG_RETENTION_MS,
   VALLOX_TARGET_ID,
@@ -33,6 +34,7 @@ const hiddenScheduleRooms = new Set();
 let lastBaseSig = null;
 let lastNowSig = null;
 let lastLegendSig = null;
+let lastRenderedCurMin = null;
 let scheduleSeriesCache = [];
 let scheduleCoolingCache = [];
 let scheduleScaleCache = null;
@@ -48,6 +50,7 @@ export function invalidateScheduleChart() {
   lastBaseSig = null;
   lastNowSig = null;
   lastLegendSig = null;
+  lastRenderedCurMin = null;
 }
 
 function nowMinutes() {
@@ -339,10 +342,14 @@ export function renderScheduleChart(
   });
   const nowSig = isToday ? `${selectedScheduleDay}:${curMin}` : "not-today";
   const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+  const needsTimeRecompute = shouldRecomputeScheduleForTimeChange(
+    scheduleSeriesCache, isToday, lastRenderedCurMin, curMin
+  );
 
-  if (baseSig === lastBaseSig) {
+  if (baseSig === lastBaseSig && !needsTimeRecompute) {
     if (nowSig === lastNowSig) return;
     lastNowSig = nowSig;
+    lastRenderedCurMin = curMin;
     const nowLayer = svg.querySelector("#chart-now-layer");
     if (nowLayer && scheduleScaleCache) {
       const visible = getVisibleSeries(scheduleSeriesCache, actualHidden);
@@ -356,6 +363,7 @@ export function renderScheduleChart(
 
   lastBaseSig = baseSig;
   lastNowSig = nowSig;
+  lastRenderedCurMin = curMin;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
   renderDayPills(today);

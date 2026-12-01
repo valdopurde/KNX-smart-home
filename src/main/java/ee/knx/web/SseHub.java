@@ -25,11 +25,13 @@ public final class SseHub implements AutoCloseable {
     public static final int DEFAULT_MAX_CLIENTS = 24;
     private static final byte[] CLOSE_SENTINEL = new byte[0];
     private static final byte[] STATE_SIGNAL = new byte[0];
+    private static final byte[] TEMP_LOG_SIGNAL = new byte[0];
 
     public static final class Client {
         private final OutputStream out;
         private final ArrayBlockingQueue<byte[]> queue;
         private final AtomicReference<byte[]> pendingState = new AtomicReference<>();
+        private final AtomicReference<byte[]> pendingTempLog = new AtomicReference<>();
         private final AtomicBoolean open = new AtomicBoolean(true);
         private final AtomicBoolean streamClosed = new AtomicBoolean(false);
         private final CountDownLatch closedLatch = new CountDownLatch(1);
@@ -53,13 +55,21 @@ public final class SseHub implements AutoCloseable {
         }
 
         boolean enqueueState(byte[] bytes) {
+            return enqueueCoalesced(pendingState, STATE_SIGNAL, bytes);
+        }
+
+        boolean enqueueTempLog(byte[] bytes) {
+            return enqueueCoalesced(pendingTempLog, TEMP_LOG_SIGNAL, bytes);
+        }
+
+        private boolean enqueueCoalesced(AtomicReference<byte[]> slot, byte[] signal, byte[] bytes) {
             if (!open.get()) {
                 return false;
             }
-            byte[] prev = pendingState.getAndSet(bytes);
+            byte[] prev = slot.getAndSet(bytes);
             if (prev == null) {
-                if (!queue.offer(STATE_SIGNAL)) {
-                    pendingState.set(null);
+                if (!queue.offer(signal)) {
+                    slot.set(null);
                     closeQuietly();
                     return false;
                 }
@@ -85,6 +95,7 @@ public final class SseHub implements AutoCloseable {
                 return;
             }
             pendingState.set(null);
+            pendingTempLog.set(null);
             queue.clear();
             queue.offer(CLOSE_SENTINEL);
             Thread t = this.writerThread;
@@ -171,12 +182,10 @@ public final class SseHub implements AutoCloseable {
             }
             client = new Client(out, clientQueueCapacity);
             if (initialEvent != null && initialJsonData != null) {
+                // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
+                // cannot overwrite the full initial state (which includes logs and roomTempLog).
                 byte[] initialPayload = formatEvent(initialEvent, initialJsonData);
-                if ("state".equals(initialEvent)) {
-                    client.enqueueState(initialPayload);
-                } else {
-                    client.enqueue(initialPayload);
-                }
+                client.enqueue(initialPayload);
             }
             writer = Thread.ofVirtual()
                     .name("sse-writer")
@@ -197,6 +206,11 @@ public final class SseHub implements AutoCloseable {
                 }
                 if (payload == STATE_SIGNAL) {
                     payload = client.pendingState.getAndSet(null);
+                    if (payload == null) {
+                        continue;
+                    }
+                } else if (payload == TEMP_LOG_SIGNAL) {
+                    payload = client.pendingTempLog.getAndSet(null);
                     if (payload == null) {
                         continue;
                     }
@@ -223,8 +237,7 @@ public final class SseHub implements AutoCloseable {
             return;
         }
         byte[] payload = formatEvent(eventName, jsonData);
-        boolean ok = "state".equals(eventName) ? client.enqueueState(payload) : client.enqueue(payload);
-        if (!ok) {
+        if (!enqueueForEvent(client, eventName, payload)) {
             unregister(client);
         }
     }
@@ -234,13 +247,21 @@ public final class SseHub implements AutoCloseable {
             return;
         }
         byte[] payload = formatEvent(eventName, jsonData);
-        boolean isState = "state".equals(eventName);
         for (Client c : clients) {
-            boolean ok = isState ? c.enqueueState(payload) : c.enqueue(payload);
-            if (!ok) {
+            if (!enqueueForEvent(c, eventName, payload)) {
                 unregister(c);
             }
         }
+    }
+
+    private static boolean enqueueForEvent(Client client, String eventName, byte[] payload) {
+        if ("state".equals(eventName)) {
+            return client.enqueueState(payload);
+        }
+        if ("roomTempLog".equals(eventName)) {
+            return client.enqueueTempLog(payload);
+        }
+        return client.enqueue(payload);
     }
 
     private static byte[] formatEvent(String eventName, String jsonData) {

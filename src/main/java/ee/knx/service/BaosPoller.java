@@ -35,6 +35,7 @@ final class BaosPoller implements AutoCloseable {
     private volatile BaosRestClient.DeviceInfo deviceInfo;
     private volatile String apartmentTitle = "KNX Apartment";
     private volatile boolean baosDiscovered = false;
+    private volatile boolean structuredViewDiscovered = false;
     private volatile Boolean lastBaosConnected;
     private volatile String lastBaosError;
 
@@ -112,17 +113,21 @@ final class BaosPoller implements AutoCloseable {
             if (!baosDiscovered) {
                 Map<Integer, BaosRestClient.BaosDatapoint> dps = client.discoverDatapoints();
                 updateDiscoveredWriteDps(dps);
+                baosDiscovered = true;
+                stateChanged = true;
+            }
+            if (!structuredViewDiscovered) {
                 try {
                     BaosRestClient.StructuredView view = client.discoverStructuredView();
                     if (view.apartmentName() != null && !view.apartmentName().isBlank()) {
                         this.apartmentTitle = view.apartmentName();
                     }
                     this.discoveredRoomNames.putAll(view.roomDisplayNames());
+                    structuredViewDiscovered = true;
+                    stateChanged = true;
                 } catch (IOException ex) {
                     LOG.log(Level.FINE, "Optional BAOS structured rooms fetch failed: " + ex.getMessage());
                 }
-                baosDiscovered = true;
-                stateChanged = true;
             }
             Map<Integer, Object> values = client.readAllValues();
             stateChanged |= applyDatapointValuesLocked(values);
@@ -133,12 +138,16 @@ final class BaosPoller implements AutoCloseable {
                 if (!Objects.equals(prevInfo, nextInfo)) {
                     stateChanged = true;
                 }
+            } catch (IOException ex) {
+                LOG.log(Level.FINE, "Optional BAOS device info fetch failed: " + ex.getMessage());
+            }
+            try {
                 long timerVer = timerService.mutationVersion();
                 if (timerService.setTimersIfUnchanged(client.getTimers(), timerVer)) {
                     stateChanged = true;
                 }
             } catch (IOException ex) {
-                LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
+                LOG.log(Level.FINE, "Optional BAOS timers fetch failed: " + ex.getMessage());
             }
             connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
             this.lastBaosConnected = Boolean.TRUE;

@@ -16,6 +16,7 @@ import {
 } from "./bus-monitor.js";
 
 let state = null;
+let pendingRoomTempLog = null;
 let sseLost = false;
 let hasReceivedSseState = false;
 let stateVersion = 0;
@@ -58,9 +59,14 @@ function syncLogsFromSnapshot(data, onlyIfEmpty) {
 
 function renderState(nextState) {
   stateVersion++;
-  const mergedState = (nextState && nextState.roomTempLog === undefined && state?.roomTempLog)
-    ? { ...nextState, roomTempLog: state.roomTempLog }
-    : nextState;
+  let mergedState = nextState;
+  if (nextState && nextState.roomTempLog === undefined) {
+    const fallbackLog = pendingRoomTempLog || state?.roomTempLog;
+    if (fallbackLog) {
+      mergedState = { ...nextState, roomTempLog: fallbackLog };
+    }
+  }
+  pendingRoomTempLog = null;
   state = mergedState;
   const baos = mergedState.connections?.baosRest || {};
   const tunnel = mergedState.connections?.knxTunnel || {};
@@ -173,6 +179,16 @@ function startSse() {
       // Full snapshots (initial connect / reconnect) include log arrays; resync to close any disconnect gaps.
       syncLogsFromSnapshot(data, false);
       renderState(data);
+    },
+    onRoomTempLog(data) {
+      lastSseActivityAtMs = Date.now();
+      if (!Array.isArray(data?.roomTempLog)) return;
+      if (state) {
+        state = { ...state, roomTempLog: data.roomTempLog };
+        renderScheduleChartFromState(state);
+      } else {
+        pendingRoomTempLog = data.roomTempLog;
+      }
     },
     onTelegram(rec) {
       lastSseActivityAtMs = Date.now();

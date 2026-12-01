@@ -23,9 +23,9 @@ java -jar target/knx-control.jar --demo --port 8080
 ```
 
 ## Deployment
-# copy file & restart service
+
 ```bash
-mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/home/valdo/KNX/knx-control.jar.new && ssh -t valdo@server.local '~/KNX/deploy.sh'
+mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/opt/knx-control/knx-control.jar.new && ssh -t valdo@server.local 'sudo mv /opt/knx-control/knx-control.jar.new /opt/knx-control/knx-control.jar && sudo systemctl restart knx-control'
 ```
 
 - **Java 21+ required:** Compiled with `--release 21` (`java -version` on the Raspberry Pi must be 21+).
@@ -33,7 +33,7 @@ mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/home/
 - **`-Dsun.net.httpserver.maxReqTime=15`:** Limits stalled HTTP request reads to 15 seconds.
 - **`-Djava.net.preferIPv4Stack=true`:** Avoids dual-stack socket issues for 4-byte IPv4 KNXnet/IP UDP tunnelling addresses.
 - **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
-- **`--secret <path>` (or `--secret=<path>`):** Sets the `secret.json` path explicitly regardless of working directory (recommended under `systemd`). `knx-state.json` defaults to the same directory as `secret.json`, so keep that directory writable by the service user.
+- **`--secret <path>` & `--state-file <path>`:** [deploy/knx-control.service](deploy/knx-control.service) runs with `ProtectSystem=strict` (keeping `/opt/knx-control` read-only) and persists `knx-state.json` / `knx-temp-log.json` under `/var/lib/knx-control/` (`StateDirectory=knx-control`). When `--state-file` is omitted, `knx-state.json` defaults to the same directory as `secret.json`.
 
 Open `http://localhost:8080` (or `http://server.local:8080` / `http://192.168.0.72:8080`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
@@ -255,9 +255,9 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 
 ## Workspace Scripts
 
-- `inspect_baos.py` — Lists BAOS 777 rooms, functions, datapoint IDs, KNX group addresses, DPTs, and current values.
-- `baos_rest.py` — Inspects REST API state (`status`, `timers`) and reads/writes/logs the 10 BAOS datapoints (`read-dp`, `set-dp`, `history`).
-- `knx_sniff.py` — Passive KNX bus sniffer over KNXnet/IP Tunnelling (`192.168.0.18:3671`).
-- `inspect_vallox.py` — Read-only Vallox 096 MV L inspector over WebSocket `READ_TABLES` (`ws://192.168.0.193:80/`).
-- `vallox_ctl.py` — CLI for Vallox status, RAM timer overrides (`cooling`, `boost`, `fireplace`, `profile`), `extra-config`, `faults`, and register read/write.
-- `vallox_watch.py` — Read-only live Vallox telemetry watcher (temperatures, cell/bypass mode, RPM, RH, efficiency %, timer countdowns) with optional CSV logging (`>= 20s` poll interval).
+- `scripts/inspect_baos.py` — Lists BAOS 777 rooms, functions, datapoint IDs, KNX group addresses, DPTs, and current values.
+- `scripts/baos_rest.py` — Inspects REST API state (`status`, `timers`) and reads/writes/logs the 10 BAOS datapoints (`read-dp`, `set-dp`, `history`).
+- `scripts/knx_sniff.py` — Passive KNX bus sniffer over KNXnet/IP Tunnelling (`192.168.0.18:3671`).
+- `scripts/inspect_vallox.py` — Read-only Vallox 096 MV L inspector over WebSocket `READ_TABLES` (`ws://192.168.0.193:80/`).
+- `scripts/vallox_ctl.py` — CLI for Vallox status, RAM timer overrides (`cooling`, `boost`, `fireplace`, `profile`), `extra-config`, `faults`, and register read/write.
+- `scripts/vallox_watch.py` — Read-only live Vallox telemetry watcher (temperatures, cell/bypass mode, RPM, RH, efficiency %, timer countdowns) with optional CSV logging (`>= 20s` poll interval).

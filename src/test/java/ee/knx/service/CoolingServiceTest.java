@@ -670,4 +670,35 @@ class CoolingServiceTest {
             assertNull(svc.lastPlugWatts(), "Stale plug poll must not overwrite new session telemetry");
         }
     }
+
+    @Test
+    void pollQuietlyBroadcastsStateChangeEvenWhenHeatingSafetyStopWriteFails() {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        setAllRoomsEligibleForCooling(states);
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        delegate.writeRegisters(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 15));
+        // Room enters heating mode while Vallox extra timer is active, and writeRegisters throws IOException
+        states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+
+        ee.knx.vallox.ValloxClient failingWriteVallox = new ee.knx.vallox.ValloxClient() {
+            @Override public String host() { return delegate.host(); }
+            @Override public int port() { return delegate.port(); }
+            @Override public boolean isConnected() { return true; }
+            @Override public String lastError() { return null; }
+            @Override public ValloxProtocol.ValloxData readTables() { return delegate.readTables(); }
+            @Override public void writeRegisters(Map<Integer, Integer> registerValues) throws java.io.IOException {
+                throw new java.io.IOException("Vallox write timeout");
+            }
+        };
+
+        java.util.concurrent.atomic.AtomicInteger stateChanges = new java.util.concurrent.atomic.AtomicInteger();
+        try (CoolingService svc = new CoolingService(failingWriteVallox, states, Map.of(), stateChanges::incrementAndGet)) {
+            svc.pollQuietly();
+            assertEquals(1, stateChanges.get(),
+                    "pollQuietly must notify state listeners even if safety-stop write fails");
+        }
+    }
 }

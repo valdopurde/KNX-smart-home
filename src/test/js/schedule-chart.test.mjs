@@ -11,6 +11,7 @@ import {
   loggedTempAtMinute,
   polylinePathFromPoints,
   resolveScheduleDay,
+  shouldRecomputeScheduleForTimeChange,
   stepPathFromSegments,
   valueAtMinute
 } from "../../main/resources/static/js/schedule-data.js";
@@ -245,5 +246,27 @@ describe("schedule-chart pure scheduling logic", () => {
         assert.ok(run[i].min >= run[i - 1].min, "Runs must never step backward in x-axis minutes");
       }
     }
+  });
+
+  it("recomputes schedule on time change when manual override is active or a segment boundary is crossed", () => {
+    const seg1 = { start: 0, end: 1260, temp: 19.5, label: "Day", isManual: false };
+    const seg2 = { start: 1260, end: 1440, temp: 20.5, label: "Evening", isManual: false };
+    const steadySeries = [{ scheduledSegments: [seg1, seg2], effectiveSegments: [seg1, seg2] }];
+    steadySeries[0].effectiveSegments = steadySeries[0].scheduledSegments;
+
+    assert.equal(shouldRecomputeScheduleForTimeChange(steadySeries, true, 720, 721), false);
+    assert.equal(shouldRecomputeScheduleForTimeChange(steadySeries, true, 1259, 1260), true);
+    assert.equal(shouldRecomputeScheduleForTimeChange(steadySeries, false, 1259, 1260), false);
+
+    const overrideSeries = [{
+      scheduledSegments: [seg1, seg2],
+      effectiveSegments: [
+        { start: 0, end: 720, temp: 19.5, label: "Day", isManual: false },
+        { start: 720, end: 1260, temp: 22.0, label: "Manual", isManual: true },
+        seg2
+      ]
+    }];
+    assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, true, 720, 721), true);
+    assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, false, 720, 721), false);
   });
 });

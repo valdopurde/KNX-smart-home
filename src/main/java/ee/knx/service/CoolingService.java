@@ -163,8 +163,9 @@ public final class CoolingService implements AutoCloseable {
                         "url=" + fireplaceMonitor.smartPlugClient().baseUrl());
             }
             if (snap.next().extraTimerMinutes() > 0 && anyRoomHeating(states)) {
-                coolingControl.stopCoolingAndRestorePreviousProfile("room entered heating mode");
-                return;
+                if (coolingControl.stopCoolingAndRestorePreviousProfile("room entered heating mode")) {
+                    return;
+                }
             }
             if (snap.hadPollError() || snap.startedMonitoringExternally()
                     || CoolingEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {

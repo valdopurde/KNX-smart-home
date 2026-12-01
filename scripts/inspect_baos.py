@@ -8,45 +8,14 @@ import json
 from pathlib import Path
 import urllib.request
 
-
-DEFAULT_HOST = "http://192.168.0.18"
-DEFAULT_SECRET_PATH = Path(__file__).resolve().parent / "secret.json"
-
-
-def api_get(url: str, headers: dict[str, str] | None = None) -> dict:
-    """Perform a GET request and decode the JSON response."""
-    req = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def login(base_url: str, secret_path: Path) -> str:
-    """Authenticate against /rest/login and return the session token."""
-    creds = json.loads(secret_path.read_text(encoding="utf-8"))
-    req = urllib.request.Request(
-        f"{base_url}/rest/login",
-        data=json.dumps(creds).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        return resp.read().decode("utf-8").strip().strip('"')
-
-
-def logout(base_url: str, headers: dict[str, str]) -> None:
-    """Best-effort logout from /rest/logout so BAOS session slots are freed."""
-    try:
-        req = urllib.request.Request(f"{base_url}/rest/logout", headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=5):
-            pass
-    except Exception:
-        pass
+from baos_rest import BaosRestClient, DEFAULT_HOST, DEFAULT_SECRET_PATH
 
 
 def get_datapoint_value(base_url: str, dp_id: int) -> dict | None:
     """Fetch the current value of a single datapoint via the BAOS JSON endpoint."""
     url = f"{base_url}/baos/GetDatapointValue?DatapointStart={dp_id}&DatapointCount=1&Format=Default"
-    data = api_get(url)
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
     if data.get("Result") and data.get("Data"):
         return data["Data"][0]
     return None
@@ -59,22 +28,21 @@ def main() -> None:
     args = parser.parse_args()
 
     base_url = args.host.rstrip("/")
-    token = login(base_url, args.secret)
-    headers = {"Authorization": f"Token token={token}"}
+    client = BaosRestClient(base_url, args.secret)
 
     try:
         rooms = {
             r["id"]: r["name"]
-            for r in api_get(f"{base_url}/rest/structured/views/rooms", headers).get("groups", [])
+            for r in client.get("/rest/structured/views/rooms").get("groups", [])
         }
-        functions = api_get(f"{base_url}/rest/structured/functions", headers).get("functions", [])
+        functions = client.get("/rest/structured/functions").get("functions", [])
         descriptions = {
             d["id"]: d
-            for d in api_get(f"{base_url}/rest/datapoints/descriptions", headers).get("datapoints_descriptions", [])
+            for d in client.get("/rest/datapoints/descriptions").get("datapoints_descriptions", [])
         }
         addresses = {
             a["id"]: a.get("addresses", [])
-            for a in api_get(f"{base_url}/rest/datapoints/addresses", headers).get("datapoints_addresses", [])
+            for a in client.get("/rest/datapoints/addresses").get("datapoints_addresses", [])
         }
 
         print("Functions & Datapoints:")
@@ -101,7 +69,7 @@ def main() -> None:
                 val = val_info.get("Value") if val_info else "?"
                 print(f"  DP {dp_id:>2} | GA: {addrs:<8} | DPT: {desc.get('datapoint_type', '?'):<6} | Value: {val}")
     finally:
-        logout(base_url, headers)
+        client.logout()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import urllib.request
 
 
 DEFAULT_HOST = "http://192.168.0.18"
-DEFAULT_SECRET_PATH = Path(__file__).resolve().parent / "secret.json"
+DEFAULT_SECRET_PATH = Path(__file__).resolve().parent.parent / "secret.json"
 
 
 class BaosRestClient:

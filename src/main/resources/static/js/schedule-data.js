@@ -148,6 +148,21 @@ export function valueAtMinute(segments, min) {
   return segments[segments.length - 1];
 }
 
+export function shouldRecomputeScheduleForTimeChange(seriesCache, isToday, prevMin, curMin) {
+  if (!isToday || !Array.isArray(seriesCache) || !seriesCache.length) {
+    return false;
+  }
+  return seriesCache.some((s) => {
+    if (s.effectiveSegments !== s.scheduledSegments) {
+      return true;
+    }
+    if (prevMin == null) {
+      return false;
+    }
+    return valueAtMinute(s.scheduledSegments, prevMin) !== valueAtMinute(s.scheduledSegments, curMin);
+  });
+}
+
 export function buildValloxTempSchedule(valloxInfo, valloxTempTimers, dayKey, isToday, curMin) {
   const currentTarget = typeof valloxInfo?.homeTargetTempC === "number"
     ? valloxInfo.homeTargetTempC

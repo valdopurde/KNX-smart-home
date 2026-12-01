@@ -101,6 +101,7 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean tempLogFlushPending = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
+    private final Object tempLogBroadcastLock = new Object();
     private volatile long lastBroadcastTempLogRev = -1L;
     private volatile KnxTunnelClient knxTunnel;
 
@@ -171,6 +172,7 @@ public final class ApartmentController implements AutoCloseable {
             baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
             roomTempLogService.initDemoHistory(Instant.now());
             roomTempLogService.recordFromStates(states, Instant.now());
+            lastBroadcastTempLogRev = roomTempLogService.revision();
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
@@ -189,6 +191,7 @@ public final class ApartmentController implements AutoCloseable {
 
         // Restore last known bus-only states, local app timers & 7-day room temperature log from disk.
         loadPersistedState();
+        lastBroadcastTempLogRev = roomTempLogService.revision();
 
         BaosRestClient baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile(), sharedHttpClient);
         baosPoller.attachClient(baosClient);
@@ -557,13 +560,26 @@ public final class ApartmentController implements AutoCloseable {
         if (!sseHub.hasClients()) {
             return;
         }
-        long tempRev = roomTempLogService.revision();
-        boolean includeTempLog = tempRev != lastBroadcastTempLogRev;
-        String payload = Json.stringify(snapshotBuilder.build(false, includeTempLog), includeTempLog ? 65536 : 8192);
-        if (includeTempLog) {
-            lastBroadcastTempLogRev = tempRev;
-        }
+        String payload = Json.stringify(snapshotBuilder.build(false, false), 8192);
         sseHub.broadcast("state", payload);
+        maybeBroadcastTempLog();
+    }
+
+    private void maybeBroadcastTempLog() {
+        long tempRev = roomTempLogService.revision();
+        if (tempRev == lastBroadcastTempLogRev) {
+            return;
+        }
+        synchronized (tempLogBroadcastLock) {
+            tempRev = roomTempLogService.revision();
+            if (tempRev == lastBroadcastTempLogRev) {
+                return;
+            }
+            String payload = Json.stringify(
+                    Map.of("roomTempLog", roomTempLogService.recentMaps()), 65536);
+            lastBroadcastTempLogRev = tempRev;
+            sseHub.broadcast("roomTempLog", payload);
+        }
     }
 
     private void broadcastTelegram(TelegramLog.TelegramRecord rec) {

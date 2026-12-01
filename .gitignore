@@ -5,9 +5,11 @@ secret.json
 knx-state.json
 knx-state.json.tmp
 knx-state.json.*.tmp
+.knx-state.json.tmp-*.tmp
 knx-temp-log.json
 knx-temp-log.json.tmp
 knx-temp-log.json.*.tmp
+.knx-temp-log.json.tmp-*.tmp
 *.corrupt
 __pycache__/
 *.pyc

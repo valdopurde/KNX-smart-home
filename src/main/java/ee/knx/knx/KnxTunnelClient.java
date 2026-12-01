@@ -269,10 +269,6 @@ public final class KnxTunnelClient implements AutoCloseable {
             try {
                 connectAndListen();
                 forced = this.forcedDisconnectReason != null;
-                if (!forced && sessionStartNs > 0L
-                        && (System.nanoTime() - sessionStartNs) >= TimeUnit.SECONDS.toNanos(5L)) {
-                    this.reconnectBackoffMs = 2_000L;
-                }
             } catch (Exception ex) {
                 String forcedReason = this.forcedDisconnectReason;
                 if (forcedReason != null) {
@@ -288,6 +284,9 @@ public final class KnxTunnelClient implements AutoCloseable {
                     LOG.log(Level.WARNING, "KNX tunnel disconnected/error: " + msg);
                 }
             } finally {
+                if (shouldResetReconnectBackoff(forced, sessionStartNs, System.nanoTime())) {
+                    this.reconnectBackoffMs = 2_000L;
+                }
                 this.forcedDisconnectReason = null;
                 this.sessionStartNs = 0L;
                 disconnectQuietly(null, null);
@@ -304,6 +303,11 @@ public final class KnxTunnelClient implements AutoCloseable {
             }
             this.reconnectBackoffMs = Math.min(delayMs * 2, 30_000L);
         }
+    }
+
+    static boolean shouldResetReconnectBackoff(boolean forced, long sessionStartNs, long nowNs) {
+        return !forced && sessionStartNs > 0L
+                && (nowNs - sessionStartNs) >= TimeUnit.SECONDS.toNanos(5L);
     }
 
     private void connectAndListen() throws IOException {

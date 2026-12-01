@@ -84,4 +84,16 @@ class KnxTunnelClientTest {
             assertEquals(expected, received);
         }
     }
+
+    @Test
+    void resetsReconnectBackoffOnlyAfterHealthyUnforcedSessions() {
+        long start = 10_000_000_000L;
+        long fiveSec = TimeUnit.SECONDS.toNanos(5L);
+
+        assertTrue(KnxTunnelClient.shouldResetReconnectBackoff(false, start, start + fiveSec));
+        assertTrue(KnxTunnelClient.shouldResetReconnectBackoff(false, start, start + fiveSec + 1));
+        assertFalse(KnxTunnelClient.shouldResetReconnectBackoff(false, start, start + fiveSec - 1));
+        assertFalse(KnxTunnelClient.shouldResetReconnectBackoff(true, start, start + fiveSec + 1_000_000_000L));
+        assertFalse(KnxTunnelClient.shouldResetReconnectBackoff(false, 0L, start + fiveSec));
+    }
 }

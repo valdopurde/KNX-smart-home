@@ -48,13 +48,14 @@ export function apiDelete(url) {
   return apiRequest("DELETE", url);
 }
 
-export function connectSse({ onOpen, onError, onPing, onState, onTelegram, onValloxEvent, onAppLog }) {
+export function connectSse({ onOpen, onError, onPing, onState, onRoomTempLog, onTelegram, onValloxEvent, onAppLog }) {
   const es = new EventSource("/api/events");
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
   es.addEventListener("ping", () => onPing?.());
   const listeners = [
     ["state", onState],
+    ["roomTempLog", onRoomTempLog],
     ["telegram", onTelegram],
     ["valloxEvent", onValloxEvent],
     ["appLog", onAppLog]

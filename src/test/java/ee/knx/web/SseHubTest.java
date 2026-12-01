@@ -185,4 +185,57 @@ class SseHubTest {
             releaseSlowWrite.countDown();
         }
     }
+
+    @Test
+    void preservesInitialSnapshotAndCoalescesRoomTempLogIndependentlyOfState() throws Exception {
+        CountDownLatch slowWriteEntered = new CountDownLatch(1);
+        CountDownLatch releaseSlowWrite = new CountDownLatch(1);
+        ByteArrayOutputStream delivered = new ByteArrayOutputStream();
+
+        try (SseHub hub = new SseHub(4, 4)) {
+            SseHub.Client client = hub.tryRegister(new OutputStream() {
+                private int writes = 0;
+
+                @Override
+                public void write(int b) {
+                    delivered.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    delivered.write(b, off, len);
+                    if (++writes == 1) {
+                        slowWriteEntered.countDown();
+                        try {
+                            releaseSlowWrite.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            throw new IOException("interrupted", ie);
+                        }
+                    }
+                }
+            }, "state", "{\"initial\":true}");
+            assertNotNull(client);
+            assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
+
+            hub.broadcast("roomTempLog", "{\"rev\":1}");
+            hub.broadcast("state", "{\"partial\":1}");
+            hub.broadcast("roomTempLog", "{\"rev\":2}");
+            hub.broadcast("state", "{\"partial\":2}");
+
+            releaseSlowWrite.countDown();
+            awaitCondition(() -> {
+                String s = delivered.toString(StandardCharsets.UTF_8);
+                return s.contains("{\"partial\":2}") && s.contains("{\"rev\":2}");
+            }, 2000);
+
+            String outStr = delivered.toString(StandardCharsets.UTF_8);
+            assertTrue(outStr.startsWith("event: state\ndata: {\"initial\":true}\n\n"));
+            assertTrue(outStr.contains("event: state\ndata: {\"partial\":2}\n\n"));
+            assertTrue(outStr.contains("event: roomTempLog\ndata: {\"rev\":2}\n\n"));
+            assertFalse(outStr.contains("{\"rev\":1}"));
+            assertFalse(outStr.contains("{\"partial\":1}"));
+        } finally {
+            releaseSlowWrite.countDown();
+        }
+    }
 }
