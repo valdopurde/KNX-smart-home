@@ -17,6 +17,7 @@ const {
   fmtMinutes,
   loggedTempAtMinute,
   polylinePathFromPoints,
+  resolveScheduleDay,
   stepPathFromSegments,
   valueAtMinute
 } = await import("../../main/resources/static/js/schedule-chart.js");
@@ -192,5 +193,28 @@ describe("schedule-chart pure scheduling logic", () => {
 
     assert.equal(loggedTempAtMinute(sunBath.points, 488).temp, 25.5);
     assert.equal(loggedTempAtMinute(sunBath.points, 515), null, "Mid-outage minute has no logged sample");
+  });
+
+  it("rolls selected schedule day forward to today after overnight sleep / midnight rollover", () => {
+    // Within the same calendar day, user's manually chosen pill (e.g. Saturday on a Monday) is preserved
+    assert.deepEqual(resolveScheduleDay("sat", "mon", "mon"), {
+      selectedDay: "sat",
+      lastTodayKey: "mon",
+      rolledOver: false
+    });
+
+    // Next morning after sleep (Monday -> Tuesday): rolls selected day forward to Tuesday ("tue")
+    assert.deepEqual(resolveScheduleDay("mon", "mon", "tue"), {
+      selectedDay: "tue",
+      lastTodayKey: "tue",
+      rolledOver: true
+    });
+
+    // Even if user inspected another day last night, waking on a new calendar day advances to today
+    assert.deepEqual(resolveScheduleDay("sat", "mon", "tue"), {
+      selectedDay: "tue",
+      lastTodayKey: "tue",
+      rolledOver: true
+    });
   });
 });

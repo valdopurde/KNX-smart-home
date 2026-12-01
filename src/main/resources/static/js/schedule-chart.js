@@ -14,7 +14,8 @@ const TWENTY_FOUR_HOURS_MS = 24 * 3600 * 1000;
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-let selectedScheduleDay = JS_DAY_TO_KEY[new Date().getDay()];
+let lastObservedTodayKey = JS_DAY_TO_KEY[new Date().getDay()];
+let selectedScheduleDay = lastObservedTodayKey;
 const hiddenScheduleRooms = new Set();
 let lastScheduleSig = null;
 let scheduleSeriesCache = [];
@@ -24,6 +25,17 @@ let getStateRef = () => null;
 
 function todayDayKey() {
   return JS_DAY_TO_KEY[new Date().getDay()];
+}
+
+export function resolveScheduleDay(selectedDay, lastTodayKey, currentTodayKey) {
+  if (currentTodayKey !== lastTodayKey) {
+    return { selectedDay: currentTodayKey, lastTodayKey: currentTodayKey, rolledOver: true };
+  }
+  return { selectedDay, lastTodayKey, rolledOver: false };
+}
+
+export function invalidateScheduleChart() {
+  lastScheduleSig = null;
 }
 
 function nowMinutes() {
@@ -360,9 +372,14 @@ export function renderScheduleChart(
 
   const W = Math.max(320, Math.round(wrap.clientWidth || 820));
   const H = Math.max(200, Math.round(wrap.clientHeight || 260));
+  const nowMs = Date.now();
   const today = todayDayKey();
+  const dayState = resolveScheduleDay(selectedScheduleDay, lastObservedTodayKey, today);
+  selectedScheduleDay = dayState.selectedDay;
+  lastObservedTodayKey = dayState.lastTodayKey;
   const isToday = selectedScheduleDay === today;
   const curMin = nowMinutes();
+  const cutoffBucket = Math.floor((nowMs - TWENTY_FOUR_HOURS_MS) / 600000);
 
   const sig = JSON.stringify({
     W,
@@ -370,6 +387,7 @@ export function renderScheduleChart(
     day: selectedScheduleDay,
     today,
     nowBucket: isToday ? curMin : -1,
+    cutoffBucket,
     hidden: [...hiddenScheduleRooms].sort(),
     rooms: (rooms || []).map((r) => [r.id, r.name, r.setpoint]),
     timers: (timers || [])
@@ -389,7 +407,6 @@ export function renderScheduleChart(
   renderScheduleDayPills();
 
   const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
-  const nowMs = Date.now();
   const series = (rooms || []).map((room, idx) => {
     const color = ROOM_COLORS[room.id] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length];
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);

@@ -1,7 +1,7 @@
 import { apiGet, apiPost, connectSse } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
 import { initDashboard, refreshRelativeTimes, renderApartment, renderRooms } from "./dashboard.js";
-import { initScheduleChart, renderScheduleChart } from "./schedule-chart.js";
+import { initScheduleChart, invalidateScheduleChart, renderScheduleChart } from "./schedule-chart.js";
 import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
 import {
@@ -18,6 +18,10 @@ import {
 
 let state = null;
 let sseLost = false;
+let hasOpenedSseOnce = false;
+let lastStateAtMs = 0;
+let esRef = null;
+let wakeFetchInFlight = false;
 const getState = () => state;
 
 function updateConnectionBadges() {
@@ -34,6 +38,7 @@ function updateConnectionBadges() {
 
 function renderState(nextState) {
   state = nextState;
+  lastStateAtMs = Date.now();
   const baos = nextState.connections?.baosRest || {};
   const tunnel = nextState.connections?.knxTunnel || {};
   const vallox = nextState.connections?.vallox || {};
@@ -101,36 +106,99 @@ setInterval(() => {
   }
 }, 60000);
 
-loadInitial();
-connectSse({
-  onOpen() {
-    sseLost = false;
-    updateConnectionBadges();
-  },
-  onError() {
-    sseLost = true;
-    updateConnectionBadges();
-  },
-  onState(data) {
-    sseLost = false;
-    if (Array.isArray(data.telegrams)) {
-      setTelegrams(data.telegrams, true);
+function startSse() {
+  if (esRef) {
+    try {
+      esRef.close();
+    } catch {
+      // ignore
     }
-    if (Array.isArray(data.valloxEvents)) {
-      setValloxEvents(data.valloxEvents, true);
+  }
+  esRef = connectSse({
+    onOpen() {
+      const isReconnect = hasOpenedSseOnce;
+      hasOpenedSseOnce = true;
+      sseLost = false;
+      updateConnectionBadges();
+      if (isReconnect) {
+        refreshStateAfterWake(true);
+      }
+    },
+    onError() {
+      sseLost = true;
+      updateConnectionBadges();
+    },
+    onState(data) {
+      sseLost = false;
+      if (Array.isArray(data.telegrams)) {
+        setTelegrams(data.telegrams, true);
+      }
+      if (Array.isArray(data.valloxEvents)) {
+        setValloxEvents(data.valloxEvents, true);
+      }
+      if (Array.isArray(data.appLogs)) {
+        setAppLogs(data.appLogs, true);
+      }
+      renderState(data);
+    },
+    onTelegram(rec) {
+      pushTelegram(rec);
+    },
+    onValloxEvent(rec) {
+      pushValloxEvent(rec);
+    },
+    onAppLog(rec) {
+      pushAppLog(rec);
     }
-    if (Array.isArray(data.appLogs)) {
-      setAppLogs(data.appLogs, true);
+  });
+}
+
+async function refreshStateAfterWake(fromSseOpen = false) {
+  refreshRelativeTimes();
+  invalidateScheduleChart();
+  if (state) {
+    renderScheduleChart(
+      state.rooms || [],
+      state.timers || [],
+      state.coolingTimers || [],
+      state.valloxTempTimers || [],
+      state.connections?.vallox || null,
+      state.roomTempLog || []
+    );
+  }
+  if (!fromSseOpen && esRef && esRef.readyState === EventSource.CLOSED) {
+    startSse();
+  }
+  const stale = Date.now() - lastStateAtMs > 65000;
+  if ((stale || sseLost || fromSseOpen) && !wakeFetchInFlight) {
+    wakeFetchInFlight = true;
+    try {
+      const data = await apiGet("/api/state");
+      invalidateScheduleChart();
+      renderState(data);
+    } catch {
+      // SSE or next retry will recover when network finishes waking
+    } finally {
+      wakeFetchInFlight = false;
     }
-    renderState(data);
-  },
-  onTelegram(rec) {
-    pushTelegram(rec);
-  },
-  onValloxEvent(rec) {
-    pushValloxEvent(rec);
-  },
-  onAppLog(rec) {
-    pushAppLog(rec);
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    refreshStateAfterWake(false);
   }
 });
+
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) {
+    refreshStateAfterWake(false);
+  }
+});
+
+window.addEventListener("online", () => {
+  refreshStateAfterWake(false);
+});
+
+loadInitial();
+startSse();
