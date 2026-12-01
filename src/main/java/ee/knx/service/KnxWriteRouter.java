@@ -1,0 +1,250 @@
+package ee.knx.service;
+
+import ee.knx.baos.BaosRestClient;
+import ee.knx.config.AppConfig;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.KnxTunnelClient;
+import ee.knx.model.DptType;
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.GroupAddressSpec;
+import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxClient;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Routes outbound KNX reads and writes across BAOS 777 REST (with KNXnet/IP tunnel fallback),
+ * bus-only tunnelling, and demo simulation.
+ */
+final class KnxWriteRouter {
+
+    private static final Logger LOG = Logger.getLogger(KnxWriteRouter.class.getName());
+
+    private final AppConfig config;
+    private final Map<String, GaValueState> states;
+    private final Map<String, Integer> discoveredWriteDp;
+    private final TelegramLog telegramLog;
+    private final StateStore stateStore;
+    private final DemoSimulator demoSimulator;
+    private final ValloxClient valloxClient;
+    private final CoolingService coolingService;
+    private final BaosPoller baosPoller;
+    private final Supplier<KnxTunnelClient> tunnelSupplier;
+    private final Consumer<TelegramLog.TelegramRecord> onTelegram;
+    private final Runnable onStateChanged;
+
+    KnxWriteRouter(
+            AppConfig config,
+            Map<String, GaValueState> states,
+            Map<String, Integer> discoveredWriteDp,
+            TelegramLog telegramLog,
+            StateStore stateStore,
+            DemoSimulator demoSimulator,
+            ValloxClient valloxClient,
+            CoolingService coolingService,
+            BaosPoller baosPoller,
+            Supplier<KnxTunnelClient> tunnelSupplier,
+            Consumer<TelegramLog.TelegramRecord> onTelegram,
+            Runnable onStateChanged
+    ) {
+        this.config = config;
+        this.states = states;
+        this.discoveredWriteDp = discoveredWriteDp;
+        this.telegramLog = telegramLog;
+        this.stateStore = stateStore;
+        this.demoSimulator = demoSimulator;
+        this.valloxClient = valloxClient;
+        this.coolingService = coolingService;
+        this.baosPoller = baosPoller;
+        this.tunnelSupplier = tunnelSupplier;
+        this.onTelegram = onTelegram;
+        this.onStateChanged = onStateChanged;
+    }
+
+    /**
+     * Whether an explicit user-initiated GroupValueRead on the KNX bus is safe for this GA.
+     * - All BAOS-exposed GAs (including 5/0/2) are read passively via BAOS REST HTTP GET only.
+     * - Bathroom controller objects 5/1/5 and 5/1/1 are passive-only: a GroupValueRead can trigger
+     *   a GroupValueResponse 0 on the bus that overwrites Bathroom (1.1.11) back to Away.
+     */
+    static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
+        if (spec == null) return false;
+        if (spec.isBaosExposed()) return false;
+        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) return false;
+        if (GroupAddressRegistry.GA_VANNITUBA_HOME.equals(spec.ga())) return false;
+        if (GroupAddressRegistry.GA_VANNITUBA_STATUS.equals(spec.ga())) return false;
+        return true;
+    }
+
+    void readSingleGroupAddress(String ga) throws IOException {
+        GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
+        if (spec == null) {
+            throw new IllegalArgumentException("Unknown group address: " + ga);
+        }
+        if (config.demoMode()) {
+            if (!spec.isBaosExposed() && !isSafeForManualBusRead(spec)) {
+                throw new IllegalArgumentException(
+                        "Bus read disabled for " + ga + " (passive-only to protect Bathroom controller)");
+            }
+            GaValueState st = states.get(ga);
+            TelegramLog.TelegramRecord rec = telegramLog.record("IND", spec.room().controllerPa(), ga,
+                    "GroupValueResponse", KnxValueCodec.formatValue(spec.dpt(), st.value()), spec.label());
+            onTelegram.accept(rec);
+            onStateChanged.run();
+            return;
+        }
+        if (spec.isBaosExposed()) {
+            baosPoller.poll();
+            return;
+        }
+        if (!isSafeForManualBusRead(spec)) {
+            throw new IllegalArgumentException(
+                    "Bus read disabled for " + ga + " (passive-only to prevent Bathroom controller reset)");
+        }
+        KnxTunnelClient tunnel = tunnelSupplier.get();
+        if (tunnel != null && tunnel.isConnected()) {
+            tunnel.sendGroupRead(spec.parsedGa());
+            TelegramLog.TelegramRecord rec = telegramLog.record(
+                    "TX", localSourceLabel(tunnel), ga, "GroupValueRead", "", spec.label());
+            onTelegram.accept(rec);
+            return;
+        }
+        throw new IOException("KNX tunnel is not connected");
+    }
+
+    List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
+        List<String> targets = new ArrayList<>();
+        for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
+            targets.add(rd.homeGa());
+        }
+        if (includeVentilation) {
+            targets.add(GroupAddressRegistry.GA_VENTILATION);
+        }
+        if (includeComfort) {
+            targets.add(GroupAddressRegistry.GA_COMFORT_MODE);
+        }
+
+        List<String> written = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        for (int i = 0; i < targets.size(); i++) {
+            String ga = targets.get(i);
+            try {
+                writeGroupAddress(ga, home);
+                written.add(ga);
+                if (i + 1 < targets.size() && !config.demoMode()) {
+                    Thread.sleep(100);
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted during batch write", ie);
+            } catch (Exception ex) {
+                errors.add(ga + ": " + ex.getMessage());
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new IOException("Some writes failed: " + String.join("; ", errors));
+        }
+        return written;
+    }
+
+    void writeGroupAddress(String ga, Object rawValue) throws IOException {
+        GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
+        if (spec == null) {
+            throw new IllegalArgumentException("Unknown group address: " + ga);
+        }
+        if (!spec.writable()) {
+            throw new IllegalArgumentException("Group address is read-only: " + ga);
+        }
+        Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), rawValue);
+        if (normalized == null) {
+            throw new IllegalArgumentException("Invalid value for " + ga + ": " + rawValue);
+        }
+        if (spec.dpt() == DptType.DPT_9_001) {
+            double v = (Double) normalized;
+            if (v < ApartmentController.MIN_SETPOINT_C || v > ApartmentController.MAX_SETPOINT_C) {
+                throw new IllegalArgumentException("Temperature out of safe range (18.0..26.0 °C): " + v);
+            }
+        }
+
+        if (config.demoMode()) {
+            if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
+                if (valloxClient instanceof DemoValloxClient demoVallox) {
+                    demoVallox.setBaseProfileHome(ventHome);
+                }
+                coolingService.onVentilationProfileSelected(ventHome);
+            }
+            demoSimulator.applyWrite(spec, normalized);
+            coolingService.enforceSafetyStopIfHeating();
+            onStateChanged.run();
+            return;
+        }
+
+        boolean writtenViaBaos = false;
+        IOException baosErr = null;
+        BaosRestClient baosClient = baosPoller.client();
+        if (spec.isBaosExposed() && baosClient != null) {
+            Integer dpId = discoveredWriteDp.getOrDefault(ga, spec.defaultWriteDp());
+            if (dpId != null) {
+                try {
+                    baosClient.writeDatapoint(dpId, normalized);
+                    writtenViaBaos = true;
+                    states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
+                    TelegramLog.TelegramRecord rec = telegramLog.record("TX", "BAOS DP " + dpId, ga,
+                            "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
+                    onTelegram.accept(rec);
+                } catch (IOException ex) {
+                    baosErr = ex;
+                    LOG.log(Level.WARNING, "BAOS REST write failed for " + ga + ", falling back to KNX tunnel: " + ex.getMessage());
+                }
+            }
+        }
+
+        if (!writtenViaBaos) {
+            KnxTunnelClient tunnel = tunnelSupplier.get();
+            if (tunnel == null || !tunnel.isConnected()) {
+                String msg = baosErr != null
+                        ? "BAOS REST failed (" + baosErr.getMessage() + ") and KNX tunnel is disconnected"
+                        : "KNXnet/IP tunnel is not connected";
+                throw new IOException(msg);
+            }
+            GroupAddress parsed = spec.parsedGa();
+            if (spec.dpt() == DptType.DPT_1) {
+                tunnel.sendGroupWriteBit(parsed, (Boolean) normalized);
+            } else {
+                tunnel.sendGroupWriteDpt9(parsed, (Double) normalized);
+            }
+            String src = localSourceLabel(tunnel);
+            states.get(ga).update(normalized, src, "KNX_BUS");
+            if (!spec.isBaosExposed()) {
+                stateStore.saveAsync(states);
+            }
+            TelegramLog.TelegramRecord rec = telegramLog.record("TX", src, ga,
+                    "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
+            onTelegram.accept(rec);
+        }
+
+        if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
+            try {
+                coolingService.onVentilationProfileSelected(ventHome);
+            } catch (IOException ex) {
+                LOG.log(Level.WARNING, "KNX 5/0/3 write succeeded, but Vallox profile sync failed: " + ex.getMessage());
+            }
+        }
+
+        onStateChanged.run();
+    }
+
+    private static String localSourceLabel(KnxTunnelClient tunnel) {
+        if (tunnel != null && tunnel.status().tunnelAddress() != null) {
+            return tunnel.status().tunnelAddress();
+        }
+        return "tunnel";
+    }
+}

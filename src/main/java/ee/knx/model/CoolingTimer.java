@@ -14,11 +14,16 @@ public record CoolingTimer(
         List<String> daysOfWeek,
         int hour,
         int minute
-) {
+) implements WeeklyTimer<CoolingTimer> {
     public static final int MIN_DURATION_MINUTES = 1;
     public static final int MAX_DURATION_MINUTES = 59;
 
-    public String timeFormatted() {
-        return String.format("%02d:%02d", hour, minute);
+    public CoolingTimer {
+        daysOfWeek = daysOfWeek != null ? List.copyOf(daysOfWeek) : List.of();
+    }
+
+    @Override
+    public CoolingTimer withEnabled(boolean nextEnabled) {
+        return new CoolingTimer(id, name, nextEnabled, durationMinutes, daysOfWeek, hour, minute);
     }
 }

@@ -80,15 +80,9 @@ public final class DemoSimulator {
         if (GroupAddressRegistry.GA_VANNITUBA_SETPOINT.equals(spec.ga())) {
             states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR).update(val, "1.1.1", "SIM");
         }
-        recalcHeating(GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP,
-                GroupAddressRegistry.GA_VANNITUBA_SETPOINT, GroupAddressRegistry.GA_VANNITUBA_HOME,
-                GroupAddressRegistry.GA_VANNITUBA_HEATING, "1.1.1");
-        recalcHeating(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP,
-                GroupAddressRegistry.GA_ELUTUBA_SETPOINT, GroupAddressRegistry.GA_ELUTUBA_HOME,
-                GroupAddressRegistry.GA_ELUTUBA_HEATING, "1.1.12");
-        recalcHeating(GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP,
-                GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT, GroupAddressRegistry.GA_MAGAMISTUBA_HOME,
-                GroupAddressRegistry.GA_MAGAMISTUBA_HEATING, "1.1.13");
+        for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
+            recalcHeating(rd.airTempGa(), rd.setpointGa(), rd.homeGa(), rd.heatingGa(), rd.heatingSourcePa());
+        }
         onStateChanged.run();
     }
 

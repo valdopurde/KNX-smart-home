@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.model.ValloxTempTimer;
+import ee.knx.vallox.ValloxProtocol;
 
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -30,14 +31,6 @@ public final class ValloxTempTimerService {
         this.delegate = new LocalWeeklyTimerService<>(
                 "Vallox target temperature timer",
                 LOG,
-                ValloxTempTimer::id,
-                ValloxTempTimer::name,
-                ValloxTempTimer::enabled,
-                ValloxTempTimer::daysOfWeek,
-                ValloxTempTimer::hour,
-                ValloxTempTimer::minute,
-                (t, enabled) -> new ValloxTempTimer(
-                        t.id(), t.name(), enabled, t.targetTempC(), t.daysOfWeek(), t.hour(), t.minute()),
                 stateStore::loadValloxTempTimers,
                 stateStore::saveValloxTempTimers,
                 onStateChanged
@@ -110,13 +103,6 @@ public final class ValloxTempTimerService {
     }
 
     public static double validateAndRoundTemp(double rawTempC) {
-        if (!Double.isFinite(rawTempC)
-                || rawTempC < ValloxTempTimer.MIN_TEMP_C
-                || rawTempC > ValloxTempTimer.MAX_TEMP_C) {
-            throw new IllegalArgumentException(String.format(Locale.ROOT,
-                    "Vallox target temperature must be between %.1f and %.1f °C",
-                    ValloxTempTimer.MIN_TEMP_C, ValloxTempTimer.MAX_TEMP_C));
-        }
-        return Math.round(rawTempC * 2.0) / 2.0;
+        return ValloxProtocol.validateAndRoundTargetTempC(rawTempC);
     }
 }

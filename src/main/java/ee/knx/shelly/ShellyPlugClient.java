@@ -1,12 +1,12 @@
 package ee.knx.shelly;
 
+import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 
@@ -17,19 +17,24 @@ public final class ShellyPlugClient implements SmartPlugClient {
 
     public static final String DEFAULT_BASE_URL = "http://192.168.0.190";
     private static final String SWITCH_STATUS_PATH = "/rpc/Switch.GetStatus?id=0";
+    private static final int MAX_RESPONSE_BYTES = 64 * 1024;
 
     private final String baseUrl;
     private final URI statusUri;
     private final HttpClient http;
+    private final boolean ownsHttpClient;
 
     public ShellyPlugClient(String baseUrl) {
-        String normalized = (baseUrl == null || baseUrl.isBlank()) ? DEFAULT_BASE_URL : baseUrl.trim();
-        this.baseUrl = normalized.replaceAll("/+$", "");
+        this(baseUrl, null);
+    }
+
+    public ShellyPlugClient(String baseUrl, HttpClient sharedHttp) {
+        this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, DEFAULT_BASE_URL);
         this.statusUri = URI.create(this.baseUrl + SWITCH_STATUS_PATH);
-        this.http = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(4))
-                .build();
+        this.ownsHttpClient = (sharedHttp == null);
+        this.http = sharedHttp != null
+                ? sharedHttp
+                : HttpClients.createBoundedClient(Duration.ofSeconds(4));
     }
 
     @Override
@@ -40,7 +45,8 @@ public final class ShellyPlugClient implements SmartPlugClient {
                 .GET()
                 .build();
         try {
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpClients.BoundedResponse resp = HttpClients.sendBounded(
+                    http, req, MAX_RESPONSE_BYTES, "Shelly plug GET " + SWITCH_STATUS_PATH);
             if (resp.statusCode() != 200) {
                 throw new IOException("Shelly plug HTTP " + resp.statusCode() + " from " + statusUri);
             }
@@ -66,6 +72,8 @@ public final class ShellyPlugClient implements SmartPlugClient {
 
     @Override
     public void close() {
-        http.close();
+        if (ownsHttpClient) {
+            http.close();
+        }
     }
 }

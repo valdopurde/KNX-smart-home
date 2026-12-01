@@ -2,11 +2,11 @@ package ee.knx.service;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.config.AppConfig;
+import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
 import ee.knx.knx.CemiFrame;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.KnxTunnelClient;
-import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
@@ -15,17 +15,17 @@ import ee.knx.shelly.ShellyPlugClient;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
+import ee.knx.vallox.ValloxProtocol;
 import ee.knx.vallox.ValloxWebSocketClient;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -35,13 +35,12 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Orchestrates BAOS 777 REST API, passive KNXnet/IP Tunnelling, persisted bus-only state,
- * weekly timers, optional demo simulation, and live SSE broadcasts.
+ * Orchestrates BAOS 777 REST polling, passive KNXnet/IP Tunnelling, persisted bus-only state,
+ * weekly timers, Vallox/Shelly control, optional demo simulation, and live SSE broadcasts.
  */
 public final class ApartmentController implements AutoCloseable {
 
@@ -52,6 +51,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private final AppConfig config;
     private final SseHub sseHub;
+    private final HttpClient sharedHttpClient;
     private final Map<String, GaValueState> states = new ConcurrentHashMap<>();
     private final Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
@@ -65,6 +65,9 @@ public final class ApartmentController implements AutoCloseable {
     private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
     private final RoomTemperatureLogService roomTempLogService;
+    private final BaosPoller baosPoller;
+    private final KnxWriteRouter writeRouter;
+    private final SnapshotBuilder snapshotBuilder;
 
     private final ScheduledExecutorService pollScheduler = Executors.newScheduledThreadPool(2, new java.util.concurrent.ThreadFactory() {
         private final AtomicInteger seq = new AtomicInteger(1);
@@ -93,40 +96,47 @@ public final class ApartmentController implements AutoCloseable {
             new ThreadPoolExecutor.DiscardOldestPolicy()
     );
 
-    private final ReentrantLock baosPollLock = new ReentrantLock();
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
-
-    private volatile BaosRestClient baosClient;
     private volatile KnxTunnelClient knxTunnel;
-    private volatile BaosRestClient.DeviceInfo deviceInfo;
-    private volatile String apartmentTitle = "KNX Apartment";
-    private volatile boolean baosDiscovered = false;
-    private volatile Boolean lastBaosConnected;
-    private volatile String lastBaosError;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this(config, sseHub,
                 config.demoMode()
                         ? new DemoValloxClient(config.valloxHost(), config.valloxPort())
                         : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort()),
-                config.demoMode()
-                        ? new DemoSmartPlugClient(config.shellyPlugUrl())
-                        : new ShellyPlugClient(config.shellyPlugUrl()));
+                null,
+                config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
     }
 
     public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient) {
-        this(config, sseHub, valloxClient,
-                config.demoMode()
-                        ? new DemoSmartPlugClient(config.shellyPlugUrl())
-                        : new ShellyPlugClient(config.shellyPlugUrl()));
+        this(config, sseHub, valloxClient, null,
+                config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
     }
 
     public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient, SmartPlugClient smartPlugClient) {
+        this(config, sseHub, valloxClient, smartPlugClient,
+                config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
+    }
+
+    private ApartmentController(
+            AppConfig config,
+            SseHub sseHub,
+            ValloxClient valloxClient,
+            SmartPlugClient suppliedSmartPlug,
+            HttpClient sharedHttpClient
+    ) {
         this.config = config;
         this.sseHub = sseHub;
+        this.sharedHttpClient = sharedHttpClient;
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
             states.put(spec.ga(), new GaValueState());
         }
+        SmartPlugClient smartPlugClient = suppliedSmartPlug != null
+                ? suppliedSmartPlug
+                : (config.demoMode()
+                        ? new DemoSmartPlugClient(config.shellyPlugUrl())
+                        : new ShellyPlugClient(config.shellyPlugUrl(), sharedHttpClient));
+
         this.stateStore = new StateStore(config.stateFile(), !config.demoMode());
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastState);
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::broadcastState);
@@ -136,17 +146,29 @@ public final class ApartmentController implements AutoCloseable {
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastState);
         this.valloxTempTimerService = new ValloxTempTimerService(stateStore, coolingService, this::broadcastState);
         this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
+        this.baosPoller = new BaosPoller(
+                states, discoveredWriteDp, discoveredRoomNames,
+                timerService, roomTempLogService, coolingService, this::broadcastState);
+        this.writeRouter = new KnxWriteRouter(
+                config, states, discoveredWriteDp, telegramLog, stateStore,
+                demoSimulator, valloxClient, coolingService, baosPoller,
+                () -> this.knxTunnel, this::broadcastTelegram, this::broadcastState);
+        this.snapshotBuilder = new SnapshotBuilder(
+                config, states, discoveredWriteDp, discoveredRoomNames,
+                baosPoller, () -> this.knxTunnel, coolingService, timerService,
+                coolingTimerService, valloxTempTimerService, roomTempLogService,
+                telegramLog, AppLog.global());
     }
 
     public void start() {
         if (config.demoMode()) {
             LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
-            this.deviceInfo = demoSimulator.initState(timerService);
-            this.roomTempLogService.initDemoHistory(Instant.now());
-            this.roomTempLogService.recordFromStates(states, Instant.now());
-            this.coolingTimerService.initDemoTimers();
-            this.valloxTempTimerService.initDemoTimers();
-            this.coolingService.pollQuietly();
+            baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
+            roomTempLogService.initDemoHistory(Instant.now());
+            roomTempLogService.recordFromStates(states, Instant.now());
+            coolingTimerService.initDemoTimers();
+            valloxTempTimerService.initDemoTimers();
+            coolingService.pollQuietly();
             pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
@@ -161,13 +183,11 @@ public final class ApartmentController implements AutoCloseable {
         }
 
         // Restore last known bus-only states, local app timers & 7-day room temperature log from disk.
-        stateStore.loadInto(states);
-        roomTempLogService.loadFromDisk();
-        coolingTimerService.loadFromStore();
-        valloxTempTimerService.loadFromStore();
+        loadPersistedState();
 
-        this.baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile());
-        this.timerService.attachBaosClient(this.baosClient);
+        BaosRestClient baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile(), sharedHttpClient);
+        baosPoller.attachClient(baosClient);
+        timerService.attachBaosClient(baosClient);
         this.knxTunnel = new KnxTunnelClient(
                 config.knxHost(),
                 config.knxPort(),
@@ -177,7 +197,7 @@ public final class ApartmentController implements AutoCloseable {
         this.knxTunnel.start();
 
         // Separate network pollers from local timer execution so slow HTTP/WS calls cannot starve HH:MM timers.
-        pollScheduler.scheduleWithFixedDelay(this::pollBaosQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
+        pollScheduler.scheduleWithFixedDelay(baosPoller::pollQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
         pollScheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
@@ -261,7 +281,7 @@ public final class ApartmentController implements AutoCloseable {
                     stateStore.saveAsync(states);
                 }
                 boolean tempLogged = false;
-                if (isRoomTempSensorGa(gaStr)) {
+                if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
                     RoomTemperatureLogService.RecordResult res =
                             roomTempLogService.recordFromStates(states, Instant.now(), !asyncSideEffects);
                     tempLogged = res.changed();
@@ -314,134 +334,12 @@ public final class ApartmentController implements AutoCloseable {
         }
     }
 
-    private void pollBaosQuietly() {
-        try {
-            pollBaos();
-        } catch (Exception ex) {
-            String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            LOG.log(Level.WARNING, "BAOS REST poll failed: " + err);
-            boolean errorChanged = !Objects.equals(Boolean.FALSE, lastBaosConnected)
-                    || !Objects.equals(err, lastBaosError);
-            this.lastBaosConnected = Boolean.FALSE;
-            this.lastBaosError = err;
-            if (errorChanged) {
-                broadcastState();
-            }
-        }
-    }
-
-    private void pollBaos() throws IOException {
-        BaosRestClient client = this.baosClient;
-        if (client == null) {
-            return;
-        }
-        baosPollLock.lock();
-        try {
-            boolean stateChanged = false;
-            if (!baosDiscovered) {
-                Map<Integer, BaosRestClient.BaosDatapoint> dps = client.discoverDatapoints();
-                updateDiscoveredWriteDps(dps);
-                try {
-                    BaosRestClient.StructuredView view = client.discoverStructuredView();
-                    if (view.apartmentName() != null && !view.apartmentName().isBlank()) {
-                        this.apartmentTitle = view.apartmentName();
-                    }
-                    this.discoveredRoomNames.putAll(view.roomDisplayNames());
-                } catch (IOException ex) {
-                    LOG.log(Level.FINE, "Optional BAOS structured rooms fetch failed: " + ex.getMessage());
-                }
-                baosDiscovered = true;
-                stateChanged = true;
-            }
-            Map<Integer, Object> values = client.readAllValues();
-            for (Map.Entry<Integer, Object> entry : values.entrySet()) {
-                GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(entry.getKey());
-                if (spec == null || entry.getValue() == null) continue;
-                Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), entry.getValue());
-                if (normalized != null) {
-                    GaValueState st = states.get(spec.ga());
-                    if (st != null && (!normalized.equals(st.value()) || st.updatedAt() == null)) {
-                        st.update(normalized, "1.1.2 (DP " + entry.getKey() + ")", "BAOS_REST");
-                        stateChanged = true;
-                    }
-                }
-            }
-            try {
-                BaosRestClient.DeviceInfo prevInfo = this.deviceInfo;
-                BaosRestClient.DeviceInfo nextInfo = client.getDeviceInfo();
-                this.deviceInfo = nextInfo;
-                if (!Objects.equals(prevInfo, nextInfo)) {
-                    stateChanged = true;
-                }
-                long timerVer = timerService.mutationVersion();
-                if (timerService.setTimersIfUnchanged(client.getTimers(), timerVer)) {
-                    stateChanged = true;
-                }
-            } catch (IOException ex) {
-                LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
-            }
-            boolean connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
-            this.lastBaosConnected = Boolean.TRUE;
-            this.lastBaosError = null;
-            boolean tempLogged = roomTempLogService.recordFromStates(states, Instant.now());
-            if (stateChanged || connChanged || tempLogged) {
-                coolingService.enforceSafetyStopIfHeating();
-                broadcastState();
-            }
-        } finally {
-            baosPollLock.unlock();
-        }
-    }
-
-    private void updateDiscoveredWriteDps(Map<Integer, BaosRestClient.BaosDatapoint> dps) {
-        Map<String, List<BaosRestClient.BaosDatapoint>> byGa = new LinkedHashMap<>();
-        for (BaosRestClient.BaosDatapoint dp : dps.values()) {
-            for (String ga : dp.addresses()) {
-                byGa.computeIfAbsent(ga, k -> new ArrayList<>()).add(dp);
-            }
-        }
-        for (Map.Entry<String, List<BaosRestClient.BaosDatapoint>> entry : byGa.entrySet()) {
-            GroupAddressSpec spec = GroupAddressRegistry.byGa(entry.getKey());
-            if (spec == null || !spec.writable()) continue;
-            Integer chosen = null;
-            for (BaosRestClient.BaosDatapoint dp : entry.getValue()) {
-                if (dp.writableHint()) {
-                    chosen = dp.id();
-                    break;
-                }
-            }
-            if (chosen == null && !entry.getValue().isEmpty()) {
-                chosen = entry.getValue().stream().mapToInt(BaosRestClient.BaosDatapoint::id).min().orElse(-1);
-            }
-            if (chosen != null && chosen > 0) {
-                discoveredWriteDp.put(entry.getKey(), chosen);
-            }
-        }
-    }
-
-    /**
-     * Whether an explicit user-initiated GroupValueRead on the KNX bus is safe for this GA.
-     * - All BAOS-exposed GAs (including 5/0/2) are read passively via BAOS REST HTTP GET only.
-     * - Bathroom controller objects 5/1/5 and 5/1/1 are passive-only: a GroupValueRead can trigger
-     *   a GroupValueResponse 0 on the bus that overwrites Bathroom (1.1.11) back to Away.
-     */
     public static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
-        if (spec == null) return false;
-        if (spec.isBaosExposed()) return false;
-        if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) return false;
-        if (GroupAddressRegistry.GA_VANNITUBA_HOME.equals(spec.ga())) return false;
-        if (GroupAddressRegistry.GA_VANNITUBA_STATUS.equals(spec.ga())) return false;
-        return true;
+        return KnxWriteRouter.isSafeForManualBusRead(spec);
     }
 
     public static int baseSecondForGroupAddress(GroupAddress ga) {
         return TimerService.baseSecondForGroupAddress(ga);
-    }
-
-    public static int chooseTimerSecond(
-            GroupAddress ga, int hour, int minute, Integer excludeTimerId, List<BaosRestClient.BaosTimer> existingTimers
-    ) {
-        return TimerService.chooseTimerSecond(ga, hour, minute, excludeTimerId, existingTimers);
     }
 
     void loadPersistedState() {
@@ -449,10 +347,6 @@ public final class ApartmentController implements AutoCloseable {
         roomTempLogService.loadFromDisk();
         coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
-    }
-
-    public RoomTemperatureLogService roomTempLogService() {
-        return roomTempLogService;
     }
 
     public void refreshAll() {
@@ -468,7 +362,7 @@ public final class ApartmentController implements AutoCloseable {
         // Strictly passive refresh: HTTP GET from BAOS REST + Vallox READ_TABLES only; never send bulk GroupValueRead on KNX.
         Thread.ofVirtual().name("knx-refresh-all").start(() -> {
             try {
-                pollBaosQuietly();
+                baosPoller.pollQuietly();
                 coolingService.pollQuietly();
             } finally {
                 refreshInFlight.set(false);
@@ -477,41 +371,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public void readSingleGroupAddress(String ga) throws IOException {
-        GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
-        if (spec == null) {
-            throw new IllegalArgumentException("Unknown group address: " + ga);
-        }
-        if (config.demoMode()) {
-            if (!spec.isBaosExposed() && !isSafeForManualBusRead(spec)) {
-                throw new IllegalArgumentException(
-                        "Bus read disabled for " + ga + " (passive-only to protect Bathroom controller)");
-            }
-            GaValueState st = states.get(ga);
-            TelegramLog.TelegramRecord rec = telegramLog.record("IND", spec.room().controllerPa(), ga,
-                    "GroupValueResponse", KnxValueCodec.formatValue(spec.dpt(), st.value()), spec.label());
-            broadcastTelegram(rec);
-            broadcastState();
-            return;
-        }
-        if (spec.isBaosExposed()) {
-            if (baosClient == null) {
-                throw new IOException("BAOS REST client is not initialized");
-            }
-            pollBaos();
-            return;
-        }
-        if (!isSafeForManualBusRead(spec)) {
-            throw new IllegalArgumentException(
-                    "Bus read disabled for " + ga + " (passive-only to prevent Bathroom controller reset)");
-        }
-        if (knxTunnel != null && knxTunnel.isConnected()) {
-            knxTunnel.sendGroupRead(spec.parsedGa());
-            TelegramLog.TelegramRecord rec = telegramLog.record(
-                    "TX", localSourceLabel(), ga, "GroupValueRead", "", spec.label());
-            broadcastTelegram(rec);
-            return;
-        }
-        throw new IOException("KNX tunnel is not connected");
+        writeRouter.readSingleGroupAddress(ga);
     }
 
     public void setRoomSetpoint(RoomId room, double setpoint) throws IOException {
@@ -519,15 +379,15 @@ public final class ApartmentController implements AutoCloseable {
             throw new IllegalArgumentException("Setpoint must be between 18.0 and 26.0 °C");
         }
         double rounded = Math.round(setpoint * 10.0) / 10.0;
-        writeGroupAddress(GroupAddressRegistry.roomSetpointGa(room), rounded);
+        writeRouter.writeGroupAddress(GroupAddressRegistry.roomSetpointGa(room), rounded);
     }
 
     public void setRoomMode(RoomId room, boolean home) throws IOException {
-        writeGroupAddress(GroupAddressRegistry.roomHomeGa(room), home);
+        writeRouter.writeGroupAddress(GroupAddressRegistry.roomHomeGa(room), home);
     }
 
     public void setVentilation(boolean home) throws IOException {
-        writeGroupAddress(GroupAddressRegistry.GA_VENTILATION, home);
+        writeRouter.writeGroupAddress(GroupAddressRegistry.GA_VENTILATION, home);
     }
 
     public CoolingService.CoolingStatus startVentilationCooling() throws IOException {
@@ -550,10 +410,6 @@ public final class ApartmentController implements AutoCloseable {
         return coolingService;
     }
 
-    public CoolingTimerService coolingTimerService() {
-        return coolingTimerService;
-    }
-
     public int createCoolingTimer(
             String rawName, int durationMinutes, List<String> rawDays, int hour, int minute
     ) {
@@ -574,11 +430,11 @@ public final class ApartmentController implements AutoCloseable {
         coolingTimerService.deleteTimer(timerId);
     }
 
-    public ee.knx.vallox.ValloxProtocol.ValloxData setValloxHomeAwayTargetTemp(double targetTempC) throws IOException {
+    public ValloxProtocol.ValloxData setValloxHomeAwayTargetTemp(double targetTempC) throws IOException {
         return coolingService.setHomeAwayTargetTemp(targetTempC, "Settings UI");
     }
 
-    public ee.knx.vallox.ValloxProtocol.ValloxData updateValloxModeSettings(
+    public ValloxProtocol.ValloxData updateValloxModeSettings(
             String mode,
             Integer fanSpeedPct,
             Integer extractFanPct,
@@ -586,10 +442,6 @@ public final class ApartmentController implements AutoCloseable {
             Double targetTempC
     ) throws IOException {
         return coolingService.updateModeSettings(mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
-    }
-
-    public ValloxTempTimerService valloxTempTimerService() {
-        return valloxTempTimerService;
     }
 
     public int createValloxTempTimer(
@@ -613,7 +465,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public void setComfortMode(boolean on) throws IOException {
-        writeGroupAddress(GroupAddressRegistry.GA_COMFORT_MODE, on);
+        writeRouter.writeGroupAddress(GroupAddressRegistry.GA_COMFORT_MODE, on);
     }
 
     public int createWeeklyTimer(
@@ -637,150 +489,22 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
-        List<String> targets = new ArrayList<>();
-        targets.add(GroupAddressRegistry.GA_VANNITUBA_HOME);
-        targets.add(GroupAddressRegistry.GA_ELUTUBA_HOME);
-        targets.add(GroupAddressRegistry.GA_MAGAMISTUBA_HOME);
-        if (includeVentilation) {
-            targets.add(GroupAddressRegistry.GA_VENTILATION);
-        }
-        if (includeComfort) {
-            targets.add(GroupAddressRegistry.GA_COMFORT_MODE);
-        }
-
-        List<String> written = new ArrayList<>();
-        List<String> errors = new ArrayList<>();
-        for (int i = 0; i < targets.size(); i++) {
-            String ga = targets.get(i);
-            try {
-                writeGroupAddress(ga, home);
-                written.add(ga);
-                if (i + 1 < targets.size() && !config.demoMode()) {
-                    Thread.sleep(100);
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                throw new IOException("Interrupted during batch write", ie);
-            } catch (Exception ex) {
-                errors.add(ga + ": " + ex.getMessage());
-            }
-        }
-        if (!errors.isEmpty()) {
-            throw new IOException("Some writes failed: " + String.join("; ", errors));
-        }
-        return written;
+        return writeRouter.setAllMode(home, includeVentilation, includeComfort);
     }
 
     public void writeGroupAddress(String ga, Object rawValue) throws IOException {
-        GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
-        if (spec == null) {
-            throw new IllegalArgumentException("Unknown group address: " + ga);
-        }
-        if (!spec.writable()) {
-            throw new IllegalArgumentException("Group address is read-only: " + ga);
-        }
-        Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), rawValue);
-        if (normalized == null) {
-            throw new IllegalArgumentException("Invalid value for " + ga + ": " + rawValue);
-        }
-        if (spec.dpt() == DptType.DPT_9_001) {
-            double v = (Double) normalized;
-            if (v < MIN_SETPOINT_C || v > MAX_SETPOINT_C) {
-                throw new IllegalArgumentException("Temperature out of safe range (18.0..26.0 °C): " + v);
-            }
-        }
-
-        if (config.demoMode()) {
-            if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
-                if (valloxClient instanceof DemoValloxClient demoVallox) {
-                    demoVallox.setBaseProfileHome(ventHome);
-                }
-                coolingService.onVentilationProfileSelected(ventHome);
-            }
-            demoSimulator.applyWrite(spec, normalized);
-            coolingService.enforceSafetyStopIfHeating();
-            broadcastState();
-            return;
-        }
-
-        boolean writtenViaBaos = false;
-        IOException baosErr = null;
-        if (spec.isBaosExposed() && baosClient != null) {
-            Integer dpId = discoveredWriteDp.getOrDefault(ga, spec.defaultWriteDp());
-            if (dpId != null) {
-                try {
-                    baosClient.writeDatapoint(dpId, normalized);
-                    writtenViaBaos = true;
-                    states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
-                    TelegramLog.TelegramRecord rec = telegramLog.record("TX", "BAOS DP " + dpId, ga,
-                            "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
-                    broadcastTelegram(rec);
-                } catch (IOException ex) {
-                    baosErr = ex;
-                    LOG.log(Level.WARNING, "BAOS REST write failed for " + ga + ", falling back to KNX tunnel: " + ex.getMessage());
-                }
-            }
-        }
-
-        if (!writtenViaBaos) {
-            if (knxTunnel == null || !knxTunnel.isConnected()) {
-                String msg = baosErr != null
-                        ? "BAOS REST failed (" + baosErr.getMessage() + ") and KNX tunnel is disconnected"
-                        : "KNXnet/IP tunnel is not connected";
-                throw new IOException(msg);
-            }
-            GroupAddress parsed = spec.parsedGa();
-            if (spec.dpt() == DptType.DPT_1) {
-                knxTunnel.sendGroupWriteBit(parsed, (Boolean) normalized);
-            } else {
-                knxTunnel.sendGroupWriteDpt9(parsed, (Double) normalized);
-            }
-            states.get(ga).update(normalized, localSourceLabel(), "KNX_BUS");
-            if (!spec.isBaosExposed()) {
-                stateStore.saveAsync(states);
-            }
-            TelegramLog.TelegramRecord rec = telegramLog.record("TX", localSourceLabel(), ga,
-                    "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
-            broadcastTelegram(rec);
-        }
-
-        if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
-            coolingService.onVentilationProfileSelected(ventHome);
-        }
-
-        broadcastState();
+        writeRouter.writeGroupAddress(ga, rawValue);
     }
 
     public Map<String, Object> snapshot() {
-        return buildSnapshot(true);
-    }
-
-    private Map<String, Object> buildSnapshot(boolean includeLogsAndGroupAddresses) {
-        return SnapshotBuilder.build(
-                config,
-                states,
-                discoveredWriteDp,
-                discoveredRoomNames,
-                apartmentTitle,
-                baosClient,
-                deviceInfo,
-                knxTunnel,
-                coolingService,
-                timerService.timers(),
-                coolingTimerService,
-                valloxTempTimerService,
-                roomTempLogService,
-                telegramLog,
-                AppLog.global(),
-                includeLogsAndGroupAddresses
-        );
+        return snapshotBuilder.build(true);
     }
 
     private void broadcastState() {
         if (!sseHub.hasClients()) {
             return;
         }
-        sseHub.broadcast("state", Json.stringify(buildSnapshot(false), 8192));
+        sseHub.broadcast("state", Json.stringify(snapshotBuilder.build(false), 8192));
     }
 
     private void broadcastTelegram(TelegramLog.TelegramRecord rec) {
@@ -788,20 +512,6 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
         sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
-    }
-
-    private String localSourceLabel() {
-        if (knxTunnel != null && knxTunnel.status().tunnelAddress() != null) {
-            return knxTunnel.status().tunnelAddress();
-        }
-        return "tunnel";
-    }
-
-    private static boolean isRoomTempSensorGa(String ga) {
-        return GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP.equals(ga)
-                || GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP.equals(ga)
-                || GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP.equals(ga)
-                || GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP.equals(ga);
     }
 
     @Override
@@ -824,9 +534,9 @@ public final class ApartmentController implements AutoCloseable {
         if (tunnel != null) {
             runQuietly("knxTunnel", tunnel::close);
         }
-        BaosRestClient baos = this.baosClient;
-        if (baos != null) {
-            runQuietly("baosClient", baos::close);
+        runQuietly("baosPoller", baosPoller::close);
+        if (sharedHttpClient != null) {
+            runQuietly("sharedHttpClient", sharedHttpClient::close);
         }
         runQuietly("roomTempLogService", roomTempLogService::close);
         runQuietly("stateStore", stateStore::close);

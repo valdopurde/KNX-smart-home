@@ -30,14 +30,6 @@ public final class CoolingTimerService {
         this.delegate = new LocalWeeklyTimerService<>(
                 "Cooling timer",
                 LOG,
-                CoolingTimer::id,
-                CoolingTimer::name,
-                CoolingTimer::enabled,
-                CoolingTimer::daysOfWeek,
-                CoolingTimer::hour,
-                CoolingTimer::minute,
-                (t, enabled) -> new CoolingTimer(
-                        t.id(), t.name(), enabled, t.durationMinutes(), t.daysOfWeek(), t.hour(), t.minute()),
                 stateStore::loadCoolingTimers,
                 stateStore::saveCoolingTimers,
                 onStateChanged

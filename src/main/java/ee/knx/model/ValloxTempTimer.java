@@ -15,11 +15,16 @@ public record ValloxTempTimer(
         List<String> daysOfWeek,
         int hour,
         int minute
-) {
+) implements WeeklyTimer<ValloxTempTimer> {
     public static final double MIN_TEMP_C = 5.0;
     public static final double MAX_TEMP_C = 18.0;
 
-    public String timeFormatted() {
-        return String.format("%02d:%02d", hour, minute);
+    public ValloxTempTimer {
+        daysOfWeek = daysOfWeek != null ? List.copyOf(daysOfWeek) : List.of();
+    }
+
+    @Override
+    public ValloxTempTimer withEnabled(boolean nextEnabled) {
+        return new ValloxTempTimer(id, name, nextEnabled, targetTempC, daysOfWeek, hour, minute);
     }
 }

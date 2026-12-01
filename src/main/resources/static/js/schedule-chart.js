@@ -17,21 +17,6 @@ import {
   valueAtMinute
 } from "./schedule-data.js";
 
-export {
-  areaPathFromSegments,
-  buildCoolingSchedule,
-  buildRoomSchedule,
-  buildRoomTempSeries,
-  buildValloxTempSchedule,
-  coolingAtMinute,
-  fmtMinutes,
-  loggedTempAtMinute,
-  polylinePathFromPoints,
-  resolveScheduleDay,
-  stepPathFromSegments,
-  valueAtMinute
-};
-
 const ROOM_COLORS = {
   vannituba: "#f59e0b",
   elutuba: "#a78bfa",

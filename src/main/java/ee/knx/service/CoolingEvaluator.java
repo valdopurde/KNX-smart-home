@@ -50,7 +50,7 @@ final class CoolingEvaluator {
                     }
                 }
                 if (targetTempC != null) {
-                    double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                    double t = ValloxProtocol.validateAndRoundTargetTempC(targetTempC);
                     if (Math.abs(data.homeTargetTempC() - t) > 0.05) {
                         writes.put(ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
                     }
@@ -64,7 +64,7 @@ final class CoolingEvaluator {
                     }
                 }
                 if (targetTempC != null) {
-                    double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                    double t = ValloxProtocol.validateAndRoundTargetTempC(targetTempC);
                     if (Math.abs(data.awayTargetTempC() - t) > 0.05) {
                         writes.put(ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
                     }
@@ -94,7 +94,7 @@ final class CoolingEvaluator {
                     }
                 }
                 if (targetTempC != null) {
-                    double t = ValloxTempTimerService.validateAndRoundTemp(targetTempC);
+                    double t = ValloxProtocol.validateAndRoundTargetTempC(targetTempC);
                     if (Math.abs(data.extraTargetTempC() - t) > 0.05) {
                         writes.put(ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
                     }
@@ -147,26 +147,9 @@ final class CoolingEvaluator {
             }
         }
 
-        checkRoom(RoomId.VANNITUBA, true,
-                GroupAddressRegistry.GA_VANNITUBA_HEATING,
-                GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP,
-                GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
-                GroupAddressRegistry.GA_VANNITUBA_SETPOINT,
-                states, discoveredRoomNames, reasons);
-
-        checkRoom(RoomId.ELUTUBA, false,
-                GroupAddressRegistry.GA_ELUTUBA_HEATING,
-                GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP,
-                null,
-                GroupAddressRegistry.GA_ELUTUBA_SETPOINT,
-                states, discoveredRoomNames, reasons);
-
-        checkRoom(RoomId.MAGAMISTUBA, false,
-                GroupAddressRegistry.GA_MAGAMISTUBA_HEATING,
-                GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP,
-                null,
-                GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT,
-                states, discoveredRoomNames, reasons);
+        for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
+            checkRoom(rd, states, discoveredRoomNames, reasons);
+        }
 
         String defaultLabel = "Cooling " + CoolingService.COOLING_DURATION_MINUTES + "min";
         if (reasons.isEmpty()) {
@@ -207,9 +190,12 @@ final class CoolingEvaluator {
     }
 
     static boolean anyRoomHeating(Map<String, GaValueState> states) {
-        return Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HEATING))
-                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HEATING))
-                || Boolean.TRUE.equals(boolVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_HEATING));
+        for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
+            if (Boolean.TRUE.equals(boolVal(states, rd.heatingGa()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static String formatProfileLabel(ValloxProtocol.ValloxData d) {
@@ -275,28 +261,25 @@ final class CoolingEvaluator {
     }
 
     private static void checkRoom(
-            RoomId room,
-            boolean hasFloor,
-            String heatingGa,
-            String airGa,
-            String floorGa,
-            String setpointGa,
+            GroupAddressRegistry.RoomDescriptor rd,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
             List<String> reasons
     ) {
+        RoomId room = rd.room();
+        boolean hasFloor = rd.hasFloorSensor();
         String name = discoveredRoomNames.getOrDefault(room.id(), room.displayName());
 
-        Boolean heating = boolVal(states, heatingGa);
+        Boolean heating = boolVal(states, rd.heatingGa());
         if (heating == null) {
             reasons.add(name + " heating status is missing");
         } else if (heating) {
             reasons.add(name + " is in heating mode");
         }
 
-        Double air = doubleVal(states, airGa);
-        Double floor = hasFloor ? doubleVal(states, floorGa) : null;
-        Double sp = doubleVal(states, setpointGa);
+        Double air = doubleVal(states, rd.airTempGa());
+        Double floor = hasFloor ? doubleVal(states, rd.floorTempGa()) : null;
+        Double sp = doubleVal(states, rd.setpointGa());
 
         boolean missingTempOrSetpoint = false;
         if (air == null) {

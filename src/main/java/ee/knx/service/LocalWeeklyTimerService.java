@@ -1,5 +1,7 @@
 package ee.knx.service;
 
+import ee.knx.model.WeeklyTimer;
+
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -8,9 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -21,7 +21,7 @@ import java.util.logging.Logger;
  * Shared thread-safe CRUD, persistence, once-per-minute deduplication, and trigger-result tracking
  * for application-managed weekly timers (Cooling and Vallox Target Temperature).
  */
-final class LocalWeeklyTimerService<T> {
+final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
 
     record TriggerOutcome(boolean succeeded, String message) {}
 
@@ -34,13 +34,6 @@ final class LocalWeeklyTimerService<T> {
 
     private final String entityLabel;
     private final Logger log;
-    private final Function<T, Integer> idFn;
-    private final Function<T, String> nameFn;
-    private final Function<T, Boolean> enabledFn;
-    private final Function<T, List<String>> daysFn;
-    private final Function<T, Integer> hourFn;
-    private final Function<T, Integer> minuteFn;
-    private final BiFunction<T, Boolean, T> withEnabledFn;
     private final Supplier<List<T>> loadFn;
     private final Consumer<List<T>> saveFn;
     private final Runnable onStateChanged;
@@ -54,26 +47,12 @@ final class LocalWeeklyTimerService<T> {
     LocalWeeklyTimerService(
             String entityLabel,
             Logger log,
-            Function<T, Integer> idFn,
-            Function<T, String> nameFn,
-            Function<T, Boolean> enabledFn,
-            Function<T, List<String>> daysFn,
-            Function<T, Integer> hourFn,
-            Function<T, Integer> minuteFn,
-            BiFunction<T, Boolean, T> withEnabledFn,
             Supplier<List<T>> loadFn,
             Consumer<List<T>> saveFn,
             Runnable onStateChanged
     ) {
         this.entityLabel = entityLabel;
         this.log = log;
-        this.idFn = idFn;
-        this.nameFn = nameFn;
-        this.enabledFn = enabledFn;
-        this.daysFn = daysFn;
-        this.hourFn = hourFn;
-        this.minuteFn = minuteFn;
-        this.withEnabledFn = withEnabledFn;
         this.loadFn = loadFn;
         this.saveFn = saveFn;
         this.onStateChanged = onStateChanged;
@@ -125,12 +104,12 @@ final class LocalWeeklyTimerService<T> {
             boolean scheduleChanged = false;
             List<T> updated = new ArrayList<>(timers.size());
             for (T t : timers) {
-                if (idFn.apply(t) == timerId) {
+                if (t.id() == timerId) {
                     found = true;
                     T nextTimer = updater.apply(t);
-                    scheduleChanged = !Objects.equals(hourFn.apply(t), hourFn.apply(nextTimer))
-                            || !Objects.equals(minuteFn.apply(t), minuteFn.apply(nextTimer))
-                            || !Objects.equals(daysFn.apply(t), daysFn.apply(nextTimer));
+                    scheduleChanged = t.hour() != nextTimer.hour()
+                            || t.minute() != nextTimer.minute()
+                            || !Objects.equals(t.daysOfWeek(), nextTimer.daysOfWeek());
                     updated.add(nextTimer);
                 } else {
                     updated.add(t);
@@ -154,9 +133,9 @@ final class LocalWeeklyTimerService<T> {
             boolean found = false;
             List<T> updated = new ArrayList<>(timers.size());
             for (T t : timers) {
-                if (idFn.apply(t) == timerId) {
+                if (t.id() == timerId) {
                     found = true;
-                    updated.add(withEnabledFn.apply(t, enabled));
+                    updated.add(t.withEnabled(enabled));
                 } else {
                     updated.add(t);
                 }
@@ -176,7 +155,7 @@ final class LocalWeeklyTimerService<T> {
             boolean found = false;
             List<T> updated = new ArrayList<>(timers.size());
             for (T t : timers) {
-                if (idFn.apply(t) == timerId) {
+                if (t.id() == timerId) {
                     found = true;
                 } else {
                     updated.add(t);
@@ -206,15 +185,15 @@ final class LocalWeeklyTimerService<T> {
 
         boolean anyTriggered = false;
         for (T timer : snapshot) {
-            if (!Boolean.TRUE.equals(enabledFn.apply(timer))) continue;
-            if (hourFn.apply(timer) != hour || minuteFn.apply(timer) != minute) continue;
-            if (!daysFn.apply(timer).contains(dayKey)) continue;
+            if (!timer.enabled()) continue;
+            if (timer.hour() != hour || timer.minute() != minute) continue;
+            if (!timer.daysOfWeek().contains(dayKey)) continue;
 
             if (minuteKey == null) {
                 minuteKey = String.format(Locale.ROOT, "%04d-%02d-%02dT%02d:%02d",
                         now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
             }
-            int id = idFn.apply(timer);
+            int id = timer.id();
             String prevKey = lastFiredMinuteKey.put(id, minuteKey);
             if (minuteKey.equals(prevKey)) {
                 continue;
@@ -228,7 +207,7 @@ final class LocalWeeklyTimerService<T> {
                 String detail = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                 String msg = "Failed: " + detail;
                 recordTriggerIfPresent(id, new TriggerRecord(now.toInstant(), false, msg));
-                log.log(Level.WARNING, entityLabel + " '" + nameFn.apply(timer) + "' failed: " + detail);
+                log.log(Level.WARNING, entityLabel + " '" + timer.name() + "' failed: " + detail);
             }
         }
         if (anyTriggered) {
@@ -237,7 +216,7 @@ final class LocalWeeklyTimerService<T> {
     }
 
     private void advanceNextIdLocked(List<T> list) {
-        int maxId = list.stream().mapToInt(idFn::apply).max().orElse(0);
+        int maxId = list.stream().mapToInt(WeeklyTimer::id).max().orElse(0);
         if (maxId >= nextId) {
             nextId = maxId + 1;
         }
@@ -246,7 +225,7 @@ final class LocalWeeklyTimerService<T> {
     private void recordTriggerIfPresent(int timerId, TriggerRecord record) {
         synchronized (lock) {
             for (T t : timers) {
-                if (idFn.apply(t) == timerId) {
+                if (t.id() == timerId) {
                     lastTriggerRecords.put(timerId, record);
                     return;
                 }

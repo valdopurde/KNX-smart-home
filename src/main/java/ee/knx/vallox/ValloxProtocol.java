@@ -50,6 +50,8 @@ public final class ValloxProtocol {
     public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
 
     public static final int TIMER_INDEFINITE = 65535;
+    public static final double MIN_TARGET_TEMP_C = 5.0;
+    public static final double MAX_TARGET_TEMP_C = 18.0;
 
     public static final int STATE_HOME = 0;
     public static final int STATE_AWAY = 1;
@@ -274,6 +276,15 @@ public final class ValloxProtocol {
             throw new IllegalArgumentException("Invalid temperature: " + celsius);
         }
         return (int) Math.round((celsius + 273.15) * 100.0);
+    }
+
+    public static double validateAndRoundTargetTempC(double rawTempC) {
+        if (!Double.isFinite(rawTempC) || rawTempC < MIN_TARGET_TEMP_C || rawTempC > MAX_TARGET_TEMP_C) {
+            throw new IllegalArgumentException(String.format(java.util.Locale.ROOT,
+                    "Vallox target temperature must be between %.1f and %.1f °C",
+                    MIN_TARGET_TEMP_C, MAX_TARGET_TEMP_C));
+        }
+        return Math.round(rawTempC * 2.0) / 2.0;
     }
 
     public static String cellStateName(int cellState) {

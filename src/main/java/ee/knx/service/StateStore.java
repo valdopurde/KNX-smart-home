@@ -5,6 +5,7 @@ import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
+import ee.knx.model.WeeklyTimer;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -13,15 +14,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -118,65 +124,30 @@ public final class StateStore implements AutoCloseable {
     }
 
     public List<CoolingTimer> loadCoolingTimers() {
-        if (!enabled || !Files.exists(file)) {
-            return List.of();
-        }
-        fileLock.lock();
-        try {
-            if (initializedFromDisk) {
-                return cachedCoolingTimers;
-            }
-            Map<String, Object> root = readRootQuietly();
-            if (root == null) return List.of();
-            List<CoolingTimer> timers = parseCoolingTimers(root.get("coolingTimers"));
-            this.cachedCoolingTimers = timers;
-            if (this.cachedValloxTempTimers.isEmpty()) {
-                this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
-            }
-            Map<String, Object> bus = Json.asObject(root.get("busOnlyStates"));
-            if (bus != null && this.cachedBusOnlyStates.isEmpty()) {
-                this.cachedBusOnlyStates = new LinkedHashMap<>(bus);
-            }
-            this.initializedFromDisk = true;
-            if (!timers.isEmpty()) {
-                LOG.info("Restored " + timers.size() + " Cooling timer(s) from " + file);
-            }
-            return timers;
-        } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Could not load Cooling timers from " + file + ": " + ex.getMessage());
-            return List.of();
-        } finally {
-            fileLock.unlock();
-        }
+        return loadTimersSection("Cooling", () -> this.cachedCoolingTimers);
     }
 
     public List<ValloxTempTimer> loadValloxTempTimers() {
+        return loadTimersSection("Vallox target temp", () -> this.cachedValloxTempTimers);
+    }
+
+    private <T extends WeeklyTimer<T>> List<T> loadTimersSection(String label, Supplier<List<T>> getter) {
         if (!enabled || !Files.exists(file)) {
             return List.of();
         }
         fileLock.lock();
         try {
-            if (initializedFromDisk) {
-                return cachedValloxTempTimers;
+            boolean wasHydrated = initializedFromDisk;
+            if (!ensureDiskSectionHydrated()) {
+                return List.of();
             }
-            Map<String, Object> root = readRootQuietly();
-            if (root == null) return List.of();
-            List<ValloxTempTimer> timers = parseValloxTempTimers(root.get("valloxTempTimers"));
-            this.cachedValloxTempTimers = timers;
-            if (this.cachedCoolingTimers.isEmpty()) {
-                this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
-            }
-            Map<String, Object> bus = Json.asObject(root.get("busOnlyStates"));
-            if (bus != null && this.cachedBusOnlyStates.isEmpty()) {
-                this.cachedBusOnlyStates = new LinkedHashMap<>(bus);
-            }
-            this.initializedFromDisk = true;
-            if (!timers.isEmpty()) {
-                LOG.info("Restored " + timers.size() + " Vallox target temp timer(s) from " + file);
+            List<T> timers = getter.get();
+            if (!wasHydrated && !timers.isEmpty()) {
+                LOG.info("Restored " + timers.size() + " " + label + " timer(s) from " + file);
             }
             return timers;
         } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Could not load Vallox target temp timers from " + file + ": " + ex.getMessage());
+            LOG.log(Level.WARNING, "Could not load " + label + " timers from " + file + ": " + ex.getMessage());
             return List.of();
         } finally {
             fileLock.unlock();
@@ -250,48 +221,31 @@ public final class StateStore implements AutoCloseable {
     }
 
     public void saveCoolingTimers(List<CoolingTimer> timers) {
-        if (!enabled) return;
-        fileLock.lock();
-        try {
-            if (!ensureDiskSectionHydrated()) {
-                throw new UncheckedIOException(new IOException(
-                        "Cannot persist Cooling timers because existing state file " + file + " could not be read"));
-            }
-            List<CoolingTimer> prevTimers = this.cachedCoolingTimers;
-            Map<String, Object> prevBus = this.cachedBusOnlyStates;
-            boolean foldedBus = foldPendingBusStatesLocked();
-            this.cachedCoolingTimers = timers != null ? List.copyOf(timers) : List.of();
-            try {
-                writeAtomically(true);
-            } catch (RuntimeException ex) {
-                this.cachedCoolingTimers = prevTimers;
-                this.cachedBusOnlyStates = prevBus;
-                if (foldedBus) {
-                    busOnlyDirty.set(true);
-                }
-                throw ex;
-            }
-        } finally {
-            fileLock.unlock();
-        }
+        saveTimersSection("Cooling timers", timers, () -> this.cachedCoolingTimers, v -> this.cachedCoolingTimers = v);
     }
 
     public void saveValloxTempTimers(List<ValloxTempTimer> timers) {
+        saveTimersSection("Vallox temp timers", timers, () -> this.cachedValloxTempTimers, v -> this.cachedValloxTempTimers = v);
+    }
+
+    private <T extends WeeklyTimer<T>> void saveTimersSection(
+            String label, List<T> timers, Supplier<List<T>> getter, Consumer<List<T>> setter
+    ) {
         if (!enabled) return;
         fileLock.lock();
         try {
             if (!ensureDiskSectionHydrated()) {
                 throw new UncheckedIOException(new IOException(
-                        "Cannot persist Vallox temp timers because existing state file " + file + " could not be read"));
+                        "Cannot persist " + label + " because existing state file " + file + " could not be read"));
             }
-            List<ValloxTempTimer> prevTimers = this.cachedValloxTempTimers;
+            List<T> prevTimers = getter.get();
             Map<String, Object> prevBus = this.cachedBusOnlyStates;
             boolean foldedBus = foldPendingBusStatesLocked();
-            this.cachedValloxTempTimers = timers != null ? List.copyOf(timers) : List.of();
+            setter.accept(timers != null ? List.copyOf(timers) : List.of());
             try {
                 writeAtomically(true);
             } catch (RuntimeException ex) {
-                this.cachedValloxTempTimers = prevTimers;
+                setter.accept(prevTimers);
                 this.cachedBusOnlyStates = prevBus;
                 if (foldedBus) {
                     busOnlyDirty.set(true);
@@ -408,10 +362,10 @@ public final class StateStore implements AutoCloseable {
         root.put("savedAt", Instant.now().toString());
         root.put("busOnlyStates", cachedBusOnlyStates);
         if (!cachedCoolingTimers.isEmpty()) {
-            root.put("coolingTimers", serializeCoolingTimers(cachedCoolingTimers));
+            root.put("coolingTimers", serializeWeeklyTimers(cachedCoolingTimers, "durationMinutes", CoolingTimer::durationMinutes));
         }
         if (!cachedValloxTempTimers.isEmpty()) {
-            root.put("valloxTempTimers", serializeValloxTempTimers(cachedValloxTempTimers));
+            root.put("valloxTempTimers", serializeWeeklyTimers(cachedValloxTempTimers, "targetTempC", ValloxTempTimer::targetTempC));
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));
@@ -423,14 +377,16 @@ public final class StateStore implements AutoCloseable {
         }
     }
 
-    private static List<Map<String, Object>> serializeCoolingTimers(List<CoolingTimer> timers) {
+    private static <T extends WeeklyTimer<T>> List<Map<String, Object>> serializeWeeklyTimers(
+            List<T> timers, String valueKey, Function<T, Object> valueExtractor
+    ) {
         List<Map<String, Object>> list = new ArrayList<>(timers.size());
-        for (CoolingTimer t : timers) {
+        for (T t : timers) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", t.id());
             m.put("name", t.name());
             m.put("enabled", t.enabled());
-            m.put("durationMinutes", t.durationMinutes());
+            m.put(valueKey, valueExtractor.apply(t));
             m.put("daysOfWeek", t.daysOfWeek());
             m.put("hour", t.hour());
             m.put("minute", t.minute());
@@ -440,59 +396,41 @@ public final class StateStore implements AutoCloseable {
     }
 
     private static List<CoolingTimer> parseCoolingTimers(Object raw) {
-        List<Object> list = Json.asList(raw);
-        if (list == null || list.isEmpty()) {
-            return List.of();
-        }
-        List<CoolingTimer> out = new ArrayList<>(list.size());
-        for (Object item : list) {
-            try {
-                Map<String, Object> m = Json.asObject(item);
-                if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
-                String name = Json.asString(m.get("name"));
-                Boolean enabled = Json.asBoolean(m.get("enabled"));
-                Integer duration = Json.asInt(m.get("durationMinutes"));
-                Integer hour = Json.asInt(m.get("hour"));
-                Integer minute = Json.asInt(m.get("minute"));
-                List<String> days = WeeklySchedule.normalizeLenientDays(Json.asList(m.get("daysOfWeek")));
-                if (id == null || name == null || name.isBlank() || name.trim().length() > 64 || duration == null
-                        || duration < CoolingTimer.MIN_DURATION_MINUTES || duration > CoolingTimer.MAX_DURATION_MINUTES
-                        || hour == null || hour < 0 || hour > 23
-                        || minute == null || minute < 0 || minute > 59
-                        || days.isEmpty()) {
-                    continue;
-                }
-                out.add(new CoolingTimer(id, name.trim(), !Boolean.FALSE.equals(enabled), duration, days, hour, minute));
-            } catch (RuntimeException ignored) {
-                // Skip individual malformed entry
+        return parseWeeklyTimers(raw, (id, name, enabled, m, days, hour, minute) -> {
+            Integer duration = Json.asInt(m.get("durationMinutes"));
+            if (duration == null
+                    || duration < CoolingTimer.MIN_DURATION_MINUTES
+                    || duration > CoolingTimer.MAX_DURATION_MINUTES) {
+                return null;
             }
-        }
-        return List.copyOf(out);
-    }
-
-    private static List<Map<String, Object>> serializeValloxTempTimers(List<ValloxTempTimer> timers) {
-        List<Map<String, Object>> list = new ArrayList<>(timers.size());
-        for (ValloxTempTimer t : timers) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", t.id());
-            m.put("name", t.name());
-            m.put("enabled", t.enabled());
-            m.put("targetTempC", t.targetTempC());
-            m.put("daysOfWeek", t.daysOfWeek());
-            m.put("hour", t.hour());
-            m.put("minute", t.minute());
-            list.add(m);
-        }
-        return list;
+            return new CoolingTimer(id, name, enabled, duration, days, hour, minute);
+        });
     }
 
     private static List<ValloxTempTimer> parseValloxTempTimers(Object raw) {
+        return parseWeeklyTimers(raw, (id, name, enabled, m, days, hour, minute) -> {
+            Double tempC = Json.asDouble(m.get("targetTempC"));
+            if (tempC == null || !Double.isFinite(tempC)
+                    || tempC < ValloxTempTimer.MIN_TEMP_C || tempC > ValloxTempTimer.MAX_TEMP_C) {
+                return null;
+            }
+            double rounded = Math.round(tempC * 2.0) / 2.0;
+            return new ValloxTempTimer(id, name, enabled, rounded, days, hour, minute);
+        });
+    }
+
+    @FunctionalInterface
+    private interface WeeklyTimerParser<T extends WeeklyTimer<T>> {
+        T parse(int id, String name, boolean enabled, Map<String, Object> rawMap, List<String> days, int hour, int minute);
+    }
+
+    private static <T extends WeeklyTimer<T>> List<T> parseWeeklyTimers(Object raw, WeeklyTimerParser<T> parser) {
         List<Object> list = Json.asList(raw);
         if (list == null || list.isEmpty()) {
             return List.of();
         }
-        List<ValloxTempTimer> out = new ArrayList<>(list.size());
+        List<T> out = new ArrayList<>(list.size());
+        Set<Integer> seenIds = new HashSet<>();
         for (Object item : list) {
             try {
                 Map<String, Object> m = Json.asObject(item);
@@ -500,20 +438,20 @@ public final class StateStore implements AutoCloseable {
                 Integer id = Json.asInt(m.get("id"));
                 String name = Json.asString(m.get("name"));
                 Boolean enabled = Json.asBoolean(m.get("enabled"));
-                Double tempC = Json.asDouble(m.get("targetTempC"));
                 Integer hour = Json.asInt(m.get("hour"));
                 Integer minute = Json.asInt(m.get("minute"));
                 List<String> days = WeeklySchedule.normalizeLenientDays(Json.asList(m.get("daysOfWeek")));
-                if (id == null || name == null || name.isBlank() || name.trim().length() > 64 || tempC == null
-                        || !Double.isFinite(tempC)
-                        || tempC < ValloxTempTimer.MIN_TEMP_C || tempC > ValloxTempTimer.MAX_TEMP_C
+                if (id == null || id <= 0 || !seenIds.add(id)
+                        || name == null || name.isBlank() || name.trim().length() > 64
                         || hour == null || hour < 0 || hour > 23
                         || minute == null || minute < 0 || minute > 59
                         || days.isEmpty()) {
                     continue;
                 }
-                double rounded = Math.round(tempC * 2.0) / 2.0;
-                out.add(new ValloxTempTimer(id, name.trim(), !Boolean.FALSE.equals(enabled), rounded, days, hour, minute));
+                T parsed = parser.parse(id, name.trim(), !Boolean.FALSE.equals(enabled), m, days, hour, minute);
+                if (parsed != null) {
+                    out.add(parsed);
+                }
             } catch (RuntimeException ignored) {
                 // Skip individual malformed entry
             }

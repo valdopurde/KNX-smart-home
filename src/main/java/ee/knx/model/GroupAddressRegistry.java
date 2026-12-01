@@ -2,6 +2,7 @@ package ee.knx.model;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +11,25 @@ import java.util.Map;
  * Authoritative registry of all KNX group addresses documented in Readme.md.
  */
 public final class GroupAddressRegistry {
+
+    /**
+     * Authoritative per-room group address mapping eliminating duplicated room-GA switches across services.
+     */
+    public record RoomDescriptor(
+            RoomId room,
+            String homeGa,
+            String setpointGa,
+            String airTempGa,
+            String floorTempGa,
+            String heatingGa,
+            String setpointMirrorGa,
+            String statusGa,
+            String heatingSourcePa
+    ) {
+        public boolean hasFloorSensor() {
+            return floorTempGa != null;
+        }
+    }
 
     public static final String GA_APARTMENT_STATUS = "5/0/1";
     public static final String GA_COMFORT_MODE = "5/0/2";
@@ -35,6 +55,42 @@ public final class GroupAddressRegistry {
 
     private static final Map<String, GroupAddressSpec> BY_GA;
     private static final Map<Integer, GroupAddressSpec> BY_BAOS_DP;
+    private static final List<RoomDescriptor> ROOMS = List.of(
+            new RoomDescriptor(
+                    RoomId.VANNITUBA,
+                    GA_VANNITUBA_HOME,
+                    GA_VANNITUBA_SETPOINT,
+                    GA_VANNITUBA_AIR_TEMP,
+                    GA_VANNITUBA_FLOOR_TEMP,
+                    GA_VANNITUBA_HEATING,
+                    GA_VANNITUBA_SETPOINT_MIRROR,
+                    GA_VANNITUBA_STATUS,
+                    "1.1.1"
+            ),
+            new RoomDescriptor(
+                    RoomId.ELUTUBA,
+                    GA_ELUTUBA_HOME,
+                    GA_ELUTUBA_SETPOINT,
+                    GA_ELUTUBA_AIR_TEMP,
+                    null,
+                    GA_ELUTUBA_HEATING,
+                    null,
+                    null,
+                    "1.1.12"
+            ),
+            new RoomDescriptor(
+                    RoomId.MAGAMISTUBA,
+                    GA_MAGAMISTUBA_HOME,
+                    GA_MAGAMISTUBA_SETPOINT,
+                    GA_MAGAMISTUBA_AIR_TEMP,
+                    null,
+                    GA_MAGAMISTUBA_HEATING,
+                    null,
+                    null,
+                    "1.1.13"
+            )
+    );
+    private static final Map<RoomId, RoomDescriptor> ROOMS_BY_ID;
 
     static {
         List<GroupAddressSpec> specs = List.of(
@@ -93,12 +149,40 @@ public final class GroupAddressRegistry {
         }
         BY_GA = Collections.unmodifiableMap(byGa);
         BY_BAOS_DP = Collections.unmodifiableMap(byDp);
+
+        Map<RoomId, RoomDescriptor> byRoom = new EnumMap<>(RoomId.class);
+        for (RoomDescriptor rd : ROOMS) {
+            byRoom.put(rd.room(), rd);
+        }
+        ROOMS_BY_ID = Collections.unmodifiableMap(byRoom);
     }
 
     private GroupAddressRegistry() {}
 
     public static Collection<GroupAddressSpec> all() {
         return BY_GA.values();
+    }
+
+    public static List<RoomDescriptor> rooms() {
+        return ROOMS;
+    }
+
+    public static RoomDescriptor room(RoomId room) {
+        RoomDescriptor rd = room != null ? ROOMS_BY_ID.get(room) : null;
+        if (rd == null) {
+            throw new IllegalArgumentException("Not a controlled room: " + room);
+        }
+        return rd;
+    }
+
+    public static boolean isRoomTempSensorGa(String ga) {
+        if (ga == null) return false;
+        for (RoomDescriptor rd : ROOMS) {
+            if (ga.equals(rd.airTempGa()) || (rd.floorTempGa() != null && ga.equals(rd.floorTempGa()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static GroupAddressSpec byGa(String ga) {
@@ -110,20 +194,10 @@ public final class GroupAddressRegistry {
     }
 
     public static String roomSetpointGa(RoomId room) {
-        return switch (room) {
-            case VANNITUBA -> GA_VANNITUBA_SETPOINT;
-            case ELUTUBA -> GA_ELUTUBA_SETPOINT;
-            case MAGAMISTUBA -> GA_MAGAMISTUBA_SETPOINT;
-            default -> throw new IllegalArgumentException("Room has no setpoint: " + room);
-        };
+        return room(room).setpointGa();
     }
 
     public static String roomHomeGa(RoomId room) {
-        return switch (room) {
-            case VANNITUBA -> GA_VANNITUBA_HOME;
-            case ELUTUBA -> GA_ELUTUBA_HOME;
-            case MAGAMISTUBA -> GA_MAGAMISTUBA_HOME;
-            default -> throw new IllegalArgumentException("Room has no Away/Home GA: " + room);
-        };
+        return room(room).homeGa();
     }
 }

@@ -10,6 +10,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
 import ee.knx.model.ValloxTempTimer;
+import ee.knx.model.WeeklyTimer;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 
@@ -18,75 +19,94 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 /**
- * Builds the /api/state JSON snapshot from live KNX states, BAOS info, timers, and telegrams.
+ * Builds the /api/state and SSE JSON snapshots from live KNX states, BAOS info, timers, and logs.
  */
 public final class SnapshotBuilder {
 
-    private SnapshotBuilder() {}
+    private static final Comparator<Map<String, Object>> TIMER_TIME_COMPARATOR = Comparator
+            .comparingInt(SnapshotBuilder::timerTimeSortSeconds)
+            .thenComparing(m -> {
+                String desc = Json.asString(m.get("description"));
+                return desc != null ? desc : "";
+            }, String.CASE_INSENSITIVE_ORDER)
+            .thenComparingInt(m -> {
+                Integer id = Json.asInt(m.get("id"));
+                return id != null ? id : 0;
+            });
 
-    public static Map<String, Object> build(
+    private static final Comparator<Map<String, Object>> BAOS_TIMER_COMPARATOR = Comparator
+            .comparing(SnapshotBuilder::timerRoomTargetSortKey, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(TIMER_TIME_COMPARATOR);
+
+    private final AppConfig config;
+    private final Map<String, GaValueState> states;
+    private final Map<String, Integer> discoveredWriteDp;
+    private final Map<String, String> discoveredRoomNames;
+    private final BaosPoller baosPoller;
+    private final Supplier<KnxTunnelClient> tunnelSupplier;
+    private final CoolingService coolingService;
+    private final TimerService timerService;
+    private final CoolingTimerService coolingTimerService;
+    private final ValloxTempTimerService valloxTempTimerService;
+    private final RoomTemperatureLogService roomTempLogService;
+    private final TelegramLog telegramLog;
+    private final AppLog appLog;
+
+    SnapshotBuilder(
             AppConfig config,
             Map<String, GaValueState> states,
             Map<String, Integer> discoveredWriteDp,
             Map<String, String> discoveredRoomNames,
-            String apartmentTitle,
-            BaosRestClient baosClient,
-            BaosRestClient.DeviceInfo deviceInfo,
-            KnxTunnelClient knxTunnel,
+            BaosPoller baosPoller,
+            Supplier<KnxTunnelClient> tunnelSupplier,
             CoolingService coolingService,
-            List<BaosRestClient.BaosTimer> timers,
+            TimerService timerService,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
             RoomTemperatureLogService roomTempLogService,
             TelegramLog telegramLog,
             AppLog appLog
     ) {
-        return build(
-                config, states, discoveredWriteDp, discoveredRoomNames, apartmentTitle,
-                baosClient, deviceInfo, knxTunnel, coolingService, timers,
-                coolingTimerService, valloxTempTimerService, roomTempLogService,
-                telegramLog, appLog, true);
+        this.config = config;
+        this.states = states;
+        this.discoveredWriteDp = discoveredWriteDp;
+        this.discoveredRoomNames = discoveredRoomNames;
+        this.baosPoller = baosPoller;
+        this.tunnelSupplier = tunnelSupplier;
+        this.coolingService = coolingService;
+        this.timerService = timerService;
+        this.coolingTimerService = coolingTimerService;
+        this.valloxTempTimerService = valloxTempTimerService;
+        this.roomTempLogService = roomTempLogService;
+        this.telegramLog = telegramLog;
+        this.appLog = appLog;
     }
 
-    public static Map<String, Object> build(
-            AppConfig config,
-            Map<String, GaValueState> states,
-            Map<String, Integer> discoveredWriteDp,
-            Map<String, String> discoveredRoomNames,
-            String apartmentTitle,
-            BaosRestClient baosClient,
-            BaosRestClient.DeviceInfo deviceInfo,
-            KnxTunnelClient knxTunnel,
-            CoolingService coolingService,
-            List<BaosRestClient.BaosTimer> timers,
-            CoolingTimerService coolingTimerService,
-            ValloxTempTimerService valloxTempTimerService,
-            RoomTemperatureLogService roomTempLogService,
-            TelegramLog telegramLog,
-            AppLog appLog,
-            boolean includeLogsAndGroupAddresses
-    ) {
+    public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", config.demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
-        root.put("connections", buildConnections(config, baosClient, deviceInfo, knxTunnel, coolingService));
-        root.put("apartment", buildApartment(states, apartmentTitle, coolingService));
-        root.put("rooms", List.of(
-                buildRoom(RoomId.VANNITUBA, true, states, discoveredRoomNames),
-                buildRoom(RoomId.ELUTUBA, false, states, discoveredRoomNames),
-                buildRoom(RoomId.MAGAMISTUBA, false, states, discoveredRoomNames)
-        ));
-        if (includeLogsAndGroupAddresses) {
-            root.put("groupAddresses", buildGroupAddresses(states));
+        root.put("connections", buildConnections());
+        root.put("apartment", buildApartment());
+        List<Map<String, Object>> rooms = new ArrayList<>(GroupAddressRegistry.rooms().size());
+        for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
+            rooms.add(buildRoom(rd));
         }
-        root.put("timers", buildTimers(timers, discoveredRoomNames));
-        root.put("coolingTimers", buildCoolingTimers(coolingTimerService));
-        root.put("valloxTempTimers", buildValloxTempTimers(valloxTempTimerService));
+        root.put("rooms", rooms);
+        if (includeLogsAndGroupAddresses) {
+            root.put("groupAddresses", buildGroupAddresses());
+        }
+        root.put("timers", buildTimers());
+        root.put("coolingTimers", buildCoolingTimers());
+        root.put("valloxTempTimers", buildValloxTempTimers());
         root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentMaps() : List.of());
-        root.put("timerTargets", buildTimerTargets(discoveredWriteDp, discoveredRoomNames));
+        root.put("timerTargets", buildTimerTargets());
         if (includeLogsAndGroupAddresses) {
             root.put("telegrams", telegramLog.recentMaps());
             root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
@@ -95,13 +115,11 @@ public final class SnapshotBuilder {
         return root;
     }
 
-    private static Map<String, Object> buildConnections(
-            AppConfig config,
-            BaosRestClient baosClient,
-            BaosRestClient.DeviceInfo info,
-            KnxTunnelClient knxTunnel,
-            CoolingService coolingService
-    ) {
+    private Map<String, Object> buildConnections() {
+        BaosRestClient baosClient = baosPoller.client();
+        BaosRestClient.DeviceInfo info = baosPoller.deviceInfo();
+        KnxTunnelClient knxTunnel = tunnelSupplier.get();
+
         Map<String, Object> baos = new LinkedHashMap<>();
         if (config.demoMode()) {
             baos.put("connected", true);
@@ -153,6 +171,11 @@ public final class SnapshotBuilder {
             vallox.put("host", config.demoMode() ? vc.host() + " (simulated)" : vc.host());
             vallox.put("port", vc.port());
             vallox.put("error", vc.lastError());
+            if (coolingService.smartPlugClient() != null) {
+                vallox.put("smartPlugUrl", coolingService.smartPlugClient().baseUrl());
+            }
+            vallox.put("smartPlugWatts", coolingService.lastPlugWatts());
+            vallox.put("smartPlugError", coolingService.lastPlugError());
             if (vd != null) {
                 vallox.put("state", vd.state());
                 vallox.put("profile", CoolingEvaluator.formatProfileLabel(vd));
@@ -164,11 +187,6 @@ public final class SnapshotBuilder {
                 vallox.put("fireplaceExtractFanPct", vd.fireplaceExtractFanPct());
                 vallox.put("fireplaceSupplyFanPct", vd.fireplaceSupplyFanPct());
                 vallox.put("fireplaceTimeMinutes", vd.fireplaceTimeMinutes());
-                if (coolingService.smartPlugClient() != null) {
-                    vallox.put("smartPlugUrl", coolingService.smartPlugClient().baseUrl());
-                }
-                vallox.put("smartPlugWatts", coolingService.lastPlugWatts());
-                vallox.put("smartPlugError", coolingService.lastPlugError());
                 vallox.put("cellState", vd.cellState());
                 vallox.put("cellStateLabel", vd.cellStateLabel());
                 vallox.put("ioHeater", vd.ioHeater());
@@ -203,38 +221,29 @@ public final class SnapshotBuilder {
         return connections;
     }
 
-    private static Map<String, Object> buildApartment(
-            Map<String, GaValueState> states,
-            String apartmentTitle,
-            CoolingService coolingService
-    ) {
-        Boolean vHome = boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HOME);
-        Boolean eHome = boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME);
-        Boolean mHome = boolVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME);
-        Boolean ventHome = boolVal(states, GroupAddressRegistry.GA_VENTILATION);
-        Boolean comfort = boolVal(states, GroupAddressRegistry.GA_COMFORT_MODE);
-        Boolean statusFlag = boolVal(states, GroupAddressRegistry.GA_APARTMENT_STATUS);
-
+    private Map<String, Object> buildApartment() {
+        List<GroupAddressRegistry.RoomDescriptor> roomList = GroupAddressRegistry.rooms();
         int homeCount = 0;
         int knownRooms = 0;
-        for (Boolean b : new Boolean[] {vHome, eHome, mHome}) {
-            if (b != null) {
+        for (GroupAddressRegistry.RoomDescriptor rd : roomList) {
+            Boolean home = boolVal(rd.homeGa());
+            if (home != null) {
                 knownRooms++;
-                if (b) homeCount++;
+                if (home) homeCount++;
             }
         }
-        boolean anyHeating = CoolingEvaluator.anyRoomHeating(states);
+        int totalRooms = roomList.size();
 
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("title", apartmentTitle);
-        m.put("comfortMode", comfort);
-        m.put("ventilationHome", ventHome);
-        m.put("statusFlag", statusFlag);
+        m.put("title", baosPoller.apartmentTitle());
+        m.put("comfortMode", boolVal(GroupAddressRegistry.GA_COMFORT_MODE));
+        m.put("ventilationHome", boolVal(GroupAddressRegistry.GA_VENTILATION));
+        m.put("statusFlag", boolVal(GroupAddressRegistry.GA_APARTMENT_STATUS));
         m.put("roomsHomeCount", homeCount);
         m.put("roomsKnownCount", knownRooms);
-        m.put("allRoomsHome", knownRooms == 3 && homeCount == 3);
-        m.put("allRoomsAway", knownRooms == 3 && homeCount == 0);
-        m.put("anyHeating", anyHeating);
+        m.put("allRoomsHome", knownRooms == totalRooms && homeCount == totalRooms);
+        m.put("allRoomsAway", knownRooms == totalRooms && homeCount == 0);
+        m.put("anyHeating", CoolingEvaluator.anyRoomHeating(states));
         Boolean ventHeating = null;
         if (coolingService != null) {
             ValloxProtocol.ValloxData vd = coolingService.latestData();
@@ -248,73 +257,48 @@ public final class SnapshotBuilder {
         return m;
     }
 
-    private static Map<String, Object> buildRoom(
-            RoomId room,
-            boolean hasFloorSensor,
-            Map<String, GaValueState> states,
-            Map<String, String> discoveredRoomNames
-    ) {
-        String airGa;
-        String setpointGa;
-        String homeGa;
-        String heatingGa;
-        switch (room) {
-            case VANNITUBA -> {
-                airGa = GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP;
-                setpointGa = GroupAddressRegistry.GA_VANNITUBA_SETPOINT;
-                homeGa = GroupAddressRegistry.GA_VANNITUBA_HOME;
-                heatingGa = GroupAddressRegistry.GA_VANNITUBA_HEATING;
-            }
-            case ELUTUBA -> {
-                airGa = GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP;
-                setpointGa = GroupAddressRegistry.GA_ELUTUBA_SETPOINT;
-                homeGa = GroupAddressRegistry.GA_ELUTUBA_HOME;
-                heatingGa = GroupAddressRegistry.GA_ELUTUBA_HEATING;
-            }
-            case MAGAMISTUBA -> {
-                airGa = GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP;
-                setpointGa = GroupAddressRegistry.GA_MAGAMISTUBA_SETPOINT;
-                homeGa = GroupAddressRegistry.GA_MAGAMISTUBA_HOME;
-                heatingGa = GroupAddressRegistry.GA_MAGAMISTUBA_HEATING;
-            }
-            default -> throw new IllegalArgumentException("Not a room: " + room);
-        }
-
+    private Map<String, Object> buildRoom(GroupAddressRegistry.RoomDescriptor rd) {
+        RoomId room = rd.room();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", room.id());
         m.put("name", discoveredRoomNames.getOrDefault(room.id(), room.displayName()));
         m.put("englishName", room.englishName());
         m.put("controllerPa", room.controllerPa());
-        m.put("hasFloorSensor", hasFloorSensor);
-        m.put("airTemp", doubleVal(states, airGa));
-        m.put("setpoint", doubleVal(states, setpointGa));
-        m.put("home", boolVal(states, homeGa));
-        m.put("heating", boolVal(states, heatingGa));
+        m.put("hasFloorSensor", rd.hasFloorSensor());
+        m.put("airTemp", doubleVal(rd.airTempGa()));
+        m.put("setpoint", doubleVal(rd.setpointGa()));
+        m.put("home", boolVal(rd.homeGa()));
+        m.put("heating", boolVal(rd.heatingGa()));
 
         Map<String, Object> gas = new LinkedHashMap<>();
-        gas.put("airTemp", airGa);
-        gas.put("setpoint", setpointGa);
-        gas.put("home", homeGa);
-        gas.put("heating", heatingGa);
+        gas.put("airTemp", rd.airTempGa());
+        gas.put("setpoint", rd.setpointGa());
+        gas.put("home", rd.homeGa());
+        gas.put("heating", rd.heatingGa());
 
-        if (hasFloorSensor) {
-            m.put("floorTemp", doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP));
-            m.put("floorUpdatedAt", updatedIso(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP));
-            m.put("setpointMirror", doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR));
-            m.put("controllerStatus", boolVal(states, GroupAddressRegistry.GA_VANNITUBA_STATUS));
-            gas.put("floorTemp", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
-            gas.put("setpointMirror", GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR);
-            gas.put("status", GroupAddressRegistry.GA_VANNITUBA_STATUS);
+        if (rd.hasFloorSensor()) {
+            m.put("floorTemp", doubleVal(rd.floorTempGa()));
+            m.put("floorUpdatedAt", updatedIso(rd.floorTempGa()));
+            gas.put("floorTemp", rd.floorTempGa());
+            if (rd.setpointMirrorGa() != null) {
+                m.put("setpointMirror", doubleVal(rd.setpointMirrorGa()));
+                gas.put("setpointMirror", rd.setpointMirrorGa());
+            }
+            if (rd.statusGa() != null) {
+                m.put("controllerStatus", boolVal(rd.statusGa()));
+                gas.put("status", rd.statusGa());
+            }
         }
         m.put("gas", gas);
-        m.put("updatedAt", latestUpdatedIso(states, airGa, setpointGa, homeGa, heatingGa));
+        m.put("updatedAt", latestUpdatedIso(rd.airTempGa(), rd.setpointGa(), rd.homeGa(), rd.heatingGa()));
         return m;
     }
 
-    private static List<Map<String, Object>> buildGroupAddresses(Map<String, GaValueState> states) {
+    private List<Map<String, Object>> buildGroupAddresses() {
         List<Map<String, Object>> list = new ArrayList<>();
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
             GaValueState st = states.get(spec.ga());
+            GaValueState.Snapshot snap = st != null ? st.snapshot() : GaValueState.Snapshot.EMPTY;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("ga", spec.ga());
             m.put("key", spec.key());
@@ -324,10 +308,9 @@ public final class SnapshotBuilder {
             m.put("unit", spec.dpt().unit());
             m.put("baosDps", spec.baosDps());
             m.put("writable", spec.writable());
-            m.put("busReadSafe", ApartmentController.isSafeForManualBusRead(spec));
+            m.put("busReadSafe", KnxWriteRouter.isSafeForManualBusRead(spec));
             m.put("label", spec.label());
             m.put("notes", spec.notes());
-            GaValueState.Snapshot snap = st != null ? st.snapshot() : GaValueState.Snapshot.EMPTY;
             m.put("value", snap.value());
             m.put("formattedValue", KnxValueCodec.formatValue(spec.dpt(), snap.value()));
             m.put("lastSource", snap.lastSource());
@@ -338,10 +321,8 @@ public final class SnapshotBuilder {
         return list;
     }
 
-    private static List<Map<String, Object>> buildTimers(
-            List<BaosRestClient.BaosTimer> timers,
-            Map<String, String> discoveredRoomNames
-    ) {
+    private List<Map<String, Object>> buildTimers() {
+        List<BaosRestClient.BaosTimer> timers = timerService.timers();
         List<Map<String, Object>> list = new ArrayList<>(timers.size());
         for (BaosRestClient.BaosTimer t : timers) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -355,7 +336,7 @@ public final class SnapshotBuilder {
             m.put("minute", t.minute());
             m.put("second", t.second());
             m.put("timeFormatted", (t.hour() != null && t.minute() != null)
-                    ? String.format("%02d:%02d", t.hour(), t.minute())
+                    ? String.format(Locale.ROOT, "%02d:%02d", t.hour(), t.minute())
                     : "—");
             m.put("targetDpId", t.targetDpId());
             m.put("targetValue", t.targetValue());
@@ -368,81 +349,55 @@ public final class SnapshotBuilder {
             m.put("formattedValue", formatTimerValue(spec, t.targetValue()));
             list.add(m);
         }
-        list.sort(Comparator
-                .comparing(SnapshotBuilder::timerRoomTargetSortKey, String.CASE_INSENSITIVE_ORDER)
-                .thenComparingInt(SnapshotBuilder::timerTimeSortSeconds)
-                .thenComparing(m -> {
-                    String desc = Json.asString(m.get("description"));
-                    return desc != null ? desc : "";
-                }, String.CASE_INSENSITIVE_ORDER)
-                .thenComparingInt(m -> {
-                    Integer id = Json.asInt(m.get("id"));
-                    return id != null ? id : 0;
-                }));
+        list.sort(BAOS_TIMER_COMPARATOR);
         return list;
     }
 
-    private static List<Map<String, Object>> buildCoolingTimers(CoolingTimerService coolingTimerService) {
+    private List<Map<String, Object>> buildCoolingTimers() {
         if (coolingTimerService == null) {
             return List.of();
         }
-        List<CoolingTimer> source = coolingTimerService.timers();
-        List<Map<String, Object>> list = new ArrayList<>(source.size());
-        for (CoolingTimer t : source) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", t.id());
-            m.put("kind", "cooling");
-            m.put("description", t.name());
-            m.put("enabled", t.enabled());
+        return buildLocalTimers(coolingTimerService.timers(), "cooling", "Cooling", (t, m) -> {
             m.put("durationMinutes", t.durationMinutes());
             m.put("targetValue", t.durationMinutes());
             m.put("formattedValue", t.durationMinutes() + " min");
-            m.put("daysOfWeek", t.daysOfWeek());
-            m.put("hour", t.hour());
-            m.put("minute", t.minute());
-            m.put("second", 0);
-            m.put("timeFormatted", t.timeFormatted());
-            m.put("roomId", RoomId.APARTMENT.id());
-            m.put("roomName", RoomId.APARTMENT.displayName());
-            m.put("targetLabel", "Cooling");
-            m.put("targetGa", null);
             CoolingTimerService.TriggerResult last = coolingTimerService.lastTriggerResult(t.id());
             if (last != null) {
                 m.put("lastTriggeredAt", last.triggeredAt().toString());
                 m.put("lastTriggerStarted", last.started());
                 m.put("lastTriggerMessage", last.message());
             }
-            list.add(m);
-        }
-        list.sort(Comparator
-                .comparingInt(SnapshotBuilder::timerTimeSortSeconds)
-                .thenComparing(m -> {
-                    String desc = Json.asString(m.get("description"));
-                    return desc != null ? desc : "";
-                }, String.CASE_INSENSITIVE_ORDER)
-                .thenComparingInt(m -> {
-                    Integer id = Json.asInt(m.get("id"));
-                    return id != null ? id : 0;
-                }));
-        return list;
+        });
     }
 
-    private static List<Map<String, Object>> buildValloxTempTimers(ValloxTempTimerService valloxTempTimerService) {
+    private List<Map<String, Object>> buildValloxTempTimers() {
         if (valloxTempTimerService == null) {
             return List.of();
         }
-        List<ValloxTempTimer> source = valloxTempTimerService.timers();
-        List<Map<String, Object>> list = new ArrayList<>(source.size());
-        for (ValloxTempTimer t : source) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", t.id());
-            m.put("kind", "valloxTemp");
-            m.put("description", t.name());
-            m.put("enabled", t.enabled());
+        return buildLocalTimers(valloxTempTimerService.timers(), "valloxTemp", "Vallox Target Temp", (t, m) -> {
             m.put("targetTempC", t.targetTempC());
             m.put("targetValue", t.targetTempC());
-            m.put("formattedValue", String.format(java.util.Locale.ROOT, "%.1f °C", t.targetTempC()));
+            m.put("formattedValue", String.format(Locale.ROOT, "%.1f °C", t.targetTempC()));
             m.put("dpt", "vallox-temp");
+            ValloxTempTimerService.TriggerResult last = valloxTempTimerService.lastTriggerResult(t.id());
+            if (last != null) {
+                m.put("lastTriggeredAt", last.triggeredAt().toString());
+                m.put("lastTriggerStarted", last.applied());
+                m.put("lastTriggerMessage", last.message());
+            }
+        });
+    }
+
+    private static <T extends WeeklyTimer<T>> List<Map<String, Object>> buildLocalTimers(
+            List<T> source, String kind, String targetLabel, BiConsumer<T, Map<String, Object>> populateExtras
+    ) {
+        List<Map<String, Object>> list = new ArrayList<>(source.size());
+        for (T t : source) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", t.id());
+            m.put("kind", kind);
+            m.put("description", t.name());
+            m.put("enabled", t.enabled());
             m.put("daysOfWeek", t.daysOfWeek());
             m.put("hour", t.hour());
             m.put("minute", t.minute());
@@ -450,33 +405,16 @@ public final class SnapshotBuilder {
             m.put("timeFormatted", t.timeFormatted());
             m.put("roomId", RoomId.APARTMENT.id());
             m.put("roomName", RoomId.APARTMENT.displayName());
-            m.put("targetLabel", "Vallox Target Temp");
+            m.put("targetLabel", targetLabel);
             m.put("targetGa", null);
-            ValloxTempTimerService.TriggerResult last = valloxTempTimerService.lastTriggerResult(t.id());
-            if (last != null) {
-                m.put("lastTriggeredAt", last.triggeredAt().toString());
-                m.put("lastTriggerStarted", last.applied());
-                m.put("lastTriggerMessage", last.message());
-            }
+            populateExtras.accept(t, m);
             list.add(m);
         }
-        list.sort(Comparator
-                .comparingInt(SnapshotBuilder::timerTimeSortSeconds)
-                .thenComparing(m -> {
-                    String desc = Json.asString(m.get("description"));
-                    return desc != null ? desc : "";
-                }, String.CASE_INSENSITIVE_ORDER)
-                .thenComparingInt(m -> {
-                    Integer id = Json.asInt(m.get("id"));
-                    return id != null ? id : 0;
-                }));
+        list.sort(TIMER_TIME_COMPARATOR);
         return list;
     }
 
-    private static List<Map<String, Object>> buildTimerTargets(
-            Map<String, Integer> discoveredWriteDp,
-            Map<String, String> discoveredRoomNames
-    ) {
+    private List<Map<String, Object>> buildTimerTargets() {
         List<Map<String, Object>> rooms = new ArrayList<>();
         for (RoomId room : List.of(RoomId.VANNITUBA, RoomId.ELUTUBA, RoomId.MAGAMISTUBA, RoomId.APARTMENT)) {
             List<Map<String, Object>> datapoints = new ArrayList<>();
@@ -542,34 +480,42 @@ public final class SnapshotBuilder {
     private static String formatTimerValue(GroupAddressSpec spec, Object value) {
         if (value == null) return "—";
         if (spec != null && spec.dpt() == DptType.DPT_9_001 && value instanceof Number n) {
-            return String.format(java.util.Locale.ROOT, "%.1f °C", n.doubleValue());
+            return String.format(Locale.ROOT, "%.1f °C", n.doubleValue());
         }
         if (spec != null && spec.dpt() == DptType.DPT_1) {
-            boolean b = Boolean.TRUE.equals(Json.asBoolean(value));
-            return b ? "Home" : "Away";
+            try {
+                boolean b = Boolean.TRUE.equals(Json.asBoolean(value));
+                return b ? "Home" : "Away";
+            } catch (IllegalArgumentException ignored) {
+                return String.valueOf(value);
+            }
         }
         return String.valueOf(value);
     }
 
-    private static Boolean boolVal(Map<String, GaValueState> states, String ga) {
-        Object v = states.get(ga).value();
+    private Boolean boolVal(String ga) {
+        GaValueState st = states.get(ga);
+        Object v = st != null ? st.value() : null;
         return (v instanceof Boolean b) ? b : null;
     }
 
-    private static Double doubleVal(Map<String, GaValueState> states, String ga) {
-        Object v = states.get(ga).value();
+    private Double doubleVal(String ga) {
+        GaValueState st = states.get(ga);
+        Object v = st != null ? st.value() : null;
         return (v instanceof Number n) ? n.doubleValue() : null;
     }
 
-    private static String updatedIso(Map<String, GaValueState> states, String ga) {
-        Instant t = states.get(ga).updatedAt();
+    private String updatedIso(String ga) {
+        GaValueState st = states.get(ga);
+        Instant t = st != null ? st.updatedAt() : null;
         return t != null ? t.toString() : null;
     }
 
-    private static String latestUpdatedIso(Map<String, GaValueState> states, String... gas) {
+    private String latestUpdatedIso(String... gas) {
         Instant latest = null;
         for (String ga : gas) {
-            Instant t = states.get(ga).updatedAt();
+            GaValueState st = states.get(ga);
+            Instant t = st != null ? st.updatedAt() : null;
             if (t != null && (latest == null || t.isAfter(latest))) {
                 latest = t;
             }

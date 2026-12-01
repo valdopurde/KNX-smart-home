@@ -8,26 +8,20 @@ Supports reading status/profiles/faults and triggering temporary RAM overrides
 from __future__ import annotations
 
 import argparse
-import base64
 import json
-import os
-import socket
 import struct
 import sys
 
 from inspect_vallox import (
-    CELL_STATE_NAMES,
     DEFAULT_HOST,
     DEFAULT_PORT,
-    DI_MODE_NAMES,
     STATE_NAMES,
-    _recv_exact,
-    _send_masked_frame,
     build_summary,
     calculate_offset,
     ck_to_c,
     print_human,
     read_tables,
+    ws_exchange,
 )
 
 CMD_WRITE_DATA = 249
@@ -97,71 +91,9 @@ def verify_write_reply(reply: bytes) -> int:
 
 def write_registers(host: str, port: int, pairs: list[tuple[int, int]], timeout: float = 5.0) -> int:
     """Open single WebSocket connection, send WRITE_DATA, verify ACK, and close cleanly."""
-    ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
-    host_hdr = host if port == 80 else f"{host}:{port}"
-    handshake = (
-        "GET / HTTP/1.1\r\n"
-        f"Host: {host_hdr}\r\n"
-        "Upgrade: websocket\r\n"
-        "Connection: Upgrade\r\n"
-        f"Sec-WebSocket-Key: {ws_key}\r\n"
-        "Sec-WebSocket-Version: 13\r\n\r\n"
-    ).encode("ascii")
-
     req_payload = encode_write_request(pairs)
-
-    with socket.create_connection((host, port), timeout=timeout) as sock:
-        sock.settimeout(timeout)
-        sock.sendall(handshake)
-
-        resp_hdr = bytearray()
-        while b"\r\n\r\n" not in resp_hdr:
-            chunk = sock.recv(1024)
-            if not chunk:
-                raise EOFError("Vallox closed socket during WebSocket handshake")
-            resp_hdr.extend(chunk)
-            if len(resp_hdr) > 8192:
-                raise RuntimeError("Vallox HTTP handshake header too large")
-        status_line = resp_hdr.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
-        if " 101 " not in status_line:
-            raise RuntimeError(f"WebSocket upgrade failed: {status_line}")
-
-        _send_masked_frame(sock, 0x02, req_payload)
-
-        message = bytearray()
-        collecting = False
-        while True:
-            b0, b1 = _recv_exact(sock, 2)
-            fin = bool(b0 & 0x80)
-            opcode = b0 & 0x0F
-            masked = bool(b1 & 0x80)
-            plen = b1 & 0x7F
-            if plen == 126:
-                plen = struct.unpack(">H", _recv_exact(sock, 2))[0]
-            elif plen == 127:
-                plen = struct.unpack(">Q", _recv_exact(sock, 8))[0]
-            mask_key = _recv_exact(sock, 4) if masked else None
-            payload = _recv_exact(sock, plen)
-            if mask_key is not None:
-                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
-
-            if opcode == 0x08:
-                raise EOFError("Vallox closed WebSocket before write ACK")
-            if opcode == 0x09:
-                _send_masked_frame(sock, 0x0A, payload)
-                continue
-            if opcode == 0x02 or (opcode == 0x00 and collecting):
-                collecting = True
-                message.extend(payload)
-                if fin:
-                    break
-
-        try:
-            _send_masked_frame(sock, 0x08, b"")
-        except OSError:
-            pass
-
-    return verify_write_reply(bytes(message))
+    reply = ws_exchange(host, port, req_payload, timeout=timeout)
+    return verify_write_reply(reply)
 
 
 def parse_minutes_or_stop(raw: str, max_minutes: int = 480) -> int:

@@ -202,11 +202,14 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     }
 
     public RecordResult recordFromStates(Map<String, GaValueState> states, Instant now, boolean flushNewBucketSync) {
-        Double bathAir = doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP);
-        Double bathFloor = doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
+        GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
+        GroupAddressRegistry.RoomDescriptor living = GroupAddressRegistry.room(ee.knx.model.RoomId.ELUTUBA);
+        GroupAddressRegistry.RoomDescriptor bed = GroupAddressRegistry.room(ee.knx.model.RoomId.MAGAMISTUBA);
+        Double bathAir = doubleVal(states, bath.airTempGa());
+        Double bathFloor = doubleVal(states, bath.floorTempGa());
         Double vannituba = higherBathroomTemp(bathAir, bathFloor);
-        Double elutuba = cleanTemp(doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP));
-        Double magamistuba = cleanTemp(doubleVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP));
+        Double elutuba = cleanTemp(doubleVal(states, living.airTempGa()));
+        Double magamistuba = cleanTemp(doubleVal(states, bed.airTempGa()));
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, flushNewBucketSync);
     }
 

@@ -1,10 +1,9 @@
 package ee.knx.baos;
 
+import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -80,6 +79,7 @@ public final class BaosRestClient implements AutoCloseable {
     private final String baseUrl;
     private final Path secretFile;
     private final HttpClient http;
+    private final boolean ownsHttpClient;
     private final Object authLock = new Object();
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicReference<String> token = new AtomicReference<>();
@@ -89,12 +89,16 @@ public final class BaosRestClient implements AutoCloseable {
     private volatile boolean connected;
 
     public BaosRestClient(String baseUrl, Path secretFile) {
-        this.baseUrl = baseUrl.replaceAll("/+$", "");
+        this(baseUrl, secretFile, null);
+    }
+
+    public BaosRestClient(String baseUrl, Path secretFile, HttpClient sharedHttp) {
+        this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, null);
         this.secretFile = secretFile;
-        this.http = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
+        this.ownsHttpClient = (sharedHttp == null);
+        this.http = sharedHttp != null
+                ? sharedHttp
+                : HttpClients.createBoundedClient(Duration.ofSeconds(5));
     }
 
     public boolean isConnected() {
@@ -368,9 +372,10 @@ public final class BaosRestClient implements AutoCloseable {
                 reqBuilder.method(method, HttpRequest.BodyPublishers.noBody());
             }
 
-            BoundedResponse resp;
+            HttpClients.BoundedResponse resp;
             try {
-                resp = sendBounded(reqBuilder.build(), method + " " + path);
+                resp = HttpClients.sendBounded(http, reqBuilder.build(), MAX_RESPONSE_BYTES,
+                        "BAOS REST " + method + " " + path);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 throw new IOException("BAOS REST request interrupted", ie);
@@ -536,7 +541,8 @@ public final class BaosRestClient implements AutoCloseable {
                 .POST(HttpRequest.BodyPublishers.ofString(Json.stringify(loginPayload), StandardCharsets.UTF_8))
                 .build();
         try {
-            BoundedResponse resp = sendBounded(req, "POST /rest/login");
+            HttpClients.BoundedResponse resp = HttpClients.sendBounded(http, req, MAX_RESPONSE_BYTES,
+                    "BAOS REST POST /rest/login");
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 String err = "BAOS login failed with HTTP " + resp.statusCode();
                 this.connected = false;
@@ -561,29 +567,6 @@ public final class BaosRestClient implements AutoCloseable {
             this.connected = false;
             this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             throw ex;
-        }
-    }
-
-    private record BoundedResponse(int statusCode, String body) {}
-
-    private BoundedResponse sendBounded(HttpRequest req, String context) throws IOException, InterruptedException {
-        HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream in = resp.body()) {
-            if (in == null) {
-                return new BoundedResponse(resp.statusCode(), "");
-            }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(4096, MAX_RESPONSE_BYTES));
-            byte[] buf = new byte[4096];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                total += n;
-                if (total > MAX_RESPONSE_BYTES) {
-                    throw new IOException("BAOS REST " + context + " response exceeded " + MAX_RESPONSE_BYTES + " bytes");
-                }
-                baos.write(buf, 0, n);
-            }
-            return new BoundedResponse(resp.statusCode(), baos.toString(StandardCharsets.UTF_8));
         }
     }
 
@@ -624,7 +607,9 @@ public final class BaosRestClient implements AutoCloseable {
                 }
             }
         } finally {
-            http.close();
+            if (ownsHttpClient) {
+                http.close();
+            }
         }
     }
 }

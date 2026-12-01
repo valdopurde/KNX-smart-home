@@ -70,8 +70,12 @@ def decode_sw_version(words: tuple[int, ...]) -> str:
     return ".".join(str(p) for p in parts)
 
 
-def _recv_exact(sock: socket.socket, length: int) -> bytes:
+def _recv_exact(sock: socket.socket, length: int, prebuf: bytearray | None = None) -> bytes:
     buf = bytearray()
+    if prebuf:
+        take = min(length, len(prebuf))
+        buf.extend(prebuf[:take])
+        del prebuf[:take]
     while len(buf) < length:
         chunk = sock.recv(length - len(buf))
         if not chunk:
@@ -91,8 +95,8 @@ def _send_masked_frame(sock: socket.socket, opcode: int, payload: bytes) -> None
     sock.sendall(header + mask + masked)
 
 
-def read_tables(host: str, port: int, timeout: float = 5.0) -> tuple[int, ...]:
-    """Perform a single read-only WS_WEB_UI_COMMAND_READ_TABLES exchange and close cleanly."""
+def ws_exchange(host: str, port: int, req_payload: bytes, timeout: float = 5.0) -> bytes:
+    """Open a single WebSocket connection, send one binary frame, read the reply, and close cleanly."""
     ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
     host_hdr = host if port == 80 else f"{host}:{port}"
     handshake = (
@@ -117,48 +121,60 @@ def read_tables(host: str, port: int, timeout: float = 5.0) -> tuple[int, ...]:
             if len(resp_hdr) > 8192:
                 raise RuntimeError("Vallox HTTP handshake header too large")
 
-        status_line = resp_hdr.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+        hdr_end = resp_hdr.index(b"\r\n\r\n") + 4
+        prebuf = bytearray(resp_hdr[hdr_end:])
+        status_line = resp_hdr[:hdr_end].split(b"\r\n", 1)[0].decode("ascii", errors="replace")
         if " 101 " not in status_line:
             raise RuntimeError(f"WebSocket upgrade failed: {status_line}")
 
-        # WS_WEB_UI_COMMAND_READ_TABLES: little-endian uint16 words [3, 246, 0, 249]
-        req_payload = struct.pack("<4H", 3, 246, 0, 249)
         _send_masked_frame(sock, 0x02, req_payload)
 
         message = bytearray()
         collecting = False
         while True:
-            b0, b1 = _recv_exact(sock, 2)
+            b0, b1 = _recv_exact(sock, 2, prebuf)
             fin = bool(b0 & 0x80)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
             plen = b1 & 0x7F
             if plen == 126:
-                plen = struct.unpack(">H", _recv_exact(sock, 2))[0]
+                plen = struct.unpack(">H", _recv_exact(sock, 2, prebuf))[0]
             elif plen == 127:
-                plen = struct.unpack(">Q", _recv_exact(sock, 8))[0]
+                plen = struct.unpack(">Q", _recv_exact(sock, 8, prebuf))[0]
 
-            mask_key = _recv_exact(sock, 4) if masked else None
-            payload = _recv_exact(sock, plen)
+            mask_key = _recv_exact(sock, 4, prebuf) if masked else None
+            payload = _recv_exact(sock, plen, prebuf)
             if mask_key is not None:
                 payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
 
             if opcode == 0x08:
-                raise EOFError("Vallox closed WebSocket before READ_TABLES reply")
+                raise EOFError("Vallox closed WebSocket before sending reply")
             if opcode == 0x09:  # Ping -> Pong
                 _send_masked_frame(sock, 0x0A, payload)
+                continue
+            if opcode == 0x0A:  # Pong -> ignore
                 continue
             if opcode == 0x02 or (opcode == 0x00 and collecting):
                 collecting = True
                 message.extend(payload)
                 if fin:
                     break
+            else:
+                raise RuntimeError(f"Unexpected WebSocket opcode from Vallox: 0x{opcode:x}")
 
         try:
             _send_masked_frame(sock, 0x08, b"")
         except OSError:
             pass
 
+    return bytes(message)
+
+
+def read_tables(host: str, port: int, timeout: float = 5.0) -> tuple[int, ...]:
+    """Perform a single read-only WS_WEB_UI_COMMAND_READ_TABLES exchange and close cleanly."""
+    # WS_WEB_UI_COMMAND_READ_TABLES: little-endian uint16 words [3, 246, 0, 249]
+    req_payload = struct.pack("<4H", 3, 246, 0, 249)
+    message = ws_exchange(host, port, req_payload, timeout=timeout)
     if len(message) < READ_TABLES_BYTE_LEN:
         raise RuntimeError(f"Expected {READ_TABLES_BYTE_LEN} bytes, got {len(message)}")
     return struct.unpack(f">{READ_TABLES_WORD_COUNT}H", message[:READ_TABLES_BYTE_LEN])

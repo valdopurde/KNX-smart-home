@@ -1,0 +1,153 @@
+package ee.knx.service;
+
+import ee.knx.model.CoolingTimer;
+import ee.knx.vallox.ValloxProtocol;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Manages Vallox Cooling (EXTRA timer) eligibility checks, manual/timer starts,
+ * and heating safety auto-stop.
+ */
+final class CoolingControlService {
+
+    private static final Logger LOG = Logger.getLogger(CoolingControlService.class.getName());
+
+    private final ValloxGatewayService gateway;
+    private final FireplaceMonitorService fireplaceMonitor;
+    private final Map<String, GaValueState> states;
+    private final Map<String, String> discoveredRoomNames;
+    private final Runnable onStateChanged;
+
+    CoolingControlService(
+            ValloxGatewayService gateway,
+            FireplaceMonitorService fireplaceMonitor,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            Runnable onStateChanged
+    ) {
+        this.gateway = gateway;
+        this.fireplaceMonitor = fireplaceMonitor;
+        this.states = states;
+        this.discoveredRoomNames = discoveredRoomNames;
+        this.onStateChanged = onStateChanged;
+    }
+
+    CoolingService.CoolingStatus evaluate() {
+        return CoolingEvaluator.evaluateCooling(
+                gateway.latestData(), gateway.client().isConnected(), states, discoveredRoomNames);
+    }
+
+    CoolingService.CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
+        validateDuration(durationMinutes);
+        gateway.lock().lock();
+        try {
+            CoolingService.CoolingStatus current = evaluate();
+            if (CoolingService.STATE_RUNNING.equals(current.state())) {
+                return current;
+            }
+            if (!CoolingService.STATE_ENABLED.equals(current.state())) {
+                throw new IllegalArgumentException(String.join(" · ", current.disabledReasons()));
+            }
+            executeStartCoolingLocked(durationMinutes, sourceLabel);
+        } finally {
+            gateway.lock().unlock();
+        }
+        onStateChanged.run();
+        return evaluate();
+    }
+
+    CoolingService.TimerTriggerOutcome startCoolingFromTimer(
+            String timerName, int durationMinutes, boolean notifyOnChange
+    ) throws IOException {
+        validateDuration(durationMinutes);
+        gateway.lock().lock();
+        try {
+            CoolingService.CoolingStatus current = evaluate();
+            if (CoolingService.STATE_RUNNING.equals(current.state())) {
+                String msg = "Already running (" + current.remainingMinutes() + " min left)";
+                gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
+                return new CoolingService.TimerTriggerOutcome(false, msg);
+            }
+            if (!CoolingService.STATE_ENABLED.equals(current.state())) {
+                String msg = String.join(" · ", current.disabledReasons());
+                gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
+                return new CoolingService.TimerTriggerOutcome(false, msg);
+            }
+            executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
+        } finally {
+            gateway.lock().unlock();
+        }
+        if (notifyOnChange) {
+            onStateChanged.run();
+        }
+        return new CoolingService.TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
+    }
+
+    void enforceSafetyStopIfHeating() {
+        if (!gateway.isCoolingRunning() || !CoolingEvaluator.anyRoomHeating(states)) {
+            return;
+        }
+        stopCoolingAndRestorePreviousProfile("a room entered heating mode");
+    }
+
+    void stopCoolingAndRestorePreviousProfile(String reason) {
+        boolean stopped = false;
+        gateway.lock().lock();
+        try {
+            ValloxProtocol.ValloxData data = gateway.latestData();
+            if (data == null || data.extraTimerMinutes() <= 0 || !CoolingEvaluator.anyRoomHeating(states)) {
+                return;
+            }
+            boolean restoreHome = gateway.resolvePreviousProfileHome(data);
+            int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+            String profileName = restoreHome ? "Home" : "Away";
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+            writes.put(ValloxProtocol.A_CYC_STATE, targetState);
+            try {
+                LOG.info("Stopping Vallox Cooling (" + reason + "), restoring profile=" + profileName);
+                gateway.writeAndRefreshLocked(writes, "Safety stop (" + reason + ") -> " + profileName);
+                stopped = true;
+            } catch (IOException ex) {
+                LOG.log(Level.WARNING, "Failed stopping Vallox extra timer: " + ex.getMessage());
+            }
+        } finally {
+            gateway.lock().unlock();
+        }
+        if (stopped) {
+            onStateChanged.run();
+        }
+    }
+
+    private void executeStartCoolingLocked(int durationMinutes, String sourceLabel) throws IOException {
+        fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+        ValloxProtocol.ValloxData data = gateway.latestData();
+        gateway.capturePreviousProfileForCoolingLocked(data);
+
+        Map<Integer, Integer> writes = CoolingEvaluator.buildStartCoolingWrites(data, durationMinutes);
+        ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+        gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
+                String.format(Locale.ROOT,
+                        "%s: Start Cooling %dmin (target=%.1f°C, sup=%d%%, ext=%d%%)",
+                        sourceLabel, durationMinutes,
+                        updated.extraTargetTempC(),
+                        updated.extraSupplyFanPct(),
+                        updated.extraExtractFanPct()));
+        gateway.recordReadEvent(updated);
+    }
+
+    private static void validateDuration(int durationMinutes) {
+        if (durationMinutes < CoolingTimer.MIN_DURATION_MINUTES
+                || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
+            throw new IllegalArgumentException("Cooling duration must be between "
+                    + CoolingTimer.MIN_DURATION_MINUTES + " and "
+                    + CoolingTimer.MAX_DURATION_MINUTES + " minutes");
+        }
+    }
+}
