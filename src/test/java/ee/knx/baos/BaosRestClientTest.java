@@ -33,7 +33,7 @@ class BaosRestClientTest {
                 }
                 """);
 
-        BaosRestClient.StructuredView view = BaosRestClient.extractStructuredView(roomsResp, functionsResp);
+        BaosRestClient.StructuredView view = BaosStructuredViewParser.extract(roomsResp, functionsResp);
         assertEquals("Korter 42", view.apartmentName());
         assertEquals("Vannituba", view.roomDisplayNames().get("vannituba"));
         assertEquals("Elutuba", view.roomDisplayNames().get("elutuba"));
@@ -52,7 +52,7 @@ class BaosRestClientTest {
                 }
                 """);
 
-        BaosRestClient.StructuredView view = BaosRestClient.extractStructuredView(roomsResp, null);
+        BaosRestClient.StructuredView view = BaosStructuredViewParser.extract(roomsResp, null);
         assertEquals("Tallinn Korter", view.apartmentName());
     }
 
@@ -77,7 +77,7 @@ class BaosRestClientTest {
                 }
                 """);
 
-        BaosRestClient.StructuredView view = BaosRestClient.extractStructuredView(roomsResp, functionsResp);
+        BaosRestClient.StructuredView view = BaosStructuredViewParser.extract(roomsResp, functionsResp);
         assertEquals("Korter", view.apartmentName());
         assertTrue(view.roomDisplayNames().isEmpty());
     }

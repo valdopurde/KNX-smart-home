@@ -61,10 +61,11 @@ export const MODE_DEFS = [
 ];
 
 let getStateRef = () => null;
+let onAppliedRef = null;
 const modeState = new Map();
 
 for (const def of MODE_DEFS) {
-  modeState.set(def.id, { draft: {}, touchedFields: new Set(), saving: false });
+  modeState.set(def.id, { draft: {}, touchedFields: new Set(), saving: false, graceUntil: 0 });
 }
 
 function getLiveVallox() {
@@ -227,6 +228,9 @@ function updateDraftField(def, field, rawVal) {
 
 function syncDraftFromLive(def, vallox, force = false) {
   const st = modeState.get(def.id);
+  if (!force && Date.now() < (st.graceUntil || 0)) {
+    return;
+  }
   for (const f of def.fields) {
     if (!force && st.touchedFields.has(f.key)) continue;
     const liveVal = getLiveCanonicalVal(f, vallox);
@@ -323,7 +327,9 @@ async function applyMode(def) {
   try {
     const res = await apiPost("/api/vallox/mode-settings", payload);
     st.touchedFields.clear();
+    st.graceUntil = Date.now() + 2000;
     syncDraftFromLive(def, res, true);
+    onAppliedRef?.(res);
     toast(`Saved Vallox ${def.title}`);
   } catch (e) {
     toast(e.message, "err");
@@ -341,7 +347,8 @@ export function renderSettings(vallox = {}) {
   }
 }
 
-export function initSettings(getState) {
+export function initSettings(getState, onApplied = null) {
   getStateRef = getState;
+  onAppliedRef = onApplied;
   buildCards();
 }

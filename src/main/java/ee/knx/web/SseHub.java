@@ -33,6 +33,7 @@ public final class SseHub implements AutoCloseable {
         private final AtomicBoolean open = new AtomicBoolean(true);
         private final AtomicBoolean streamClosed = new AtomicBoolean(false);
         private final CountDownLatch closedLatch = new CountDownLatch(1);
+        private final CountDownLatch writerDoneLatch = new CountDownLatch(1);
         private volatile Thread writerThread;
 
         private Client(OutputStream out, int queueCapacity) {
@@ -72,6 +73,7 @@ public final class SseHub implements AutoCloseable {
 
         public void awaitClose() throws InterruptedException {
             closedLatch.await();
+            writerDoneLatch.await(2, TimeUnit.SECONDS);
         }
 
         /**
@@ -125,7 +127,7 @@ public final class SseHub implements AutoCloseable {
     SseHub(int clientQueueCapacity, int maxClients) {
         this.clientQueueCapacity = Math.max(1, clientQueueCapacity);
         this.maxClients = Math.max(1, maxClients);
-        byte[] ping = ": keepalive\n\n".getBytes(StandardCharsets.UTF_8);
+        byte[] ping = "event: ping\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8);
         heartbeat.scheduleAtFixedRate(() -> {
             for (Client c : clients) {
                 if (!c.enqueue(ping)) {
@@ -207,6 +209,7 @@ public final class SseHub implements AutoCloseable {
         } finally {
             unregister(client);
             client.closeStreamOnWriterThread();
+            client.writerDoneLatch.countDown();
         }
     }
 

@@ -30,7 +30,7 @@ final class AtomicJsonFile {
             Files.createDirectories(parent);
         }
 
-        String prefix = absTarget.getFileName().toString() + ".";
+        String prefix = "." + absTarget.getFileName().toString() + ".tmp-";
         Path tmp = Files.createTempFile(parent, prefix, ".tmp");
         boolean moved = false;
         try {
@@ -48,6 +48,7 @@ final class AtomicJsonFile {
                 Files.move(tmp, absTarget, StandardCopyOption.REPLACE_EXISTING);
             }
             moved = true;
+            syncDirectoryQuietly(parent);
         } finally {
             if (!moved) {
                 try {
@@ -56,6 +57,17 @@ final class AtomicJsonFile {
                     LOG.log(Level.FINE, "Could not clean up temp file " + tmp + ": " + cleanupEx.getMessage());
                 }
             }
+        }
+    }
+
+    private static void syncDirectoryQuietly(Path dir) {
+        if (dir == null) {
+            return;
+        }
+        try (FileChannel dirChannel = FileChannel.open(dir, StandardOpenOption.READ)) {
+            dirChannel.force(true);
+        } catch (IOException | UnsupportedOperationException ignored) {
+            // Directory fsync is unsupported on some platforms/filesystems (e.g. Windows or virtual FS)
         }
     }
 

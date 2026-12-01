@@ -18,8 +18,12 @@ async function apiRequest(method, url, body) {
   const { opts, cleanup } = withTimeout(baseOpts);
   try {
     const resp = await fetch(url, opts);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || data.ok === false) {
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    if (data && data.ok === false) {
       throw new Error(data.error || `HTTP ${resp.status}`);
     }
     return data;
@@ -44,10 +48,11 @@ export function apiDelete(url) {
   return apiRequest("DELETE", url);
 }
 
-export function connectSse({ onOpen, onError, onState, onTelegram, onValloxEvent, onAppLog }) {
+export function connectSse({ onOpen, onError, onPing, onState, onTelegram, onValloxEvent, onAppLog }) {
   const es = new EventSource("/api/events");
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
+  es.addEventListener("ping", () => onPing?.());
   const listeners = [
     ["state", onState],
     ["telegram", onTelegram],

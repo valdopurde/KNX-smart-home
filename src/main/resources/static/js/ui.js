@@ -51,14 +51,30 @@ export function fmtTemp(v) {
   return typeof v === "number" ? v.toFixed(1) : "—";
 }
 
+function readStorage(key, fallback) {
+  try {
+    return localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch {
+    // Ignore storage quota / restricted webview errors
+  }
+}
+
 export function initThemeAndTabs() {
-  const savedTheme = localStorage.getItem("knx-theme") || "dark";
+  const savedTheme = readStorage("knx-theme", "dark");
   document.documentElement.setAttribute("data-theme", savedTheme);
 
   $("btn-theme").addEventListener("click", () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem("knx-theme", next);
+    writeStorage("knx-theme", next);
   });
 
   document.querySelectorAll(".tab").forEach((btn) => {

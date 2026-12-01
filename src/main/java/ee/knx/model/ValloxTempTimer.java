@@ -1,5 +1,7 @@
 package ee.knx.model;
 
+import ee.knx.vallox.ValloxProtocol;
+
 import java.util.List;
 
 /**
@@ -16,8 +18,8 @@ public record ValloxTempTimer(
         int hour,
         int minute
 ) implements WeeklyTimer<ValloxTempTimer> {
-    public static final double MIN_TEMP_C = 5.0;
-    public static final double MAX_TEMP_C = 18.0;
+    public static final double MIN_TEMP_C = ValloxProtocol.MIN_TARGET_TEMP_C;
+    public static final double MAX_TEMP_C = ValloxProtocol.MAX_TARGET_TEMP_C;
 
     public ValloxTempTimer {
         daysOfWeek = daysOfWeek != null ? List.copyOf(daysOfWeek) : List.of();

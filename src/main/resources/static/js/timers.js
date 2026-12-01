@@ -1,6 +1,7 @@
 import { apiPost } from "./api.js";
-import { $, ALL_DAYS, DAY_LABELS, escapeHtml, toast } from "./ui.js";
-import { initTimerModals, openDeleteTimerModal, openEditTimerModal, TIMER_KINDS } from "./timer-modal.js";
+import { $, ALL_DAYS, DAY_LABELS, escapeHtml, refreshActiveTooltip, toast } from "./ui.js";
+import { TIMER_KINDS } from "./timer-kinds.js";
+import { initTimerModals, openDeleteTimerModal, openEditTimerModal } from "./timer-modal.js";
 
 let lastTimersJson = null;
 
@@ -95,6 +96,7 @@ export function renderTimers(baosTimers, coolingTimers = [], valloxTempTimers = 
     tr.querySelector('[data-action="delete"]').addEventListener("click", () => openDeleteTimerModal(t));
     tbody.appendChild(tr);
   }
+  refreshActiveTooltip();
 }
 
 export function initTimers(getState) {

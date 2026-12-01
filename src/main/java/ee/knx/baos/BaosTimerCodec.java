@@ -104,7 +104,7 @@ public final class BaosTimerCodec {
         return "00";
     }
 
-    static Integer safeInt(Object v) {
+    public static Integer safeInt(Object v) {
         if (v == null) return null;
         try {
             return Json.asInt(v);
@@ -113,7 +113,7 @@ public final class BaosTimerCodec {
         }
     }
 
-    static Boolean safeBoolean(Object v) {
+    public static Boolean safeBoolean(Object v) {
         if (v == null) return null;
         try {
             return Json.asBoolean(v);
@@ -154,16 +154,19 @@ public final class BaosTimerCodec {
             boolean enabled,
             Map<String, Object> configuration
     ) {
-        // Strip empty end_date ("") on a shallow copy so caller-owned maps are never mutated in place.
+        // Strip null or blank end_date on a shallow copy so caller-owned maps are never mutated in place.
         Map<String, Object> configCopy = new LinkedHashMap<>(configuration);
         Map<String, Object> trig = Json.asObject(configCopy.get("trigger"));
         Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
-        if (tp != null && "".equals(tp.get("end_date"))) {
-            Map<String, Object> tpCopy = new LinkedHashMap<>(tp);
-            tpCopy.remove("end_date");
-            Map<String, Object> trigCopy = new LinkedHashMap<>(trig);
-            trigCopy.put("parameters", tpCopy);
-            configCopy.put("trigger", trigCopy);
+        if (tp != null && tp.containsKey("end_date")) {
+            Object endDate = tp.get("end_date");
+            if (endDate == null || endDate.toString().isBlank()) {
+                Map<String, Object> tpCopy = new LinkedHashMap<>(tp);
+                tpCopy.remove("end_date");
+                Map<String, Object> trigCopy = new LinkedHashMap<>(trig);
+                trigCopy.put("parameters", tpCopy);
+                configCopy.put("trigger", trigCopy);
+            }
         }
 
         Map<String, Object> timer = new LinkedHashMap<>();
@@ -208,6 +211,18 @@ public final class BaosTimerCodec {
             int second,
             String startDate
     ) {
+        if (description == null) {
+            throw new IllegalArgumentException("Timer description must not be null");
+        }
+        if (daysOfWeek == null || daysOfWeek.isEmpty()) {
+            throw new IllegalArgumentException("Timer daysOfWeek must not be empty");
+        }
+        if (hour < 0 || hour > 23) {
+            throw new IllegalArgumentException("Timer hour out of range 0..23: " + hour);
+        }
+        if (minute < 0 || minute > 59) {
+            throw new IllegalArgumentException("Timer minute out of range 0..59: " + minute);
+        }
         Map<String, Object> trigParams = new LinkedHashMap<>();
         trigParams.put("day_of_week", String.join(",", daysOfWeek));
         trigParams.put("start_date", startDate);

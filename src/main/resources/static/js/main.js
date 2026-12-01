@@ -19,7 +19,7 @@ let state = null;
 let sseLost = false;
 let hasReceivedSseState = false;
 let stateVersion = 0;
-let lastStateAtMs = 0;
+let lastSseActivityAtMs = 0;
 let esRef = null;
 let wakeFetchInFlight = false;
 const getState = () => state;
@@ -58,24 +58,29 @@ function syncLogsFromSnapshot(data, onlyIfEmpty) {
 
 function renderState(nextState) {
   stateVersion++;
-  state = nextState;
-  lastStateAtMs = Date.now();
-  const baos = nextState.connections?.baosRest || {};
-  const tunnel = nextState.connections?.knxTunnel || {};
-  const vallox = nextState.connections?.vallox || {};
+  const mergedState = (nextState && nextState.roomTempLog === undefined && state?.roomTempLog)
+    ? { ...nextState, roomTempLog: state.roomTempLog }
+    : nextState;
+  state = mergedState;
+  const baos = mergedState.connections?.baosRest || {};
+  const tunnel = mergedState.connections?.knxTunnel || {};
+  const vallox = mergedState.connections?.vallox || {};
 
-  $("badge-demo").classList.toggle("hidden", nextState.mode !== "demo");
+  $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
 
-  renderApartment(nextState.apartment || {});
-  renderRooms(nextState.rooms || []);
-  renderScheduleChartFromState(nextState);
-  renderTimers(nextState.timers || [], nextState.coolingTimers || [], nextState.valloxTempTimers || []);
+  renderApartment(mergedState.apartment || {});
+  renderRooms(mergedState.rooms || []);
+  renderScheduleChartFromState(mergedState);
+  renderTimers(mergedState.timers || [], mergedState.coolingTimers || [], mergedState.valloxTempTimers || []);
   renderSettings(vallox);
   renderGatewayInfo(baos, tunnel, vallox);
 }
 
 async function loadInitial() {
+  if (hasReceivedSseState) {
+    return;
+  }
   try {
     const data = await apiGet("/api/state");
     // Avoid clobbering newer live state/logs if SSE already delivered the initial snapshot
@@ -96,7 +101,19 @@ initThemeAndTabs();
 initFloatingTooltips();
 initDashboard(getState);
 initScheduleChart(getState);
-initSettings(getState);
+initSettings(getState, (updatedValloxFields) => {
+  if (!state?.connections?.vallox) return;
+  const mergedVallox = { ...state.connections.vallox, ...updatedValloxFields };
+  state = {
+    ...state,
+    connections: {
+      ...state.connections,
+      vallox: mergedVallox
+    }
+  };
+  renderSettings(mergedVallox);
+  renderGatewayInfo(state.connections.baosRest || {}, state.connections.knxTunnel || {}, mergedVallox);
+});
 initTimers(getState);
 initBusMonitor();
 
@@ -122,6 +139,8 @@ setInterval(() => {
 
 function startSse() {
   if (esRef) {
+    esRef.onopen = null;
+    esRef.onerror = null;
     try {
       esRef.close();
     } catch {
@@ -130,6 +149,7 @@ function startSse() {
   }
   esRef = connectSse({
     onOpen() {
+      lastSseActivityAtMs = Date.now();
       sseLost = false;
       if (state) {
         updateConnectionBadges();
@@ -139,7 +159,15 @@ function startSse() {
       sseLost = true;
       updateConnectionBadges();
     },
+    onPing() {
+      lastSseActivityAtMs = Date.now();
+      if (sseLost) {
+        sseLost = false;
+        if (state) updateConnectionBadges();
+      }
+    },
     onState(data) {
+      lastSseActivityAtMs = Date.now();
       hasReceivedSseState = true;
       sseLost = false;
       // Full snapshots (initial connect / reconnect) include log arrays; resync to close any disconnect gaps.
@@ -147,12 +175,15 @@ function startSse() {
       renderState(data);
     },
     onTelegram(rec) {
+      lastSseActivityAtMs = Date.now();
       pushTelegram(rec);
     },
     onValloxEvent(rec) {
+      lastSseActivityAtMs = Date.now();
       pushValloxEvent(rec);
     },
     onAppLog(rec) {
+      lastSseActivityAtMs = Date.now();
       pushAppLog(rec);
     }
   });
@@ -163,7 +194,7 @@ async function refreshStateAfterWake() {
   if (state) {
     renderScheduleChartFromState(state);
   }
-  const stale = Date.now() - lastStateAtMs > 65000;
+  const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > 45000);
   // On mobile sleep/network handoff, EventSource may stay stuck in OPEN on a dead TCP socket:
   // force-recreate SSE when closed, lost, or stale so the server pushes a fresh snapshot.
   if (!esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale) {
@@ -178,7 +209,9 @@ async function refreshStateAfterWake() {
       if (stateVersion !== versionBeforeFetch) {
         return;
       }
-      if (state?.timestamp && data?.timestamp && data.timestamp < state.timestamp) {
+      const nextTs = data?.timestamp ? Date.parse(data.timestamp) : Number.NaN;
+      const curTs = state?.timestamp ? Date.parse(state.timestamp) : Number.NaN;
+      if (Number.isFinite(nextTs) && Number.isFinite(curTs) && nextTs < curTs) {
         return;
       }
       syncLogsFromSnapshot(data, false);
@@ -208,5 +241,5 @@ window.addEventListener("online", () => {
   refreshStateAfterWake();
 });
 
-loadInitial();
 startSse();
+setTimeout(loadInitial, 300);

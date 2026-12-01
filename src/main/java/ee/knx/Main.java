@@ -41,7 +41,14 @@ public final class Main {
             }
         });
         ApartmentController controller = new ApartmentController(config, sseHub);
-        WebServer webServer = new WebServer(config.httpBind(), config.httpPort(), controller, sseHub);
+        WebServer webServer;
+        try {
+            webServer = new WebServer(config.httpBind(), config.httpPort(), controller, sseHub);
+        } catch (Throwable ex) {
+            closeQuietly(log, "sseHub", sseHub);
+            closeQuietly(log, "controller", controller);
+            throw ex;
+        }
 
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -50,14 +57,22 @@ public final class Main {
                 AppLog.global().setListener(null);
             } catch (Throwable ignored) {
             }
-            closeQuietly(log, "webServer", webServer);
+            // Close SSE clients first so active HTTP SSE handlers unblock before server.stop(1).
             closeQuietly(log, "sseHub", sseHub);
+            closeQuietly(log, "webServer", webServer);
             closeQuietly(log, "controller", controller);
             shutdownLatch.countDown();
         }, "shutdown-hook"));
 
-        controller.start();
-        webServer.start();
+        try {
+            controller.start();
+            webServer.start();
+        } catch (Throwable ex) {
+            closeQuietly(log, "sseHub", sseHub);
+            closeQuietly(log, "webServer", webServer);
+            closeQuietly(log, "controller", controller);
+            throw ex;
+        }
         shutdownLatch.await();
     }
 

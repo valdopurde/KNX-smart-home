@@ -1,51 +1,31 @@
 import { apiDelete, apiPost, apiPut } from "./api.js";
 import { $, ALL_DAYS, escapeHtml, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+import {
+  COOLING_DEFAULT_MINUTES,
+  COOLING_DP_KEY,
+  COOLING_MAX_MINUTES,
+  COOLING_MIN_MINUTES,
+  TIMER_KINDS,
+  VALLOX_TEMP_DEFAULT,
+  VALLOX_TEMP_DP_KEY,
+  VALLOX_TEMP_MAX,
+  VALLOX_TEMP_MIN
+} from "./timer-kinds.js";
 
-export const COOLING_MIN_MINUTES = 1;
-export const COOLING_MAX_MINUTES = 59;
-export const COOLING_DEFAULT_MINUTES = 25;
-export const COOLING_DP_KEY = "cooling";
-
-export const VALLOX_TEMP_MIN = 5.0;
-export const VALLOX_TEMP_MAX = 18.0;
-export const VALLOX_TEMP_DEFAULT = 18.0;
-export const VALLOX_TEMP_DP_KEY = "vallox-temp";
-
-export const TIMER_KINDS = {
-  baos: {
-    collectionEndpoint: "/api/timers",
-    itemEndpoint: (id) => `/api/timers/${id}`,
-    enabledEndpoint: (id) => `/api/timers/${id}/enabled`,
-    editTitle: "Edit Weekly Timer",
-    editSubtitle: "Weekly BAOS schedule",
-    deleteLocation: "KNX IP BAOS 777",
-    isAppTimer: false,
-    formatTarget: (t) => (t.roomName ? `${t.roomName} · ${t.targetLabel}` : (t.targetLabel || "—")),
-    badgeHtml: (t) => (t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "")
-  },
-  cooling: {
-    collectionEndpoint: "/api/cooling-timers",
-    itemEndpoint: (id) => `/api/cooling-timers/${id}`,
-    enabledEndpoint: (id) => `/api/cooling-timers/${id}/enabled`,
-    editTitle: "Edit Cooling Timer",
-    editSubtitle: "App-managed Vallox schedule (knx-state.json)",
-    deleteLocation: "the local app schedule (knx-state.json)",
-    isAppTimer: true,
-    formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Cooling"}`,
-    badgeHtml: () => ` <span class="pill pill-cool" style="padding:1px 7px;font-size:0.7rem">App</span>`
-  },
-  valloxTemp: {
-    collectionEndpoint: "/api/vallox-temp-timers",
-    itemEndpoint: (id) => `/api/vallox-temp-timers/${id}`,
-    enabledEndpoint: (id) => `/api/vallox-temp-timers/${id}/enabled`,
-    editTitle: "Edit Vallox Target Temp Timer",
-    editSubtitle: "App-managed Vallox schedule (knx-state.json)",
-    deleteLocation: "the local app schedule (knx-state.json)",
-    isAppTimer: true,
-    formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Vallox Target Temp"}`,
-    badgeHtml: () => ` <span class="pill pill-demo" style="padding:1px 7px;font-size:0.7rem">App</span>`
+const DEFAULT_TIMER_TARGETS = [
+  { roomId: "vannituba", name: "Vannituba", englishName: "Bathroom", datapoints: [{ dpId: 5, ga: "5/1/7", label: "Temperature Setpoint", dpt: "9.001" }] },
+  { roomId: "elutuba", name: "Elutuba", englishName: "Living Room", datapoints: [{ dpId: 8, ga: "5/2/2", label: "Temperature Setpoint", dpt: "9.001" }] },
+  { roomId: "magamistuba", name: "Magamistuba", englishName: "Bedroom", datapoints: [{ dpId: 11, ga: "5/3/2", label: "Temperature Setpoint", dpt: "9.001" }] },
+  {
+    roomId: "apartment",
+    name: "Korter",
+    englishName: "Apartment",
+    datapoints: [
+      { dpId: 1, ga: "5/0/2", label: "All Rooms (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" },
+      { dpId: 19, ga: "5/0/3", label: "Ventilatsioon (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" }
+    ]
   }
-};
+];
 
 const COOLING_DATAPOINT = {
   kind: "cooling",
@@ -64,21 +44,6 @@ const VALLOX_TEMP_DATAPOINT = {
   minTemp: VALLOX_TEMP_MIN,
   maxTemp: VALLOX_TEMP_MAX
 };
-
-const DEFAULT_TIMER_TARGETS = [
-  { roomId: "vannituba", name: "Vannituba", englishName: "Bathroom", datapoints: [{ dpId: 5, ga: "5/1/7", label: "Temperature Setpoint", dpt: "9.001" }] },
-  { roomId: "elutuba", name: "Elutuba", englishName: "Living Room", datapoints: [{ dpId: 8, ga: "5/2/2", label: "Temperature Setpoint", dpt: "9.001" }] },
-  { roomId: "magamistuba", name: "Magamistuba", englishName: "Bedroom", datapoints: [{ dpId: 11, ga: "5/3/2", label: "Temperature Setpoint", dpt: "9.001" }] },
-  {
-    roomId: "apartment",
-    name: "Korter",
-    englishName: "Apartment",
-    datapoints: [
-      { dpId: 1, ga: "5/0/2", label: "All Rooms (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" },
-      { dpId: 19, ga: "5/0/3", label: "Ventilatsioon (Away / Home)", dpt: "1.xxx", trueLabel: "Home", falseLabel: "Away" }
-    ]
-  }
-];
 
 let getStateRef = () => null;
 let pendingDeleteTimer = null;
@@ -136,9 +101,18 @@ function setAddTimerBoolValue(val) {
   $("btn-timer-bool-false").className = "seg-btn" + (!val ? " active-away" : "");
 }
 
+function coerceBoolValue(val, defaultVal = true) {
+  if (val === undefined || val === null) return defaultVal;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") return val !== 0;
+  const s = String(val).trim().toLowerCase();
+  if (s === "true" || s === "1" || s === "on") return true;
+  if (s === "false" || s === "0" || s === "off") return false;
+  return Boolean(val);
+}
+
 function updateAddTimerValueUI(presetValue = undefined) {
   const dp = getSelectedTimerDatapoint();
-  if (!dp) return;
   const tempWrap = $("timer-val-temp-wrap");
   const durWrap = $("timer-val-duration-wrap");
   const boolWrap = $("timer-val-bool-wrap");
@@ -146,6 +120,15 @@ function updateAddTimerValueUI(presetValue = undefined) {
 
   const tempInp = $("timer-temp-val");
   const durInp = $("timer-dur-val");
+
+  if (!dp) {
+    tempWrap.classList.add("hidden");
+    durWrap.classList.add("hidden");
+    boolWrap.classList.add("hidden");
+    tempInp.disabled = true;
+    durInp.disabled = true;
+    return;
+  }
 
   if (dp.kind === "cooling") {
     tempWrap.classList.add("hidden");
@@ -201,7 +184,7 @@ function updateAddTimerValueUI(presetValue = undefined) {
     }
     $("btn-timer-bool-true").textContent = dp.trueLabel || "Home";
     $("btn-timer-bool-false").textContent = dp.falseLabel || "Away";
-    setAddTimerBoolValue(presetValue === undefined ? true : Boolean(presetValue));
+    setAddTimerBoolValue(coerceBoolValue(presetValue, true));
   }
 }
 
@@ -216,7 +199,12 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
   const staticEl = $("timer-dp-static");
   const selectEl = $("timer-dp-select");
 
-  if (dps.length === 1) {
+  if (dps.length === 0) {
+    staticEl.innerHTML = `<span style="color:var(--text-muted)">No datapoints available</span>`;
+    staticEl.classList.remove("hidden");
+    selectEl.classList.add("hidden");
+    selectEl.innerHTML = "";
+  } else if (dps.length === 1) {
     const dp = dps[0];
     if (dp.kind === "cooling") {
       staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono" style="color:var(--cool);font-size:0.78rem">A_CYC_EXTRA_TIMER</span>`;
@@ -263,7 +251,7 @@ function renderAddTimerRoomPills() {
 }
 
 function setSelectedDays(days) {
-  const set = new Set(days);
+  const set = new Set((days || []).map((d) => String(d).toLowerCase()));
   $("timer-days-grid").querySelectorAll(".day-pill").forEach((btn) => {
     btn.classList.toggle("active", set.has(btn.dataset.day));
   });
@@ -358,7 +346,7 @@ export function openDeleteTimerModal(timer) {
   $("btn-confirm-delete-timer").disabled = false;
   const kindCfg = TIMER_KINDS[timer.kind] || TIMER_KINDS.baos;
   const name = timer.description || ("Timer #" + timer.id);
-  const detail = `${timer.timeFormatted || "—"} · ${timer.formattedValue || timer.targetValue}`;
+  const detail = `${timer.timeFormatted || "—"} · ${timer.formattedValue ?? timer.targetValue ?? "—"}`;
   $("delete-timer-msg").innerHTML = `Delete timer <strong>${escapeHtml(name)}</strong> (${escapeHtml(detail)})? This will permanently remove it from ${escapeHtml(kindCfg.deleteLocation)}.`;
   $("modal-delete-timer").classList.remove("hidden");
 }
@@ -453,6 +441,9 @@ export function initTimerModals(getState) {
 
   $("form-add-timer").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const submitBtn = $("btn-submit-add-timer");
+    if (submitBtn.disabled) return;
+
     const name = $("timer-name").value.trim();
     const days = getSelectedDays();
     const dp = getSelectedTimerDatapoint();
@@ -467,7 +458,6 @@ export function initTimerModals(getState) {
       return toast("Please enter a valid time (HH:MM)", "err");
     }
 
-    const submitBtn = $("btn-submit-add-timer");
     submitBtn.disabled = true;
     const isEdit = editingTimerId !== null;
     const targetId = editingTimerId;

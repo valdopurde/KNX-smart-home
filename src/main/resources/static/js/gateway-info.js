@@ -1,6 +1,12 @@
 import { $, escapeHtml, setPill } from "./ui.js";
 
+let lastGatewayInfoSig = null;
+
 export function renderGatewayInfo(baos, tunnel, vallox = {}) {
+  const sig = JSON.stringify([baos, tunnel, vallox]);
+  if (sig === lastGatewayInfoSig) return;
+  lastGatewayInfoSig = sig;
+
   setPill($("info-baos-badge"), baos.connected ? "pill-ok" : "pill-err",
     baos.connected ? "Connected" : "Offline");
   setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok" : "pill-err",

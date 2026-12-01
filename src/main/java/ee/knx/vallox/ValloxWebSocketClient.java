@@ -73,12 +73,14 @@ public final class ValloxWebSocketClient implements ValloxClient {
             try {
                 byte[] reply = exchangeLocked(ValloxProtocol.encodeReadTablesRequest());
                 ValloxProtocol.ValloxData data = ValloxProtocol.decodeReadTablesResponse(reply);
-                this.connected = true;
-                this.lastError = null;
+                if (!closed.get()) {
+                    this.connected = true;
+                    this.lastError = null;
+                }
                 return data;
             } catch (IOException ex) {
                 this.connected = false;
-                this.lastError = ex.getMessage();
+                this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                 throw ex;
             }
         }
@@ -90,11 +92,13 @@ public final class ValloxWebSocketClient implements ValloxClient {
             try {
                 byte[] reply = exchangeLocked(ValloxProtocol.encodeWriteRequest(registerValues));
                 ValloxProtocol.verifyWriteReply(reply);
-                this.connected = true;
-                this.lastError = null;
+                if (!closed.get()) {
+                    this.connected = true;
+                    this.lastError = null;
+                }
             } catch (IOException ex) {
                 this.connected = false;
-                this.lastError = ex.getMessage();
+                this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                 throw ex;
             }
         }
@@ -183,7 +187,8 @@ public final class ValloxWebSocketClient implements ValloxClient {
         String headers = headerBuf.toString(StandardCharsets.US_ASCII);
         String[] lines = headers.split("\r\n");
         String statusLine = lines.length > 0 ? lines[0] : headers;
-        if (!statusLine.contains(" 101 ")) {
+        if (!statusLine.startsWith("HTTP/1.1 101")
+                || (statusLine.length() > 12 && statusLine.charAt(12) != ' ')) {
             throw new IOException("Vallox WebSocket upgrade failed: " + statusLine);
         }
         boolean hasUpgrade = false;
@@ -249,6 +254,9 @@ public final class ValloxWebSocketClient implements ValloxClient {
         boolean collecting = false;
 
         while (true) {
+            if (System.nanoTime() >= deadlineNs) {
+                throw new IOException("Timed out reading complete Vallox WebSocket message");
+            }
             int b0 = readByte(socket, in, deadlineNs);
             int b1 = readByte(socket, in, deadlineNs);
             if ((b0 & 0x70) != 0) {

@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
@@ -156,16 +158,9 @@ public final class BaosRestClient implements AutoCloseable {
         Map<String, Object> roomsResp = getJson("/rest/structured/views/rooms");
         Map<String, Object> functionsResp = null;
         try {
-            functionsResp = request("GET", "/rest/structured/functions", null, false);
+            functionsResp = request("GET", "/rest/structured/functions", null);
         } catch (IOException ignored) {
         }
-        return BaosStructuredViewParser.extract(roomsResp, functionsResp);
-    }
-
-    public static StructuredView extractStructuredView(
-            Map<String, Object> roomsResp,
-            Map<String, Object> functionsResp
-    ) {
         return BaosStructuredViewParser.extract(roomsResp, functionsResp);
     }
 
@@ -266,44 +261,20 @@ public final class BaosRestClient implements AutoCloseable {
         return timers;
     }
 
-    public static BaosTimer parseTimer(Map<String, Object> t) {
-        return BaosTimerCodec.parseTimer(t);
-    }
-
-    public static Map<String, Object> buildWeeklyTimerPayload(
-            String description, int dpId, Object targetValue, List<String> daysOfWeek,
-            int hour, int minute, int second, LocalDateTime startDateTime
-    ) {
-        return BaosTimerCodec.buildWeeklyTimerPayload(
-                description, dpId, targetValue, daysOfWeek, hour, minute, second, startDateTime);
-    }
-
-    public static Map<String, Object> buildUpdateTimerEnabledPayload(
-            int timerId, boolean enabled, Map<String, Object> configuration
-    ) {
-        return BaosTimerCodec.buildUpdateTimerEnabledPayload(timerId, enabled, configuration);
-    }
-
-    public static Map<String, Object> buildUpdateWeeklyTimerPayload(
-            int timerId, boolean enabled, String description, int dpId, Object targetValue,
-            List<String> daysOfWeek, int hour, int minute, int second, String startDate
-    ) {
-        return BaosTimerCodec.buildUpdateWeeklyTimerPayload(
-                timerId, enabled, description, dpId, targetValue, daysOfWeek, hour, minute, second, startDate);
-    }
-
     public Integer createWeeklyTimer(
             String description, int dpId, Object targetValue, List<String> daysOfWeek,
             int hour, int minute, int second
     ) throws IOException {
+        // Use a past start_date to avoid timezone/clock skew against BAOS manual time (e.g. Europe/Berlin vs Tallinn).
         Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
-                description, dpId, targetValue, daysOfWeek, hour, minute, second, LocalDateTime.now());
+                description, dpId, targetValue, daysOfWeek, hour, minute, second,
+                LocalDate.now().minusDays(1).atStartOfDay());
         Map<String, Object> resp = postJson("/rest/timers", payload);
         List<Object> created = Json.asList(resp.get("timers"));
         if (created != null && !created.isEmpty()) {
             Map<String, Object> first = Json.asObject(created.get(0));
             if (first != null) {
-                return Json.asInt(first.get("id"));
+                return BaosTimerCodec.safeInt(first.get("id"));
             }
         }
         return null;
@@ -347,12 +318,6 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     private Map<String, Object> request(String method, String path, Map<String, Object> payload) throws IOException {
-        return request(method, path, payload, true);
-    }
-
-    private Map<String, Object> request(
-            String method, String path, Map<String, Object> payload, boolean updateConnectionOn4xx
-    ) throws IOException {
         if (closed.get()) {
             throw new IOException("BAOS REST client is closed");
         }
@@ -395,7 +360,7 @@ public final class BaosRestClient implements AutoCloseable {
             if (code < 200 || code >= 300) {
                 String err = "BAOS REST " + method + " " + path + " returned HTTP " + code
                         + ": " + truncate(resp.body(), MAX_ERROR_BODY_CHARS);
-                if (updateConnectionOn4xx || code >= 500) {
+                if (code >= 500 || code == 401) {
                     this.connected = false;
                     this.lastError = err;
                 }
@@ -412,10 +377,6 @@ public final class BaosRestClient implements AutoCloseable {
                 parsed = Json.parse(respBody);
             } catch (IllegalArgumentException parseEx) {
                 String err = "Invalid JSON from BAOS REST " + path + ": " + parseEx.getMessage();
-                if (updateConnectionOn4xx) {
-                    this.connected = false;
-                    this.lastError = err;
-                }
                 throw new IOException(err, parseEx);
             }
             this.connected = true;
@@ -457,10 +418,12 @@ public final class BaosRestClient implements AutoCloseable {
         }
         if (!leader) {
             try {
-                return loginFuture.get();
+                return loginFuture.get(15, TimeUnit.SECONDS);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 throw new IOException("BAOS login interrupted", ie);
+            } catch (TimeoutException te) {
+                throw new IOException("Timed out waiting for BAOS login", te);
             } catch (ExecutionException ee) {
                 Throwable cause = ee.getCause();
                 if (cause instanceof IOException ioe) {
@@ -471,38 +434,45 @@ public final class BaosRestClient implements AutoCloseable {
         }
         try {
             String tok = performLogin();
+            boolean wasClosed = false;
             synchronized (authLock) {
                 if (inFlightLogin == loginFuture) {
                     inFlightLogin = null;
                 }
                 if (closed.get()) {
-                    IOException closedEx = new IOException("BAOS REST client is closed");
-                    loginFuture.completeExceptionally(closedEx);
-                    throw closedEx;
+                    wasClosed = true;
+                } else {
+                    token.set(tok);
+                    this.connected = true;
+                    this.lastError = null;
                 }
-                token.set(tok);
-                this.connected = true;
-                this.lastError = null;
+            }
+            if (wasClosed) {
+                logoutQuietly(tok);
+                IOException closedEx = new IOException("BAOS REST client is closed");
+                loginFuture.completeExceptionally(closedEx);
+                throw closedEx;
             }
             loginFuture.complete(tok);
             LOG.info("Authenticated to BAOS REST API at " + baseUrl);
             return tok;
-        } catch (IOException ex) {
+        } catch (Throwable ex) {
             synchronized (authLock) {
                 if (inFlightLogin == loginFuture) {
                     inFlightLogin = null;
                 }
             }
             loginFuture.completeExceptionally(ex);
-            throw ex;
-        } catch (RuntimeException ex) {
-            synchronized (authLock) {
-                if (inFlightLogin == loginFuture) {
-                    inFlightLogin = null;
-                }
+            if (ex instanceof IOException ioe) {
+                throw ioe;
             }
-            loginFuture.completeExceptionally(ex);
-            throw ex;
+            if (ex instanceof RuntimeException re) {
+                throw re;
+            }
+            if (ex instanceof Error err) {
+                throw err;
+            }
+            throw new IOException("BAOS login failed", ex);
         }
     }
 
@@ -549,12 +519,11 @@ public final class BaosRestClient implements AutoCloseable {
                 this.lastError = err;
                 throw new IOException(err);
             }
-            String tok = resp.body() == null ? "" : resp.body().trim();
-            if (tok.startsWith("\"") && tok.endsWith("\"") && tok.length() >= 2) {
-                tok = tok.substring(1, tok.length() - 1).trim();
-            }
-            if (tok.isBlank()) {
-                String err = "BAOS login returned an empty token";
+            String tok = parseLoginToken(resp.body());
+            if (tok.isBlank() || hasControlChars(tok)) {
+                String err = tok.isBlank()
+                        ? "BAOS login returned an empty token"
+                        : "BAOS login returned invalid token characters";
                 this.connected = false;
                 this.lastError = err;
                 throw new IOException(err);
@@ -570,10 +539,52 @@ public final class BaosRestClient implements AutoCloseable {
         }
     }
 
+    private static String parseLoginToken(String body) {
+        String raw = body == null ? "" : body.trim();
+        if (raw.startsWith("\"")) {
+            try {
+                Object parsed = Json.parse(raw);
+                if (parsed instanceof String s) {
+                    return s.trim();
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return raw;
+    }
+
+    private static boolean hasControlChars(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String truncate(String s, int maxChars) {
         if (s == null) return "";
         if (s.length() <= maxChars) return s;
         return s.substring(0, maxChars) + "...(truncated)";
+    }
+
+    private void logoutQuietly(String tok) {
+        if (tok == null || tok.isBlank()) {
+            return;
+        }
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/rest/logout"))
+                    .timeout(Duration.ofSeconds(3))
+                    .header("Authorization", "Token token=" + tok)
+                    .POST(HttpRequest.BodyPublishers.noBody())
+                    .build();
+            http.send(req, HttpResponse.BodyHandlers.discarding());
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -592,23 +603,10 @@ public final class BaosRestClient implements AutoCloseable {
             pending.completeExceptionally(new IOException("BAOS REST client closed"));
         }
         try {
-            if (currentToken != null && !currentToken.isBlank()) {
-                try {
-                    HttpRequest req = HttpRequest.newBuilder()
-                            .uri(URI.create(baseUrl + "/rest/logout"))
-                            .timeout(Duration.ofSeconds(3))
-                            .header("Authorization", "Token token=" + currentToken)
-                            .POST(HttpRequest.BodyPublishers.noBody())
-                            .build();
-                    http.send(req, HttpResponse.BodyHandlers.discarding());
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                } catch (Exception ignored) {
-                }
-            }
+            logoutQuietly(currentToken);
         } finally {
             if (ownsHttpClient) {
-                http.close();
+                HttpClients.close(http);
             }
         }
     }

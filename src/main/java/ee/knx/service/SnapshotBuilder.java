@@ -89,6 +89,10 @@ public final class SnapshotBuilder {
     }
 
     public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
+        return build(includeLogsAndGroupAddresses, includeLogsAndGroupAddresses);
+    }
+
+    public Map<String, Object> build(boolean includeLogsAndGroupAddresses, boolean includeRoomTempLog) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", config.demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
@@ -105,7 +109,9 @@ public final class SnapshotBuilder {
         root.put("timers", buildTimers());
         root.put("coolingTimers", buildCoolingTimers());
         root.put("valloxTempTimers", buildValloxTempTimers());
-        root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentMaps() : List.of());
+        if (includeRoomTempLog) {
+            root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentMaps() : List.of());
+        }
         root.put("timerTargets", buildTimerTargets());
         if (includeLogsAndGroupAddresses) {
             root.put("telegrams", telegramLog.recentMaps());
@@ -494,15 +500,11 @@ public final class SnapshotBuilder {
     }
 
     private Boolean boolVal(String ga) {
-        GaValueState st = states.get(ga);
-        Object v = st != null ? st.value() : null;
-        return (v instanceof Boolean b) ? b : null;
+        return GaValueState.boolVal(states, ga);
     }
 
     private Double doubleVal(String ga) {
-        GaValueState st = states.get(ga);
-        Object v = st != null ? st.value() : null;
-        return (v instanceof Number n) ? n.doubleValue() : null;
+        return GaValueState.doubleVal(states, ga);
     }
 
     private String updatedIso(String ga) {

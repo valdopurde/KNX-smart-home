@@ -18,11 +18,20 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 final class ValloxGatewayService {
 
+    @FunctionalInterface
+    interface LockedCall<T> {
+        T run() throws IOException;
+    }
+
+    @FunctionalInterface
+    interface LockedVoid {
+        void run() throws IOException;
+    }
+
     private final ValloxClient valloxClient;
     private final Map<String, GaValueState> states;
     private final ValloxEventLog eventLog;
     private final SseHub sseHub;
-    private final Runnable onStateChanged;
     private final ReentrantLock lock = new ReentrantLock();
 
     private volatile ValloxProtocol.ValloxData latestData;
@@ -32,14 +41,48 @@ final class ValloxGatewayService {
             ValloxClient valloxClient,
             Map<String, GaValueState> states,
             ValloxEventLog eventLog,
-            SseHub sseHub,
-            Runnable onStateChanged
+            SseHub sseHub
     ) {
         this.valloxClient = valloxClient;
         this.states = states;
         this.eventLog = eventLog;
         this.sseHub = sseHub;
-        this.onStateChanged = onStateChanged;
+    }
+
+    <T> T inLock(LockedCall<T> action) throws IOException {
+        lock.lock();
+        try {
+            return action.run();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void inLockVoid(LockedVoid action) throws IOException {
+        lock.lock();
+        try {
+            action.run();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    <T> T inLockUnchecked(java.util.function.Supplier<T> action) {
+        lock.lock();
+        try {
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void inLockUncheckedVoid(Runnable action) {
+        lock.lock();
+        try {
+            action.run();
+        } finally {
+            lock.unlock();
+        }
     }
 
     ValloxClient client() {
@@ -52,10 +95,6 @@ final class ValloxGatewayService {
 
     ValloxProtocol.ValloxData latestData() {
         return latestData;
-    }
-
-    ReentrantLock lock() {
-        return lock;
     }
 
     boolean isFireplaceActive() {
@@ -103,7 +142,9 @@ final class ValloxGatewayService {
         }
     }
 
-    ValloxProtocol.ValloxData updateModeSettings(
+    record SettingsUpdateResult(ValloxProtocol.ValloxData data, boolean changed) {}
+
+    SettingsUpdateResult updateModeSettings(
             String mode,
             Integer fanSpeedPct,
             Integer extractFanPct,
@@ -114,33 +155,25 @@ final class ValloxGatewayService {
             throw new IllegalArgumentException("Field 'mode' is required (home, away, cooling, fireplace)");
         }
         String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
-        ValloxProtocol.ValloxData result;
-        lock.lock();
-        try {
+        return inLock(() -> {
             ValloxProtocol.ValloxData data = ensureDataLocked();
             Map<Integer, Integer> writes = CoolingEvaluator.buildModeSettingsWrites(
                     data, normalizedMode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
             if (writes.isEmpty()) {
                 recordEvent("RX", "NO_OP", "Mode=" + normalizedMode,
                         "Settings UI: " + normalizedMode + " settings unchanged");
-                return data;
+                return new SettingsUpdateResult(data, false);
             }
-            result = writeAndRefreshLocked(writes, "Settings UI: Updated Vallox " + normalizedMode + " profile");
-        } finally {
-            lock.unlock();
-        }
-        onStateChanged.run();
-        return result;
+            ValloxProtocol.ValloxData updated = writeAndRefreshLocked(
+                    writes, "Settings UI: Updated Vallox " + normalizedMode + " profile");
+            return new SettingsUpdateResult(updated, true);
+        });
     }
 
-    ValloxProtocol.ValloxData setHomeAwayTargetTemp(
-            double rawTempC, String sourceLabel, boolean notifyOnChange
-    ) throws IOException {
+    SettingsUpdateResult setHomeAwayTargetTemp(double rawTempC, String sourceLabel) throws IOException {
         double targetC = ValloxProtocol.validateAndRoundTargetTempC(rawTempC);
         int rawCk = ValloxProtocol.celsiusToCentiKelvin(targetC);
-        ValloxProtocol.ValloxData result;
-        lock.lock();
-        try {
+        return inLock(() -> {
             ValloxProtocol.ValloxData data = ensureDataLocked();
             Map<Integer, Integer> writes = new LinkedHashMap<>();
             if (Math.abs(data.homeTargetTempC() - targetC) > 0.05) {
@@ -153,17 +186,12 @@ final class ValloxGatewayService {
                 recordEvent("RX", "NO_OP",
                         String.format(Locale.ROOT, "Target already %.1f °C", targetC),
                         sourceLabel + ": Home/Away target unchanged");
-                return data;
+                return new SettingsUpdateResult(data, false);
             }
-            result = writeAndRefreshLocked(writes,
+            ValloxProtocol.ValloxData updated = writeAndRefreshLocked(writes,
                     String.format(Locale.ROOT, "%s: Set Home/Away target temp -> %.1f °C", sourceLabel, targetC));
-        } finally {
-            lock.unlock();
-        }
-        if (notifyOnChange) {
-            onStateChanged.run();
-        }
-        return result;
+            return new SettingsUpdateResult(updated, true);
+        });
     }
 
     void setPreviousProfileHomeLocked(boolean home) {
@@ -182,7 +210,7 @@ final class ValloxGatewayService {
             return;
         }
         if (this.previousProfileHome == null) {
-            Boolean knxVentHome = CoolingEvaluator.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
+            Boolean knxVentHome = GaValueState.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
             if (knxVentHome != null) {
                 this.previousProfileHome = knxVentHome;
             } else if (data != null) {
@@ -193,22 +221,11 @@ final class ValloxGatewayService {
         }
     }
 
-    void capturePreviousProfileForCoolingLocked(ValloxProtocol.ValloxData data) {
-        Boolean knxVentHome = CoolingEvaluator.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
-        if (data != null) {
-            this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
-        } else if (knxVentHome != null) {
-            this.previousProfileHome = knxVentHome;
-        } else {
-            this.previousProfileHome = Boolean.TRUE;
-        }
-    }
-
     boolean resolvePreviousProfileHome(ValloxProtocol.ValloxData data) {
         if (this.previousProfileHome != null) {
             return this.previousProfileHome;
         }
-        Boolean knxVent = CoolingEvaluator.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
+        Boolean knxVent = GaValueState.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
         if (knxVent != null) {
             return knxVent;
         }

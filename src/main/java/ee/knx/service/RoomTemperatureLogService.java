@@ -70,6 +70,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     private final NavigableMap<Long, TempSample> samples = new TreeMap<>();
     private boolean dirty = false;
     private boolean diskHydrated = false;
+    private long revision = 0L;
     private List<Map<String, Object>> cachedRecentMaps = null;
 
     public RoomTemperatureLogService(Path file, boolean diskEnabled) {
@@ -187,6 +188,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 }
             }
             cachedRecentMaps = null;
+            revision++;
         }
         diskHydrated = true;
         LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
@@ -205,11 +207,11 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
         GroupAddressRegistry.RoomDescriptor living = GroupAddressRegistry.room(ee.knx.model.RoomId.ELUTUBA);
         GroupAddressRegistry.RoomDescriptor bed = GroupAddressRegistry.room(ee.knx.model.RoomId.MAGAMISTUBA);
-        Double bathAir = doubleVal(states, bath.airTempGa());
-        Double bathFloor = doubleVal(states, bath.floorTempGa());
+        Double bathAir = GaValueState.doubleVal(states, bath.airTempGa());
+        Double bathFloor = GaValueState.doubleVal(states, bath.floorTempGa());
         Double vannituba = higherBathroomTemp(bathAir, bathFloor);
-        Double elutuba = cleanTemp(doubleVal(states, living.airTempGa()));
-        Double magamistuba = cleanTemp(doubleVal(states, bed.airTempGa()));
+        Double elutuba = cleanTemp(GaValueState.doubleVal(states, living.airTempGa()));
+        Double magamistuba = cleanTemp(GaValueState.doubleVal(states, bed.airTempGa()));
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, flushNewBucketSync);
     }
 
@@ -247,6 +249,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
 
             if (changed) {
                 cachedRecentMaps = null;
+                revision++;
                 if (diskEnabled) {
                     dirty = true;
                 }
@@ -320,6 +323,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             }
             dirty = false;
             cachedRecentMaps = null;
+            revision++;
         }
     }
 
@@ -353,6 +357,12 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         return cachedRecentMaps;
     }
 
+    public long revision() {
+        synchronized (dataLock) {
+            return revision;
+        }
+    }
+
     public int size() {
         synchronized (dataLock) {
             return samples.size();
@@ -363,13 +373,9 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         if (existing == null) {
             return incoming;
         }
-        // Within the same 10-minute bucket: fill in missing rooms and keep the higher Bathroom reading.
-        Double van;
-        if (existing.vannituba() != null && incoming.vannituba() != null) {
-            van = Math.max(existing.vannituba(), incoming.vannituba());
-        } else {
-            van = incoming.vannituba() != null ? incoming.vannituba() : existing.vannituba();
-        }
+        // Within the same 10-minute bucket: fill in missing rooms and keep the latest reading per room
+        // (higherBathroomTemp already picks max(air, floor) at sample time).
+        Double van = incoming.vannituba() != null ? incoming.vannituba() : existing.vannituba();
         Double elu = incoming.elutuba() != null ? incoming.elutuba() : existing.elutuba();
         Double mag = incoming.magamistuba() != null ? incoming.magamistuba() : existing.magamistuba();
         return new TempSample(incoming.bucketEpochSec(), van, elu, mag);
@@ -394,11 +400,6 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         root.put("bucketSeconds", BUCKET_SECONDS);
         root.put("samples", serialized);
         AtomicJsonFile.write(file, Json.stringify(root, Math.max(256, serialized.size() * 72 + 128)));
-    }
-
-    private static Double doubleVal(Map<String, GaValueState> states, String ga) {
-        GaValueState st = states.get(ga);
-        return (st != null && st.value() instanceof Number n) ? n.doubleValue() : null;
     }
 
     private static Double cleanTemp(Double v) {

@@ -1,5 +1,7 @@
 package ee.knx.shelly;
 
+import ee.knx.http.HttpClients;
+
 import java.io.IOException;
 
 /**
@@ -7,39 +9,36 @@ import java.io.IOException;
  */
 public final class DemoSmartPlugClient implements SmartPlugClient {
 
+    private record State(boolean output, double activePowerWatts, IOException nextError) {}
+
     private final String baseUrl;
-    private volatile boolean output = true;
-    private volatile double activePowerWatts = 150.0;
-    private volatile IOException nextError = null;
+    private volatile State state = new State(true, 150.0, null);
 
     public DemoSmartPlugClient(String baseUrl) {
-        String normalized = (baseUrl == null || baseUrl.isBlank()) ? ShellyPlugClient.DEFAULT_BASE_URL : baseUrl.trim();
-        this.baseUrl = normalized.replaceAll("/+$", "");
+        this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, ShellyPlugClient.DEFAULT_BASE_URL);
     }
 
     @Override
     public PlugStatus readStatus() throws IOException {
-        IOException err = this.nextError;
-        if (err != null) {
-            throw err;
+        State s = this.state;
+        if (s.nextError() != null) {
+            throw s.nextError();
         }
-        return new PlugStatus(output, output ? activePowerWatts : 0.0);
+        return new PlugStatus(s.output(), s.output() ? s.activePowerWatts() : 0.0);
     }
 
     public void setPowerWatts(double watts) {
-        this.activePowerWatts = Math.max(0.0, watts);
-        this.output = watts > 0.0;
-        this.nextError = null;
+        double clamped = Math.max(0.0, watts);
+        this.state = new State(clamped > 0.0, clamped, null);
     }
 
     public void setStatus(boolean output, double watts) {
-        this.output = output;
-        this.activePowerWatts = Math.max(0.0, watts);
-        this.nextError = null;
+        this.state = new State(output, Math.max(0.0, watts), null);
     }
 
     public void setError(IOException error) {
-        this.nextError = error;
+        State cur = this.state;
+        this.state = new State(cur.output(), cur.activePowerWatts(), error);
     }
 
     @Override

@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Zero-dependency HTTP RPC client for Shelly Plug S Gen3 ({@code GET /rpc/Switch.GetStatus?id=0}).
@@ -23,6 +24,7 @@ public final class ShellyPlugClient implements SmartPlugClient {
     private final URI statusUri;
     private final HttpClient http;
     private final boolean ownsHttpClient;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public ShellyPlugClient(String baseUrl) {
         this(baseUrl, null);
@@ -39,6 +41,9 @@ public final class ShellyPlugClient implements SmartPlugClient {
 
     @Override
     public PlugStatus readStatus() throws IOException {
+        if (closed.get()) {
+            throw new IOException("Shelly plug client is closed");
+        }
         HttpRequest req = HttpRequest.newBuilder(statusUri)
                 .timeout(Duration.ofSeconds(5))
                 .header("Accept", "application/json")
@@ -72,8 +77,8 @@ public final class ShellyPlugClient implements SmartPlugClient {
 
     @Override
     public void close() {
-        if (ownsHttpClient) {
-            http.close();
+        if (closed.compareAndSet(false, true) && ownsHttpClient) {
+            HttpClients.close(http);
         }
     }
 }

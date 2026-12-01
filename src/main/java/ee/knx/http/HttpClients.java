@@ -2,12 +2,17 @@ package ee.knx.http;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Flow;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -57,23 +62,97 @@ public final class HttpClients {
     public static BoundedResponse sendBounded(
             HttpClient http, HttpRequest req, int maxBytes, String context
     ) throws IOException, InterruptedException {
-        HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream in = resp.body()) {
-            if (in == null) {
-                return new BoundedResponse(resp.statusCode(), "");
-            }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(4096, maxBytes));
-            byte[] buf = new byte[4096];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                total += n;
-                if (total > maxBytes) {
-                    throw new IOException(context + " response exceeded " + maxBytes + " bytes");
+        if (maxBytes <= 0) {
+            throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);
+        }
+        HttpResponse<byte[]> resp = http.send(req, info -> new BoundedBytesSubscriber(maxBytes, context));
+        byte[] bytes = resp.body();
+        String body = bytes != null ? new String(bytes, StandardCharsets.UTF_8) : "";
+        return new BoundedResponse(resp.statusCode(), body);
+    }
+
+    /**
+     * Closes an {@link HttpClient} and shuts down its custom executor if present
+     * (JDK {@code HttpClient.close()} only shuts down its default executor).
+     */
+    public static void close(HttpClient client) {
+        if (client == null) {
+            return;
+        }
+        try {
+            client.close();
+        } finally {
+            client.executor().ifPresent(ex -> {
+                if (ex instanceof ExecutorService es) {
+                    es.shutdown();
                 }
-                baos.write(buf, 0, n);
+            });
+        }
+    }
+
+    private static final class BoundedBytesSubscriber implements HttpResponse.BodySubscriber<byte[]> {
+        private final int maxBytes;
+        private final String context;
+        private final CompletableFuture<byte[]> future = new CompletableFuture<>();
+        private final ByteArrayOutputStream baos = new ByteArrayOutputStream(1024);
+        private Flow.Subscription subscription;
+        private int total;
+        private boolean failed;
+
+        private BoundedBytesSubscriber(int maxBytes, String context) {
+            this.maxBytes = maxBytes;
+            this.context = context;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            subscription.request(Long.MAX_VALUE);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> items) {
+            if (failed) {
+                return;
             }
-            return new BoundedResponse(resp.statusCode(), baos.toString(StandardCharsets.UTF_8));
+            for (ByteBuffer buf : items) {
+                int remaining = buf.remaining();
+                if (remaining == 0) {
+                    continue;
+                }
+                if (total + remaining > maxBytes || remaining > maxBytes - total) {
+                    failed = true;
+                    if (subscription != null) {
+                        subscription.cancel();
+                    }
+                    future.completeExceptionally(new IOException(context + " response exceeded " + maxBytes + " bytes"));
+                    return;
+                }
+                total += remaining;
+                byte[] chunk = new byte[remaining];
+                buf.get(chunk);
+                baos.write(chunk, 0, remaining);
+            }
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            if (!failed) {
+                failed = true;
+                future.completeExceptionally(throwable);
+            }
+        }
+
+        @Override
+        public void onComplete() {
+            if (!failed) {
+                future.complete(baos.toByteArray());
+            }
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return future;
         }
     }
 }

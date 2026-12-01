@@ -7,9 +7,11 @@ import ee.knx.model.RoomId;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Extracts apartment title and dedicated room display names from BAOS 777
@@ -30,11 +32,11 @@ public final class BaosStructuredViewParser {
             for (Object item : rawGroups) {
                 Map<String, Object> m = Json.asObject(item);
                 if (m == null) continue;
-                Integer id = safeInt(m.get("id"));
+                Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 String name = Json.asString(m.get("name"));
                 if (name != null) name = name.trim();
-                Integer parent = m.containsKey("parent") ? safeInt(m.get("parent"))
-                        : (m.containsKey("parent_id") ? safeInt(m.get("parent_id")) : null);
+                Integer parent = m.containsKey("parent") ? BaosTimerCodec.safeInt(m.get("parent"))
+                        : (m.containsKey("parent_id") ? BaosTimerCodec.safeInt(m.get("parent_id")) : null);
                 if (id != null && name != null && !name.isEmpty()) {
                     groups.add(new BaosRestClient.RoomGroup(id, name, parent));
                     namesById.put(id, name);
@@ -43,26 +45,24 @@ public final class BaosStructuredViewParser {
         }
 
         Map<String, Integer> roomGroupIds = new LinkedHashMap<>();
-        Integer apartmentGroupId = null;
+        Set<Integer> apartmentGroupIds = new LinkedHashSet<>();
 
         List<Object> rawFunctions = functionsResp != null ? Json.asList(functionsResp.get("functions")) : null;
         if (rawFunctions != null) {
             for (Object item : rawFunctions) {
                 Map<String, Object> fn = Json.asObject(item);
                 if (fn == null) continue;
-                Integer roomGroupId = safeInt(fn.get("room"));
+                Integer roomGroupId = BaosTimerCodec.safeInt(fn.get("room"));
                 if (roomGroupId == null || !namesById.containsKey(roomGroupId)) continue;
                 List<Object> dps = Json.asList(fn.get("function_datapoints"));
                 if (dps == null) continue;
                 for (Object dpObj : dps) {
-                    Integer dp = safeInt(dpObj);
+                    Integer dp = BaosTimerCodec.safeInt(dpObj);
                     if (dp == null) continue;
                     GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(dp);
                     if (spec == null) continue;
                     if (spec.room() == RoomId.APARTMENT) {
-                        if (apartmentGroupId == null) {
-                            apartmentGroupId = roomGroupId;
-                        }
+                        apartmentGroupIds.add(roomGroupId);
                     } else {
                         roomGroupIds.putIfAbsent(spec.room().id(), roomGroupId);
                     }
@@ -79,7 +79,7 @@ public final class BaosStructuredViewParser {
         Map<String, String> roomDisplayNames = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> entry : roomGroupIds.entrySet()) {
             Integer gid = entry.getValue();
-            if (gid.equals(apartmentGroupId) || groupUsage.getOrDefault(gid, 0) > 1) {
+            if (apartmentGroupIds.contains(gid) || groupUsage.getOrDefault(gid, 0) > 1) {
                 continue;
             }
             String name = namesById.get(gid);
@@ -88,25 +88,17 @@ public final class BaosStructuredViewParser {
             }
         }
 
-        String apartmentName = resolveApartmentName(roomsResp, groups, namesById, apartmentGroupId);
+        String apartmentName = resolveApartmentName(roomsResp, groups, namesById, apartmentGroupIds);
         return new BaosRestClient.StructuredView(apartmentName, List.copyOf(groups), Map.copyOf(roomDisplayNames));
-    }
-
-    private static Integer safeInt(Object v) {
-        try {
-            return Json.asInt(v);
-        } catch (RuntimeException ex) {
-            return null;
-        }
     }
 
     private static String resolveApartmentName(
             Map<String, Object> roomsResp,
             List<BaosRestClient.RoomGroup> groups,
             Map<Integer, String> namesById,
-            Integer apartmentGroupId
+            Set<Integer> apartmentGroupIds
     ) {
-        if (apartmentGroupId != null) {
+        for (Integer apartmentGroupId : apartmentGroupIds) {
             String candidate = namesById.get(apartmentGroupId);
             if (candidate != null && !isKnownSpecificRoom(candidate)) {
                 return candidate;

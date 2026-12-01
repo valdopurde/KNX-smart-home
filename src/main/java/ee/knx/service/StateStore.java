@@ -6,6 +6,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
 import ee.knx.model.WeeklyTimer;
+import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -206,14 +207,16 @@ public final class StateStore implements AutoCloseable {
             }
             Map<String, Object> prev = this.cachedBusOnlyStates;
             this.cachedBusOnlyStates = entries;
+            boolean ok = false;
             try {
-                writeAtomically(false);
-            } catch (RuntimeException ex) {
-                this.cachedBusOnlyStates = prev;
-                if (wasDirty) {
-                    busOnlyDirty.set(true);
+                ok = writeAtomically(false);
+            } finally {
+                if (!ok) {
+                    this.cachedBusOnlyStates = prev;
+                    if (wasDirty) {
+                        busOnlyDirty.set(true);
+                    }
                 }
-                throw ex;
             }
         } finally {
             fileLock.unlock();
@@ -357,7 +360,7 @@ public final class StateStore implements AutoCloseable {
         return Json.parseObject(content);
     }
 
-    private void writeAtomically(boolean throwOnError) {
+    private boolean writeAtomically(boolean throwOnError) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("savedAt", Instant.now().toString());
         root.put("busOnlyStates", cachedBusOnlyStates);
@@ -369,11 +372,13 @@ public final class StateStore implements AutoCloseable {
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));
+            return true;
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not persist KNX state to " + file + ": " + ex.getMessage());
             if (throwOnError) {
                 throw new UncheckedIOException("Could not persist KNX state to " + file, ex);
             }
+            return false;
         }
     }
 
@@ -410,11 +415,10 @@ public final class StateStore implements AutoCloseable {
     private static List<ValloxTempTimer> parseValloxTempTimers(Object raw) {
         return parseWeeklyTimers(raw, (id, name, enabled, m, days, hour, minute) -> {
             Double tempC = Json.asDouble(m.get("targetTempC"));
-            if (tempC == null || !Double.isFinite(tempC)
-                    || tempC < ValloxTempTimer.MIN_TEMP_C || tempC > ValloxTempTimer.MAX_TEMP_C) {
+            if (tempC == null) {
                 return null;
             }
-            double rounded = Math.round(tempC * 2.0) / 2.0;
+            double rounded = ValloxProtocol.validateAndRoundTargetTempC(tempC);
             return new ValloxTempTimer(id, name, enabled, rounded, days, hour, minute);
         });
     }

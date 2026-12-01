@@ -24,8 +24,6 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class TimerService {
 
-    public static final List<String> ORDERED_DAYS = WeeklySchedule.ORDERED_DAYS;
-
     private record ValidatedWeeklyTimer(
             String name,
             GroupAddressSpec spec,
@@ -67,15 +65,6 @@ public final class TimerService {
         return mutationVersion.get();
     }
 
-    public void setTimers(List<BaosRestClient.BaosTimer> timers) {
-        timerLock.lock();
-        try {
-            this.timers = timers != null ? List.copyOf(timers) : List.of();
-        } finally {
-            timerLock.unlock();
-        }
-    }
-
     /**
      * Replaces cached timers only if no local create/update/toggle/delete occurred since
      * {@code expectedVersion} was sampled, preventing a slow BAOS poll from clobbering
@@ -98,9 +87,9 @@ public final class TimerService {
 
     public void initDemoTimers() {
         this.timers = List.of(
-                demoTimer(0, "Vannituba_Day", true, 5, 23.5, ORDERED_DAYS, 7, 0),
-                demoTimer(1, "Vannituba_Night", true, 5, 22.0, ORDERED_DAYS, 23, 0),
-                demoTimer(2, "Elutuba_Morning", true, 8, 21.0, ORDERED_DAYS, 7, 0),
+                demoTimer(0, "Vannituba_Day", true, 5, 23.5, WeeklySchedule.ORDERED_DAYS, 7, 0),
+                demoTimer(1, "Vannituba_Night", true, 5, 22.0, WeeklySchedule.ORDERED_DAYS, 23, 0),
+                demoTimer(2, "Elutuba_Morning", true, 8, 21.0, WeeklySchedule.ORDERED_DAYS, 7, 0),
                 demoTimer(3, "Elutuba_Night", false, 8, 19.0, List.of("mon", "tue", "wed", "thu", "fri"), 22, 30)
         );
     }
@@ -192,8 +181,8 @@ public final class TimerService {
                 Integer createdId = baosClient.createWeeklyTimer(
                         v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                         v.hour(), v.minute(), second);
-                this.timers = baosClient.getTimers();
                 mutationVersion.incrementAndGet();
+                safeFetchTimers();
                 resultId = createdId != null ? createdId : -1;
             }
         } finally {
@@ -243,8 +232,8 @@ public final class TimerService {
                 baosClient.updateWeeklyTimer(
                         timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                         v.hour(), v.minute(), second);
-                this.timers = baosClient.getTimers();
                 mutationVersion.incrementAndGet();
+                safeFetchTimers();
             }
         } finally {
             timerLock.unlock();
@@ -280,8 +269,8 @@ public final class TimerService {
                     throw new IOException("BAOS REST client is not initialized");
                 }
                 baosClient.setTimerEnabled(timerId, enabled);
-                this.timers = baosClient.getTimers();
                 mutationVersion.incrementAndGet();
+                safeFetchTimers();
             }
         } finally {
             timerLock.unlock();
@@ -312,8 +301,8 @@ public final class TimerService {
                     throw new IOException("BAOS REST client is not initialized");
                 }
                 baosClient.deleteTimer(timerId);
-                this.timers = baosClient.getTimers();
                 mutationVersion.incrementAndGet();
+                safeFetchTimers();
             }
         } finally {
             timerLock.unlock();
@@ -351,7 +340,7 @@ public final class TimerService {
 
     private List<BaosRestClient.BaosTimer> safeFetchTimers() {
         try {
-            List<BaosRestClient.BaosTimer> fresh = baosClient.getTimers();
+            List<BaosRestClient.BaosTimer> fresh = List.copyOf(baosClient.getTimers());
             this.timers = fresh;
             return fresh;
         } catch (IOException ex) {

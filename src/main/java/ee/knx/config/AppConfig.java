@@ -1,7 +1,11 @@
 package ee.knx.config;
 
+import ee.knx.http.HttpClients;
+
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 
 public record AppConfig(
         String knxHost,
@@ -19,6 +23,23 @@ public record AppConfig(
         boolean demoMode
 ) {
     public static final String DEFAULT_SHELLY_PLUG_URL = "http://192.168.0.190";
+
+    public AppConfig {
+        knxHost = requireNonBlank(knxHost, "knxHost");
+        validatePort(knxPort, "knxPort", false);
+        baosBaseUrl = validateHttpUrl(baosBaseUrl, "baosBaseUrl");
+        Objects.requireNonNull(secretFile, "secretFile must not be null");
+        stateFile = stateFile != null ? stateFile : defaultStateFile(secretFile);
+        httpBind = requireNonBlank(httpBind, "httpBind");
+        validatePort(httpPort, "httpPort", true);
+        pollIntervalSeconds = Math.max(5, pollIntervalSeconds);
+        valloxHost = requireNonBlank(valloxHost, "valloxHost");
+        validatePort(valloxPort, "valloxPort", false);
+        valloxPollSeconds = Math.max(20, valloxPollSeconds);
+        shellyPlugUrl = validateHttpUrl(
+                (shellyPlugUrl == null || shellyPlugUrl.isBlank()) ? DEFAULT_SHELLY_PLUG_URL : shellyPlugUrl,
+                "shellyPlugUrl");
+    }
 
     public AppConfig(
             String knxHost,
@@ -87,50 +108,55 @@ public record AppConfig(
         boolean demo = boolEnv("KNX_DEMO", false);
 
         for (int i = 0; i < args.length; i++) {
-            String arg = args[i];
-            if (arg.startsWith("--secret=")) {
-                secretFile = parseSecretPath(arg.substring("--secret=".length()));
-                continue;
+            String rawArg = args[i];
+            String flag = rawArg;
+            String inlineVal = null;
+            if (rawArg.startsWith("--")) {
+                int eq = rawArg.indexOf('=');
+                if (eq > 0) {
+                    flag = rawArg.substring(0, eq);
+                    inlineVal = rawArg.substring(eq + 1);
+                }
             }
-            switch (arg) {
-                case "--host" -> knxHost = nextArg(args, ++i, arg);
-                case "--knx-port" -> knxPort = Integer.parseInt(nextArg(args, ++i, arg));
-                case "--baos-url" -> baosBaseUrl = nextArg(args, ++i, arg);
-                case "--secret" -> secretFile = parseSecretPath(nextArg(args, ++i, arg));
-                case "--state-file" -> stateFile = Path.of(nextArg(args, ++i, arg));
-                case "--bind" -> httpBind = nextArg(args, ++i, arg);
-                case "--port", "--http-port" -> httpPort = Integer.parseInt(nextArg(args, ++i, arg));
-                case "--poll-seconds" -> pollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
-                case "--vallox-host" -> valloxHost = nextArg(args, ++i, arg);
-                case "--vallox-port" -> valloxPort = Integer.parseInt(nextArg(args, ++i, arg));
-                case "--vallox-poll-seconds" -> valloxPollSeconds = Integer.parseInt(nextArg(args, ++i, arg));
-                case "--shelly-url" -> shellyPlugUrl = nextArg(args, ++i, arg);
-                case "--demo" -> demo = true;
+            switch (flag) {
+                case "--host" -> knxHost = requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag);
+                case "--knx-port" -> knxPort = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
+                case "--baos-url" -> baosBaseUrl = requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag);
+                case "--secret" -> secretFile = parseSecretPath(readFlagValue(args, ++i, flag, inlineVal));
+                case "--state-file" -> stateFile = Path.of(requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag));
+                case "--bind" -> httpBind = requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag);
+                case "--port", "--http-port" -> httpPort = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
+                case "--poll-seconds" -> pollSeconds = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
+                case "--vallox-host" -> valloxHost = requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag);
+                case "--vallox-port" -> valloxPort = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
+                case "--vallox-poll-seconds" -> valloxPollSeconds = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
+                case "--shelly-url" -> shellyPlugUrl = requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag);
+                case "--demo" -> {
+                    if (inlineVal != null) throw new IllegalArgumentException(flag + " does not accept a value");
+                    demo = true;
+                }
                 case "--help", "-h" -> {
+                    if (inlineVal != null) throw new IllegalArgumentException(flag + " does not accept a value");
                     printUsage();
                     System.exit(0);
                 }
-                default -> throw new IllegalArgumentException("Unknown argument: " + arg + " (use --help)");
+                default -> throw new IllegalArgumentException("Unknown argument: " + rawArg + " (use --help)");
+            }
+            if (inlineVal != null) {
+                i--;
             }
         }
 
         if (baosBaseUrl == null || baosBaseUrl.isBlank()) {
-            baosBaseUrl = "http://" + knxHost;
+            baosBaseUrl = "http://" + knxHost.trim();
         }
-        baosBaseUrl = baosBaseUrl.replaceAll("/+$", "");
+        baosBaseUrl = HttpClients.normalizeBaseUrl(baosBaseUrl, null);
 
         if (stateFile == null) {
             stateFile = defaultStateFile(secretFile);
         }
 
-        shellyPlugUrl = shellyPlugUrl.replaceAll("/+$", "");
-
-        if (pollSeconds < 5) {
-            pollSeconds = 5;
-        }
-        if (valloxPollSeconds < 20) {
-            valloxPollSeconds = 20;
-        }
+        shellyPlugUrl = HttpClients.normalizeBaseUrl(shellyPlugUrl, DEFAULT_SHELLY_PLUG_URL);
 
         return new AppConfig(
                 knxHost,
@@ -157,7 +183,7 @@ public record AppConfig(
     }
 
     public Path tempLogFile() {
-        if (stateFile == null) {
+        if (stateFile == null || stateFile.getFileName() == null) {
             return Path.of("knx-temp-log.json");
         }
         String name = stateFile.getFileName().toString();
@@ -169,7 +195,7 @@ public record AppConfig(
 
     private static Path resolveDefaultSecret(String envPath) {
         if (envPath != null && !envPath.isBlank()) {
-            return Path.of(envPath);
+            return Path.of(envPath.trim());
         }
         Path local = Path.of("secret.json");
         if (Files.exists(local)) {
@@ -189,11 +215,44 @@ public record AppConfig(
         return Path.of(raw.trim());
     }
 
-    private static String nextArg(String[] args, int idx, String flag) {
-        if (idx >= args.length) {
+    private static String readFlagValue(String[] args, int nextIdx, String flag, String inlineVal) {
+        if (inlineVal != null) {
+            return inlineVal;
+        }
+        if (nextIdx >= args.length) {
             throw new IllegalArgumentException("Missing value for " + flag);
         }
-        return args[idx];
+        return args[nextIdx];
+    }
+
+    private static String requireNonBlank(String val, String field) {
+        if (val == null || val.isBlank()) {
+            throw new IllegalArgumentException(field + " must not be blank");
+        }
+        return val.trim();
+    }
+
+    private static void validatePort(int port, String field, boolean allowZero) {
+        int min = allowZero ? 0 : 1;
+        if (port < min || port > 65_535) {
+            throw new IllegalArgumentException(field + " out of range " + min + "..65535: " + port);
+        }
+    }
+
+    private static String validateHttpUrl(String rawUrl, String field) {
+        String normalized = HttpClients.normalizeBaseUrl(rawUrl, null);
+        URI uri;
+        try {
+            uri = URI.create(normalized);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid " + field + ": " + rawUrl, ex);
+        }
+        String scheme = uri.getScheme();
+        if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                || uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new IllegalArgumentException(field + " must be a valid http(s) URL with host: " + rawUrl);
+        }
+        return normalized;
     }
 
     private static String env(String key, String def) {

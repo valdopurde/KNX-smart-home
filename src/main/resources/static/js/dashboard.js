@@ -2,8 +2,11 @@ import { apiPost } from "./api.js";
 import { $, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
 
 const STEPPER_DEBOUNCE_MS = 700;
+const COMMIT_GRACE_MS = 1200;
 const activeSliders = new Set();
-const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: number | null, reqId: number }
+const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: number | null, reqId: number, committed?: boolean }
+const roomModeInFlight = new Set();
+let ventActionInFlight = false;
 let nextSetpointReqId = 0;
 let getStateRef = () => null;
 
@@ -19,6 +22,8 @@ function findRoomCard(roomId) {
 }
 
 async function setVentilationMode(home) {
+  if (ventActionInFlight) return;
+  ventActionInFlight = true;
   const modeLabel = home ? "Home" : "Away";
   const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
   const wasFireplace = getStateRef()?.apartment?.fireplace?.state === "RUNNING";
@@ -29,6 +34,8 @@ async function setVentilationMode(home) {
     else toast(`Ventilation set to ${modeLabel} (5/0/3)`);
   } catch (e) {
     toast(e.message, "err");
+  } finally {
+    ventActionInFlight = false;
   }
 }
 
@@ -60,6 +67,7 @@ export function initDashboard(getState) {
   $("btn-vent-away").addEventListener("click", () => setVentilationMode(false));
 
   $("btn-vent-cooling").addEventListener("click", async () => {
+    if (ventActionInFlight) return;
     const cooling = getStateRef()?.apartment?.cooling;
     const cState = cooling?.state || "DISABLED";
     if (cState === "RUNNING") {
@@ -73,15 +81,19 @@ export function initDashboard(getState) {
       toast(`Cooling disabled: ${reasons}`, "err");
       return;
     }
+    ventActionInFlight = true;
     try {
       const res = await apiPost("/api/apartment/cooling", {});
       toast(`Started ${res.buttonLabel || "Cooling 25min"} on Vallox`);
     } catch (e) {
       toast(e.message, "err");
+    } finally {
+      ventActionInFlight = false;
     }
   });
 
   $("btn-vent-fireplace")?.addEventListener("click", async () => {
+    if (ventActionInFlight) return;
     const fp = getStateRef()?.apartment?.fireplace;
     const fpState = fp?.state || "DISABLED";
     if (fpState === "RUNNING") {
@@ -91,11 +103,14 @@ export function initDashboard(getState) {
       toast(`Fireplace disabled: ${fp?.disabledReason || "Vallox ventilation data is missing"}`, "err");
       return;
     }
+    ventActionInFlight = true;
     try {
       const res = await apiPost("/api/apartment/fireplace", {});
       toast(`Started ${res.buttonLabel || "Fireplace"} on Vallox`);
     } catch (e) {
       toast(e.message, "err");
+    } finally {
+      ventActionInFlight = false;
     }
   });
 }
@@ -246,14 +261,22 @@ function createRoomCard(room) {
 
   const slider = card.querySelector('[data-field="slider"]');
   let releaseTimerId = null;
+  let globalReleaseBound = false;
   const clearReleaseTimer = () => {
     if (releaseTimerId !== null) {
       clearTimeout(releaseTimerId);
       releaseTimerId = null;
     }
   };
-  const releaseSliderWithoutCommit = () => {
+  const unbindGlobalRelease = () => {
+    if (!globalReleaseBound) return;
+    globalReleaseBound = false;
+    window.removeEventListener("pointerup", scheduleReleaseWithoutCommit);
+    window.removeEventListener("pointercancel", releaseSliderWithoutCommit);
+  };
+  function releaseSliderWithoutCommit() {
     clearReleaseTimer();
+    unbindGlobalRelease();
     if (!activeSliders.delete(room.id)) return;
     if (!pendingSetpoints.has(room.id)) {
       const latest = (getStateRef()?.rooms || []).find((r) => r.id === room.id);
@@ -261,21 +284,30 @@ function createRoomCard(room) {
         updateRoomCard(card, latest);
       }
     }
-  };
-  const scheduleReleaseWithoutCommit = () => {
+  }
+  function scheduleReleaseWithoutCommit() {
     clearReleaseTimer();
+    unbindGlobalRelease();
     // Defer past pointerup/touchend -> change so committed drags set pendingSetpoints first.
     releaseTimerId = setTimeout(releaseSliderWithoutCommit, 0);
+  }
+  const bindGlobalRelease = () => {
+    if (globalReleaseBound) return;
+    globalReleaseBound = true;
+    window.addEventListener("pointerup", scheduleReleaseWithoutCommit, { passive: true });
+    window.addEventListener("pointercancel", releaseSliderWithoutCommit, { passive: true });
   };
   slider.addEventListener("pointerdown", () => {
     clearReleaseTimer();
     cancelPendingSetpoint(room.id);
     activeSliders.add(room.id);
+    bindGlobalRelease();
   });
   slider.addEventListener("touchstart", () => {
     clearReleaseTimer();
     cancelPendingSetpoint(room.id);
     activeSliders.add(room.id);
+    bindGlobalRelease();
   }, { passive: true });
   slider.addEventListener("input", () => {
     clearReleaseTimer();
@@ -284,10 +316,11 @@ function createRoomCard(room) {
   });
   slider.addEventListener("change", () => {
     clearReleaseTimer();
+    unbindGlobalRelease();
     const val = Number(slider.value);
     const reqId = ++nextSetpointReqId;
     cancelPendingSetpoint(room.id);
-    pendingSetpoints.set(room.id, { value: val, timerId: null, reqId });
+    pendingSetpoints.set(room.id, { value: val, timerId: null, reqId, committed: false });
     card.querySelector(".setpoint-num")?.classList.add("is-pending");
     activeSliders.delete(room.id);
     sendRoomSetpoint(room.id, val, reqId);
@@ -326,6 +359,11 @@ function updateRoomCard(card, room) {
     card.querySelector('[data-field="floorTemp"]').textContent = fmtTemp(room.floorTemp);
   }
 
+  const pending = pendingSetpoints.get(room.id);
+  if (pending?.committed && typeof room.setpoint === "number" && Math.abs(room.setpoint - pending.value) < 0.05) {
+    cancelPendingSetpoint(room.id);
+  }
+
   if (!activeSliders.has(room.id) && !pendingSetpoints.has(room.id)) {
     card.querySelector('[data-field="setpoint"]').textContent = fmtTemp(room.setpoint);
     card.querySelector(".setpoint-num")?.classList.remove("is-pending");
@@ -337,11 +375,15 @@ function updateRoomCard(card, room) {
 }
 
 async function sendRoomMode(roomId, home) {
+  if (roomModeInFlight.has(roomId)) return;
+  roomModeInFlight.add(roomId);
   try {
     await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/mode`, { home });
     toast(`${roomId} set to ${home ? "Home" : "Away"}`);
   } catch (e) {
     toast(e.message, "err");
+  } finally {
+    roomModeInFlight.delete(roomId);
   }
 }
 
@@ -357,8 +399,10 @@ function cancelPendingSetpoint(roomId) {
 
 async function sendRoomSetpoint(roomId, value, reqId) {
   const rounded = Math.round(value * 10) / 10;
+  let succeeded = false;
   try {
     await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/setpoint`, { value: rounded });
+    succeeded = true;
     toast(`${roomId} setpoint -> ${rounded.toFixed(1)} °C`);
   } catch (e) {
     toast(e.message, "err");
@@ -375,9 +419,21 @@ async function sendRoomSetpoint(roomId, value, reqId) {
   } finally {
     const entry = pendingSetpoints.get(roomId);
     if (entry && entry.reqId === reqId) {
-      pendingSetpoints.delete(roomId);
-      const card = findRoomCard(roomId);
-      card?.querySelector(".setpoint-num")?.classList.remove("is-pending");
+      if (succeeded) {
+        // Hold briefly until SSE confirms the committed setpoint so an in-flight older SSE snapshot doesn't flicker.
+        entry.committed = true;
+        entry.timerId = setTimeout(() => {
+          const cur = pendingSetpoints.get(roomId);
+          if (cur && cur.reqId === reqId) {
+            cancelPendingSetpoint(roomId);
+            const latest = (getStateRef()?.rooms || []).find((r) => r.id === roomId);
+            const card = findRoomCard(roomId);
+            if (card && latest) updateRoomCard(card, latest);
+          }
+        }, COMMIT_GRACE_MS);
+      } else {
+        cancelPendingSetpoint(roomId);
+      }
     }
   }
 }

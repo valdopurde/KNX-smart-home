@@ -6,10 +6,10 @@ import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -92,6 +92,7 @@ public final class CoolingService implements AutoCloseable {
     private final FireplaceMonitorService fireplaceMonitor;
     private final Map<String, GaValueState> states;
     private final Runnable onStateChanged;
+    private volatile String lastPollError = null;
 
     public CoolingService(
             ValloxClient valloxClient,
@@ -114,17 +115,6 @@ public final class CoolingService implements AutoCloseable {
 
     public CoolingService(
             ValloxClient valloxClient,
-            Map<String, GaValueState> states,
-            Map<String, String> discoveredRoomNames,
-            ValloxEventLog eventLog,
-            SseHub sseHub,
-            Runnable onStateChanged
-    ) {
-        this(valloxClient, null, states, discoveredRoomNames, eventLog, sseHub, onStateChanged);
-    }
-
-    public CoolingService(
-            ValloxClient valloxClient,
             SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
@@ -134,7 +124,7 @@ public final class CoolingService implements AutoCloseable {
     ) {
         this.states = states;
         this.onStateChanged = onStateChanged;
-        this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, sseHub, onStateChanged);
+        this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, sseHub);
         this.fireplaceMonitor = new FireplaceMonitorService(gateway, smartPlugClient, onStateChanged);
         this.coolingControl = new CoolingControlService(gateway, fireplaceMonitor, states, discoveredRoomNames, onStateChanged);
     }
@@ -144,7 +134,6 @@ public final class CoolingService implements AutoCloseable {
     public ValloxClient client() { return gateway.client(); }
     public ValloxProtocol.ValloxData latestData() { return gateway.latestData(); }
     public Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
-    public Instant lastPlugPollAt() { return fireplaceMonitor.lastPlugPollAt(); }
     public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
     public boolean isFireplaceActive() { return gateway.isFireplaceActive(); }
     public boolean isRunning() { return gateway.isCoolingRunning(); }
@@ -152,35 +141,44 @@ public final class CoolingService implements AutoCloseable {
 
     public void pollQuietly() {
         try {
-            ValloxProtocol.ValloxData prev;
-            ValloxProtocol.ValloxData next;
-            boolean startedMonitoringExternally;
-            gateway.lock().lock();
-            try {
-                prev = gateway.latestData();
-                next = gateway.readTablesLocked();
+            record PollSnapshot(
+                    ValloxProtocol.ValloxData prev,
+                    ValloxProtocol.ValloxData next,
+                    boolean startedMonitoringExternally,
+                    boolean hadPollError
+            ) {}
+            PollSnapshot snap = gateway.inLock(() -> {
+                ValloxProtocol.ValloxData prev = gateway.latestData();
+                ValloxProtocol.ValloxData next = gateway.readTablesLocked();
                 gateway.updatePreviousProfileIfIdleLocked(next);
-                startedMonitoringExternally = fireplaceMonitor.syncAfterPollLocked(prev, next);
-            } finally {
-                gateway.lock().unlock();
-            }
-            gateway.recordReadEvent(next);
-            if (startedMonitoringExternally) {
+                boolean startedMonitoring = fireplaceMonitor.syncAfterPollLocked(prev, next);
+                boolean hadErr = this.lastPollError != null;
+                this.lastPollError = null;
+                return new PollSnapshot(prev, next, startedMonitoring, hadErr);
+            });
+            gateway.recordReadEvent(snap.next());
+            if (snap.startedMonitoringExternally()) {
                 LOG.info("Detected active Vallox Fireplace mode externally; starting 1-minute Shelly plug polling");
                 gateway.recordEvent("RX", "PLUG_POLL", "Fireplace active -> 1m plug poll",
                         "url=" + fireplaceMonitor.smartPlugClient().baseUrl());
             }
-            if (next.extraTimerMinutes() > 0 && anyRoomHeating(states)) {
+            if (snap.next().extraTimerMinutes() > 0 && anyRoomHeating(states)) {
                 coolingControl.stopCoolingAndRestorePreviousProfile("room entered heating mode");
                 return;
             }
-            if (startedMonitoringExternally || CoolingEvaluator.hasMeaningfulChange(prev, next)) {
+            if (snap.hadPollError() || snap.startedMonitoringExternally()
+                    || CoolingEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {
                 onStateChanged.run();
             }
         } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Vallox poll failed: " + ex.getMessage());
-            gateway.recordEvent("ERR", "READ_TABLES", "Poll failed", ex.getMessage());
-            onStateChanged.run();
+            String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            LOG.log(Level.WARNING, "Vallox poll failed: " + err);
+            gateway.recordEvent("ERR", "READ_TABLES", "Poll failed", err);
+            boolean errChanged = !Objects.equals(err, this.lastPollError);
+            this.lastPollError = err;
+            if (errChanged) {
+                onStateChanged.run();
+            }
         }
     }
 
@@ -188,12 +186,8 @@ public final class CoolingService implements AutoCloseable {
         return coolingControl.startCooling(COOLING_DURATION_MINUTES, "UI");
     }
 
-    public CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
+    CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
         return coolingControl.startCooling(durationMinutes, sourceLabel);
-    }
-
-    public TimerTriggerOutcome startCoolingFromTimer(String timerName, int durationMinutes) throws IOException {
-        return coolingControl.startCoolingFromTimer(timerName, durationMinutes, true);
     }
 
     TimerTriggerOutcome startCoolingFromTimer(
@@ -209,17 +203,22 @@ public final class CoolingService implements AutoCloseable {
             Integer supplyFanPct,
             Double targetTempC
     ) throws IOException {
-        return gateway.updateModeSettings(mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
-    }
-
-    public ValloxProtocol.ValloxData setHomeAwayTargetTemp(double rawTempC, String sourceLabel) throws IOException {
-        return gateway.setHomeAwayTargetTemp(rawTempC, sourceLabel, true);
+        ValloxGatewayService.SettingsUpdateResult res = gateway.updateModeSettings(
+                mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+        if (res.changed()) {
+            onStateChanged.run();
+        }
+        return res.data();
     }
 
     ValloxProtocol.ValloxData setHomeAwayTargetTemp(
             double rawTempC, String sourceLabel, boolean notifyOnChange
     ) throws IOException {
-        return gateway.setHomeAwayTargetTemp(rawTempC, sourceLabel, notifyOnChange);
+        ValloxGatewayService.SettingsUpdateResult res = gateway.setHomeAwayTargetTemp(rawTempC, sourceLabel);
+        if (notifyOnChange && res.changed()) {
+            onStateChanged.run();
+        }
+        return res.data();
     }
 
     public FireplaceStatus startFireplace() throws IOException {
@@ -238,11 +237,9 @@ public final class CoolingService implements AutoCloseable {
         fireplaceMonitor.pollSmartPlugForFireplace();
     }
 
-    public void onVentilationProfileSelected(boolean home) throws IOException {
-        gateway.lock().lock();
-        try {
+    public boolean onVentilationProfileSelected(boolean home) throws IOException {
+        return gateway.inLock(() -> {
             gateway.setPreviousProfileHomeLocked(home);
-            fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
             ValloxProtocol.ValloxData data = gateway.latestData();
             boolean stopExtra = data != null && data.extraTimerMinutes() > 0;
             boolean stopFireplace = data != null && data.isFireplaceActive();
@@ -261,53 +258,28 @@ public final class CoolingService implements AutoCloseable {
                         ? "Cooling & Fireplace"
                         : (stopExtra ? "Cooling" : "Fireplace");
                 gateway.writeAndRefreshLocked(writes, "Stop " + stoppedLabel + " -> " + profileName);
+                fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+                return true;
             }
-        } finally {
-            gateway.lock().unlock();
-        }
+            fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+            return false;
+        });
     }
 
-    public void enforceSafetyStopIfHeating() {
-        coolingControl.enforceSafetyStopIfHeating();
+    public boolean enforceSafetyStopIfHeating() {
+        return coolingControl.enforceSafetyStopIfHeating();
     }
 
     static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data) {
         return CoolingEvaluator.buildStartCoolingWrites(data, COOLING_DURATION_MINUTES);
     }
 
-    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
-        return CoolingEvaluator.buildStartCoolingWrites(data, durationMinutes);
-    }
-
     public CoolingStatus evaluate() {
         return coolingControl.evaluate();
     }
 
-    public static CoolingStatus evaluate(
-            ValloxProtocol.ValloxData vallox,
-            boolean valloxConnected,
-            Map<String, GaValueState> states,
-            Map<String, String> discoveredRoomNames
-    ) {
-        return CoolingEvaluator.evaluateCooling(vallox, valloxConnected, states, discoveredRoomNames);
-    }
-
     public FireplaceStatus evaluateFireplace() {
         return fireplaceMonitor.evaluate();
-    }
-
-    public static FireplaceStatus evaluateFireplace(ValloxProtocol.ValloxData vallox, boolean valloxConnected) {
-        return evaluateFireplace(vallox, valloxConnected, null, null, null);
-    }
-
-    public static FireplaceStatus evaluateFireplace(
-            ValloxProtocol.ValloxData vallox,
-            boolean valloxConnected,
-            Double lastPlugWatts,
-            String lastPlugPollAt,
-            String lastPlugError
-    ) {
-        return CoolingEvaluator.evaluateFireplace(vallox, valloxConnected, lastPlugWatts, lastPlugPollAt, lastPlugError);
     }
 
     public static boolean anyRoomHeating(Map<String, GaValueState> states) {

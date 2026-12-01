@@ -97,6 +97,11 @@ public final class ApartmentController implements AutoCloseable {
     );
 
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean tempLogFlushPending = new AtomicBoolean(false);
+    private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
+    private volatile long lastBroadcastTempLogRev = -1L;
     private volatile KnxTunnelClient knxTunnel;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
@@ -205,7 +210,12 @@ public final class ApartmentController implements AutoCloseable {
 
     private void sampleRoomTempsQuietly() {
         try {
-            if (roomTempLogService.recordFromStates(states, Instant.now())) {
+            RoomTemperatureLogService.RecordResult res =
+                    roomTempLogService.recordFromStates(states, Instant.now(), false);
+            if (res.newBucket()) {
+                scheduleTempLogFlush();
+            }
+            if (res.changed()) {
                 broadcastState();
             }
         } catch (Exception ex) {
@@ -215,15 +225,27 @@ public final class ApartmentController implements AutoCloseable {
 
     private void checkAppTimersQuietly() {
         ZonedDateTime now = ZonedDateTime.now();
-        try {
-            coolingTimerService.checkAndTriggerDueTimers(now);
-        } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Cooling timer scheduler error: " + ex.getMessage());
+        if (coolingTimerCheckInFlight.compareAndSet(false, true)) {
+            Thread.ofVirtual().name("knx-cooling-timer").start(() -> {
+                try {
+                    coolingTimerService.checkAndTriggerDueTimers(now);
+                } catch (Exception ex) {
+                    LOG.log(Level.WARNING, "Cooling timer scheduler error: " + ex.getMessage());
+                } finally {
+                    coolingTimerCheckInFlight.set(false);
+                }
+            });
         }
-        try {
-            valloxTempTimerService.checkAndTriggerDueTimers(now);
-        } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Vallox target temp timer scheduler error: " + ex.getMessage());
+        if (valloxTimerCheckInFlight.compareAndSet(false, true)) {
+            Thread.ofVirtual().name("knx-vallox-temp-timer").start(() -> {
+                try {
+                    valloxTempTimerService.checkAndTriggerDueTimers(now);
+                } catch (Exception ex) {
+                    LOG.log(Level.WARNING, "Vallox target temp timer scheduler error: " + ex.getMessage());
+                } finally {
+                    valloxTimerCheckInFlight.set(false);
+                }
+            });
         }
     }
 
@@ -286,34 +308,63 @@ public final class ApartmentController implements AutoCloseable {
                             roomTempLogService.recordFromStates(states, Instant.now(), !asyncSideEffects);
                     tempLogged = res.changed();
                     if (asyncSideEffects && res.newBucket()) {
-                        submitSideEffect("roomTempLog flush", roomTempLogService::flushIfDirty);
+                        scheduleTempLogFlush();
                     }
                 }
-                if (GroupAddressRegistry.GA_VENTILATION.equals(gaStr) && decoded instanceof Boolean ventHome) {
-                    Runnable ventTask = () -> {
+                boolean ventStoppedOverride = false;
+                if (frame.isIndication()
+                        && frame.apci() == CemiFrame.APCI_GROUP_WRITE
+                        && GroupAddressRegistry.GA_VENTILATION.equals(gaStr)
+                        && decoded instanceof Boolean ventHome) {
+                    if (asyncSideEffects) {
+                        submitSideEffect("ventilation profile sync", () -> {
+                            try {
+                                if (coolingService.onVentilationProfileSelected(ventHome)) {
+                                    broadcastState();
+                                }
+                            } catch (IOException ex) {
+                                LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
+                            }
+                        });
+                    } else {
                         try {
-                            coolingService.onVentilationProfileSelected(ventHome);
+                            ventStoppedOverride = coolingService.onVentilationProfileSelected(ventHome);
                         } catch (IOException ex) {
                             LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
                         }
-                    };
-                    if (asyncSideEffects) {
-                        submitSideEffect("ventilation profile sync", ventTask);
-                    } else {
-                        ventTask.run();
                     }
                 }
-                if (valueChanged) {
+                if (valueChanged
+                        && GroupAddressRegistry.isHeatingGa(gaStr)
+                        && Boolean.TRUE.equals(decoded)) {
                     if (asyncSideEffects) {
-                        submitSideEffect("cooling safety stop check", coolingService::enforceSafetyStopIfHeating);
+                        scheduleSafetyStopCheck();
                     } else {
                         coolingService.enforceSafetyStopIfHeating();
                     }
                 }
-                if (valueChanged || tempLogged) {
+                if (valueChanged || tempLogged || ventStoppedOverride) {
                     broadcastState();
                 }
             }
+        }
+    }
+
+    private void scheduleTempLogFlush() {
+        if (tempLogFlushPending.compareAndSet(false, true)) {
+            submitSideEffect("roomTempLog flush", () -> {
+                tempLogFlushPending.set(false);
+                roomTempLogService.flushIfDirty();
+            });
+        }
+    }
+
+    private void scheduleSafetyStopCheck() {
+        if (safetyStopPending.compareAndSet(false, true)) {
+            submitSideEffect("cooling safety stop check", () -> {
+                safetyStopPending.set(false);
+                coolingService.enforceSafetyStopIfHeating();
+            });
         }
     }
 
@@ -329,8 +380,10 @@ public final class ApartmentController implements AutoCloseable {
                     LOG.log(Level.WARNING, "Async side effect (" + name + ") failed: " + ex.getMessage());
                 }
             });
-        } catch (RuntimeException ignored) {
-            // Shutting down
+        } catch (RuntimeException ex) {
+            if (!sideEffectExecutor.isShutdown()) {
+                LOG.log(Level.WARNING, "Rejected async side effect (" + name + "): " + ex.getMessage());
+            }
         }
     }
 
@@ -431,7 +484,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public ValloxProtocol.ValloxData setValloxHomeAwayTargetTemp(double targetTempC) throws IOException {
-        return coolingService.setHomeAwayTargetTemp(targetTempC, "Settings UI");
+        return coolingService.setHomeAwayTargetTemp(targetTempC, "Settings UI", true);
     }
 
     public ValloxProtocol.ValloxData updateValloxModeSettings(
@@ -504,7 +557,13 @@ public final class ApartmentController implements AutoCloseable {
         if (!sseHub.hasClients()) {
             return;
         }
-        sseHub.broadcast("state", Json.stringify(snapshotBuilder.build(false), 8192));
+        long tempRev = roomTempLogService.revision();
+        boolean includeTempLog = tempRev != lastBroadcastTempLogRev;
+        String payload = Json.stringify(snapshotBuilder.build(false, includeTempLog), includeTempLog ? 65536 : 8192);
+        if (includeTempLog) {
+            lastBroadcastTempLogRev = tempRev;
+        }
+        sseHub.broadcast("state", payload);
     }
 
     private void broadcastTelegram(TelegramLog.TelegramRecord rec) {
@@ -516,19 +575,9 @@ public final class ApartmentController implements AutoCloseable {
 
     @Override
     public void close() {
-        runQuietly("timerScheduler", timerScheduler::shutdownNow);
-        runQuietly("pollScheduler", pollScheduler::shutdownNow);
-        runQuietly("sideEffectExecutor", () -> {
-            sideEffectExecutor.shutdown();
-            try {
-                if (!sideEffectExecutor.awaitTermination(2, TimeUnit.SECONDS)) {
-                    sideEffectExecutor.shutdownNow();
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                sideEffectExecutor.shutdownNow();
-            }
-        });
+        shutdownExecutor("timerScheduler", timerScheduler);
+        shutdownExecutor("pollScheduler", pollScheduler);
+        shutdownExecutor("sideEffectExecutor", sideEffectExecutor);
         runQuietly("coolingService", coolingService::close);
         KnxTunnelClient tunnel = this.knxTunnel;
         if (tunnel != null) {
@@ -536,10 +585,24 @@ public final class ApartmentController implements AutoCloseable {
         }
         runQuietly("baosPoller", baosPoller::close);
         if (sharedHttpClient != null) {
-            runQuietly("sharedHttpClient", sharedHttpClient::close);
+            runQuietly("sharedHttpClient", () -> HttpClients.close(sharedHttpClient));
         }
         runQuietly("roomTempLogService", roomTempLogService::close);
         runQuietly("stateStore", stateStore::close);
+    }
+
+    private static void shutdownExecutor(String name, ExecutorService executor) {
+        runQuietly(name, () -> {
+            executor.shutdown();
+            try {
+                if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                executor.shutdownNow();
+            }
+        });
     }
 
     private static void runQuietly(String name, Runnable action) {

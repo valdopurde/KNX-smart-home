@@ -126,7 +126,7 @@ final class CoolingEvaluator {
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames
     ) {
-        if (vallox != null && vallox.extraTimerMinutes() > 0) {
+        if (valloxConnected && vallox != null && vallox.extraTimerMinutes() > 0) {
             boolean indefinite = vallox.isExtraIndefinite();
             int mins = vallox.extraTimerMinutes();
             String label = indefinite ? "Cooling" : ("Cooling " + mins + "min");
@@ -166,17 +166,17 @@ final class CoolingEvaluator {
             String lastPlugError
     ) {
         int configured = resolveFireplaceDuration(vallox);
-        if (vallox != null && vallox.isFireplaceActive()) {
+        if (!valloxConnected || vallox == null) {
+            return new CoolingService.FireplaceStatus(CoolingService.STATE_DISABLED, 0, false, configured,
+                    "Fireplace", "Vallox ventilation data is missing",
+                    lastPlugWatts, lastPlugPollAt, lastPlugError);
+        }
+        if (vallox.isFireplaceActive()) {
             boolean indefinite = vallox.isFireplaceIndefinite();
             int mins = vallox.fireplaceTimerMinutes();
             String label = indefinite ? "Fireplace" : ("Fireplace " + mins + "min");
             return new CoolingService.FireplaceStatus(CoolingService.STATE_RUNNING, mins, indefinite, configured,
                     label, null, lastPlugWatts, lastPlugPollAt, lastPlugError);
-        }
-        if (!valloxConnected || vallox == null) {
-            return new CoolingService.FireplaceStatus(CoolingService.STATE_DISABLED, 0, false, configured,
-                    "Fireplace", "Vallox ventilation data is missing",
-                    lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
         return new CoolingService.FireplaceStatus(CoolingService.STATE_ENABLED, 0, false, configured,
                 "Fireplace", null, lastPlugWatts, lastPlugPollAt, lastPlugError);
@@ -191,7 +191,7 @@ final class CoolingEvaluator {
 
     static boolean anyRoomHeating(Map<String, GaValueState> states) {
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
-            if (Boolean.TRUE.equals(boolVal(states, rd.heatingGa()))) {
+            if (Boolean.TRUE.equals(GaValueState.boolVal(states, rd.heatingGa()))) {
                 return true;
             }
         }
@@ -243,16 +243,6 @@ final class CoolingEvaluator {
                 || a.rhPct() != b.rhPct();
     }
 
-    static Boolean boolVal(Map<String, GaValueState> states, String ga) {
-        GaValueState st = states.get(ga);
-        return (st != null && st.value() instanceof Boolean b) ? b : null;
-    }
-
-    static Double doubleVal(Map<String, GaValueState> states, String ga) {
-        GaValueState st = states.get(ga);
-        return (st != null && st.value() instanceof Number n) ? n.doubleValue() : null;
-    }
-
     private static int validateFanPct(String label, int pct, int min, int max) {
         if (pct < min || pct > max) {
             throw new IllegalArgumentException(label + " must be between " + min + "% and " + max + "%");
@@ -270,16 +260,16 @@ final class CoolingEvaluator {
         boolean hasFloor = rd.hasFloorSensor();
         String name = discoveredRoomNames.getOrDefault(room.id(), room.displayName());
 
-        Boolean heating = boolVal(states, rd.heatingGa());
+        Boolean heating = GaValueState.boolVal(states, rd.heatingGa());
         if (heating == null) {
             reasons.add(name + " heating status is missing");
         } else if (heating) {
             reasons.add(name + " is in heating mode");
         }
 
-        Double air = doubleVal(states, rd.airTempGa());
-        Double floor = hasFloor ? doubleVal(states, rd.floorTempGa()) : null;
-        Double sp = doubleVal(states, rd.setpointGa());
+        Double air = GaValueState.doubleVal(states, rd.airTempGa());
+        Double floor = hasFloor ? GaValueState.doubleVal(states, rd.floorTempGa()) : null;
+        Double sp = GaValueState.doubleVal(states, rd.setpointGa());
 
         boolean missingTempOrSetpoint = false;
         if (air == null) {

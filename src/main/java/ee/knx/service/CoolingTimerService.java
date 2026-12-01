@@ -2,7 +2,6 @@ package ee.knx.service;
 
 import ee.knx.model.CoolingTimer;
 
-import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -101,10 +100,6 @@ public final class CoolingTimerService {
             }
             return new LocalWeeklyTimerService.TriggerOutcome(outcome.started(), outcome.message());
         });
-    }
-
-    public static String toDayKey(DayOfWeek dow) {
-        return WeeklySchedule.toDayKey(dow);
     }
 
     private static WeeklySchedule.ValidatedCommon validate(

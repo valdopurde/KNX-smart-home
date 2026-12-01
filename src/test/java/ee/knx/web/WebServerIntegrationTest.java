@@ -48,7 +48,7 @@ class WebServerIntegrationTest {
 
             for (String asset : List.of("/favicon.svg", "/css/base.css", "/css/dashboard.css", "/css/views.css",
                     "/js/main.js", "/js/api.js", "/js/ui.js", "/js/dashboard.js", "/js/settings.js",
-                    "/js/schedule-data.js", "/js/schedule-chart.js", "/js/timer-modal.js",
+                    "/js/schedule-data.js", "/js/schedule-chart.js", "/js/timer-kinds.js", "/js/timer-modal.js",
                     "/js/timers.js", "/js/gateway-info.js", "/js/bus-monitor.js")) {
                 HttpResponse<String> assetResp = http.send(
                         HttpRequest.newBuilder(URI.create(base + asset)).GET().build(),

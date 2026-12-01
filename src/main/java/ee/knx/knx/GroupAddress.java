@@ -12,7 +12,10 @@ public record GroupAddress(int main, int middle, int sub) {
     }
 
     public static GroupAddress parse(String ga) {
-        String[] parts = ga.trim().split("/");
+        if (ga == null) {
+            throw new IllegalArgumentException("Group address must not be null");
+        }
+        String[] parts = ga.trim().split("/", -1);
         if (parts.length != 3) {
             throw new IllegalArgumentException("Invalid 3-level group address: " + ga);
         }

@@ -163,13 +163,24 @@ public final class ValloxProtocol {
         }
         int n = registerValues.size();
         int totalWords = 3 + 2 * n;
+        if (totalWords * 2 > 65_535) {
+            throw new IllegalArgumentException("Too many register writes in one frame: " + n);
+        }
         int[] words = new int[totalWords];
         words[0] = (totalWords - 1) & 0xFFFF;
         words[1] = CMD_WRITE_DATA;
         int idx = 2;
         for (Map.Entry<Integer, Integer> entry : registerValues.entrySet()) {
-            words[idx++] = entry.getKey() & 0xFFFF;
-            words[idx++] = entry.getValue() & 0xFFFF;
+            Integer addr = entry.getKey();
+            Integer val = entry.getValue();
+            if (addr == null || addr < 0 || addr > 0xFFFF) {
+                throw new IllegalArgumentException("Register address out of uint16 range: " + addr);
+            }
+            if (val == null || val < 0 || val > 0xFFFF) {
+                throw new IllegalArgumentException("Register value out of uint16 range: " + val);
+            }
+            words[idx++] = addr;
+            words[idx++] = val;
         }
         int sum = 0;
         for (int i = 0; i < totalWords - 1; i++) {
@@ -275,7 +286,11 @@ public final class ValloxProtocol {
         if (!Double.isFinite(celsius)) {
             throw new IllegalArgumentException("Invalid temperature: " + celsius);
         }
-        return (int) Math.round((celsius + 273.15) * 100.0);
+        long ck = Math.round((celsius + 273.15) * 100.0);
+        if (ck < 0 || ck > 0xFFFF) {
+            throw new IllegalArgumentException("Temperature out of centi-Kelvin uint16 range: " + celsius);
+        }
+        return (int) ck;
     }
 
     public static double validateAndRoundTargetTempC(double rawTempC) {

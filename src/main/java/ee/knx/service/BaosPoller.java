@@ -82,10 +82,16 @@ final class BaosPoller implements AutoCloseable {
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             LOG.log(Level.WARNING, "BAOS REST poll failed: " + err);
-            boolean errorChanged = !Objects.equals(Boolean.FALSE, lastBaosConnected)
-                    || !Objects.equals(err, lastBaosError);
-            this.lastBaosConnected = Boolean.FALSE;
-            this.lastBaosError = err;
+            boolean errorChanged;
+            pollLock.lock();
+            try {
+                errorChanged = !Objects.equals(Boolean.FALSE, lastBaosConnected)
+                        || !Objects.equals(err, lastBaosError);
+                this.lastBaosConnected = Boolean.FALSE;
+                this.lastBaosError = err;
+            } finally {
+                pollLock.unlock();
+            }
             if (errorChanged) {
                 onStateChanged.run();
             }
@@ -97,9 +103,12 @@ final class BaosPoller implements AutoCloseable {
         if (client == null) {
             throw new IOException("BAOS REST client is not initialized");
         }
+        boolean stateChanged = false;
+        boolean connChanged;
+        boolean tempLogged = false;
+        boolean newBucket = false;
         pollLock.lock();
         try {
-            boolean stateChanged = false;
             if (!baosDiscovered) {
                 Map<Integer, BaosRestClient.BaosDatapoint> dps = client.discoverDatapoints();
                 updateDiscoveredWriteDps(dps);
@@ -116,18 +125,7 @@ final class BaosPoller implements AutoCloseable {
                 stateChanged = true;
             }
             Map<Integer, Object> values = client.readAllValues();
-            for (Map.Entry<Integer, Object> entry : values.entrySet()) {
-                GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(entry.getKey());
-                if (spec == null || entry.getValue() == null) continue;
-                Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), entry.getValue());
-                if (normalized != null) {
-                    GaValueState st = states.get(spec.ga());
-                    if (st != null && (!normalized.equals(st.value()) || st.updatedAt() == null)) {
-                        st.update(normalized, "1.1.2 (DP " + entry.getKey() + ")", "BAOS_REST");
-                        stateChanged = true;
-                    }
-                }
-            }
+            stateChanged |= applyDatapointValuesLocked(values);
             try {
                 BaosRestClient.DeviceInfo prevInfo = this.deviceInfo;
                 BaosRestClient.DeviceInfo nextInfo = client.getDeviceInfo();
@@ -142,17 +140,63 @@ final class BaosPoller implements AutoCloseable {
             } catch (IOException ex) {
                 LOG.log(Level.FINE, "Optional BAOS device/timers fetch failed: " + ex.getMessage());
             }
-            boolean connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
+            connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
             this.lastBaosConnected = Boolean.TRUE;
             this.lastBaosError = null;
-            boolean tempLogged = roomTempLogService.recordFromStates(states, Instant.now());
-            if (stateChanged || connChanged || tempLogged) {
-                coolingService.enforceSafetyStopIfHeating();
-                onStateChanged.run();
-            }
+            RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(states, Instant.now(), false);
+            tempLogged = res.changed();
+            newBucket = res.newBucket();
         } finally {
             pollLock.unlock();
         }
+        if (newBucket) {
+            roomTempLogService.flushIfDirty();
+        }
+        boolean stoppedCooling = coolingService.enforceSafetyStopIfHeating();
+        if (!stoppedCooling && (stateChanged || connChanged || tempLogged)) {
+            onStateChanged.run();
+        }
+    }
+
+    private boolean applyDatapointValuesLocked(Map<Integer, Object> values) {
+        if (values == null || values.isEmpty()) {
+            return false;
+        }
+        // Pick one canonical DP per GA (preferring status/last DP in spec.baosDps) so paired DPs cannot oscillate.
+        Map<String, Integer> chosenDpByGa = new LinkedHashMap<>();
+        for (Integer dpId : values.keySet()) {
+            GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(dpId);
+            if (spec == null || values.get(dpId) == null) continue;
+            String ga = spec.ga();
+            Integer existingDp = chosenDpByGa.get(ga);
+            if (existingDp == null) {
+                chosenDpByGa.put(ga, dpId);
+            } else {
+                List<Integer> dps = spec.baosDps();
+                int existingIdx = dps.indexOf(existingDp);
+                int candidateIdx = dps.indexOf(dpId);
+                if (candidateIdx > existingIdx) {
+                    chosenDpByGa.put(ga, dpId);
+                }
+            }
+        }
+        boolean changed = false;
+        for (Map.Entry<String, Integer> entry : chosenDpByGa.entrySet()) {
+            String ga = entry.getKey();
+            int dpId = entry.getValue();
+            GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
+            Object rawVal = values.get(dpId);
+            if (spec == null || rawVal == null) continue;
+            Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), rawVal);
+            if (normalized != null) {
+                GaValueState st = states.get(ga);
+                if (st != null && (!normalized.equals(st.value()) || st.updatedAt() == null)) {
+                    st.update(normalized, "1.1.2 (DP " + dpId + ")", "BAOS_REST");
+                    changed = true;
+                }
+            }
+        }
+        return changed;
     }
 
     private void updateDiscoveredWriteDps(Map<Integer, BaosRestClient.BaosDatapoint> dps) {

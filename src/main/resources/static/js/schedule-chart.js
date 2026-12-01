@@ -30,10 +30,14 @@ const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 let lastObservedTodayKey = JS_DAY_TO_KEY[new Date().getDay()];
 let selectedScheduleDay = lastObservedTodayKey;
 const hiddenScheduleRooms = new Set();
-let lastScheduleSig = null;
+let lastBaseSig = null;
+let lastNowSig = null;
+let lastLegendSig = null;
 let scheduleSeriesCache = [];
 let scheduleCoolingCache = [];
 let scheduleScaleCache = null;
+let lastHoverClientX = null;
+let activeHoverUpdater = null;
 let getStateRef = () => null;
 
 function todayDayKey() {
@@ -41,7 +45,9 @@ function todayDayKey() {
 }
 
 export function invalidateScheduleChart() {
-  lastScheduleSig = null;
+  lastBaseSig = null;
+  lastNowSig = null;
+  lastLegendSig = null;
 }
 
 function nowMinutes() {
@@ -65,30 +71,67 @@ function rerenderFromState() {
   renderScheduleChartFromState(getStateRef());
 }
 
-function renderScheduleDayPills() {
+function getVisibleSeries(series, actualHidden) {
+  return series.filter((s) =>
+    !s.hidden && (s.effectiveSegments.length > 0 || (!actualHidden && (s.tempSeries?.points?.length || 0) > 0))
+  );
+}
+
+function computeYDomain(visibleSeries, actualHidden) {
+  let minT = Infinity;
+  let maxT = -Infinity;
+  for (const s of visibleSeries) {
+    for (const seg of [...s.scheduledSegments, ...s.effectiveSegments]) {
+      if (seg.temp < minT) minT = seg.temp;
+      if (seg.temp > maxT) maxT = seg.temp;
+    }
+    if (!actualHidden && s.tempSeries?.points) {
+      for (const pt of s.tempSeries.points) {
+        if (pt.temp < minT) minT = pt.temp;
+        if (pt.temp > maxT) maxT = pt.temp;
+      }
+    }
+  }
+  if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
+    minT = 18;
+    maxT = 25;
+  }
+  const yMin = Math.min(33, Math.max(4, Math.floor(minT - 1)));
+  const yMax = Math.min(35, Math.max(yMin + 2, Math.ceil(maxT + 1)));
+  return { yMin, yMax };
+}
+
+function renderDayPills(today) {
   const wrap = $("schedule-day-pills");
   if (!wrap) return;
-  const today = todayDayKey();
-  wrap.innerHTML = ALL_DAYS.map((d) => {
-    const cls = [
-      "schedule-day-btn",
-      d === selectedScheduleDay ? "active" : "",
-      d === today ? "is-today" : ""
-    ].filter(Boolean).join(" ");
-    return `<button type="button" class="${cls}" data-sched-day="${d}" title="${d === today ? DAY_LABELS[d] + " (Today)" : DAY_LABELS[d]}">${DAY_LABELS[d]}</button>`;
-  }).join("");
-  wrap.querySelectorAll("[data-sched-day]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      selectedScheduleDay = btn.dataset.schedDay;
-      lastScheduleSig = null;
-      rerenderFromState();
+  let buttons = wrap.querySelectorAll("[data-sched-day]");
+  if (buttons.length !== ALL_DAYS.length) {
+    wrap.innerHTML = ALL_DAYS.map((d) =>
+      `<button type="button" class="schedule-day-btn" data-sched-day="${d}"></button>`
+    ).join("");
+    buttons = wrap.querySelectorAll("[data-sched-day]");
+    buttons.forEach((btn) => {
+      btn.textContent = DAY_LABELS[btn.dataset.schedDay];
+      btn.addEventListener("click", () => {
+        selectedScheduleDay = btn.dataset.schedDay;
+        lastBaseSig = null;
+        lastNowSig = null;
+        rerenderFromState();
+      });
     });
+  }
+  buttons.forEach((btn) => {
+    const d = btn.dataset.schedDay;
+    btn.classList.toggle("active", d === selectedScheduleDay);
+    btn.classList.toggle("is-today", d === today);
+    btn.title = d === today ? `${DAY_LABELS[d]} (Today)` : DAY_LABELS[d];
   });
 }
 
 function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false }) {
   const btn = document.createElement("button");
   btn.type = "button";
+  btn.dataset.legendId = toggleId;
   btn.className = "legend-chip" + (hidden ? " off" : "");
   const iconHtml = dotted
     ? `<span class="legend-dots"></span>`
@@ -100,10 +143,154 @@ function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted 
   btn.addEventListener("click", () => {
     if (hiddenScheduleRooms.has(toggleId)) hiddenScheduleRooms.delete(toggleId);
     else hiddenScheduleRooms.add(toggleId);
-    lastScheduleSig = null;
+    lastBaseSig = null;
+    lastNowSig = null;
     rerenderFromState();
   });
   return btn;
+}
+
+function renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempPoints, enabledCoolingCount, coolingHidden) {
+  const items = series.map((s) => ({
+    toggleId: s.room.id,
+    label: s.room.name,
+    hidden: s.hidden,
+    swatchColor: s.color,
+    dotted: false
+  }));
+  if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
+    items.push({
+      toggleId: ACTUAL_TEMPS_ID,
+      label: "Actual (7d)",
+      hidden: actualHidden,
+      swatchColor: null,
+      dotted: true
+    });
+  }
+  if (enabledCoolingCount > 0) {
+    items.push({
+      toggleId: "cooling",
+      label: "Cooling",
+      hidden: coolingHidden,
+      swatchColor: COOLING_COLOR,
+      dotted: false
+    });
+  }
+
+  const structSig = items.map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}`).join("|");
+  if (structSig === lastLegendSig) {
+    for (const item of items) {
+      const btn = [...legendEl.children].find((el) => el.dataset.legendId === item.toggleId);
+      if (btn) btn.classList.toggle("off", item.hidden);
+    }
+    return;
+  }
+  lastLegendSig = structSig;
+  legendEl.innerHTML = "";
+  for (const item of items) {
+    legendEl.appendChild(createLegendChip(item));
+  }
+}
+
+function renderGridSvg(scale, series) {
+  const { W, H, padL, padR, padT, plotH, yMin, yMax, xOf, yOf } = scale;
+  const parts = ["<defs>"];
+  for (const s of series) {
+    parts.push(`
+      <linearGradient id="grad-${escapeHtml(s.room.id)}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${s.color}" stop-opacity="0.16"/>
+        <stop offset="100%" stop-color="${s.color}" stop-opacity="0.01"/>
+      </linearGradient>
+    `);
+  }
+  parts.push("</defs>");
+
+  const ySpan = yMax - yMin;
+  const yStep = ySpan > 14 ? 4 : (ySpan > 8 ? 2 : 1);
+  for (let t = yMin; t <= yMax; t += yStep) {
+    const y = yOf(t).toFixed(1);
+    parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
+    parts.push(`<text class="chart-axis-text" x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
+  }
+
+  const hourStep = W < 460 ? 6 : 3;
+  for (let h = 0; h <= 24; h += hourStep) {
+    const x = xOf(h * 60).toFixed(1);
+    parts.push(`<line class="chart-grid" x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}"/>`);
+    const anchor = h === 0 ? "start" : (h === 24 ? "end" : "middle");
+    parts.push(`<text class="chart-axis-text" x="${x}" y="${H - 7}" text-anchor="${anchor}">${String(h).padStart(2, "0")}:00</text>`);
+  }
+  return parts;
+}
+
+function renderSeriesSvg(scale, visibleSeries, coolingWindows, coolingHidden, actualHidden) {
+  const { W, H, padT, plotH, xOf, yOf } = scale;
+  const parts = [];
+
+  if (!coolingHidden && coolingWindows.length > 0) {
+    for (const cw of coolingWindows) {
+      const x1 = xOf(cw.start);
+      const x2 = xOf(cw.end);
+      const rectW = Math.max(4, x2 - x1);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.16" rx="3"/>`);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}" rx="2"/>`);
+      parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${COOLING_COLOR}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>`);
+    }
+  }
+
+  if (!visibleSeries.length && (!coolingWindows.length || coolingHidden)) {
+    parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
+    return parts;
+  }
+
+  for (const s of visibleSeries) {
+    if (s.effectiveSegments.length > 0) {
+      parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
+      if (s.effectiveSegments !== s.scheduledSegments) {
+        parts.push(`<path d="${stepPathFromSegments(s.scheduledSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
+      }
+      const dashAttr = s.timerCount === 0 ? ` stroke-dasharray="6 4"` : "";
+      parts.push(`<path d="${stepPathFromSegments(s.effectiveSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
+      for (const ev of s.transitions) {
+        parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"/>`);
+      }
+    }
+    if (!actualHidden && s.tempSeries?.runs?.length) {
+      for (const run of s.tempSeries.runs) {
+        if (run.length === 1) {
+          parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOf(run[0].temp).toFixed(1)}" r="3" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
+        } else {
+          parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-dasharray="2 4.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>`);
+        }
+      }
+      const lastPt = s.tempSeries.points[s.tempSeries.points.length - 1];
+      if (lastPt) {
+        parts.push(`<circle cx="${xOf(lastPt.min).toFixed(1)}" cy="${yOf(lastPt.temp).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2"/>`);
+      }
+    }
+  }
+  return parts;
+}
+
+function renderNowMarkerSvg(scale, visibleSeries, isToday, curMin) {
+  if (!isToday || !scale) return "";
+  const { W, padL, padR, padT, plotW, plotH, xOf, yOf } = scale;
+  const rawNowX = xOf(curMin);
+  const nowX = rawNowX.toFixed(1);
+  const nowTagX = (plotW > 68
+    ? Math.min(W - padR - 34, Math.max(padL + 34, rawNowX))
+    : rawNowX).toFixed(1);
+  const parts = [
+    `<line class="chart-now-line" x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH}"/>`,
+    `<text class="chart-now-tag" x="${nowTagX}" y="${padT - 5}" text-anchor="middle">NOW ${fmtMinutes(curMin)}</text>`
+  ];
+  for (const s of visibleSeries) {
+    const seg = valueAtMinute(s.effectiveSegments, curMin);
+    if (seg) {
+      parts.push(`<circle cx="${nowX}" cy="${yOf(seg.temp).toFixed(1)}" r="4.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="2"/>`);
+    }
+  }
+  return parts.join("");
 }
 
 export function renderScheduleChart(
@@ -132,12 +319,11 @@ export function renderScheduleChart(
   const cutoffBucket = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 600000);
 
   const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
-  const sig = JSON.stringify({
+  const baseSig = JSON.stringify({
     W,
     H,
     day: selectedScheduleDay,
     today,
-    nowBucket: isToday ? curMin : -1,
     cutoffBucket,
     hidden: [...hiddenScheduleRooms].sort(),
     rooms: (rooms || []).map((r) => [r.id, r.name, r.setpoint]),
@@ -151,13 +337,29 @@ export function renderScheduleChart(
     valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null],
     tempLogMeta: [roomTempLog?.length || 0, lastLogEntry]
   });
-  if (sig === lastScheduleSig) return;
-  lastScheduleSig = sig;
+  const nowSig = isToday ? `${selectedScheduleDay}:${curMin}` : "not-today";
+  const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+
+  if (baseSig === lastBaseSig) {
+    if (nowSig === lastNowSig) return;
+    lastNowSig = nowSig;
+    const nowLayer = svg.querySelector("#chart-now-layer");
+    if (nowLayer && scheduleScaleCache) {
+      const visible = getVisibleSeries(scheduleSeriesCache, actualHidden);
+      nowLayer.innerHTML = renderNowMarkerSvg(scheduleScaleCache, visible, isToday, curMin);
+      if (lastHoverClientX !== null && activeHoverUpdater) {
+        activeHoverUpdater(lastHoverClientX);
+      }
+      return;
+    }
+  }
+
+  lastBaseSig = baseSig;
+  lastNowSig = nowSig;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
-  renderScheduleDayPills();
+  renderDayPills(today);
 
-  const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
   const series = (rooms || []).map((room, idx) => {
     const color = ROOM_COLORS[room.id] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length];
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
@@ -181,158 +383,34 @@ export function renderScheduleChart(
   const enabledCoolingCount = (coolingTimers || []).filter((t) => t.enabled === true).length;
   scheduleCoolingCache = coolingHidden ? [] : coolingWindows;
 
-  legendEl.innerHTML = "";
-  for (const s of series) {
-    legendEl.appendChild(createLegendChip({
-      toggleId: s.room.id,
-      label: s.room.name,
-      hidden: s.hidden,
-      swatchColor: s.color
-    }));
-  }
-
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
-  if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
-    legendEl.appendChild(createLegendChip({
-      toggleId: ACTUAL_TEMPS_ID,
-      label: "Actual (7d)",
-      hidden: actualHidden,
-      dotted: true
-    }));
-  }
+  renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempPoints, enabledCoolingCount, coolingHidden);
 
-  if (enabledCoolingCount > 0) {
-    legendEl.appendChild(createLegendChip({
-      toggleId: "cooling",
-      label: "Cooling",
-      hidden: coolingHidden,
-      swatchColor: COOLING_COLOR
-    }));
-  }
-
-  const visibleSeries = series.filter((s) =>
-    !s.hidden && (s.effectiveSegments.length > 0 || (!actualHidden && (s.tempSeries?.points?.length || 0) > 0))
-  );
+  const visibleSeries = getVisibleSeries(series, actualHidden);
   const padL = 40;
   const padR = 14;
   const padT = 20;
   const padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-
-  let minT = Infinity;
-  let maxT = -Infinity;
-  for (const s of visibleSeries) {
-    for (const seg of [...s.scheduledSegments, ...s.effectiveSegments]) {
-      if (seg.temp < minT) minT = seg.temp;
-      if (seg.temp > maxT) maxT = seg.temp;
-    }
-    if (!actualHidden && s.tempSeries?.points) {
-      for (const pt of s.tempSeries.points) {
-        if (pt.temp < minT) minT = pt.temp;
-        if (pt.temp > maxT) maxT = pt.temp;
-      }
-    }
-  }
-  if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
-    minT = 18;
-    maxT = 25;
-  }
-  const yMin = Math.min(33, Math.max(4, Math.floor(minT - 1)));
-  const yMax = Math.min(35, Math.max(yMin + 2, Math.ceil(maxT + 1)));
-
+  const { yMin, yMax } = computeYDomain(visibleSeries, actualHidden);
   const xOf = (min) => padL + (min / 1440) * plotW;
   const yOf = (temp) => padT + ((yMax - temp) / (yMax - yMin)) * plotH;
   scheduleScaleCache = { W, H, padL, padR, padT, padB, plotW, plotH, yMin, yMax, xOf, yOf };
 
-  const parts = ["<defs>"];
-  for (const s of series) {
-    parts.push(`
-      <linearGradient id="grad-${escapeHtml(s.room.id)}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${s.color}" stop-opacity="0.16"/>
-        <stop offset="100%" stop-color="${s.color}" stop-opacity="0.01"/>
-      </linearGradient>
-    `);
-  }
-  parts.push("</defs>");
-
-  const ySpan = yMax - yMin;
-  const yStep = ySpan > 14 ? 4 : (ySpan > 8 ? 2 : 1);
-  for (let t = yMin; t <= yMax; t += yStep) {
-    const y = yOf(t).toFixed(1);
-    parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
-    parts.push(`<text class="chart-axis-text" x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
-  }
-
-  const hourStep = W < 460 ? 6 : 3;
-  for (let h = 0; h <= 24; h += hourStep) {
-    const x = xOf(h * 60).toFixed(1);
-    parts.push(`<line class="chart-grid" x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}"/>`);
-    const anchor = h === 0 ? "start" : (h === 24 ? "end" : "middle");
-    parts.push(`<text class="chart-axis-text" x="${x}" y="${H - 7}" text-anchor="${anchor}">${String(h).padStart(2, "0")}:00</text>`);
-  }
-
-  if (!coolingHidden && coolingWindows.length > 0) {
-    for (const cw of coolingWindows) {
-      const x1 = xOf(cw.start);
-      const x2 = xOf(cw.end);
-      const rectW = Math.max(4, x2 - x1);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.16" rx="3"/>`);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}" rx="2"/>`);
-      parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${COOLING_COLOR}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>`);
-    }
-  }
-
-  if (!visibleSeries.length && (!coolingWindows.length || coolingHidden)) {
-    parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
-  } else {
-    for (const s of visibleSeries) {
-      if (s.effectiveSegments.length > 0) {
-        parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
-        if (s.effectiveSegments !== s.scheduledSegments) {
-          parts.push(`<path d="${stepPathFromSegments(s.scheduledSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
-        }
-        const dashAttr = s.timerCount === 0 ? ` stroke-dasharray="6 4"` : "";
-        parts.push(`<path d="${stepPathFromSegments(s.effectiveSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
-        for (const ev of s.transitions) {
-          parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"/>`);
-        }
-      }
-      if (!actualHidden && s.tempSeries?.runs?.length) {
-        for (const run of s.tempSeries.runs) {
-          if (run.length === 1) {
-            parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOf(run[0].temp).toFixed(1)}" r="3" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
-          } else {
-            parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-dasharray="2 4.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>`);
-          }
-        }
-        const lastPt = s.tempSeries.points[s.tempSeries.points.length - 1];
-        if (lastPt) {
-          parts.push(`<circle cx="${xOf(lastPt.min).toFixed(1)}" cy="${yOf(lastPt.temp).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2"/>`);
-        }
-      }
-    }
-  }
-
-  if (isToday) {
-    const rawNowX = xOf(curMin);
-    const nowX = rawNowX.toFixed(1);
-    const nowTagX = (plotW > 68
-      ? Math.min(W - padR - 34, Math.max(padL + 34, rawNowX))
-      : rawNowX).toFixed(1);
-    parts.push(`<line class="chart-now-line" x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH}"/>`);
-    parts.push(`<text class="chart-now-tag" x="${nowTagX}" y="${padT - 5}" text-anchor="middle">NOW ${fmtMinutes(curMin)}</text>`);
-    for (const s of visibleSeries) {
-      const seg = valueAtMinute(s.effectiveSegments, curMin);
-      if (seg) {
-        parts.push(`<circle cx="${nowX}" cy="${yOf(seg.temp).toFixed(1)}" r="4.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="2"/>`);
-      }
-    }
-  }
-
-  parts.push(`<g id="chart-hover-layer" style="display:none"></g>`);
+  const parts = [
+    ...renderGridSvg(scheduleScaleCache, series),
+    ...renderSeriesSvg(scheduleScaleCache, visibleSeries, coolingWindows, coolingHidden, actualHidden),
+    `<g id="chart-now-layer">${renderNowMarkerSvg(scheduleScaleCache, visibleSeries, isToday, curMin)}</g>`,
+    `<g id="chart-hover-layer" style="display:none"></g>`
+  ];
   svg.innerHTML = parts.join("");
-  $("schedule-tooltip")?.classList.add("hidden");
+
+  if (lastHoverClientX !== null && activeHoverUpdater) {
+    activeHoverUpdater(lastHoverClientX);
+  } else {
+    $("schedule-tooltip")?.classList.add("hidden");
+  }
 }
 
 export function initScheduleChart(getState) {
@@ -342,19 +420,31 @@ export function initScheduleChart(getState) {
   const tt = $("schedule-tooltip");
   if (!wrap || !svg || !tt) return;
 
+  function clearHover() {
+    lastHoverClientX = null;
+    const hoverLayer = svg.querySelector("#chart-hover-layer");
+    if (hoverLayer) hoverLayer.style.display = "none";
+    tt.classList.add("hidden");
+  }
+
   function updateHover(clientX) {
-    if (!scheduleScaleCache || !scheduleSeriesCache.length) return;
+    if (!scheduleScaleCache) return;
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return;
+
+    const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+    const visible = getVisibleSeries(scheduleSeriesCache, actualHidden);
+    if (!visible.length && !scheduleCoolingCache.length) {
+      clearHover();
+      return;
+    }
+
+    lastHoverClientX = clientX;
     const { W, padL, padT, plotW, plotH, xOf, yOf } = scheduleScaleCache;
     const svgX = ((clientX - rect.left) / rect.width) * W;
     const clampedX = Math.max(padL, Math.min(padL + plotW, svgX));
     let min = ((clampedX - padL) / plotW) * 1440;
 
-    const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
-    const visible = scheduleSeriesCache.filter((s) =>
-      !s.hidden && (s.effectiveSegments.length > 0 || (!actualHidden && (s.tempSeries?.points?.length || 0) > 0))
-    );
     let snapped = Math.round(min / 5) * 5;
     let bestSnapDist = 11;
     for (const s of visible) {
@@ -442,11 +532,7 @@ export function initScheduleChart(getState) {
     tt.style.left = `${Math.round(leftPx)}px`;
   }
 
-  function clearHover() {
-    const hoverLayer = svg.querySelector("#chart-hover-layer");
-    if (hoverLayer) hoverLayer.style.display = "none";
-    tt.classList.add("hidden");
-  }
+  activeHoverUpdater = updateHover;
 
   const CHART_TOUCH_THRESHOLD_PX = 10;
   let touchGesture = null;

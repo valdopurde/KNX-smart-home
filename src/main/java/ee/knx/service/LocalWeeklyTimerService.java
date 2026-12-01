@@ -174,32 +174,34 @@ final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
     }
 
     void checkAndTriggerDueTimers(ZonedDateTime now, TriggerAction<T> action) {
-        List<T> snapshot = this.timers;
-        if (snapshot.isEmpty()) {
-            return;
-        }
         String dayKey = WeeklySchedule.toDayKey(now.getDayOfWeek());
         int hour = now.getHour();
         int minute = now.getMinute();
-        String minuteKey = null;
+        String minuteKey = String.format(Locale.ROOT, "%04d-%02d-%02dT%02d:%02d",
+                now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
 
-        boolean anyTriggered = false;
-        for (T timer : snapshot) {
-            if (!timer.enabled()) continue;
-            if (timer.hour() != hour || timer.minute() != minute) continue;
-            if (!timer.daysOfWeek().contains(dayKey)) continue;
-
-            if (minuteKey == null) {
-                minuteKey = String.format(Locale.ROOT, "%04d-%02d-%02dT%02d:%02d",
-                        now.getYear(), now.getMonthValue(), now.getDayOfMonth(), hour, minute);
+        List<T> dueTimers;
+        synchronized (lock) {
+            if (timers.isEmpty()) {
+                return;
             }
+            dueTimers = new ArrayList<>();
+            for (T timer : timers) {
+                if (!timer.enabled()) continue;
+                if (timer.hour() != hour || timer.minute() != minute) continue;
+                if (!timer.daysOfWeek().contains(dayKey)) continue;
+                String prevKey = lastFiredMinuteKey.put(timer.id(), minuteKey);
+                if (!minuteKey.equals(prevKey)) {
+                    dueTimers.add(timer);
+                }
+            }
+        }
+        if (dueTimers.isEmpty()) {
+            return;
+        }
+
+        for (T timer : dueTimers) {
             int id = timer.id();
-            String prevKey = lastFiredMinuteKey.put(id, minuteKey);
-            if (minuteKey.equals(prevKey)) {
-                continue;
-            }
-
-            anyTriggered = true;
             try {
                 TriggerOutcome outcome = action.execute(timer);
                 recordTriggerIfPresent(id, new TriggerRecord(now.toInstant(), outcome.succeeded(), outcome.message()));
@@ -210,9 +212,7 @@ final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
                 log.log(Level.WARNING, entityLabel + " '" + timer.name() + "' failed: " + detail);
             }
         }
-        if (anyTriggered) {
-            onStateChanged.run();
-        }
+        onStateChanged.run();
     }
 
     private void advanceNextIdLocked(List<T> list) {

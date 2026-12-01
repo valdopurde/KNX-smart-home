@@ -70,14 +70,14 @@ java -jar target/knx-control.jar --demo --port 8080
    ```
 2. Copy the JAR and `secret.json` to the Pi:
    ```bash
-   ssh pi@<pi-ip> "sudo mkdir -p /opt/knx-control && sudo chown pi:pi /opt/knx-control"
-   scp target/knx-control.jar secret.json pi@<pi-ip>:/opt/knx-control/
-   ssh pi@<pi-ip> "chmod 600 /opt/knx-control/secret.json"
+   ssh valdo@<pi-ip> "sudo mkdir -p /opt/knx-control && sudo chown valdo:valdo /opt/knx-control"
+   scp target/knx-control.jar secret.json valdo@<pi-ip>:/opt/knx-control/
+   ssh valdo@<pi-ip> "chmod 600 /opt/knx-control/secret.json"
    ```
-3. Install and enable the `systemd` service (`deploy/knx-control.service`):
+3. Install and enable the `systemd` service (`deploy/knx-control.service`), which keeps `/opt/knx-control` read-only and persists state under `/var/lib/knx-control/` (`StateDirectory=knx-control`):
    ```bash
-   scp deploy/knx-control.service pi@<pi-ip>:/tmp/
-   ssh pi@<pi-ip> "sudo mv /tmp/knx-control.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now knx-control"
+   scp deploy/knx-control.service valdo@<pi-ip>:/tmp/
+   ssh valdo@<pi-ip> "sudo mv /tmp/knx-control.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now knx-control"
    ```
 4. Check status/logs:
    ```bash

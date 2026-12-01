@@ -1,6 +1,7 @@
 package ee.knx.knx;
 
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * KNX cEMI L_Data frame builder and parser (L_Data.req=0x11, L_Data.ind=0x29, L_Data.con=0x2E).
@@ -14,6 +15,45 @@ public record CemiFrame(
         int apciSmall,
         byte[] payload
 ) {
+    public CemiFrame {
+        payload = payload != null ? payload.clone() : new byte[0];
+    }
+
+    @Override
+    public byte[] payload() {
+        return payload.clone();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof CemiFrame other
+                && messageCode == other.messageCode
+                && confirmError == other.confirmError
+                && Objects.equals(source, other.source)
+                && Objects.equals(destination, other.destination)
+                && apci == other.apci
+                && apciSmall == other.apciSmall
+                && Arrays.equals(payload, other.payload);
+    }
+
+    @Override
+    public int hashCode() {
+        int h = Objects.hash(messageCode, confirmError, source, destination, apci, apciSmall);
+        return 31 * h + Arrays.hashCode(payload);
+    }
+
+    @Override
+    public String toString() {
+        return "CemiFrame["
+                + "messageCode=" + messageCode
+                + ", confirmError=" + confirmError
+                + ", source=" + source
+                + ", destination=" + destination
+                + ", apci=" + apci
+                + ", apciSmall=" + apciSmall
+                + ", payload=" + Arrays.toString(payload)
+                + ']';
+    }
     public static final int L_DATA_REQ = 0x11;
     public static final int L_DATA_IND = 0x29;
     public static final int L_DATA_CON = 0x2E;

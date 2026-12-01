@@ -14,7 +14,7 @@ class BaosTimerPayloadTest {
     @Test
     void buildsExactBaos777WeeklyCronTimerPayload() {
         LocalDateTime now = LocalDateTime.of(2026, 11, 22, 0, 45, 19);
-        Map<String, Object> payload = BaosRestClient.buildWeeklyTimerPayload(
+        Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
                 "Vannituba Morning",
                 5,
                 23.5,
@@ -81,7 +81,7 @@ class BaosTimerPayloadTest {
                 }
                 """;
         Map<String, Object> raw = Json.parseObject(realBaosJson);
-        BaosRestClient.BaosTimer parsed = BaosRestClient.parseTimer(raw);
+        BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(raw);
         assertEquals(0, parsed.id());
         assertEquals("Vannituba_Day", parsed.description());
         assertTrue(parsed.enabled());
@@ -92,7 +92,7 @@ class BaosTimerPayloadTest {
         assertEquals(5, parsed.targetDpId());
         assertEquals(23.5, Json.asDouble(parsed.targetValue()), 0.001);
 
-        Map<String, Object> updatePayload = BaosRestClient.buildUpdateTimerEnabledPayload(
+        Map<String, Object> updatePayload = BaosTimerCodec.buildUpdateTimerEnabledPayload(
                 parsed.id(), false, parsed.rawConfiguration());
         List<Object> timers = Json.asList(updatePayload.get("timers"));
         assertEquals(1, timers.size());
@@ -104,7 +104,7 @@ class BaosTimerPayloadTest {
 
     @Test
     void buildsUpdateWeeklyTimerPayloadPreservingEnabledAndStartDate() {
-        Map<String, Object> payload = BaosRestClient.buildUpdateWeeklyTimerPayload(
+        Map<String, Object> payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
                 4,
                 false,
                 "Elutuba_Evening",

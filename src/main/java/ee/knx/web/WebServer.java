@@ -47,6 +47,7 @@ public final class WebServer implements AutoCloseable {
             "/js/schedule-chart.js",
             "/js/schedule-data.js",
             "/js/settings.js",
+            "/js/timer-kinds.js",
             "/js/timer-modal.js",
             "/js/timers.js",
             "/js/ui.js"
@@ -98,102 +99,11 @@ public final class WebServer implements AutoCloseable {
                 sendJson(ex, 200, Map.of("status", "ok"));
                 return;
             }
-            if ("POST".equals(method) && "/api/apartment/ventilation".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                Boolean home = Json.asBoolean(body.get("home"));
-                if (home == null) {
-                    sendError(ex, 400, "Missing boolean field 'home'");
-                    return;
-                }
-                controller.setVentilation(home);
-                sendJson(ex, 200, Map.of("ok", true, "home", home));
+            if (path.startsWith("/api/apartment/") && handleApartmentRoute(ex, method, path)) {
                 return;
             }
-            if ("POST".equals(method) && "/api/apartment/cooling".equals(path)) {
-                CoolingService.CoolingStatus status = controller.startVentilationCooling();
-                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
-                resp.put("ok", true);
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if ("POST".equals(method) && "/api/apartment/fireplace".equals(path)) {
-                CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
-                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
-                resp.put("ok", true);
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if (("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method)))) {
-                CoolingService.FireplaceStatus status = controller.enableFireplaceFromApi();
-                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
-                resp.put("ok", true);
-                resp.put("durationMinutes", CoolingService.API_FIREPLACE_DURATION_MINUTES);
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if (("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method)))) {
-                CoolingService.FireplaceStatus status = controller.disableFireplaceFromApi();
-                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
-                resp.put("ok", true);
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if ("/api/fireplace".equals(path) && "GET".equals(method)) {
-                Map<String, Object> resp = new LinkedHashMap<>(controller.coolingService().evaluateFireplace().toMap());
-                resp.put("ok", true);
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if ("/api/fireplace".equals(path) && "POST".equals(method)) {
-                Map<String, Object> body = readJsonBody(ex);
-                Boolean enabled = body.containsKey("enabled")
-                        ? Json.asBoolean(body.get("enabled"))
-                        : Json.asBoolean(body.get("on"));
-                if (enabled == null) {
-                    sendError(ex, 400, "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
-                    return;
-                }
-                CoolingService.FireplaceStatus status = enabled
-                        ? controller.enableFireplaceFromApi()
-                        : controller.disableFireplaceFromApi();
-                Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
-                resp.put("ok", true);
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if ("POST".equals(method) && "/api/apartment/comfort".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                Boolean on = Json.asBoolean(body.get("on"));
-                if (on == null) {
-                    sendError(ex, 400, "Missing boolean field 'on'");
-                    return;
-                }
-                controller.setComfortMode(on);
-                sendJson(ex, 200, Map.of("ok", true, "on", on));
-                return;
-            }
-            if ("POST".equals(method) && "/api/apartment/all-mode".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                Boolean home = Json.asBoolean(body.get("home"));
-                if (home == null) {
-                    sendError(ex, 400, "Missing boolean field 'home'");
-                    return;
-                }
-                Boolean incVent = body.containsKey("includeVentilation")
-                        ? Json.asBoolean(body.get("includeVentilation"))
-                        : Boolean.TRUE;
-                Boolean incComfort = body.containsKey("includeComfort")
-                        ? Json.asBoolean(body.get("includeComfort"))
-                        : Boolean.FALSE;
-                List<String> written = controller.setAllMode(
-                        home,
-                        Boolean.TRUE.equals(incVent),
-                        Boolean.TRUE.equals(incComfort));
-                Map<String, Object> resp = new LinkedHashMap<>();
-                resp.put("ok", true);
-                resp.put("home", home);
-                resp.put("written", written);
-                sendJson(ex, 200, resp);
+            if ((path.equals("/api/fireplace") || path.startsWith("/api/fireplace/"))
+                    && handleFireplaceRoute(ex, method, path)) {
                 return;
             }
             if ("POST".equals(method) && path.startsWith("/api/rooms/")) {
@@ -208,46 +118,7 @@ public final class WebServer implements AutoCloseable {
                 handleTimerItem(ex, method, path);
                 return;
             }
-            if ("POST".equals(method) && "/api/vallox/target-temp".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                Double val = body.containsKey("value")
-                        ? Json.asDouble(body.get("value"))
-                        : Json.asDouble(body.get("targetTemp"));
-                if (val == null) {
-                    sendError(ex, 400, "Missing numeric field 'value'");
-                    return;
-                }
-                var updated = controller.setValloxHomeAwayTargetTemp(val);
-                Map<String, Object> resp = new LinkedHashMap<>();
-                resp.put("ok", true);
-                resp.put("value", updated.homeTargetTempC());
-                resp.put("homeTargetTempC", updated.homeTargetTempC());
-                resp.put("awayTargetTempC", updated.awayTargetTempC());
-                sendJson(ex, 200, resp);
-                return;
-            }
-            if ("POST".equals(method) && "/api/vallox/mode-settings".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                String mode = Json.asString(body.get("mode"));
-                Integer fanSpeedPct = body.containsKey("fanSpeedPct") ? Json.asInt(body.get("fanSpeedPct")) : null;
-                Integer extractFanPct = body.containsKey("extractFanPct") ? Json.asInt(body.get("extractFanPct")) : null;
-                Integer supplyFanPct = body.containsKey("supplyFanPct") ? Json.asInt(body.get("supplyFanPct")) : null;
-                Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
-                var updated = controller.updateValloxModeSettings(
-                        mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
-                Map<String, Object> resp = new LinkedHashMap<>();
-                resp.put("ok", true);
-                resp.put("mode", mode);
-                resp.put("homeSpeedPct", updated.homeSpeedPct());
-                resp.put("homeTargetTempC", updated.homeTargetTempC());
-                resp.put("awaySpeedPct", updated.awaySpeedPct());
-                resp.put("awayTargetTempC", updated.awayTargetTempC());
-                resp.put("extraExtractFanPct", updated.extraExtractFanPct());
-                resp.put("extraSupplyFanPct", updated.extraSupplyFanPct());
-                resp.put("extraTargetTempC", updated.extraTargetTempC());
-                resp.put("fireplaceExtractFanPct", updated.fireplaceExtractFanPct());
-                resp.put("fireplaceSupplyFanPct", updated.fireplaceSupplyFanPct());
-                sendJson(ex, 200, resp);
+            if (path.startsWith("/api/vallox/") && handleValloxRoute(ex, method, path)) {
                 return;
             }
             if ("/api/cooling-timers".equals(path) && "POST".equals(method)) {
@@ -266,43 +137,201 @@ public final class WebServer implements AutoCloseable {
                 handleValloxTempTimerItem(ex, method, path);
                 return;
             }
-            if ("POST".equals(method) && "/api/ga/read".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                String ga = Json.asString(body.get("ga"));
-                if (ga == null || ga.isBlank()) {
-                    controller.refreshAll();
-                    sendJson(ex, 200, Map.of("ok", true, "scope", "all"));
-                } else {
-                    controller.readSingleGroupAddress(ga.trim());
-                    sendJson(ex, 200, Map.of("ok", true, "ga", ga.trim()));
-                }
-                return;
-            }
-            if ("POST".equals(method) && "/api/ga/write".equals(path)) {
-                Map<String, Object> body = readJsonBody(ex);
-                String ga = Json.asString(body.get("ga"));
-                Object val = body.get("value");
-                if (ga == null || ga.isBlank() || val == null) {
-                    sendError(ex, 400, "Fields 'ga' and 'value' are required");
-                    return;
-                }
-                controller.writeGroupAddress(ga.trim(), val);
-                sendJson(ex, 200, Map.of("ok", true, "ga", ga.trim(), "value", val));
+            if ("POST".equals(method) && path.startsWith("/api/ga/") && handleGaRoute(ex, path)) {
                 return;
             }
             sendError(ex, 404, "Endpoint not found: " + method + " " + path);
         } catch (IllegalArgumentException iae) {
             sendErrorQuietly(ex, 400, iae.getMessage());
+        } catch (IOException ioe) {
+            LOG.log(Level.WARNING, "API I/O error on " + method + " " + path + ": " + ioe.getMessage());
+            sendErrorQuietly(ex, 502, ioe.getMessage() != null ? ioe.getMessage() : "Gateway communication error");
         } catch (Exception e) {
-            LOG.log(Level.WARNING, "API error on " + method + " " + path + ": " + e.getMessage());
-            sendErrorQuietly(ex, 502, e.getMessage() != null ? e.getMessage() : "Gateway communication error");
+            LOG.log(Level.WARNING, "Unexpected API error on " + method + " " + path, e);
+            sendErrorQuietly(ex, 500, "Internal server error");
         }
+    }
+
+    private boolean handleApartmentRoute(HttpExchange ex, String method, String path) throws IOException {
+        if (!"POST".equals(method)) {
+            return false;
+        }
+        switch (path) {
+            case "/api/apartment/ventilation" -> {
+                Map<String, Object> body = readJsonBody(ex);
+                Boolean home = Json.asBoolean(body.get("home"));
+                if (home == null) {
+                    sendError(ex, 400, "Missing boolean field 'home'");
+                    return true;
+                }
+                controller.setVentilation(home);
+                sendJson(ex, 200, Map.of("ok", true, "home", home));
+                return true;
+            }
+            case "/api/apartment/cooling" -> {
+                CoolingService.CoolingStatus status = controller.startVentilationCooling();
+                sendOk(ex, 200, status.toMap());
+                return true;
+            }
+            case "/api/apartment/fireplace" -> {
+                CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
+                sendOk(ex, 200, status.toMap());
+                return true;
+            }
+            case "/api/apartment/comfort" -> {
+                Map<String, Object> body = readJsonBody(ex);
+                Boolean on = Json.asBoolean(body.get("on"));
+                if (on == null) {
+                    sendError(ex, 400, "Missing boolean field 'on'");
+                    return true;
+                }
+                controller.setComfortMode(on);
+                sendJson(ex, 200, Map.of("ok", true, "on", on));
+                return true;
+            }
+            case "/api/apartment/all-mode" -> {
+                Map<String, Object> body = readJsonBody(ex);
+                Boolean home = Json.asBoolean(body.get("home"));
+                if (home == null) {
+                    sendError(ex, 400, "Missing boolean field 'home'");
+                    return true;
+                }
+                Boolean incVent = body.containsKey("includeVentilation")
+                        ? Json.asBoolean(body.get("includeVentilation"))
+                        : Boolean.TRUE;
+                Boolean incComfort = body.containsKey("includeComfort")
+                        ? Json.asBoolean(body.get("includeComfort"))
+                        : Boolean.FALSE;
+                List<String> written = controller.setAllMode(
+                        home,
+                        Boolean.TRUE.equals(incVent),
+                        Boolean.TRUE.equals(incComfort));
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("home", home);
+                resp.put("written", written);
+                sendOk(ex, 200, resp);
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
+        if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
+            CoolingService.FireplaceStatus status = controller.enableFireplaceFromApi();
+            Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+            resp.put("durationMinutes", CoolingService.API_FIREPLACE_DURATION_MINUTES);
+            sendOk(ex, 200, resp);
+            return true;
+        }
+        if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
+            CoolingService.FireplaceStatus status = controller.disableFireplaceFromApi();
+            sendOk(ex, 200, status.toMap());
+            return true;
+        }
+        if ("/api/fireplace".equals(path) && "GET".equals(method)) {
+            sendOk(ex, 200, controller.coolingService().evaluateFireplace().toMap());
+            return true;
+        }
+        if ("/api/fireplace".equals(path) && "POST".equals(method)) {
+            Map<String, Object> body = readJsonBody(ex);
+            Boolean enabled = body.containsKey("enabled")
+                    ? Json.asBoolean(body.get("enabled"))
+                    : Json.asBoolean(body.get("on"));
+            if (enabled == null) {
+                sendError(ex, 400, "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
+                return true;
+            }
+            CoolingService.FireplaceStatus status = enabled
+                    ? controller.enableFireplaceFromApi()
+                    : controller.disableFireplaceFromApi();
+            sendOk(ex, 200, status.toMap());
+            return true;
+        }
+        return false;
+    }
+
+    private boolean handleValloxRoute(HttpExchange ex, String method, String path) throws IOException {
+        if (!"POST".equals(method)) {
+            return false;
+        }
+        if ("/api/vallox/target-temp".equals(path)) {
+            Map<String, Object> body = readJsonBody(ex);
+            Double val = body.containsKey("value")
+                    ? Json.asDouble(body.get("value"))
+                    : Json.asDouble(body.get("targetTemp"));
+            if (val == null) {
+                sendError(ex, 400, "Missing numeric field 'value'");
+                return true;
+            }
+            var updated = controller.setValloxHomeAwayTargetTemp(val);
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("value", updated.homeTargetTempC());
+            resp.put("homeTargetTempC", updated.homeTargetTempC());
+            resp.put("awayTargetTempC", updated.awayTargetTempC());
+            sendOk(ex, 200, resp);
+            return true;
+        }
+        if ("/api/vallox/mode-settings".equals(path)) {
+            Map<String, Object> body = readJsonBody(ex);
+            String mode = Json.asString(body.get("mode"));
+            Integer fanSpeedPct = body.containsKey("fanSpeedPct") ? Json.asInt(body.get("fanSpeedPct")) : null;
+            Integer extractFanPct = body.containsKey("extractFanPct") ? Json.asInt(body.get("extractFanPct")) : null;
+            Integer supplyFanPct = body.containsKey("supplyFanPct") ? Json.asInt(body.get("supplyFanPct")) : null;
+            Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
+            var updated = controller.updateValloxModeSettings(
+                    mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("mode", mode);
+            resp.put("homeSpeedPct", updated.homeSpeedPct());
+            resp.put("homeTargetTempC", updated.homeTargetTempC());
+            resp.put("awaySpeedPct", updated.awaySpeedPct());
+            resp.put("awayTargetTempC", updated.awayTargetTempC());
+            resp.put("extraExtractFanPct", updated.extraExtractFanPct());
+            resp.put("extraSupplyFanPct", updated.extraSupplyFanPct());
+            resp.put("extraTargetTempC", updated.extraTargetTempC());
+            resp.put("fireplaceExtractFanPct", updated.fireplaceExtractFanPct());
+            resp.put("fireplaceSupplyFanPct", updated.fireplaceSupplyFanPct());
+            sendOk(ex, 200, resp);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean handleGaRoute(HttpExchange ex, String path) throws IOException {
+        if ("/api/ga/read".equals(path)) {
+            Map<String, Object> body = readJsonBody(ex);
+            String ga = Json.asString(body.get("ga"));
+            if (ga == null || ga.isBlank()) {
+                controller.refreshAll();
+                sendJson(ex, 200, Map.of("ok", true, "scope", "all"));
+            } else {
+                controller.readSingleGroupAddress(ga.trim());
+                sendJson(ex, 200, Map.of("ok", true, "ga", ga.trim()));
+            }
+            return true;
+        }
+        if ("/api/ga/write".equals(path)) {
+            Map<String, Object> body = readJsonBody(ex);
+            String ga = Json.asString(body.get("ga"));
+            Object val = body.get("value");
+            if (ga == null || ga.isBlank() || val == null) {
+                sendError(ex, 400, "Fields 'ga' and 'value' are required");
+                return true;
+            }
+            controller.writeGroupAddress(ga.trim(), val);
+            sendJson(ex, 200, Map.of("ok", true, "ga", ga.trim(), "value", val));
+            return true;
+        }
+        return false;
     }
 
     private void handleRoomAction(HttpExchange ex, String path) throws IOException {
         String rest = path.substring("/api/rooms/".length());
-        String[] parts = rest.split("/");
-        if (parts.length != 2) {
+        String[] parts = rest.split("/", -1);
+        if (parts.length != 2 || parts[0].isEmpty() || parts[1].isEmpty()) {
             sendError(ex, 404, "Invalid room endpoint: " + path);
             return;
         }
@@ -337,6 +366,9 @@ public final class WebServer implements AutoCloseable {
     }
 
     private record TimerCommonFields(String name, List<String> days, int hour, int minute) {}
+    private record BaosTimerFields(TimerCommonFields common, int dpId, Object value) {}
+    private record CoolingTimerFields(TimerCommonFields common, int durationMinutes) {}
+    private record ValloxTempTimerFields(TimerCommonFields common, double targetTemp) {}
 
     private interface TimerItemOps {
         void update(int id, Map<String, Object> body) throws IOException;
@@ -356,11 +388,48 @@ public final class WebServer implements AutoCloseable {
         return new TimerCommonFields(name, days, hour, minute);
     }
 
+    private static BaosTimerFields parseBaosTimerBody(Map<String, Object> body) {
+        String msg = "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required";
+        TimerCommonFields c = parseTimerCommon(body, msg);
+        Integer dpId = Json.asInt(body.get("dpId"));
+        Object value = body.get("value");
+        if (dpId == null || value == null) {
+            throw new IllegalArgumentException(msg);
+        }
+        return new BaosTimerFields(c, dpId, value);
+    }
+
+    private static CoolingTimerFields parseCoolingTimerBody(Map<String, Object> body) {
+        String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
+        TimerCommonFields c = parseTimerCommon(body, msg);
+        Integer duration = Json.asInt(body.get("durationMinutes"));
+        if (duration == null) {
+            throw new IllegalArgumentException(msg);
+        }
+        return new CoolingTimerFields(c, duration);
+    }
+
+    private static ValloxTempTimerFields parseValloxTempTimerBody(Map<String, Object> body) {
+        String msg = "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required";
+        TimerCommonFields c = parseTimerCommon(body, msg);
+        Double targetTemp = body.containsKey("targetTemp")
+                ? Json.asDouble(body.get("targetTemp"))
+                : Json.asDouble(body.get("value"));
+        if (targetTemp == null) {
+            throw new IllegalArgumentException(msg);
+        }
+        return new ValloxTempTimerFields(c, targetTemp);
+    }
+
     private void handleTimerCrudItem(
             HttpExchange ex, String method, String path, String prefix, String idLabel, TimerItemOps ops
     ) throws IOException {
         String rest = path.substring(prefix.length());
-        String[] parts = rest.split("/");
+        String[] parts = rest.split("/", -1);
+        if (parts.length == 0 || parts[0].isEmpty()) {
+            sendError(ex, 404, "Endpoint not found: " + method + " " + path);
+            return;
+        }
         int timerId;
         try {
             timerId = Integer.parseInt(parts[0]);
@@ -393,30 +462,19 @@ public final class WebServer implements AutoCloseable {
     }
 
     private void handleCreateTimer(HttpExchange ex) throws IOException {
-        Map<String, Object> body = readJsonBody(ex);
-        String msg = "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required";
-        TimerCommonFields c = parseTimerCommon(body, msg);
-        Integer dpId = Json.asInt(body.get("dpId"));
-        Object value = body.get("value");
-        if (dpId == null || value == null) {
-            throw new IllegalArgumentException(msg);
-        }
-        int id = controller.createWeeklyTimer(c.name(), dpId, value, c.days(), c.hour(), c.minute());
+        BaosTimerFields f = parseBaosTimerBody(readJsonBody(ex));
+        int id = controller.createWeeklyTimer(
+                f.common().name(), f.dpId(), f.value(), f.common().days(), f.common().hour(), f.common().minute());
         sendJson(ex, 201, Map.of("ok", true, "id", id));
     }
 
     private void handleTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        String msg = "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required";
         handleTimerCrudItem(ex, method, path, "/api/timers/", "timer id", new TimerItemOps() {
             @Override
             public void update(int id, Map<String, Object> body) throws IOException {
-                TimerCommonFields c = parseTimerCommon(body, msg);
-                Integer dpId = Json.asInt(body.get("dpId"));
-                Object value = body.get("value");
-                if (dpId == null || value == null) {
-                    throw new IllegalArgumentException(msg);
-                }
-                controller.updateWeeklyTimer(id, c.name(), dpId, value, c.days(), c.hour(), c.minute());
+                BaosTimerFields f = parseBaosTimerBody(body);
+                controller.updateWeeklyTimer(
+                        id, f.common().name(), f.dpId(), f.value(), f.common().days(), f.common().hour(), f.common().minute());
             }
 
             @Override
@@ -432,28 +490,19 @@ public final class WebServer implements AutoCloseable {
     }
 
     private void handleCreateCoolingTimer(HttpExchange ex) throws IOException {
-        Map<String, Object> body = readJsonBody(ex);
-        String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
-        TimerCommonFields c = parseTimerCommon(body, msg);
-        Integer duration = Json.asInt(body.get("durationMinutes"));
-        if (duration == null) {
-            throw new IllegalArgumentException(msg);
-        }
-        int id = controller.createCoolingTimer(c.name(), duration, c.days(), c.hour(), c.minute());
+        CoolingTimerFields f = parseCoolingTimerBody(readJsonBody(ex));
+        int id = controller.createCoolingTimer(
+                f.common().name(), f.durationMinutes(), f.common().days(), f.common().hour(), f.common().minute());
         sendJson(ex, 201, Map.of("ok", true, "id", id));
     }
 
     private void handleCoolingTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
         handleTimerCrudItem(ex, method, path, "/api/cooling-timers/", "cooling timer id", new TimerItemOps() {
             @Override
             public void update(int id, Map<String, Object> body) {
-                TimerCommonFields c = parseTimerCommon(body, msg);
-                Integer duration = Json.asInt(body.get("durationMinutes"));
-                if (duration == null) {
-                    throw new IllegalArgumentException(msg);
-                }
-                controller.updateCoolingTimer(id, c.name(), duration, c.days(), c.hour(), c.minute());
+                CoolingTimerFields f = parseCoolingTimerBody(body);
+                controller.updateCoolingTimer(
+                        id, f.common().name(), f.durationMinutes(), f.common().days(), f.common().hour(), f.common().minute());
             }
 
             @Override
@@ -469,32 +518,19 @@ public final class WebServer implements AutoCloseable {
     }
 
     private void handleCreateValloxTempTimer(HttpExchange ex) throws IOException {
-        Map<String, Object> body = readJsonBody(ex);
-        String msg = "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required";
-        TimerCommonFields c = parseTimerCommon(body, msg);
-        Double targetTemp = body.containsKey("targetTemp")
-                ? Json.asDouble(body.get("targetTemp"))
-                : Json.asDouble(body.get("value"));
-        if (targetTemp == null) {
-            throw new IllegalArgumentException(msg);
-        }
-        int id = controller.createValloxTempTimer(c.name(), targetTemp, c.days(), c.hour(), c.minute());
+        ValloxTempTimerFields f = parseValloxTempTimerBody(readJsonBody(ex));
+        int id = controller.createValloxTempTimer(
+                f.common().name(), f.targetTemp(), f.common().days(), f.common().hour(), f.common().minute());
         sendJson(ex, 201, Map.of("ok", true, "id", id));
     }
 
     private void handleValloxTempTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        String msg = "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required";
         handleTimerCrudItem(ex, method, path, "/api/vallox-temp-timers/", "Vallox temp timer id", new TimerItemOps() {
             @Override
             public void update(int id, Map<String, Object> body) {
-                TimerCommonFields c = parseTimerCommon(body, msg);
-                Double targetTemp = body.containsKey("targetTemp")
-                        ? Json.asDouble(body.get("targetTemp"))
-                        : Json.asDouble(body.get("value"));
-                if (targetTemp == null) {
-                    throw new IllegalArgumentException(msg);
-                }
-                controller.updateValloxTempTimer(id, c.name(), targetTemp, c.days(), c.hour(), c.minute());
+                ValloxTempTimerFields f = parseValloxTempTimerBody(body);
+                controller.updateValloxTempTimer(
+                        id, f.common().name(), f.targetTemp(), f.common().days(), f.common().hour(), f.common().minute());
             }
 
             @Override
@@ -566,6 +602,8 @@ public final class WebServer implements AutoCloseable {
             h.set("Content-Type", asset.contentType());
             h.set("Cache-Control", "no-cache");
             h.set("ETag", asset.etag());
+            h.set("X-Content-Type-Options", "nosniff");
+            h.set("X-Frame-Options", "DENY");
 
             String ifNoneMatch = ex.getRequestHeaders().getFirst("If-None-Match");
             if (etagMatches(ifNoneMatch, asset.etag())) {
@@ -643,29 +681,37 @@ public final class WebServer implements AutoCloseable {
         return Json.parseObject(text);
     }
 
-    private static void sendJson(HttpExchange ex, int status, Object obj) throws IOException {
+    private static void sendOk(HttpExchange ex, int status, Map<String, Object> body) {
+        Map<String, Object> resp = new LinkedHashMap<>(body);
+        resp.put("ok", true);
+        sendJson(ex, status, resp);
+    }
+
+    private static void sendJson(HttpExchange ex, int status, Object obj) {
         byte[] bytes = Json.stringify(obj).getBytes(StandardCharsets.UTF_8);
         Headers h = ex.getResponseHeaders();
         h.set("Content-Type", "application/json; charset=utf-8");
         h.set("Cache-Control", "no-store");
-        ex.sendResponseHeaders(status, bytes.length);
-        try (OutputStream os = ex.getResponseBody()) {
-            os.write(bytes);
+        h.set("X-Content-Type-Options", "nosniff");
+        h.set("X-Frame-Options", "DENY");
+        try {
+            ex.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(bytes);
+            }
+        } catch (IOException ioe) {
+            LOG.log(Level.FINE, "JSON response I/O error: " + ioe.getMessage());
         } finally {
             ex.close();
         }
     }
 
-    private static void sendError(HttpExchange ex, int status, String message) throws IOException {
+    private static void sendError(HttpExchange ex, int status, String message) {
         sendJson(ex, status, Map.of("ok", false, "error", message != null ? message : "Error"));
     }
 
     private static void sendErrorQuietly(HttpExchange ex, int status, String message) {
-        try {
-            sendError(ex, status, message);
-        } catch (IOException ignored) {
-            ex.close();
-        }
+        sendError(ex, status, message);
     }
 
     private static String contentTypeFor(String path) {

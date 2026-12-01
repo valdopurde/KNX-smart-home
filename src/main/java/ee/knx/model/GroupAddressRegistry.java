@@ -185,6 +185,16 @@ public final class GroupAddressRegistry {
         return false;
     }
 
+    public static boolean isHeatingGa(String ga) {
+        if (ga == null) return false;
+        for (RoomDescriptor rd : ROOMS) {
+            if (ga.equals(rd.heatingGa())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static GroupAddressSpec byGa(String ga) {
         return BY_GA.get(ga);
     }
