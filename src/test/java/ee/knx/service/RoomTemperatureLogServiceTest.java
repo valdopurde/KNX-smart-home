@@ -115,9 +115,36 @@ class RoomTemperatureLogServiceTest {
         try (SseHub sse = new SseHub();
              ApartmentController demoCtrl = new ApartmentController(demoCfg, sse)) {
             demoCtrl.start();
-            List<Object> demoLog = Json.asList(demoCtrl.snapshot().get("roomTempLog"));
+            Map<String, Object> demoSnap = demoCtrl.snapshot();
+            List<Object> demoLog = Json.asList(demoSnap.get("roomTempLog"));
             assertNotNull(demoLog);
             assertEquals(1008, demoLog.size());
+
+            // Demo cooling timers and demo cellBypass history overlap in local time
+            List<Object> demoCoolingTimers = Json.asList(demoSnap.get("coolingTimers"));
+            assertEquals(2, demoCoolingTimers.size());
+            boolean hasOverlap = demoLog.stream()
+                    .map(Json::asObject)
+                    .anyMatch(sample -> {
+                        if (!Boolean.TRUE.equals(sample.get("cellBypass"))) return false;
+                        long ts = ((Number) sample.get("ts")).longValue();
+                        var zdt = Instant.ofEpochSecond(ts).atZone(java.time.ZoneId.systemDefault());
+                        int min = zdt.getHour() * 60 + zdt.getMinute();
+                        return (min >= 8 * 60 + 30 && min < 9 * 60)
+                                || (min >= 21 * 60 + 30 && min < 21 * 60 + 55);
+                    });
+            assertTrue(hasOverlap, "Demo history should include cellBypass overlapping scheduled cooling");
+
+            var zone = java.time.ZoneId.systemDefault();
+            var fullBypassDay = Instant.now().atZone(zone).toLocalDate().minusDays(2);
+            List<Map<String, Object>> fullDaySamples = demoLog.stream()
+                    .map(Json::asObject)
+                    .filter(s -> Instant.ofEpochSecond(((Number) s.get("ts")).longValue())
+                            .atZone(zone).toLocalDate().equals(fullBypassDay))
+                    .toList();
+            assertFalse(fullDaySamples.isEmpty());
+            assertTrue(fullDaySamples.stream().allMatch(s -> Boolean.TRUE.equals(s.get("cellBypass"))),
+                    "Demo history should include one full day where Cell is in bypass mode all day");
         }
 
         // Live mode logs inbound KNX temperatures and restores across restart
@@ -248,6 +275,79 @@ class RoomTemperatureLogServiceTest {
                 }
             }
             Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    void logsValloxCellBypassStateIn10MinuteBucketsAndPersistsAcrossRestart() throws Exception {
+        Path logFile = Files.createTempFile("temp-log-cell-", ".json");
+        try {
+            Files.deleteIfExists(logFile);
+            RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
+
+            Instant b0 = Instant.parse("2026-12-02T10:02:00Z"); // 10:00 bucket
+            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false));
+            assertEquals(Boolean.FALSE, writer.recentMaps(b0).get(0).get("cellBypass"));
+
+            // Same 10-minute bucket: Cell enters Bypass (Cooling) -> upgrades bucket to true
+            assertTrue(writer.recordSample(b0.plusSeconds(120), 24.0, 21.5, 20.0, true));
+            assertEquals(Boolean.TRUE, writer.recentMaps(b0.plusSeconds(120)).get(0).get("cellBypass"));
+
+            // Still same 10-minute bucket: Cell returns to Heat Recovery -> Bypass remains sticky for that bucket
+            assertFalse(writer.recordSample(b0.plusSeconds(300), 24.0, 21.5, 20.0, false));
+            assertEquals(Boolean.TRUE, writer.recentMaps(b0.plusSeconds(300)).get(0).get("cellBypass"));
+
+            // Next 10-minute bucket (10:10): starts fresh with Heat Recovery (false)
+            Instant b1 = Instant.parse("2026-12-02T10:11:00Z");
+            assertTrue(writer.recordSample(b1, 24.0, 21.4, 20.0, false));
+            assertEquals(Boolean.FALSE, writer.recentMaps(b1).get(1).get("cellBypass"));
+
+            // Cell-only sample (no room temps yet) still creates a valid bucket
+            Instant b2 = Instant.parse("2026-12-02T10:22:00Z");
+            assertTrue(writer.recordSample(b2, null, null, null, true));
+            writer.close();
+
+            // Reload from disk and verify all 3 buckets preserved cellBypass
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(b2);
+            List<Map<String, Object>> restored = reader.recentMaps(b2);
+            assertEquals(3, restored.size());
+            assertEquals(Boolean.TRUE, restored.get(0).get("cellBypass"));
+            assertEquals(Boolean.FALSE, restored.get(1).get("cellBypass"));
+            assertEquals(Boolean.TRUE, restored.get(2).get("cellBypass"));
+        } finally {
+            Files.deleteIfExists(logFile);
+            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void recordsValloxCellBypassStateViaApartmentControllerOnPoll() throws Exception {
+        ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        vallox.setCellState(ee.knx.vallox.ValloxProtocol.CELL_BYPASS);
+
+        Path stateFile = Files.createTempFile("knx-state-cell-", ".json");
+        Path tempLogFile = null;
+        try {
+            Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                ctrl.coolingService().pollQuietly();
+                List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
+                assertEquals(1, logged.size());
+                assertEquals(Boolean.TRUE, Json.asObject(logged.get(0)).get("cellBypass"));
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            if (tempLogFile != null) {
+                Files.deleteIfExists(tempLogFile);
+                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
         }
     }
 }

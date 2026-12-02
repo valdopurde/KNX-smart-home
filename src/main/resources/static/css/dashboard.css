@@ -304,6 +304,19 @@
   flex-shrink: 0;
 }
 
+.legend-swatch-striped {
+  width: 12px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(56, 189, 248, 0.75) 0 2px,
+    rgba(56, 189, 248, 0.14) 2px 5px
+  );
+  flex-shrink: 0;
+}
+
 .schedule-days {
   display: inline-flex;
   gap: 4px;

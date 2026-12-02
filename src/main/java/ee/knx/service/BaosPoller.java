@@ -152,7 +152,15 @@ final class BaosPoller implements AutoCloseable {
             connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
             this.lastBaosConnected = Boolean.TRUE;
             this.lastBaosError = null;
-            RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(states, Instant.now(), false);
+            Boolean cellBypass = null;
+            if (coolingService != null && coolingService.client().isConnected()) {
+                var vd = coolingService.latestData();
+                if (vd != null) {
+                    cellBypass = vd.isBypass();
+                }
+            }
+            RoomTemperatureLogService.RecordResult res =
+                    roomTempLogService.recordFromStates(states, cellBypass, Instant.now(), false);
             tempLogged = res.changed();
             newBucket = res.newBucket();
         } finally {

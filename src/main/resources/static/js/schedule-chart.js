@@ -1,13 +1,16 @@
 import { $, ALL_DAYS, DAY_LABELS, escapeHtml, isRecentTouchScroll } from "./ui.js";
 import {
   areaPathFromSegments,
+  buildCellStateSeries,
   buildCoolingSchedule,
   buildRoomSchedule,
   buildRoomTempSeries,
   buildValloxTempSchedule,
+  cellBypassWindowAtMinute,
   coolingAtMinute,
   fmtMinutes,
   JS_DAY_TO_KEY,
+  loggedCellStateAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
   resolveScheduleDay,
@@ -24,8 +27,11 @@ const ROOM_COLORS = {
   magamistuba: "#10b981"
 };
 const ACTUAL_TEMPS_ID = "actual-temps";
+const ACTUAL_COOLING_ID = "actual-cooling";
 const VALLOX_TARGET_COLOR = "#ec4899";
 const COOLING_COLOR = "#06b6d4";
+const ACTUAL_COOLING_COLOR = "#38bdf8";
+const HEAT_RECOVERY_COLOR = "#94a3b8";
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 
 let lastObservedTodayKey = JS_DAY_TO_KEY[new Date().getDay()];
@@ -37,6 +43,8 @@ let lastLegendSig = null;
 let lastRenderedCurMin = null;
 let scheduleSeriesCache = [];
 let scheduleCoolingCache = [];
+let scheduleActualCoolingCache = [];
+let scheduleCellPointsCache = [];
 let scheduleScaleCache = null;
 let lastHoverClientX = null;
 let activeHoverUpdater = null;
@@ -131,14 +139,19 @@ function renderDayPills(today) {
   });
 }
 
-function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false }) {
+function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false, striped = false }) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.dataset.legendId = toggleId;
   btn.className = "legend-chip" + (hidden ? " off" : "");
-  const iconHtml = dotted
-    ? `<span class="legend-dots"></span>`
-    : `<span class="legend-swatch" style="background:${swatchColor}"></span>`;
+  let iconHtml;
+  if (dotted) {
+    iconHtml = `<span class="legend-dots"></span>`;
+  } else if (striped) {
+    iconHtml = `<span class="legend-swatch-striped"></span>`;
+  } else {
+    iconHtml = `<span class="legend-swatch" style="background:${swatchColor}"></span>`;
+  }
   btn.innerHTML = `
     ${iconHtml}
     <span>${escapeHtml(label)}</span>
@@ -153,13 +166,24 @@ function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted 
   return btn;
 }
 
-function renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempPoints, enabledCoolingCount, coolingHidden) {
+function renderLegend(
+  legendEl,
+  series,
+  actualHidden,
+  roomTempLog,
+  totalDayTempPoints,
+  enabledCoolingCount,
+  coolingHidden,
+  hasCellLog,
+  actualCoolingHidden
+) {
   const items = series.map((s) => ({
     toggleId: s.room.id,
     label: s.room.name,
     hidden: s.hidden,
     swatchColor: s.color,
-    dotted: false
+    dotted: false,
+    striped: false
   }));
   if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
     items.push({
@@ -167,7 +191,8 @@ function renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempP
       label: "Actual (7d)",
       hidden: actualHidden,
       swatchColor: null,
-      dotted: true
+      dotted: true,
+      striped: false
     });
   }
   if (enabledCoolingCount > 0) {
@@ -176,11 +201,24 @@ function renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempP
       label: "Cooling",
       hidden: coolingHidden,
       swatchColor: COOLING_COLOR,
-      dotted: false
+      dotted: false,
+      striped: false
+    });
+  }
+  if (hasCellLog) {
+    items.push({
+      toggleId: ACTUAL_COOLING_ID,
+      label: "Actual Cooling",
+      hidden: actualCoolingHidden,
+      swatchColor: ACTUAL_COOLING_COLOR,
+      dotted: false,
+      striped: true
     });
   }
 
-  const structSig = items.map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}`).join("|");
+  const structSig = items
+    .map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}:${i.striped ? 1 : 0}`)
+    .join("|");
   if (structSig === lastLegendSig) {
     for (const item of items) {
       const btn = [...legendEl.children].find((el) => el.dataset.legendId === item.toggleId);
@@ -198,6 +236,12 @@ function renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempP
 function renderGridSvg(scale, series) {
   const { W, H, padL, padR, padT, plotH, yMin, yMax, xOf, yOf } = scale;
   const parts = ["<defs>"];
+  parts.push(`
+    <pattern id="pat-actual-cooling" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="${ACTUAL_COOLING_COLOR}" fill-opacity="0.12"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="${ACTUAL_COOLING_COLOR}" stroke-width="2" stroke-opacity="0.34"/>
+    </pattern>
+  `);
   for (const s of series) {
     parts.push(`
       <linearGradient id="grad-${escapeHtml(s.room.id)}" x1="0" y1="0" x2="0" y2="1">
@@ -226,7 +270,15 @@ function renderGridSvg(scale, series) {
   return parts;
 }
 
-function renderSeriesSvg(scale, visibleSeries, coolingWindows, coolingHidden, actualHidden) {
+function renderSeriesSvg(
+  scale,
+  visibleSeries,
+  coolingWindows,
+  coolingHidden,
+  actualBypassWindows,
+  actualCoolingHidden,
+  actualHidden
+) {
   const { W, H, padT, plotH, xOf, yOf } = scale;
   const parts = [];
 
@@ -235,13 +287,28 @@ function renderSeriesSvg(scale, visibleSeries, coolingWindows, coolingHidden, ac
       const x1 = xOf(cw.start);
       const x2 = xOf(cw.end);
       const rectW = Math.max(4, x2 - x1);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.16" rx="3"/>`);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.14" rx="3"/>`);
       parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}" rx="2"/>`);
       parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${COOLING_COLOR}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>`);
     }
   }
 
-  if (!visibleSeries.length && (!coolingWindows.length || coolingHidden)) {
+  if (!actualCoolingHidden && actualBypassWindows.length > 0) {
+    const bottomBarY = (padT + plotH - 4).toFixed(1);
+    for (const aw of actualBypassWindows) {
+      const x1 = xOf(aw.start);
+      const x2 = xOf(aw.end);
+      const rectW = Math.max(4, x2 - x1);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="url(#pat-actual-cooling)" rx="2"/>`);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${bottomBarY}" width="${rectW.toFixed(1)}" height="4" fill="${ACTUAL_COOLING_COLOR}" rx="2"/>`);
+      parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${ACTUAL_COOLING_COLOR}" stroke-width="1" opacity="0.55"/>`);
+      parts.push(`<line x1="${(x1 + rectW).toFixed(1)}" y1="${padT}" x2="${(x1 + rectW).toFixed(1)}" y2="${padT + plotH}" stroke="${ACTUAL_COOLING_COLOR}" stroke-width="1" opacity="0.55"/>`);
+    }
+  }
+
+  const hasVisibleCooling = (!coolingHidden && coolingWindows.length > 0)
+    || (!actualCoolingHidden && actualBypassWindows.length > 0);
+  if (!visibleSeries.length && !hasVisibleCooling) {
     parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
     return parts;
   }
@@ -321,6 +388,7 @@ export function renderScheduleChart(
   const curMin = nowMinutes();
   const cutoffBucket = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 600000);
 
+  const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
   const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
   const baseSig = JSON.stringify({
     W,
@@ -338,7 +406,7 @@ export function renderScheduleChart(
     valloxTempTimers: (valloxTempTimers || [])
       .map((t) => [t.id, t.enabled, t.targetTempC, t.hour, t.minute, t.daysOfWeek, t.description]),
     valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null],
-    tempLogMeta: [roomTempLog?.length || 0, lastLogEntry]
+    tempLogMeta: [roomTempLog?.length || 0, firstLogEntry?.ts ?? null, lastLogEntry]
   });
   const nowSig = isToday ? `${selectedScheduleDay}:${curMin}` : "not-today";
   const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
@@ -391,8 +459,26 @@ export function renderScheduleChart(
   const enabledCoolingCount = (coolingTimers || []).filter((t) => t.enabled === true).length;
   scheduleCoolingCache = coolingHidden ? [] : coolingWindows;
 
+  const cellSeries = buildCellStateSeries(roomTempLog, selectedScheduleDay, nowMs);
+  const actualBypassWindows = cellSeries.bypassWindows;
+  const actualCoolingHidden = hiddenScheduleRooms.has(ACTUAL_COOLING_ID);
+  const hasCellLog = cellSeries.points.length > 0
+    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.cellBypass === "boolean"));
+  scheduleActualCoolingCache = actualCoolingHidden ? [] : actualBypassWindows;
+  scheduleCellPointsCache = actualCoolingHidden ? [] : cellSeries.points;
+
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
-  renderLegend(legendEl, series, actualHidden, roomTempLog, totalDayTempPoints, enabledCoolingCount, coolingHidden);
+  renderLegend(
+    legendEl,
+    series,
+    actualHidden,
+    roomTempLog,
+    totalDayTempPoints,
+    enabledCoolingCount,
+    coolingHidden,
+    hasCellLog,
+    actualCoolingHidden
+  );
 
   const visibleSeries = getVisibleSeries(series, actualHidden);
   const padL = 40;
@@ -408,7 +494,15 @@ export function renderScheduleChart(
 
   const parts = [
     ...renderGridSvg(scheduleScaleCache, series),
-    ...renderSeriesSvg(scheduleScaleCache, visibleSeries, coolingWindows, coolingHidden, actualHidden),
+    ...renderSeriesSvg(
+      scheduleScaleCache,
+      visibleSeries,
+      coolingWindows,
+      coolingHidden,
+      actualBypassWindows,
+      actualCoolingHidden,
+      actualHidden
+    ),
     `<g id="chart-now-layer">${renderNowMarkerSvg(scheduleScaleCache, visibleSeries, isToday, curMin)}</g>`,
     `<g id="chart-hover-layer" style="display:none"></g>`
   ];
@@ -442,7 +536,12 @@ export function initScheduleChart(getState) {
 
     const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
     const visible = getVisibleSeries(scheduleSeriesCache, actualHidden);
-    if (!visible.length && !scheduleCoolingCache.length) {
+    if (
+      !visible.length &&
+      !scheduleCoolingCache.length &&
+      !scheduleActualCoolingCache.length &&
+      !scheduleCellPointsCache.length
+    ) {
       clearHover();
       return;
     }
@@ -465,10 +564,22 @@ export function initScheduleChart(getState) {
       }
     }
     for (const cw of scheduleCoolingCache) {
-      const d = Math.abs(cw.start - min);
-      if (d < bestSnapDist) {
-        bestSnapDist = d;
+      const ds = Math.abs(cw.start - min);
+      if (ds < bestSnapDist) {
+        bestSnapDist = ds;
         snapped = cw.start;
+      }
+    }
+    for (const aw of scheduleActualCoolingCache) {
+      const ds = Math.abs(aw.start - min);
+      if (ds < bestSnapDist) {
+        bestSnapDist = ds;
+        snapped = aw.start;
+      }
+      const de = Math.abs(aw.end - min);
+      if (de < bestSnapDist) {
+        bestSnapDist = de;
+        snapped = aw.end;
       }
     }
     min = Math.max(0, Math.min(1439, snapped));
@@ -520,15 +631,39 @@ export function initScheduleChart(getState) {
     }).join("");
 
     const activeCooling = coolingAtMinute(scheduleCoolingCache, min);
-    const coolingHtml = activeCooling.map((cw) => `
+    const scheduledCoolingHtml = activeCooling.map((cw) => `
       <div class="st-row">
-        <span class="st-room"><span class="legend-swatch" style="background:${COOLING_COLOR}"></span>Cooling</span>
+        <span class="st-room"><span class="legend-swatch" style="background:${COOLING_COLOR}"></span>Cooling (Scheduled)</span>
         <span class="st-val">${cw.durationMinutes} min</span>
       </div>
       <div class="st-src">${escapeHtml(cw.label)} (${escapeHtml(cw.fullRangeLabel)})</div>
     `).join("");
 
-    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${coolingHtml}`;
+    const cellPt = loggedCellStateAtMinute(scheduleCellPointsCache, min);
+    const activeBypass = cellBypassWindowAtMinute(scheduleActualCoolingCache, min);
+    let actualCoolingHtml = "";
+    if (cellPt) {
+      if (cellPt.bypass) {
+        const rangeInfo = activeBypass ? ` · ${activeBypass.fullRangeLabel} (${activeBypass.durationMinutes} min)` : "";
+        actualCoolingHtml = `
+          <div class="st-row">
+            <span class="st-room"><span class="legend-swatch-striped"></span>Cell (Actual)</span>
+            <span class="st-val">Bypass (Cooling)</span>
+          </div>
+          <div class="st-src">Logged ${fmtMinutes(cellPt.min)}${escapeHtml(rangeInfo)}</div>
+        `;
+      } else {
+        actualCoolingHtml = `
+          <div class="st-row">
+            <span class="st-room"><span class="legend-swatch" style="background:${HEAT_RECOVERY_COLOR}"></span>Cell (Actual)</span>
+            <span class="st-val">Heat Recovery</span>
+          </div>
+          <div class="st-src">Logged ${fmtMinutes(cellPt.min)}</div>
+        `;
+      }
+    }
+
+    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${scheduledCoolingHtml}${actualCoolingHtml}`;
     tt.classList.remove("hidden");
 
     const relX = clientX - rect.left;

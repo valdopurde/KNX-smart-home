@@ -1,7 +1,8 @@
 import { ALL_DAYS, DAY_LABELS } from "./ui.js";
 
 export const VALLOX_TARGET_ID = "vallox-target";
-export const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve if samples are > 20 min apart
+export const CELL_LOG_BUCKET_MIN = 10;
+export const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve/band if samples are > 20 min apart
 export const TEMP_LOG_RETENTION_MS = 7 * 24 * 3600 * 1000;
 export const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -240,13 +241,13 @@ export function coolingAtMinute(coolingWindows, min) {
   return coolingWindows.filter((w) => min >= w.start && min < w.end);
 }
 
-export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
+function collectDayLogEntries(roomTempLog, dayKey, nowMs, extractPoint) {
   if (!Array.isArray(roomTempLog) || !roomTempLog.length) {
-    return { roomId, points: [], runs: [] };
+    return [];
   }
   const targetDayIdx = JS_DAY_TO_KEY.indexOf(dayKey);
   if (targetDayIdx < 0) {
-    return { roomId, points: [], runs: [] };
+    return [];
   }
   const nowDate = new Date(nowMs);
   const daysBack = (nowDate.getDay() - targetDayIdx + 7) % 7;
@@ -259,12 +260,11 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
   const rawPoints = [];
   for (const entry of roomTempLog) {
     if (!entry || typeof entry.ts !== "number" || entry.ts < cutoffSec) continue;
-    const val = entry[roomId];
-    if (typeof val !== "number" || Number.isNaN(val)) continue;
     const d = new Date(entry.ts * 1000);
     if (d.getFullYear() !== targetY || d.getMonth() !== targetM || d.getDate() !== targetD) continue;
     const min = d.getHours() * 60 + d.getMinutes();
-    rawPoints.push({ ts: entry.ts, min, temp: val });
+    const pt = extractPoint(entry, min);
+    if (pt) rawPoints.push(pt);
   }
   // Sort chronologically so repeated local hours during DST fall-back remain distinct
   // instead of overwriting the first pass and falsely splitting at the hour boundary.
@@ -278,6 +278,93 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
     } else {
       points.push(pt);
     }
+  }
+  return points;
+}
+
+export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now()) {
+  const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
+    if (typeof entry.cellBypass !== "boolean") return null;
+    return { ts: entry.ts, min, bypass: entry.cellBypass };
+  });
+
+  const bypassWindows = [];
+  let curRun = null;
+  const flushRun = () => {
+    if (!curRun || !curRun.length) return;
+    const start = curRun[0].min;
+    const end = Math.min(1440, curRun[curRun.length - 1].min + CELL_LOG_BUCKET_MIN);
+    if (end > start) {
+      bypassWindows.push({
+        start,
+        end,
+        durationMinutes: end - start,
+        fullRangeLabel: `${fmtMinutes(start)}–${fmtMinutes(end)}`,
+        sampleCount: curRun.length
+      });
+    }
+    curRun = null;
+  };
+
+  for (const pt of points) {
+    if (!pt.bypass) {
+      flushRun();
+      continue;
+    }
+    if (!curRun) {
+      curRun = [pt];
+      continue;
+    }
+    const prev = curRun[curRun.length - 1];
+    if (Math.abs(pt.ts - prev.ts) > MAX_TEMP_LOG_GAP_SEC || pt.min < prev.min || pt.min - prev.min > 20) {
+      flushRun();
+      curRun = [pt];
+    } else {
+      curRun.push(pt);
+    }
+  }
+  flushRun();
+
+  return { points, bypassWindows };
+}
+
+export function cellBypassWindowAtMinute(bypassWindows, min) {
+  if (!Array.isArray(bypassWindows) || !bypassWindows.length) return null;
+  for (const w of bypassWindows) {
+    if (min >= w.start && min < w.end) return w;
+  }
+  return null;
+}
+
+export function loggedCellStateAtMinute(points, min, maxDistMin = 9) {
+  if (!Array.isArray(points) || !points.length) return null;
+  let inside = null;
+  for (const pt of points) {
+    if (min >= pt.min && min < Math.min(1440, pt.min + CELL_LOG_BUCKET_MIN)) {
+      inside = pt;
+    }
+  }
+  if (inside) return inside;
+  let best = null;
+  let bestDist = maxDistMin + 0.001;
+  for (const pt of points) {
+    const dist = Math.abs(pt.min - min);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = pt;
+    }
+  }
+  return best;
+}
+
+export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
+  const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
+    const val = entry[roomId];
+    if (typeof val !== "number" || Number.isNaN(val)) return null;
+    return { ts: entry.ts, min, temp: val };
+  });
+  if (!points.length) {
+    return { roomId, points: [], runs: [] };
   }
 
   const runs = [];

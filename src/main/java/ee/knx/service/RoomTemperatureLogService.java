@@ -8,6 +8,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,13 +23,15 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Logs room temperatures into an in-memory 7-day rolling buffer (10-minute accuracy)
- * backed by a crash-safe atomic JSON cache file on disk.
+ * Logs room temperatures and Vallox heat-recovery cell state (Bypass/Cooling vs Heat Recovery)
+ * into an in-memory 7-day rolling buffer (10-minute accuracy) backed by a crash-safe atomic JSON
+ * cache file on disk.
  *
  * <ul>
  *   <li>Loads cached entries from disk once on startup; all runtime reads come strictly from memory.</li>
  *   <li>Quantizes timestamps into 10-minute buckets (600s) and retains the previous 7 days.</li>
  *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
+ *   <li>For Vallox Cell state, logs {@code cellBypass} ({@code true} = Bypass/Cooling, {@code false} = Heat Recovery).</li>
  *   <li>Serializes disk writes and flushes on bucket rollover or {@link #close()} to avoid SD wear
  *       and concurrent temp-file races.</li>
  * </ul>
@@ -47,10 +52,15 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             long bucketEpochSec,
             Double vannituba,
             Double elutuba,
-            Double magamistuba
+            Double magamistuba,
+            Boolean cellBypass
     ) {
+        public TempSample(long bucketEpochSec, Double vannituba, Double elutuba, Double magamistuba) {
+            this(bucketEpochSec, vannituba, elutuba, magamistuba, null);
+        }
+
         public boolean hasAnyReading() {
-            return vannituba != null || elutuba != null || magamistuba != null;
+            return vannituba != null || elutuba != null || magamistuba != null || cellBypass != null;
         }
 
         public Map<String, Object> toMap() {
@@ -59,6 +69,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             if (vannituba != null) m.put("vannituba", vannituba);
             if (elutuba != null) m.put("elutuba", elutuba);
             if (magamistuba != null) m.put("magamistuba", magamistuba);
+            if (cellBypass != null) m.put("cellBypass", cellBypass);
             return m;
         }
     }
@@ -165,7 +176,8 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
                 Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
                 Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
-                TempSample sample = new TempSample(bucket, van, elu, mag);
+                Boolean cellBypass = parseOptionalBoolean(m.get("cellBypass"));
+                TempSample sample = new TempSample(bucket, van, elu, mag, cellBypass);
                 if (sample.hasAnyReading()) {
                     loaded.put(bucket, sample);
                 }
@@ -196,14 +208,20 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     }
 
     /**
-     * Sample current room temperatures from KNX/BAOS state at {@code now}.
+     * Sample current room temperatures (and optional Vallox cell bypass state) at {@code now}.
      * Returns true if a new 10-minute bucket was added or an existing bucket was updated.
      */
     public boolean recordFromStates(Map<String, GaValueState> states, Instant now) {
-        return recordFromStates(states, now, true).changed();
+        return recordFromStates(states, null, now, true).changed();
     }
 
     public RecordResult recordFromStates(Map<String, GaValueState> states, Instant now, boolean flushNewBucketSync) {
+        return recordFromStates(states, null, now, flushNewBucketSync);
+    }
+
+    public RecordResult recordFromStates(
+            Map<String, GaValueState> states, Boolean cellBypass, Instant now, boolean flushNewBucketSync
+    ) {
         GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
         GroupAddressRegistry.RoomDescriptor living = GroupAddressRegistry.room(ee.knx.model.RoomId.ELUTUBA);
         GroupAddressRegistry.RoomDescriptor bed = GroupAddressRegistry.room(ee.knx.model.RoomId.MAGAMISTUBA);
@@ -212,22 +230,34 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         Double vannituba = higherBathroomTemp(bathAir, bathFloor);
         Double elutuba = cleanTemp(GaValueState.doubleVal(states, living.airTempGa()));
         Double magamistuba = cleanTemp(GaValueState.doubleVal(states, bed.airTempGa()));
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, flushNewBucketSync);
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, flushNewBucketSync);
     }
 
     public boolean recordSample(Instant now, Double vannituba, Double elutuba, Double magamistuba) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, true).changed();
+    }
+
+    public boolean recordSample(
+            Instant now, Double vannituba, Double elutuba, Double magamistuba, Boolean cellBypass
+    ) {
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, true).changed();
     }
 
     private RecordResult recordSampleInternal(
-            Instant now, Double vannituba, Double elutuba, Double magamistuba, boolean flushNewBucketSync
+            Instant now,
+            Double vannituba,
+            Double elutuba,
+            Double magamistuba,
+            Boolean cellBypass,
+            boolean flushNewBucketSync
     ) {
         long bucket = alignToBucket(now.getEpochSecond());
         TempSample incoming = new TempSample(
                 bucket,
                 cleanTemp(vannituba),
                 cleanTemp(elutuba),
-                cleanTemp(magamistuba)
+                cleanTemp(magamistuba),
+                cellBypass
         );
 
         boolean changed;
@@ -310,16 +340,29 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     public void initDemoHistory(Instant now) {
         long curBucket = alignToBucket(now.getEpochSecond());
         int totalBuckets = (int) (RETENTION_SECONDS / BUCKET_SECONDS);
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate fullBypassDate = Instant.ofEpochSecond(curBucket).atZone(zone).toLocalDate().minusDays(2);
         synchronized (dataLock) {
             samples.clear();
             for (int i = totalBuckets - 1; i >= 0; i--) {
                 long ts = curBucket - i * BUCKET_SECONDS;
-                double phase = (ts % 86_400L) / 86_400.0 * Math.PI * 2.0;
+                ZonedDateTime local = Instant.ofEpochSecond(ts).atZone(zone);
+                int minuteOfDay = local.getHour() * 60 + local.getMinute();
+                double phase = (minuteOfDay / 1440.0) * Math.PI * 2.0;
                 // Vannituba higher sensor (floor ~25.0..25.6 °C), Elutuba ~21.2..22.2 °C, Magamistuba ~19.8..20.6 °C
                 double van = round1(25.2 + 0.35 * Math.sin(phase - 1.1));
                 double elu = round1(21.6 + 0.55 * Math.sin(phase - 1.5));
                 double mag = round1(20.2 + 0.40 * Math.sin(phase - 1.3));
-                samples.put(ts, new TempSample(ts, van, elu, mag));
+                // Local-time bypass windows:
+                // - Full 24h bypass day (2 days ago)
+                // - 08:40..09:10 overlaps scheduled Morning_Cooling (08:30..09:00)
+                // - 11:10..11:40 unscheduled actual bypass
+                // - 21:30..22:00 overlaps scheduled Evening_Cooling (21:30..21:55)
+                boolean bypass = local.toLocalDate().equals(fullBypassDate)
+                        || (minuteOfDay >= 8 * 60 + 40 && minuteOfDay < 9 * 60 + 10)
+                        || (minuteOfDay >= 11 * 60 + 10 && minuteOfDay < 11 * 60 + 40)
+                        || (minuteOfDay >= 21 * 60 + 30 && minuteOfDay < 22 * 60);
+                samples.put(ts, new TempSample(ts, van, elu, mag, bypass));
             }
             dirty = false;
             cachedRecentMaps = null;
@@ -375,10 +418,20 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         }
         // Within the same 10-minute bucket: fill in missing rooms and keep the latest reading per room
         // (higherBathroomTemp already picks max(air, floor) at sample time).
+        // For Vallox Cell state, keep Bypass (true) sticky within the 10-minute bucket so brief
+        // bypass/cooling activity is not erased if the cell returns to Heat Recovery mid-bucket.
         Double van = incoming.vannituba() != null ? incoming.vannituba() : existing.vannituba();
         Double elu = incoming.elutuba() != null ? incoming.elutuba() : existing.elutuba();
         Double mag = incoming.magamistuba() != null ? incoming.magamistuba() : existing.magamistuba();
-        return new TempSample(incoming.bucketEpochSec(), van, elu, mag);
+        Boolean bypass;
+        if (Boolean.TRUE.equals(existing.cellBypass()) || Boolean.TRUE.equals(incoming.cellBypass())) {
+            bypass = Boolean.TRUE;
+        } else if (incoming.cellBypass() != null) {
+            bypass = incoming.cellBypass();
+        } else {
+            bypass = existing.cellBypass();
+        }
+        return new TempSample(incoming.bucketEpochSec(), van, elu, mag, bypass);
     }
 
     private boolean pruneOlderThanLocked(long cutoffEpochSec) {
@@ -399,7 +452,17 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         root.put("savedAt", Instant.now().toString());
         root.put("bucketSeconds", BUCKET_SECONDS);
         root.put("samples", serialized);
-        AtomicJsonFile.write(file, Json.stringify(root, Math.max(256, serialized.size() * 72 + 128)));
+        AtomicJsonFile.write(file, Json.stringify(root, Math.max(256, serialized.size() * 96 + 128)));
+    }
+
+    private static Boolean parseOptionalBoolean(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        return null;
     }
 
     private static Double cleanTemp(Double v) {

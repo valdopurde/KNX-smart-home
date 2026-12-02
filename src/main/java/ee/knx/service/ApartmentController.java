@@ -147,11 +147,11 @@ public final class ApartmentController implements AutoCloseable {
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastState);
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::broadcastState);
         this.valloxClient = valloxClient;
+        this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
         this.coolingService = new CoolingService(valloxClient, smartPlugClient, states, discoveredRoomNames,
-                valloxEventLog, sseHub, this::broadcastState);
+                valloxEventLog, sseHub, this::onValloxStateChanged);
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastState);
         this.valloxTempTimerService = new ValloxTempTimerService(stateStore, coolingService, this::broadcastState);
-        this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
         this.baosPoller = new BaosPoller(
                 states, discoveredWriteDp, discoveredRoomNames,
                 timerService, roomTempLogService, coolingService, this::broadcastState);
@@ -171,11 +171,11 @@ public final class ApartmentController implements AutoCloseable {
             LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
             baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
             roomTempLogService.initDemoHistory(Instant.now());
-            roomTempLogService.recordFromStates(states, Instant.now());
-            lastBroadcastTempLogRev = roomTempLogService.revision();
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
+            roomTempLogService.recordFromStates(states, currentCellBypass(), Instant.now(), false);
+            lastBroadcastTempLogRev = roomTempLogService.revision();
             pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
@@ -211,10 +211,30 @@ public final class ApartmentController implements AutoCloseable {
         timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
     }
 
+    private Boolean currentCellBypass() {
+        if (coolingService == null || !coolingService.client().isConnected()) {
+            return null;
+        }
+        ValloxProtocol.ValloxData vd = coolingService.latestData();
+        return vd != null ? vd.isBypass() : null;
+    }
+
+    private void onValloxStateChanged() {
+        Boolean cellBypass = currentCellBypass();
+        if (cellBypass != null) {
+            RoomTemperatureLogService.RecordResult res =
+                    roomTempLogService.recordFromStates(states, cellBypass, Instant.now(), false);
+            if (res.newBucket()) {
+                scheduleTempLogFlush();
+            }
+        }
+        broadcastState();
+    }
+
     private void sampleRoomTempsQuietly() {
         try {
             RoomTemperatureLogService.RecordResult res =
-                    roomTempLogService.recordFromStates(states, Instant.now(), false);
+                    roomTempLogService.recordFromStates(states, currentCellBypass(), Instant.now(), false);
             if (res.newBucket()) {
                 scheduleTempLogFlush();
             }
@@ -308,7 +328,7 @@ public final class ApartmentController implements AutoCloseable {
                 boolean tempLogged = false;
                 if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
                     RoomTemperatureLogService.RecordResult res =
-                            roomTempLogService.recordFromStates(states, Instant.now(), !asyncSideEffects);
+                            roomTempLogService.recordFromStates(states, currentCellBypass(), Instant.now(), !asyncSideEffects);
                     tempLogged = res.changed();
                     if (asyncSideEffects && res.newBucket()) {
                         scheduleTempLogFlush();

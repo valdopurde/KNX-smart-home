@@ -2,12 +2,15 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   areaPathFromSegments,
+  buildCellStateSeries,
   buildCoolingSchedule,
   buildRoomSchedule,
   buildRoomTempSeries,
   buildValloxTempSchedule,
+  cellBypassWindowAtMinute,
   coolingAtMinute,
   fmtMinutes,
+  loggedCellStateAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
   resolveScheduleDay,
@@ -122,6 +125,62 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(coolingAtMinute(monWindows, 10).length, 1);
     assert.equal(coolingAtMinute(monWindows, 15).length, 0);
     assert.equal(coolingAtMinute(monWindows, 21 * 60 + 45)[0].label, "Mon Evening");
+  });
+
+  it("builds logged Vallox Cell bypass windows and resolves Bypass vs Heat Recovery at any hovered minute", () => {
+    const sun1800 = new Date(2026, 10, 29, 18, 0, 0);
+    const nowMs = sun1800.getTime();
+    const sec = (y, m, d, hh, mm) => Math.floor(new Date(y, m, d, hh, mm, 0).getTime() / 1000);
+
+    const log = [
+      // Legacy sample without cellBypass -> ignored for cell state
+      { ts: sec(2026, 10, 29, 9, 0), vannituba: 24.0 },
+      // Heat recovery at 10:00
+      { ts: sec(2026, 10, 29, 10, 0), vannituba: 24.1, cellBypass: false },
+      // Contiguous bypass run 1: 10:10, 10:20, 10:30 -> window 10:10..10:40 (30 min)
+      { ts: sec(2026, 10, 29, 10, 10), vannituba: 24.2, cellBypass: true },
+      { ts: sec(2026, 10, 29, 10, 20), vannituba: 24.2, cellBypass: true },
+      { ts: sec(2026, 10, 29, 10, 30), vannituba: 24.1, cellBypass: true },
+      // Returns to Heat Recovery at 10:40 -> splits next bypass window
+      { ts: sec(2026, 10, 29, 10, 40), vannituba: 24.0, cellBypass: false },
+      // Separate bypass run 2: 10:50 -> window 10:50..11:00 (10 min)
+      { ts: sec(2026, 10, 29, 10, 50), vannituba: 24.0, cellBypass: true },
+      // Outage gap (> 20m) before bypass run 3 at 14:00 -> separate window 14:00..14:10
+      { ts: sec(2026, 10, 29, 14, 0), vannituba: 24.5, cellBypass: true },
+      // Yesterday (Saturday) bypass -> excluded from Sunday
+      { ts: sec(2026, 10, 28, 12, 0), vannituba: 24.0, cellBypass: true }
+    ];
+
+    const sunCell = buildCellStateSeries(log, "sun", nowMs);
+    assert.equal(sunCell.points.length, 7);
+    assert.equal(sunCell.bypassWindows.length, 3);
+    assert.deepEqual(
+      sunCell.bypassWindows.map((w) => [w.start, w.end, w.durationMinutes, w.fullRangeLabel]),
+      [
+        [10 * 60 + 10, 10 * 60 + 40, 30, "10:10–10:40"],
+        [10 * 60 + 50, 11 * 60, 10, "10:50–11:00"],
+        [14 * 60, 14 * 60 + 10, 10, "14:00–14:10"]
+      ]
+    );
+
+    // Hovering inside 10:00..10:09 -> Heat Recovery
+    assert.equal(loggedCellStateAtMinute(sunCell.points, 10 * 60 + 5).bypass, false);
+    assert.equal(cellBypassWindowAtMinute(sunCell.bypassWindows, 10 * 60 + 5), null);
+
+    // Hovering at 10:38 (inside 10:30..10:40 bypass bucket, closer to 10:40 false) must still report Bypass!
+    assert.equal(loggedCellStateAtMinute(sunCell.points, 10 * 60 + 38).bypass, true);
+    assert.equal(cellBypassWindowAtMinute(sunCell.bypassWindows, 10 * 60 + 38).durationMinutes, 30);
+
+    // Hovering at 10:40 -> Heat Recovery
+    assert.equal(loggedCellStateAtMinute(sunCell.points, 10 * 60 + 40).bypass, false);
+    assert.equal(cellBypassWindowAtMinute(sunCell.bypassWindows, 10 * 60 + 40), null);
+
+    // Hovering in mid-gap (12:30) -> null
+    assert.equal(loggedCellStateAtMinute(sunCell.points, 12 * 60 + 30), null);
+
+    const satCell = buildCellStateSeries(log, "sat", nowMs);
+    assert.equal(satCell.bypassWindows.length, 1);
+    assert.equal(satCell.bypassWindows[0].fullRangeLabel, "12:00–12:10");
   });
 
   it("builds Vallox Target temperature schedule with constant fallback and timer transitions", () => {

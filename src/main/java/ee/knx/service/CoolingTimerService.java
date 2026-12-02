@@ -50,7 +50,8 @@ public final class CoolingTimerService {
 
     public void initDemoTimers() {
         delegate.setTimers(List.of(
-                new CoolingTimer(1, "Evening_Cooling", true, 25, WeeklySchedule.ORDERED_DAYS, 21, 30)
+                new CoolingTimer(1, "Morning_Cooling", true, 30, WeeklySchedule.ORDERED_DAYS, 8, 30),
+                new CoolingTimer(2, "Evening_Cooling", true, 25, WeeklySchedule.ORDERED_DAYS, 21, 30)
         ));
     }
 
