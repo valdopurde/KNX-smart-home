@@ -282,20 +282,21 @@ function collectDayLogEntries(roomTempLog, dayKey, nowMs, extractPoint) {
   return points;
 }
 
-export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now()) {
+function buildBooleanLogSeries(roomTempLog, fieldName, valueProp, dayKey, nowMs) {
   const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
-    if (typeof entry.cellBypass !== "boolean") return null;
-    return { ts: entry.ts, min, bypass: entry.cellBypass };
+    const val = entry[fieldName];
+    if (typeof val !== "boolean") return null;
+    return { ts: entry.ts, min, [valueProp]: val };
   });
 
-  const bypassWindows = [];
+  const windows = [];
   let curRun = null;
   const flushRun = () => {
     if (!curRun || !curRun.length) return;
     const start = curRun[0].min;
     const end = Math.min(1440, curRun[curRun.length - 1].min + CELL_LOG_BUCKET_MIN);
     if (end > start) {
-      bypassWindows.push({
+      windows.push({
         start,
         end,
         durationMinutes: end - start,
@@ -307,7 +308,7 @@ export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now()) {
   };
 
   for (const pt of points) {
-    if (!pt.bypass) {
+    if (!pt[valueProp]) {
       flushRun();
       continue;
     }
@@ -325,18 +326,32 @@ export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now()) {
   }
   flushRun();
 
-  return { points, bypassWindows };
+  return { points, windows };
 }
 
-export function cellBypassWindowAtMinute(bypassWindows, min) {
-  if (!Array.isArray(bypassWindows) || !bypassWindows.length) return null;
-  for (const w of bypassWindows) {
+export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now()) {
+  const { points, windows } = buildBooleanLogSeries(roomTempLog, "cellBypass", "bypass", dayKey, nowMs);
+  return { points, bypassWindows: windows };
+}
+
+export function buildValloxHeatingSeries(roomTempLog, dayKey, nowMs = Date.now()) {
+  const { points, windows } = buildBooleanLogSeries(roomTempLog, "valloxHeating", "heating", dayKey, nowMs);
+  return { points, heatingWindows: windows };
+}
+
+export function booleanWindowAtMinute(windows, min) {
+  if (!Array.isArray(windows) || !windows.length) return null;
+  for (const w of windows) {
     if (min >= w.start && min < w.end) return w;
   }
   return null;
 }
 
-export function loggedCellStateAtMinute(points, min, maxDistMin = 9) {
+export function cellBypassWindowAtMinute(bypassWindows, min) {
+  return booleanWindowAtMinute(bypassWindows, min);
+}
+
+export function loggedBucketAtMinute(points, min, maxDistMin = 9) {
   if (!Array.isArray(points) || !points.length) return null;
   let inside = null;
   for (const pt of points) {
@@ -355,6 +370,10 @@ export function loggedCellStateAtMinute(points, min, maxDistMin = 9) {
     }
   }
   return best;
+}
+
+export function loggedCellStateAtMinute(points, min, maxDistMin = 9) {
+  return loggedBucketAtMinute(points, min, maxDistMin);
 }
 
 export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {

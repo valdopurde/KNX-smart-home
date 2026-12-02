@@ -174,7 +174,7 @@ public final class ApartmentController implements AutoCloseable {
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
-            roomTempLogService.recordFromStates(states, currentCellBypass(), Instant.now(), false);
+            roomTempLogService.recordFromStates(states, currentCellBypass(), currentValloxHeating(), Instant.now(), false);
             lastBroadcastTempLogRev = roomTempLogService.revision();
             pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
@@ -219,11 +219,20 @@ public final class ApartmentController implements AutoCloseable {
         return vd != null ? vd.isBypass() : null;
     }
 
+    private Boolean currentValloxHeating() {
+        if (coolingService == null || !coolingService.client().isConnected()) {
+            return null;
+        }
+        ValloxProtocol.ValloxData vd = coolingService.latestData();
+        return vd != null ? vd.isHeaterOn() : null;
+    }
+
     private void onValloxStateChanged() {
         Boolean cellBypass = currentCellBypass();
-        if (cellBypass != null) {
+        Boolean valloxHeating = currentValloxHeating();
+        if (cellBypass != null || valloxHeating != null) {
             RoomTemperatureLogService.RecordResult res =
-                    roomTempLogService.recordFromStates(states, cellBypass, Instant.now(), false);
+                    roomTempLogService.recordFromStates(states, cellBypass, valloxHeating, Instant.now(), false);
             if (res.newBucket()) {
                 scheduleTempLogFlush();
             }
@@ -233,8 +242,8 @@ public final class ApartmentController implements AutoCloseable {
 
     private void sampleRoomTempsQuietly() {
         try {
-            RoomTemperatureLogService.RecordResult res =
-                    roomTempLogService.recordFromStates(states, currentCellBypass(), Instant.now(), false);
+            RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
+                    states, currentCellBypass(), currentValloxHeating(), Instant.now(), false);
             if (res.newBucket()) {
                 scheduleTempLogFlush();
             }
@@ -327,8 +336,8 @@ public final class ApartmentController implements AutoCloseable {
                 }
                 boolean tempLogged = false;
                 if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
-                    RoomTemperatureLogService.RecordResult res =
-                            roomTempLogService.recordFromStates(states, currentCellBypass(), Instant.now(), !asyncSideEffects);
+                    RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
+                            states, currentCellBypass(), currentValloxHeating(), Instant.now(), !asyncSideEffects);
                     tempLogged = res.changed();
                     if (asyncSideEffects && res.newBucket()) {
                         scheduleTempLogFlush();

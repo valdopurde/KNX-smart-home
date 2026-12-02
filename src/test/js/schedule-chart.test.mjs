@@ -2,14 +2,17 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   areaPathFromSegments,
+  booleanWindowAtMinute,
   buildCellStateSeries,
   buildCoolingSchedule,
   buildRoomSchedule,
   buildRoomTempSeries,
+  buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
   coolingAtMinute,
   fmtMinutes,
+  loggedBucketAtMinute,
   loggedCellStateAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
@@ -181,6 +184,34 @@ describe("schedule-chart pure scheduling logic", () => {
     const satCell = buildCellStateSeries(log, "sat", nowMs);
     assert.equal(satCell.bypassWindows.length, 1);
     assert.equal(satCell.bypassWindows[0].fullRangeLabel, "12:00–12:10");
+  });
+
+  it("builds logged Vallox Heating 10-minute windows and resolves active vs idle buckets", () => {
+    const sun1800 = new Date(2026, 10, 29, 18, 0, 0);
+    const nowMs = sun1800.getTime();
+    const sec = (y, m, d, hh, mm) => Math.floor(new Date(y, m, d, hh, mm, 0).getTime() / 1000);
+
+    const log = [
+      { ts: sec(2026, 10, 29, 5, 0), vannituba: 24.0, valloxHeating: false },
+      { ts: sec(2026, 10, 29, 5, 10), vannituba: 24.0, valloxHeating: true },
+      { ts: sec(2026, 10, 29, 5, 20), vannituba: 24.0, valloxHeating: true },
+      { ts: sec(2026, 10, 29, 5, 30), vannituba: 24.0, valloxHeating: false },
+      { ts: sec(2026, 10, 29, 6, 0), vannituba: 24.1, valloxHeating: true }
+    ];
+
+    const heating = buildValloxHeatingSeries(log, "sun", nowMs);
+    assert.equal(heating.points.length, 5);
+    assert.deepEqual(
+      heating.heatingWindows.map((w) => [w.start, w.end, w.durationMinutes, w.fullRangeLabel]),
+      [
+        [5 * 60 + 10, 5 * 60 + 30, 20, "05:10–05:30"],
+        [6 * 60, 6 * 60 + 10, 10, "06:00–06:10"]
+      ]
+    );
+    assert.equal(loggedBucketAtMinute(heating.points, 5 * 60 + 28).heating, true);
+    assert.equal(booleanWindowAtMinute(heating.heatingWindows, 5 * 60 + 28).durationMinutes, 20);
+    assert.equal(loggedBucketAtMinute(heating.points, 5 * 60 + 32).heating, false);
+    assert.equal(booleanWindowAtMinute(heating.heatingWindows, 5 * 60 + 32), null);
   });
 
   it("builds Vallox Target temperature schedule with constant fallback and timer transitions", () => {

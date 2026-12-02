@@ -1,15 +1,18 @@
 import { $, ALL_DAYS, DAY_LABELS, escapeHtml, isRecentTouchScroll } from "./ui.js";
 import {
   areaPathFromSegments,
+  booleanWindowAtMinute,
   buildCellStateSeries,
   buildCoolingSchedule,
   buildRoomSchedule,
   buildRoomTempSeries,
+  buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
   coolingAtMinute,
   fmtMinutes,
   JS_DAY_TO_KEY,
+  loggedBucketAtMinute,
   loggedCellStateAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
@@ -28,9 +31,11 @@ const ROOM_COLORS = {
 };
 const ACTUAL_TEMPS_ID = "actual-temps";
 const ACTUAL_COOLING_ID = "actual-cooling";
+const VALLOX_HEATING_ID = "vallox-heating";
 const VALLOX_TARGET_COLOR = "#ec4899";
 const COOLING_COLOR = "#06b6d4";
 const ACTUAL_COOLING_COLOR = "#38bdf8";
+const VALLOX_HEATING_COLOR = "#ef4444";
 const HEAT_RECOVERY_COLOR = "#94a3b8";
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
 
@@ -45,6 +50,8 @@ let scheduleSeriesCache = [];
 let scheduleCoolingCache = [];
 let scheduleActualCoolingCache = [];
 let scheduleCellPointsCache = [];
+let scheduleValloxHeatingCache = [];
+let scheduleValloxHeatingPointsCache = [];
 let scheduleScaleCache = null;
 let lastHoverClientX = null;
 let activeHoverUpdater = null;
@@ -139,7 +146,7 @@ function renderDayPills(today) {
   });
 }
 
-function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false, striped = false }) {
+function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false, striped = null }) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.dataset.legendId = toggleId;
@@ -147,6 +154,8 @@ function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted 
   let iconHtml;
   if (dotted) {
     iconHtml = `<span class="legend-dots"></span>`;
+  } else if (striped === "red") {
+    iconHtml = `<span class="legend-swatch-striped-red"></span>`;
   } else if (striped) {
     iconHtml = `<span class="legend-swatch-striped"></span>`;
   } else {
@@ -175,7 +184,9 @@ function renderLegend(
   enabledCoolingCount,
   coolingHidden,
   hasCellLog,
-  actualCoolingHidden
+  actualCoolingHidden,
+  hasValloxHeatingLog,
+  valloxHeatingHidden
 ) {
   const items = series.map((s) => ({
     toggleId: s.room.id,
@@ -183,7 +194,7 @@ function renderLegend(
     hidden: s.hidden,
     swatchColor: s.color,
     dotted: false,
-    striped: false
+    striped: null
   }));
   if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
     items.push({
@@ -192,7 +203,7 @@ function renderLegend(
       hidden: actualHidden,
       swatchColor: null,
       dotted: true,
-      striped: false
+      striped: null
     });
   }
   if (enabledCoolingCount > 0) {
@@ -202,22 +213,32 @@ function renderLegend(
       hidden: coolingHidden,
       swatchColor: COOLING_COLOR,
       dotted: false,
-      striped: false
+      striped: null
     });
   }
   if (hasCellLog) {
     items.push({
       toggleId: ACTUAL_COOLING_ID,
-      label: "Actual Cooling",
+      label: "Cell Bypass",
       hidden: actualCoolingHidden,
       swatchColor: ACTUAL_COOLING_COLOR,
       dotted: false,
-      striped: true
+      striped: "blue"
+    });
+  }
+  if (hasValloxHeatingLog) {
+    items.push({
+      toggleId: VALLOX_HEATING_ID,
+      label: "Vallox Heating",
+      hidden: valloxHeatingHidden,
+      swatchColor: VALLOX_HEATING_COLOR,
+      dotted: false,
+      striped: "red"
     });
   }
 
   const structSig = items
-    .map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}:${i.striped ? 1 : 0}`)
+    .map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}:${i.striped || ""}`)
     .join("|");
   if (structSig === lastLegendSig) {
     for (const item of items) {
@@ -240,6 +261,10 @@ function renderGridSvg(scale, series) {
     <pattern id="pat-actual-cooling" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <rect width="8" height="8" fill="${ACTUAL_COOLING_COLOR}" fill-opacity="0.12"/>
       <line x1="0" y1="0" x2="0" y2="8" stroke="${ACTUAL_COOLING_COLOR}" stroke-width="2" stroke-opacity="0.34"/>
+    </pattern>
+    <pattern id="pat-vallox-heating" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+      <rect width="8" height="8" fill="${VALLOX_HEATING_COLOR}" fill-opacity="0.12"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="${VALLOX_HEATING_COLOR}" stroke-width="2" stroke-opacity="0.34"/>
     </pattern>
   `);
   for (const s of series) {
@@ -270,6 +295,19 @@ function renderGridSvg(scale, series) {
   return parts;
 }
 
+function renderStripedBandsSvg(parts, windows, patternId, color, padT, plotH, xOf, bottomBarOffset = 4) {
+  const bottomBarY = (padT + plotH - bottomBarOffset).toFixed(1);
+  for (const w of windows) {
+    const x1 = xOf(w.start);
+    const x2 = xOf(w.end);
+    const rectW = Math.max(4, x2 - x1);
+    parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="url(#${patternId})" rx="2"/>`);
+    parts.push(`<rect x="${x1.toFixed(1)}" y="${bottomBarY}" width="${rectW.toFixed(1)}" height="3.5" fill="${color}" rx="1.5"/>`);
+    parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${color}" stroke-width="1" opacity="0.55"/>`);
+    parts.push(`<line x1="${(x1 + rectW).toFixed(1)}" y1="${padT}" x2="${(x1 + rectW).toFixed(1)}" y2="${padT + plotH}" stroke="${color}" stroke-width="1" opacity="0.55"/>`);
+  }
+}
+
 function renderSeriesSvg(
   scale,
   visibleSeries,
@@ -277,6 +315,8 @@ function renderSeriesSvg(
   coolingHidden,
   actualBypassWindows,
   actualCoolingHidden,
+  valloxHeatingWindows,
+  valloxHeatingHidden,
   actualHidden
 ) {
   const { W, H, padT, plotH, xOf, yOf } = scale;
@@ -294,21 +334,17 @@ function renderSeriesSvg(
   }
 
   if (!actualCoolingHidden && actualBypassWindows.length > 0) {
-    const bottomBarY = (padT + plotH - 4).toFixed(1);
-    for (const aw of actualBypassWindows) {
-      const x1 = xOf(aw.start);
-      const x2 = xOf(aw.end);
-      const rectW = Math.max(4, x2 - x1);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="url(#pat-actual-cooling)" rx="2"/>`);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${bottomBarY}" width="${rectW.toFixed(1)}" height="4" fill="${ACTUAL_COOLING_COLOR}" rx="2"/>`);
-      parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${ACTUAL_COOLING_COLOR}" stroke-width="1" opacity="0.55"/>`);
-      parts.push(`<line x1="${(x1 + rectW).toFixed(1)}" y1="${padT}" x2="${(x1 + rectW).toFixed(1)}" y2="${padT + plotH}" stroke="${ACTUAL_COOLING_COLOR}" stroke-width="1" opacity="0.55"/>`);
-    }
+    renderStripedBandsSvg(parts, actualBypassWindows, "pat-actual-cooling", ACTUAL_COOLING_COLOR, padT, plotH, xOf, 4);
   }
 
-  const hasVisibleCooling = (!coolingHidden && coolingWindows.length > 0)
-    || (!actualCoolingHidden && actualBypassWindows.length > 0);
-  if (!visibleSeries.length && !hasVisibleCooling) {
+  if (!valloxHeatingHidden && valloxHeatingWindows.length > 0) {
+    renderStripedBandsSvg(parts, valloxHeatingWindows, "pat-vallox-heating", VALLOX_HEATING_COLOR, padT, plotH, xOf, 8);
+  }
+
+  const hasVisibleBands = (!coolingHidden && coolingWindows.length > 0)
+    || (!actualCoolingHidden && actualBypassWindows.length > 0)
+    || (!valloxHeatingHidden && valloxHeatingWindows.length > 0);
+  if (!visibleSeries.length && !hasVisibleBands) {
     parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
     return parts;
   }
@@ -467,6 +503,14 @@ export function renderScheduleChart(
   scheduleActualCoolingCache = actualCoolingHidden ? [] : actualBypassWindows;
   scheduleCellPointsCache = actualCoolingHidden ? [] : cellSeries.points;
 
+  const valloxHeatingSeries = buildValloxHeatingSeries(roomTempLog, selectedScheduleDay, nowMs);
+  const valloxHeatingWindows = valloxHeatingSeries.heatingWindows;
+  const valloxHeatingHidden = hiddenScheduleRooms.has(VALLOX_HEATING_ID);
+  const hasValloxHeatingLog = valloxHeatingSeries.points.length > 0
+    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.valloxHeating === "boolean"));
+  scheduleValloxHeatingCache = valloxHeatingHidden ? [] : valloxHeatingWindows;
+  scheduleValloxHeatingPointsCache = valloxHeatingHidden ? [] : valloxHeatingSeries.points;
+
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
   renderLegend(
     legendEl,
@@ -477,7 +521,9 @@ export function renderScheduleChart(
     enabledCoolingCount,
     coolingHidden,
     hasCellLog,
-    actualCoolingHidden
+    actualCoolingHidden,
+    hasValloxHeatingLog,
+    valloxHeatingHidden
   );
 
   const visibleSeries = getVisibleSeries(series, actualHidden);
@@ -501,6 +547,8 @@ export function renderScheduleChart(
       coolingHidden,
       actualBypassWindows,
       actualCoolingHidden,
+      valloxHeatingWindows,
+      valloxHeatingHidden,
       actualHidden
     ),
     `<g id="chart-now-layer">${renderNowMarkerSvg(scheduleScaleCache, visibleSeries, isToday, curMin)}</g>`,
@@ -540,7 +588,9 @@ export function initScheduleChart(getState) {
       !visible.length &&
       !scheduleCoolingCache.length &&
       !scheduleActualCoolingCache.length &&
-      !scheduleCellPointsCache.length
+      !scheduleCellPointsCache.length &&
+      !scheduleValloxHeatingCache.length &&
+      !scheduleValloxHeatingPointsCache.length
     ) {
       clearHover();
       return;
@@ -570,7 +620,7 @@ export function initScheduleChart(getState) {
         snapped = cw.start;
       }
     }
-    for (const aw of scheduleActualCoolingCache) {
+    for (const aw of [...scheduleActualCoolingCache, ...scheduleValloxHeatingCache]) {
       const ds = Math.abs(aw.start - min);
       if (ds < bestSnapDist) {
         bestSnapDist = ds;
@@ -663,7 +713,21 @@ export function initScheduleChart(getState) {
       }
     }
 
-    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${scheduledCoolingHtml}${actualCoolingHtml}`;
+    const heatingPt = loggedBucketAtMinute(scheduleValloxHeatingPointsCache, min);
+    const activeHeating = booleanWindowAtMinute(scheduleValloxHeatingCache, min);
+    let valloxHeatingHtml = "";
+    if (heatingPt && heatingPt.heating) {
+      const rangeInfo = activeHeating ? ` · ${activeHeating.fullRangeLabel} (${activeHeating.durationMinutes} min)` : "";
+      valloxHeatingHtml = `
+        <div class="st-row">
+          <span class="st-room"><span class="legend-swatch-striped-red"></span>Vallox Heating</span>
+          <span class="st-val">Heating ON</span>
+        </div>
+        <div class="st-src">Logged ${fmtMinutes(heatingPt.min)}${escapeHtml(rangeInfo)}</div>
+      `;
+    }
+
+    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${scheduledCoolingHtml}${actualCoolingHtml}${valloxHeatingHtml}`;
     tt.classList.remove("hidden");
 
     const relX = clientX - rect.left;

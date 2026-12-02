@@ -119,6 +119,12 @@ class RoomTemperatureLogServiceTest {
             List<Object> demoLog = Json.asList(demoSnap.get("roomTempLog"));
             assertNotNull(demoLog);
             assertEquals(1008, demoLog.size());
+            boolean hasBypassHeatingOverlap = demoLog.stream()
+                    .map(Json::asObject)
+                    .anyMatch(e -> Boolean.TRUE.equals(e.get("cellBypass"))
+                            && Boolean.TRUE.equals(e.get("valloxHeating")));
+            assertTrue(hasBypassHeatingOverlap,
+                    "Demo history should contain at least one overlapping Cell Bypass & Vallox Heating bucket");
 
             // Demo cooling timers and demo cellBypass history overlap in local time
             List<Object> demoCoolingTimers = Json.asList(demoSnap.get("coolingTimers"));
@@ -279,42 +285,50 @@ class RoomTemperatureLogServiceTest {
     }
 
     @Test
-    void logsValloxCellBypassStateIn10MinuteBucketsAndPersistsAcrossRestart() throws Exception {
+    void logsValloxCellBypassAndHeatingStateIn10MinuteBucketsAndPersistsAcrossRestart() throws Exception {
         Path logFile = Files.createTempFile("temp-log-cell-", ".json");
         try {
             Files.deleteIfExists(logFile);
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
             Instant b0 = Instant.parse("2026-12-02T10:02:00Z"); // 10:00 bucket
-            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false));
+            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false, false));
             assertEquals(Boolean.FALSE, writer.recentMaps(b0).get(0).get("cellBypass"));
+            assertEquals(Boolean.FALSE, writer.recentMaps(b0).get(0).get("valloxHeating"));
 
             // Same 10-minute bucket: Cell enters Bypass (Cooling) -> upgrades bucket to true
-            assertTrue(writer.recordSample(b0.plusSeconds(120), 24.0, 21.5, 20.0, true));
+            assertTrue(writer.recordSample(b0.plusSeconds(120), 24.0, 21.5, 20.0, true, false));
             assertEquals(Boolean.TRUE, writer.recentMaps(b0.plusSeconds(120)).get(0).get("cellBypass"));
 
             // Still same 10-minute bucket: Cell returns to Heat Recovery -> Bypass remains sticky for that bucket
-            assertFalse(writer.recordSample(b0.plusSeconds(300), 24.0, 21.5, 20.0, false));
+            assertFalse(writer.recordSample(b0.plusSeconds(300), 24.0, 21.5, 20.0, false, false));
             assertEquals(Boolean.TRUE, writer.recentMaps(b0.plusSeconds(300)).get(0).get("cellBypass"));
 
-            // Next 10-minute bucket (10:10): starts fresh with Heat Recovery (false)
+            // Next 10-minute bucket (10:10): Heat Recovery + Vallox heater turns ON mid-bucket and stays sticky
             Instant b1 = Instant.parse("2026-12-02T10:11:00Z");
-            assertTrue(writer.recordSample(b1, 24.0, 21.4, 20.0, false));
-            assertEquals(Boolean.FALSE, writer.recentMaps(b1).get(1).get("cellBypass"));
+            assertTrue(writer.recordSample(b1, 24.0, 21.4, 20.0, false, false));
+            assertEquals(Boolean.FALSE, writer.recentMaps(b1).get(1).get("valloxHeating"));
+            assertTrue(writer.recordSample(b1.plusSeconds(120), 24.0, 21.4, 20.0, false, true));
+            assertFalse(writer.recordSample(b1.plusSeconds(240), 24.0, 21.4, 20.0, false, false));
+            assertEquals(Boolean.FALSE, writer.recentMaps(b1.plusSeconds(240)).get(1).get("cellBypass"));
+            assertEquals(Boolean.TRUE, writer.recentMaps(b1.plusSeconds(240)).get(1).get("valloxHeating"));
 
-            // Cell-only sample (no room temps yet) still creates a valid bucket
+            // Vallox-only sample (no room temps yet) still creates a valid bucket
             Instant b2 = Instant.parse("2026-12-02T10:22:00Z");
-            assertTrue(writer.recordSample(b2, null, null, null, true));
+            assertTrue(writer.recordSample(b2, null, null, null, true, false));
             writer.close();
 
-            // Reload from disk and verify all 3 buckets preserved cellBypass
+            // Reload from disk and verify all 3 buckets preserved cellBypass and valloxHeating
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(b2);
             List<Map<String, Object>> restored = reader.recentMaps(b2);
             assertEquals(3, restored.size());
             assertEquals(Boolean.TRUE, restored.get(0).get("cellBypass"));
+            assertEquals(Boolean.FALSE, restored.get(0).get("valloxHeating"));
             assertEquals(Boolean.FALSE, restored.get(1).get("cellBypass"));
+            assertEquals(Boolean.TRUE, restored.get(1).get("valloxHeating"));
             assertEquals(Boolean.TRUE, restored.get(2).get("cellBypass"));
+            assertEquals(Boolean.FALSE, restored.get(2).get("valloxHeating"));
         } finally {
             Files.deleteIfExists(logFile);
             Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
@@ -322,9 +336,10 @@ class RoomTemperatureLogServiceTest {
     }
 
     @Test
-    void recordsValloxCellBypassStateViaApartmentControllerOnPoll() throws Exception {
+    void recordsValloxCellBypassAndHeatingStateViaApartmentControllerOnPoll() throws Exception {
         ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
         vallox.setCellState(ee.knx.vallox.ValloxProtocol.CELL_BYPASS);
+        vallox.setIoHeater(100);
 
         Path stateFile = Files.createTempFile("knx-state-cell-", ".json");
         Path tempLogFile = null;
@@ -341,6 +356,7 @@ class RoomTemperatureLogServiceTest {
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
                 assertEquals(Boolean.TRUE, Json.asObject(logged.get(0)).get("cellBypass"));
+                assertEquals(Boolean.TRUE, Json.asObject(logged.get(0)).get("valloxHeating"));
             }
         } finally {
             Files.deleteIfExists(stateFile);
