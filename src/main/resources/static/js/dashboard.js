@@ -39,12 +39,12 @@ async function setVentilationMode(home) {
   }
 }
 
-function renderVentActionBtn(btn, { isRunning, isEnabled, label, activeClass, tooltipText }) {
+function renderVentActionBtn(btn, { isRunning, isPressableWhileRunning = false, isEnabled, label, activeClass, tooltipText }) {
   if (!btn) return;
   btn.textContent = label;
   if (isRunning) {
-    btn.className = `seg-btn ${activeClass}`;
-    btn.setAttribute("aria-disabled", "false");
+    btn.className = isPressableWhileRunning ? `seg-btn ${activeClass} is-pressable` : `seg-btn ${activeClass}`;
+    btn.setAttribute("aria-disabled", isPressableWhileRunning ? "false" : "true");
     btn.setAttribute("aria-pressed", "true");
     btn.removeAttribute("data-tooltip");
   } else if (isEnabled) {
@@ -71,7 +71,20 @@ export function initDashboard(getState) {
     const cooling = getStateRef()?.apartment?.cooling;
     const cState = cooling?.state || "DISABLED";
     if (cState === "RUNNING") {
-      // Clicking while Running does nothing
+      if (!cooling?.canExtend || !(cooling?.extendMinutes > 0)) {
+        // Not pressable when extend conditions are not met or already at max 59min
+        return;
+      }
+      ventActionInFlight = true;
+      const added = cooling.extendMinutes;
+      try {
+        const res = await apiPost("/api/apartment/cooling/extend", {});
+        toast(`Extended Cooling +${added}min (${res.remainingMinutes}min left)`);
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        ventActionInFlight = false;
+      }
       return;
     }
     if (cState !== "ENABLED") {
@@ -84,7 +97,7 @@ export function initDashboard(getState) {
     ventActionInFlight = true;
     try {
       const res = await apiPost("/api/apartment/cooling", {});
-      toast(`Started ${res.buttonLabel || "Cooling 25min"} on Vallox`);
+      toast(`Started Cooling ${res.remainingMinutes || 25}min on Vallox`);
     } catch (e) {
       toast(e.message, "err");
     } finally {
@@ -175,6 +188,7 @@ export function renderApartment(apt) {
     : "• Cooling conditions not met";
   renderVentActionBtn($("btn-vent-cooling"), {
     isRunning: isCoolingRunning,
+    isPressableWhileRunning: isCoolingRunning && Boolean(cooling.canExtend) && (cooling.extendMinutes || 0) > 0,
     isEnabled: cooling.state === "ENABLED",
     label: cooling.buttonLabel || "Cooling 25min",
     activeClass: "active-cooling",

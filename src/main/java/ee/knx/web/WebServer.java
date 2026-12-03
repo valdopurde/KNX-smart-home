@@ -181,6 +181,11 @@ public final class WebServer implements AutoCloseable {
                 sendOk(ex, 200, status.toMap());
                 return true;
             }
+            case "/api/apartment/cooling/extend" -> {
+                CoolingService.CoolingStatus status = controller.extendVentilationCooling();
+                sendOk(ex, 200, status.toMap());
+                return true;
+            }
             case "/api/apartment/fireplace" -> {
                 CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
                 sendOk(ex, 200, status.toMap());

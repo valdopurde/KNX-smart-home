@@ -62,6 +62,42 @@ final class CoolingControlService {
         return evaluate();
     }
 
+    CoolingService.CoolingStatus extendCooling(String sourceLabel) throws IOException {
+        boolean extended = gateway.inLock(() -> {
+            CoolingService.CoolingStatus current = evaluate();
+            if (!CoolingService.STATE_RUNNING.equals(current.state())) {
+                throw new IllegalArgumentException("Cooling is not currently running");
+            }
+            if (!current.canExtend() || current.extendMinutes() <= 0) {
+                if (current.indefinite() || current.remainingMinutes() >= CoolingService.COOLING_MAX_MINUTES) {
+                    throw new IllegalArgumentException(
+                            "Cooling timer is already at maximum (" + CoolingService.COOLING_MAX_MINUTES + " min)");
+                }
+                java.util.List<String> blockers = CoolingEvaluator.collectEligibilityReasons(
+                        gateway.latestData(), gateway.client().isConnected(), false, states, discoveredRoomNames);
+                throw new IllegalArgumentException(blockers.isEmpty()
+                        ? "Cooling cannot be extended right now"
+                        : String.join(" · ", blockers));
+            }
+            int prevMinutes = current.remainingMinutes();
+            int addedMinutes = current.extendMinutes();
+            int targetMinutes = Math.min(CoolingService.COOLING_MAX_MINUTES, prevMinutes + addedMinutes);
+            ValloxProtocol.ValloxData data = gateway.latestData();
+            Map<Integer, Integer> writes = CoolingEvaluator.buildStartCoolingWrites(data, targetMinutes);
+            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
+                    String.format(Locale.ROOT,
+                            "%s: Extend Cooling +%dmin (%dmin -> %dmin)",
+                            sourceLabel, addedMinutes, prevMinutes, targetMinutes));
+            gateway.recordReadEvent(updated);
+            return true;
+        });
+        if (extended) {
+            onStateChanged.run();
+        }
+        return evaluate();
+    }
+
     CoolingService.TimerTriggerOutcome startCoolingFromTimer(
             String timerName, int durationMinutes, boolean notifyOnChange
     ) throws IOException {

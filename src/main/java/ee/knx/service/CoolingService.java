@@ -23,6 +23,8 @@ public final class CoolingService implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(CoolingService.class.getName());
 
     public static final int COOLING_DURATION_MINUTES = 25;
+    public static final int COOLING_EXTEND_INCREMENT_MINUTES = 15;
+    public static final int COOLING_MAX_MINUTES = 59;
     public static final int DEFAULT_FIREPLACE_DURATION_MINUTES = 15;
     public static final int API_FIREPLACE_DURATION_MINUTES = 59;
     public static final int FIREPLACE_RENEW_THRESHOLD_MINUTES = 3;
@@ -41,7 +43,9 @@ public final class CoolingService implements AutoCloseable {
             int remainingMinutes,
             boolean indefinite,
             String buttonLabel,
-            List<String> disabledReasons
+            List<String> disabledReasons,
+            boolean canExtend,
+            int extendMinutes
     ) {
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -50,6 +54,8 @@ public final class CoolingService implements AutoCloseable {
             m.put("indefinite", indefinite);
             m.put("buttonLabel", buttonLabel);
             m.put("disabledReasons", disabledReasons);
+            m.put("canExtend", canExtend);
+            m.put("extendMinutes", extendMinutes);
             return m;
         }
     }
@@ -185,6 +191,10 @@ public final class CoolingService implements AutoCloseable {
 
     public CoolingStatus startCooling() throws IOException {
         return coolingControl.startCooling(COOLING_DURATION_MINUTES, "UI");
+    }
+
+    public CoolingStatus extendCooling() throws IOException {
+        return coolingControl.extendCooling("UI");
     }
 
     CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {

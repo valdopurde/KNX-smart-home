@@ -131,7 +131,9 @@ class CoolingServiceTest {
             CoolingService.CoolingStatus started = svc.startCooling();
             assertEquals(CoolingService.STATE_RUNNING, started.state());
             assertEquals(25, started.remainingMinutes());
-            assertEquals("Cooling 25min", started.buttonLabel());
+            assertTrue(started.canExtend());
+            assertEquals(15, started.extendMinutes());
+            assertEquals("Cooling 25min, +15", started.buttonLabel());
             ValloxProtocol.ValloxData afterStart = vallox.readTables();
             assertEquals(5.0, afterStart.extraTargetTempC(), 0.05);
             assertEquals(48, afterStart.extraExtractFanPct());
@@ -142,21 +144,26 @@ class CoolingServiceTest {
             Map<Integer, Integer> secondPayload = CoolingService.buildStartCoolingWrites(afterStart);
             assertEquals(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 25), secondPayload);
 
-            // Tick 1 minute -> 24min
+            // Tick 1 minute -> 24min (conditions still met -> offers +15)
             vallox.tickMinute();
             svc.pollQuietly();
-            assertEquals("Cooling 24min", svc.evaluate().buttonLabel());
+            assertEquals("Cooling 24min, +15", svc.evaluate().buttonLabel());
 
             // Clicking startCooling while RUNNING does nothing (stays at 24min, does not reset to 25min)
             CoolingService.CoolingStatus duplicateClick = svc.startCooling();
             assertEquals(CoolingService.STATE_RUNNING, duplicateClick.state());
             assertEquals(24, duplicateClick.remainingMinutes());
 
-            // Room temperature dropping below setpoint + 1.0 °C while RUNNING does NOT stop Cooling
+            // Room temperature dropping below setpoint + 1.0 °C while RUNNING does NOT stop Cooling,
+            // but disables extending and hides ", +15"
             states.get(GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP).update(20.5, "1.1.12", "BAOS_REST");
             svc.pollQuietly();
-            assertEquals(CoolingService.STATE_RUNNING, svc.evaluate().state());
-            assertEquals(24, svc.evaluate().remainingMinutes());
+            CoolingService.CoolingStatus cooled = svc.evaluate();
+            assertEquals(CoolingService.STATE_RUNNING, cooled.state());
+            assertEquals(24, cooled.remainingMinutes());
+            assertFalse(cooled.canExtend());
+            assertEquals(0, cooled.extendMinutes());
+            assertEquals("Cooling 24min", cooled.buttonLabel());
 
             // Count down all the way to 1min, then 0 -> exits RUNNING into DISABLED (since Elutuba temp is 20.5)
             for (int i = 0; i < 23; i++) {
@@ -170,6 +177,113 @@ class CoolingServiceTest {
             svc.pollQuietly();
             assertEquals(CoolingService.STATE_DISABLED, svc.evaluate().state());
             assertEquals("Cooling 25min", svc.evaluate().buttonLabel());
+        }
+    }
+
+    @Test
+    void extendsActiveCoolingBy15UpTo59SkippingBypassCheckAndBlocksWhenConditionsFail() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        vallox.setBaseProfileHome(false); // Previous profile is Away
+        try (CoolingService svc = new CoolingService(vallox, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            setAllRoomsEligibleForCooling(states);
+
+            // Cannot extend when not running
+            assertThrows(IllegalArgumentException.class, svc::extendCooling);
+
+            // Start cooling (25 min) -> Vallox is now in CELL_BYPASS, but extend skips bypass check!
+            CoolingService.CoolingStatus started = svc.startCooling();
+            assertTrue(vallox.readTables().isBypass());
+            assertTrue(started.canExtend());
+            assertEquals(15, started.extendMinutes());
+            assertEquals("Cooling 25min, +15", started.buttonLabel());
+
+            // Tick 1 min -> 24 min -> extend adds +15 -> 39 min
+            vallox.tickMinute();
+            svc.pollQuietly();
+            assertEquals("Cooling 24min, +15", svc.evaluate().buttonLabel());
+
+            CoolingService.CoolingStatus ext1 = svc.extendCooling();
+            assertEquals(39, ext1.remainingMinutes());
+            assertEquals(39, vallox.readTables().extraTimerMinutes());
+            assertTrue(ext1.canExtend());
+            assertEquals(15, ext1.extendMinutes());
+            assertEquals("Cooling 39min, +15", ext1.buttonLabel());
+
+            // Extend again -> 54 min -> only +5 remains before 59 max
+            CoolingService.CoolingStatus ext2 = svc.extendCooling();
+            assertEquals(54, ext2.remainingMinutes());
+            assertTrue(ext2.canExtend());
+            assertEquals(5, ext2.extendMinutes());
+            assertEquals("Cooling 54min, +5", ext2.buttonLabel());
+
+            // Tick 1 min -> 53 min -> offers diff +6 -> pressing goes to 59 min
+            vallox.tickMinute();
+            svc.pollQuietly();
+            CoolingService.CoolingStatus at53 = svc.evaluate();
+            assertEquals(53, at53.remainingMinutes());
+            assertTrue(at53.canExtend());
+            assertEquals(6, at53.extendMinutes());
+            assertEquals("Cooling 53min, +6", at53.buttonLabel());
+
+            CoolingService.CoolingStatus at59 = svc.extendCooling();
+            assertEquals(59, at59.remainingMinutes());
+            assertEquals(59, vallox.readTables().extraTimerMinutes());
+            assertFalse(at59.canExtend());
+            assertEquals(0, at59.extendMinutes());
+            assertEquals("Cooling 59min", at59.buttonLabel());
+
+            // Already at max 59 -> cannot extend further
+            assertThrows(IllegalArgumentException.class, svc::extendCooling);
+            assertEquals(59, vallox.readTables().extraTimerMinutes());
+
+            // Tick down to 40 min, then fail room temp / outdoor temp / missing floor sensor conditions
+            for (int i = 0; i < 19; i++) {
+                vallox.tickMinute();
+            }
+            svc.pollQuietly();
+            assertEquals("Cooling 40min, +15", svc.evaluate().buttonLabel());
+
+            // (a) Room temp drops below setpoint + 1.0 -> cannot extend, hides ", +15"
+            states.get(GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP).update(20.5, "1.1.13", "BAOS_REST");
+            CoolingService.CoolingStatus roomTooCool = svc.evaluate();
+            assertFalse(roomTooCool.canExtend());
+            assertEquals(0, roomTooCool.extendMinutes());
+            assertEquals("Cooling 40min", roomTooCool.buttonLabel());
+            assertThrows(IllegalArgumentException.class, svc::extendCooling);
+            states.get(GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP).update(21.0, "1.1.13", "BAOS_REST");
+
+            // (b) Outdoor frost guard (< 1.5 °C) -> cannot extend
+            vallox.setOutdoorAirTempC(1.4);
+            svc.pollQuietly();
+            assertFalse(svc.evaluate().canExtend());
+            assertEquals("Cooling 40min", svc.evaluate().buttonLabel());
+            assertThrows(IllegalArgumentException.class, svc::extendCooling);
+            vallox.setOutdoorAirTempC(11.5);
+            svc.pollQuietly();
+
+            // (c) Missing Bathroom floor temp -> cannot extend
+            states.put(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP, new GaValueState());
+            assertFalse(svc.evaluate().canExtend());
+            assertEquals("Cooling 40min", svc.evaluate().buttonLabel());
+            assertThrows(IllegalArgumentException.class, svc::extendCooling);
+            states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(23.0, "1.1.1", "KNX_BUS");
+
+            // Conditions restored (still in CELL_BYPASS) -> extendable again -> 40 + 15 = 55 min
+            assertEquals("Cooling 40min, +15", svc.evaluate().buttonLabel());
+            CoolingService.CoolingStatus ext3 = svc.extendCooling();
+            assertEquals(55, ext3.remainingMinutes());
+            assertEquals("Cooling 55min, +4", ext3.buttonLabel());
+
+            // Safety stop still restores the original Away profile preserved before startCooling/extendCooling
+            states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+            assertTrue(svc.enforceSafetyStopIfHeating());
+            assertEquals(0, vallox.readTables().extraTimerMinutes());
+            assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
         }
     }
 

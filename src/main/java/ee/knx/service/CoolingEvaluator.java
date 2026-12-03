@@ -129,15 +129,53 @@ final class CoolingEvaluator {
         if (valloxConnected && vallox != null && vallox.extraTimerMinutes() > 0) {
             boolean indefinite = vallox.isExtraIndefinite();
             int mins = vallox.extraTimerMinutes();
-            String label = indefinite ? "Cooling" : ("Cooling " + mins + "min");
-            return new CoolingService.CoolingStatus(CoolingService.STATE_RUNNING, mins, indefinite, label, List.of());
+            int extendMinutes = 0;
+            if (!indefinite && mins < CoolingService.COOLING_MAX_MINUTES) {
+                List<String> blockers = collectEligibilityReasons(
+                        vallox, valloxConnected, false, states, discoveredRoomNames);
+                if (blockers.isEmpty()) {
+                    extendMinutes = Math.min(
+                            CoolingService.COOLING_EXTEND_INCREMENT_MINUTES,
+                            CoolingService.COOLING_MAX_MINUTES - mins);
+                }
+            }
+            boolean canExtend = extendMinutes > 0;
+            String label;
+            if (indefinite) {
+                label = "Cooling";
+            } else if (canExtend) {
+                label = "Cooling " + mins + "min, +" + extendMinutes;
+            } else {
+                label = "Cooling " + mins + "min";
+            }
+            return new CoolingService.CoolingStatus(
+                    CoolingService.STATE_RUNNING, mins, indefinite, label, List.of(), canExtend, extendMinutes);
         }
 
+        List<String> reasons = collectEligibilityReasons(
+                vallox, valloxConnected, true, states, discoveredRoomNames);
+
+        String defaultLabel = "Cooling " + CoolingService.COOLING_DURATION_MINUTES + "min";
+        if (reasons.isEmpty()) {
+            return new CoolingService.CoolingStatus(
+                    CoolingService.STATE_ENABLED, 0, false, defaultLabel, List.of(), false, 0);
+        }
+        return new CoolingService.CoolingStatus(
+                CoolingService.STATE_DISABLED, 0, false, defaultLabel, List.copyOf(reasons), false, 0);
+    }
+
+    static List<String> collectEligibilityReasons(
+            ValloxProtocol.ValloxData vallox,
+            boolean valloxConnected,
+            boolean checkCellBypass,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames
+    ) {
         List<String> reasons = new ArrayList<>();
         if (!valloxConnected || vallox == null) {
             reasons.add("Vallox ventilation data is missing");
         } else {
-            if (vallox.isBypass()) {
+            if (checkCellBypass && vallox.isBypass()) {
                 reasons.add("Vallox is already in bypass (cooling) mode");
             }
             if (vallox.outdoorAirTempC() + EPSILON < CoolingService.MIN_OUTDOOR_TEMP_C) {
@@ -150,12 +188,7 @@ final class CoolingEvaluator {
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
             checkRoom(rd, states, discoveredRoomNames, reasons);
         }
-
-        String defaultLabel = "Cooling " + CoolingService.COOLING_DURATION_MINUTES + "min";
-        if (reasons.isEmpty()) {
-            return new CoolingService.CoolingStatus(CoolingService.STATE_ENABLED, 0, false, defaultLabel, List.of());
-        }
-        return new CoolingService.CoolingStatus(CoolingService.STATE_DISABLED, 0, false, defaultLabel, List.copyOf(reasons));
+        return reasons;
     }
 
     static CoolingService.FireplaceStatus evaluateFireplace(

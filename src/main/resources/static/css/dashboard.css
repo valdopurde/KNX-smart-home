@@ -29,7 +29,7 @@
 }
 
 .segmented.segmented-4 {
-  grid-template-columns: 0.85fr 0.85fr 1.2fr 1.1fr;
+  grid-template-columns: 0.78fr 0.78fr 1.44fr 1fr;
 }
 
 .seg-btn {
@@ -63,6 +63,18 @@
   color: #ffffff;
   cursor: default;
   font-variant-numeric: tabular-nums;
+}
+
+.seg-btn.active-cooling.is-pressable {
+  cursor: pointer;
+}
+
+.seg-btn.active-cooling.is-pressable:hover {
+  filter: brightness(1.1);
+}
+
+.seg-btn.active-cooling.is-pressable:active {
+  transform: scale(0.98);
 }
 
 .seg-btn.active-fireplace {
