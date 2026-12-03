@@ -99,7 +99,7 @@ public record AppConfig(
         String stateEnv = System.getenv("KNX_STATE_FILE");
         Path stateFile = (stateEnv != null && !stateEnv.isBlank()) ? Path.of(stateEnv.trim()) : null;
         String httpBind = env("HTTP_BIND", "0.0.0.0");
-        int httpPort = intEnv("HTTP_PORT", 8080);
+        int httpPort = intEnv("HTTP_PORT", 80);
         int pollSeconds = intEnv("KNX_POLL_SECONDS", 300);
         String valloxHost = env("VALLOX_HOST", "192.168.0.193");
         int valloxPort = intEnv("VALLOX_PORT", 80);
@@ -285,7 +285,7 @@ public record AppConfig(
                   --secret <path>        Path to secret.json (default: ./secret.json, env: KNX_SECRET_FILE)
                   --state-file <path>    Path to persisted bus-only state cache (default: knx-state.json, env: KNX_STATE_FILE)
                   --bind <ip>            HTTP bind address (default: 0.0.0.0, env: HTTP_BIND)
-                  --port <port>          HTTP UI port (default: 8080, env: HTTP_PORT)
+                  --port <port>          HTTP UI port (default: 80, env: HTTP_PORT)
                   --poll-seconds <sec>   BAOS REST poll interval (default: 300, env: KNX_POLL_SECONDS)
                   --vallox-host <ip>     Vallox 096 MV L IP address (default: 192.168.0.193, env: VALLOX_HOST)
                   --vallox-port <port>   Vallox WebSocket port (default: 80, env: VALLOX_PORT)

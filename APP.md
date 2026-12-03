@@ -36,12 +36,12 @@ Produces `target/knx-control.jar` compiled with `--release 21`.
 java -Xms16m -Xmx64m -XX:+UseSerialGC -jar target/knx-control.jar
 ```
 
-Open `http://localhost:8080` (or `http://<raspberry-pi-ip>:8080` from any phone/laptop on the LAN).
+Open `http://localhost` (or `http://<raspberry-pi-ip>` from any phone/laptop on the LAN).
 
 ### Demo / Simulation mode (test UI without connecting to BAOS 777)
 
 ```bash
-java -jar target/knx-control.jar --demo --port 8080
+java -jar target/knx-control.jar --demo --port 80
 ```
 
 ## CLI Options & Environment Variables
@@ -54,7 +54,7 @@ java -jar target/knx-control.jar --demo --port 8080
 | `--secret` | `KNX_SECRET_FILE` | `./secret.json` | Credentials JSON (`username`, `password`) |
 | `--state-file` | `KNX_STATE_FILE` | `<secret-dir>/knx-state.json` | Persistent bus-only state & local timers file (`knx-temp-log.json` sits alongside it) |
 | `--bind` | `HTTP_BIND` | `0.0.0.0` | HTTP server bind address |
-| `--port` | `HTTP_PORT` | `8080` | HTTP web UI port |
+| `--port` | `HTTP_PORT` | `80` | HTTP web UI port |
 | `--poll-seconds` | `KNX_POLL_SECONDS` | `300` | BAOS REST background refresh interval |
 | `--vallox-host` | `VALLOX_HOST` | `192.168.0.193` | Vallox 096 MV L IP address |
 | `--vallox-port` | `VALLOX_PORT` | `80` | Vallox WebSocket port |

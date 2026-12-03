@@ -19,7 +19,7 @@ java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfM
   --secret secret.json
 
 # Or preview the UI locally with simulated bus traffic
-java -jar target/knx-control.jar --demo --port 8080
+java -jar target/knx-control.jar --demo --port 80
 ```
 
 ## Deployment
@@ -35,7 +35,7 @@ mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/opt/k
 - **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
 - **`--secret <path>` & `--state-file <path>`:** [deploy/knx-control.service](deploy/knx-control.service) runs with `ProtectSystem=strict` (keeping `/opt/knx-control` read-only) and persists `knx-state.json` / `knx-temp-log.json` under `/var/lib/knx-control/` (`StateDirectory=knx-control`). When `--state-file` is omitted, `knx-state.json` defaults to the same directory as `secret.json`.
 
-Open `http://localhost:8080` (or `http://server.local:8080` / `http://192.168.0.72:8080`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
+Open `http://localhost` (or `http://server.local` / `http://192.168.0.72`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
 ---
 
@@ -66,8 +66,8 @@ Open `http://localhost:8080` (or `http://server.local:8080` / `http://192.168.0.
 
 Designed for **Shelly Plug S Gen3** (`http://192.168.0.190/`, configurable via `--shelly-url` / `SHELLY_PLUG_URL`). Both `GET` and `POST` are supported for Shelly **Actions ("Hit URL")** against `server.local` (`192.168.0.72`):
 
-- **Enable (59 min + 1-min plug polling):** `http://server.local:8080/api/fireplace/on`
-- **Disable (stop & restore previous Home/Away profile):** `http://server.local:8080/api/fireplace/off`
+- **Enable (59 min + 1-min plug polling):** `http://server.local/api/fireplace/on`
+- **Disable (stop & restore previous Home/Away profile):** `http://server.local/api/fireplace/off`
 - **Status / JSON toggle:** `GET /api/fireplace` or `POST /api/fireplace` with `{"enabled": true|false}`
 
 Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 3 min` remains without an `/off` call, a new 59-min session starts automatically.
