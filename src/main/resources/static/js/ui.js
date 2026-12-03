@@ -67,7 +67,13 @@ function writeStorage(key, val) {
   }
 }
 
-export function initThemeAndTabs() {
+let activeTabName = "dashboard";
+
+export function getActiveTab() {
+  return activeTabName;
+}
+
+export function initThemeAndTabs({ onTabChange } = {}) {
   const savedTheme = readStorage("knx-theme", "dark");
   document.documentElement.setAttribute("data-theme", savedTheme);
 
@@ -77,8 +83,14 @@ export function initThemeAndTabs() {
     writeStorage("knx-theme", next);
   });
 
+  const initialActive = document.querySelector(".tab.active");
+  if (initialActive?.dataset?.tab) {
+    activeTabName = initialActive.dataset.tab;
+  }
+
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
+      const nextTab = btn.dataset.tab;
       document.querySelectorAll(".tab").forEach((b) => {
         b.classList.remove("active");
         b.setAttribute("aria-selected", "false");
@@ -86,7 +98,11 @@ export function initThemeAndTabs() {
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       btn.setAttribute("aria-selected", "true");
-      $("tab-" + btn.dataset.tab).classList.add("active");
+      $("tab-" + nextTab).classList.add("active");
+      if (nextTab !== activeTabName) {
+        activeTabName = nextTab;
+        onTabChange?.(nextTab);
+      }
     });
   });
 }

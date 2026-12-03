@@ -380,7 +380,38 @@ class WebServerIntegrationTest {
                 assertTrue(statusLine.contains("400"), "Expected 400 Bad Request for path traversal, got: " + statusLine);
             }
 
-            // 10. SSE stream delivers initial state event
+            // 10. Slim state & on-demand incremental /api/logs endpoint
+            Map<String, Object> slimState = getJson(http, base + "/api/state?slim=1");
+            assertNotNull(slimState.get("rooms"));
+            assertNotNull(slimState.get("roomTempLog"));
+            assertFalse(slimState.containsKey("telegrams"), "Slim state must omit telegrams");
+            assertFalse(slimState.containsKey("valloxEvents"), "Slim state must omit valloxEvents");
+            assertFalse(slimState.containsKey("appLogs"), "Slim state must omit appLogs");
+
+            Map<String, Object> initialLogs = getJson(http, base + "/api/logs");
+            assertTrue(initialLogs.containsKey("tgSeq"));
+            assertTrue(initialLogs.containsKey("vxSeq"));
+            assertTrue(initialLogs.containsKey("appSeq"));
+            assertNotNull(Json.asList(initialLogs.get("telegrams")));
+            long tgSeq = ((Number) initialLogs.get("tgSeq")).longValue();
+            long vxSeq = ((Number) initialLogs.get("vxSeq")).longValue();
+            long appSeq = ((Number) initialLogs.get("appSeq")).longValue();
+
+            // Unchanged cursor returns compact payload without re-sending unchanged log arrays
+            Map<String, Object> noNewLogs = getJson(http,
+                    base + "/api/logs?tgSeq=" + tgSeq + "&vxSeq=" + vxSeq + "&appSeq=" + appSeq);
+            assertFalse(noNewLogs.containsKey("telegrams"));
+
+            // Triggering a write creates a new telegram -> incremental poll returns only the new delta
+            assertEquals(200, postJson(http, base + "/api/rooms/elutuba/mode", "{\"home\":true}").statusCode());
+            Map<String, Object> deltaLogs = getJson(http,
+                    base + "/api/logs?tgSeq=" + tgSeq + "&vxSeq=" + vxSeq + "&appSeq=" + appSeq);
+            List<Object> deltaTgs = Json.asList(deltaLogs.get("telegrams"));
+            assertNotNull(deltaTgs);
+            assertTrue(deltaTgs.size() >= 1);
+            assertTrue(((Number) deltaLogs.get("tgSeq")).longValue() > tgSeq);
+
+            // 11. SSE stream delivers slim initial state event (no logs arrays)
             HttpResponse<java.io.InputStream> sseResp = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/events"))
                             .timeout(Duration.ofSeconds(3))
@@ -394,6 +425,10 @@ class WebServerIntegrationTest {
                 assertEquals("event: state", line1);
                 assertNotNull(line2);
                 assertTrue(line2.startsWith("data: "));
+                Map<String, Object> sseInitial = Json.parseObject(line2.substring("data: ".length()));
+                assertFalse(sseInitial.containsKey("telegrams"), "Initial SSE state must omit telegrams");
+                assertFalse(sseInitial.containsKey("appLogs"), "Initial SSE state must omit appLogs");
+                assertNotNull(sseInitial.get("roomTempLog"), "Initial SSE state must include 7-day roomTempLog");
             }
         }
     }

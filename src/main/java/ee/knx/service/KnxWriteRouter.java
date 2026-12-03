@@ -182,6 +182,7 @@ final class KnxWriteRouter {
             }
             demoSimulator.applyWrite(spec, normalized);
             coolingService.enforceSafetyStopIfHeating();
+            onStateChanged.run();
             return;
         }
 

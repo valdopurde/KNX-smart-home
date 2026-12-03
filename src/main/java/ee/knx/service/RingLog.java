@@ -19,9 +19,12 @@ final class RingLog<T> {
     static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
             .withZone(ZoneId.systemDefault());
 
+    private record Entry<T>(long seq, T value) {}
+
     private final int maxEntries;
-    private final Deque<T> entries;
+    private final Deque<Entry<T>> entries;
     private final Object lock = new Object();
+    private long seq = 0L;
 
     RingLog(int maxEntries) {
         this.maxEntries = Math.max(1, maxEntries);
@@ -32,20 +35,43 @@ final class RingLog<T> {
         return TIME_FMT.format(instant);
     }
 
-    void append(T entry) {
+    long append(T entry) {
         synchronized (lock) {
             while (entries.size() >= maxEntries) {
                 entries.removeLast();
             }
-            entries.addFirst(entry);
+            long nextSeq = ++seq;
+            entries.addFirst(new Entry<>(nextSeq, entry));
+            return nextSeq;
+        }
+    }
+
+    long latestSeq() {
+        synchronized (lock) {
+            return seq;
         }
     }
 
     List<Map<String, Object>> recentMaps(Function<T, Map<String, Object>> mapper) {
+        return recentMapsSince(0L, mapper);
+    }
+
+    List<Map<String, Object>> recentMapsSince(long sinceSeq, Function<T, Map<String, Object>> mapper) {
         synchronized (lock) {
-            List<Map<String, Object>> list = new ArrayList<>(entries.size());
-            for (T entry : entries) {
-                list.add(mapper.apply(entry));
+            if (entries.isEmpty()) {
+                return List.of();
+            }
+            // If sinceSeq > seq, the server restarted with a fresh sequence counter: return full buffer.
+            long effectiveSince = sinceSeq > seq ? 0L : sinceSeq;
+            if (effectiveSince == seq) {
+                return List.of();
+            }
+            List<Map<String, Object>> list = new ArrayList<>();
+            for (Entry<T> entry : entries) {
+                if (entry.seq() <= effectiveSince) {
+                    break;
+                }
+                list.add(mapper.apply(entry.value()));
             }
             return list;
         }

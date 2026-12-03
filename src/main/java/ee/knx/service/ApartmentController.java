@@ -48,6 +48,7 @@ public final class ApartmentController implements AutoCloseable {
 
     public static final double MIN_SETPOINT_C = 18.0;
     public static final double MAX_SETPOINT_C = 26.0;
+    public static final long STATE_BROADCAST_INTERVAL_SECONDS = 20L;
 
     private final AppConfig config;
     private final SseHub sseHub;
@@ -101,8 +102,9 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean tempLogFlushPending = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
+    private final AtomicBoolean stateDirty = new AtomicBoolean(false);
     private final Object tempLogBroadcastLock = new Object();
-    private volatile long lastBroadcastTempLogRev = -1L;
+    private volatile long lastBroadcastTempLogRev = 0L;
     private volatile KnxTunnelClient knxTunnel;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
@@ -144,21 +146,21 @@ public final class ApartmentController implements AutoCloseable {
                         : new ShellyPlugClient(config.shellyPlugUrl(), sharedHttpClient));
 
         this.stateStore = new StateStore(config.stateFile(), !config.demoMode());
-        this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastState);
-        this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::broadcastState);
+        this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastStateImmediate);
+        this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::markStateDirty);
         this.valloxClient = valloxClient;
         this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
         this.coolingService = new CoolingService(valloxClient, smartPlugClient, states, discoveredRoomNames,
                 valloxEventLog, sseHub, this::onValloxStateChanged);
-        this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastState);
-        this.valloxTempTimerService = new ValloxTempTimerService(stateStore, coolingService, this::broadcastState);
+        this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastStateImmediate);
+        this.valloxTempTimerService = new ValloxTempTimerService(stateStore, coolingService, this::broadcastStateImmediate);
         this.baosPoller = new BaosPoller(
                 states, discoveredWriteDp, discoveredRoomNames,
-                timerService, roomTempLogService, coolingService, this::broadcastState);
+                timerService, roomTempLogService, coolingService, this::markStateDirty);
         this.writeRouter = new KnxWriteRouter(
                 config, states, discoveredWriteDp, telegramLog, stateStore,
                 demoSimulator, valloxClient, coolingService, baosPoller,
-                () -> this.knxTunnel, this::broadcastTelegram, this::broadcastState);
+                () -> this.knxTunnel, rec -> {}, this::broadcastStateImmediate);
         this.snapshotBuilder = new SnapshotBuilder(
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, coolingService, timerService,
@@ -179,6 +181,8 @@ public final class ApartmentController implements AutoCloseable {
             pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
+            timerScheduler.scheduleAtFixedRate(this::flushPendingStateQuietly,
+                    STATE_BROADCAST_INTERVAL_SECONDS, STATE_BROADCAST_INTERVAL_SECONDS, TimeUnit.SECONDS);
             if (valloxClient instanceof DemoValloxClient demoVallox) {
                 pollScheduler.scheduleAtFixedRate(() -> {
                     if (demoVallox.tickMinute()) {
@@ -209,6 +213,8 @@ public final class ApartmentController implements AutoCloseable {
         pollScheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
+        timerScheduler.scheduleAtFixedRate(this::flushPendingStateQuietly,
+                STATE_BROADCAST_INTERVAL_SECONDS, STATE_BROADCAST_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
     private Boolean currentCellBypass() {
@@ -237,7 +243,7 @@ public final class ApartmentController implements AutoCloseable {
                 scheduleTempLogFlush();
             }
         }
-        broadcastState();
+        markStateDirty();
     }
 
     private void sampleRoomTempsQuietly() {
@@ -248,7 +254,7 @@ public final class ApartmentController implements AutoCloseable {
                 scheduleTempLogFlush();
             }
             if (res.changed()) {
-                broadcastState();
+                markStateDirty();
             }
         } catch (Exception ex) {
             LOG.log(Level.WARNING, "Room temperature log error: " + ex.getMessage());
@@ -283,7 +289,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
         // Strictly passive on connect/reconnect: never send automatic GroupValueRead frames.
-        broadcastState();
+        markStateDirty();
     }
 
     private void onKnxFrameFromTunnel(CemiFrame frame) {
@@ -310,7 +316,7 @@ public final class ApartmentController implements AutoCloseable {
             }
         }
 
-        TelegramLog.TelegramRecord rec = telegramLog.record(
+        telegramLog.record(
                 frame.kindName(),
                 frame.source().toString(),
                 gaStr,
@@ -318,7 +324,6 @@ public final class ApartmentController implements AutoCloseable {
                 decodedText,
                 label
         );
-        broadcastTelegram(rec);
 
         boolean usable = (frame.isIndication() || (frame.isConfirmation() && !frame.confirmError()))
                 && (frame.apci() == CemiFrame.APCI_GROUP_WRITE || frame.apci() == CemiFrame.APCI_GROUP_RESPONSE);
@@ -352,7 +357,7 @@ public final class ApartmentController implements AutoCloseable {
                         submitSideEffect("ventilation profile sync", () -> {
                             try {
                                 if (coolingService.onVentilationProfileSelected(ventHome)) {
-                                    broadcastState();
+                                    markStateDirty();
                                 }
                             } catch (IOException ex) {
                                 LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
@@ -376,7 +381,7 @@ public final class ApartmentController implements AutoCloseable {
                     }
                 }
                 if (valueChanged || tempLogged || ventStoppedOverride) {
-                    broadcastState();
+                    markStateDirty();
                 }
             }
         }
@@ -438,6 +443,7 @@ public final class ApartmentController implements AutoCloseable {
         if (config.demoMode()) {
             demoSimulator.tick();
             coolingService.pollQuietly();
+            broadcastStateImmediate();
             return;
         }
         // Coalesce concurrent refresh requests to avoid piling up virtual threads on Raspberry Pi.
@@ -449,6 +455,7 @@ public final class ApartmentController implements AutoCloseable {
             try {
                 baosPoller.pollQuietly();
                 coolingService.pollQuietly();
+                broadcastStateImmediate();
             } finally {
                 refreshInFlight.set(false);
             }
@@ -476,19 +483,27 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public CoolingService.CoolingStatus startVentilationCooling() throws IOException {
-        return coolingService.startCooling();
+        CoolingService.CoolingStatus st = coolingService.startCooling();
+        broadcastStateImmediate();
+        return st;
     }
 
     public CoolingService.FireplaceStatus startVentilationFireplace() throws IOException {
-        return coolingService.startFireplace();
+        CoolingService.FireplaceStatus st = coolingService.startFireplace();
+        broadcastStateImmediate();
+        return st;
     }
 
     public CoolingService.FireplaceStatus enableFireplaceFromApi() throws IOException {
-        return coolingService.startFireplaceFromApi();
+        CoolingService.FireplaceStatus st = coolingService.startFireplaceFromApi();
+        broadcastStateImmediate();
+        return st;
     }
 
     public CoolingService.FireplaceStatus disableFireplaceFromApi() throws IOException {
-        return coolingService.stopFireplaceFromApi();
+        CoolingService.FireplaceStatus st = coolingService.stopFireplaceFromApi();
+        broadcastStateImmediate();
+        return st;
     }
 
     public CoolingService coolingService() {
@@ -516,7 +531,9 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public ValloxProtocol.ValloxData setValloxHomeAwayTargetTemp(double targetTempC) throws IOException {
-        return coolingService.setHomeAwayTargetTemp(targetTempC, "Settings UI", true);
+        ValloxProtocol.ValloxData data = coolingService.setHomeAwayTargetTemp(targetTempC, "Settings UI", true);
+        broadcastStateImmediate();
+        return data;
     }
 
     public ValloxProtocol.ValloxData updateValloxModeSettings(
@@ -526,7 +543,10 @@ public final class ApartmentController implements AutoCloseable {
             Integer supplyFanPct,
             Double targetTempC
     ) throws IOException {
-        return coolingService.updateModeSettings(mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+        ValloxProtocol.ValloxData data = coolingService.updateModeSettings(
+                mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+        broadcastStateImmediate();
+        return data;
     }
 
     public int createValloxTempTimer(
@@ -585,12 +605,80 @@ public final class ApartmentController implements AutoCloseable {
         return snapshotBuilder.build(true);
     }
 
-    private void broadcastState() {
+    /**
+     * Lightweight initial SSE / UI snapshot: includes live state and 7-day temp/cell log,
+     * omitting Logs-tab ring buffers (fetched on demand via /api/logs when Logs tab is open).
+     */
+    public Map<String, Object> sseInitialSnapshot() {
+        return snapshotBuilder.build(false, true);
+    }
+
+    /**
+     * Incremental Logs-tab snapshot: returns only entries newer than the provided cursors.
+     */
+    public Map<String, Object> logsSnapshot(long sinceTgSeq, long sinceVxSeq, long sinceAppSeq) {
+        long tgSeq = telegramLog.latestSeq();
+        long vxSeq = coolingService != null ? coolingService.eventLog().latestSeq() : 0L;
+        long appSeq = AppLog.global().latestSeq();
+
+        List<Map<String, Object>> tg = telegramLog.recentMapsSince(sinceTgSeq);
+        List<Map<String, Object>> vx = coolingService != null
+                ? coolingService.eventLog().recentMapsSince(sinceVxSeq)
+                : List.of();
+        List<Map<String, Object>> app = AppLog.global().recentMapsSince(sinceAppSeq);
+
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("tgSeq", tgSeq);
+        out.put("vxSeq", vxSeq);
+        out.put("appSeq", appSeq);
+        if (sinceTgSeq <= 0L || !tg.isEmpty()) {
+            out.put("telegrams", tg);
+        }
+        if (sinceVxSeq <= 0L || !vx.isEmpty()) {
+            out.put("valloxEvents", vx);
+        }
+        if (sinceAppSeq <= 0L || !app.isEmpty()) {
+            out.put("appLogs", app);
+        }
+        return out;
+    }
+
+    private void markStateDirty() {
+        stateDirty.set(true);
+    }
+
+    private void flushPendingStateQuietly() {
+        try {
+            flushPendingState();
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Scheduled state broadcast error: " + ex.getMessage());
+        }
+    }
+
+    boolean flushPendingState() {
+        boolean dirty = stateDirty.getAndSet(false);
+        boolean tempChanged = roomTempLogService.revision() != lastBroadcastTempLogRev;
+        if (!dirty && !tempChanged) {
+            return false;
+        }
+        flushStateToClients(dirty);
+        return true;
+    }
+
+    private void broadcastStateImmediate() {
+        stateDirty.set(false);
+        flushStateToClients(true);
+    }
+
+    private void flushStateToClients(boolean sendState) {
         if (!sseHub.hasClients()) {
+            lastBroadcastTempLogRev = roomTempLogService.revision();
             return;
         }
-        String payload = Json.stringify(snapshotBuilder.build(false, false), 8192);
-        sseHub.broadcast("state", payload);
+        if (sendState) {
+            String payload = Json.stringify(snapshotBuilder.build(false, false), 8192);
+            sseHub.broadcast("state", payload);
+        }
         maybeBroadcastTempLog();
     }
 
@@ -600,22 +688,22 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
         synchronized (tempLogBroadcastLock) {
-            tempRev = roomTempLogService.revision();
-            if (tempRev == lastBroadcastTempLogRev) {
+            RoomTemperatureLogService.Delta delta = roomTempLogService.deltaSince(lastBroadcastTempLogRev);
+            if (delta == null) {
                 return;
             }
-            String payload = Json.stringify(
-                    Map.of("roomTempLog", roomTempLogService.recentMaps()), 65536);
-            lastBroadcastTempLogRev = tempRev;
-            sseHub.broadcast("roomTempLog", payload);
+            lastBroadcastTempLogRev = delta.revision();
+            if (delta.fullSnapshot()) {
+                String payload = Json.stringify(Map.of("roomTempLog", delta.samples()), 65536);
+                sseHub.broadcast("roomTempLog", payload);
+            } else if (delta.samples().size() == 1) {
+                String payload = Json.stringify(Map.of("sample", delta.samples().get(0)), 256);
+                sseHub.broadcast("roomTempLogDelta", payload);
+            } else if (!delta.samples().isEmpty()) {
+                String payload = Json.stringify(Map.of("samples", delta.samples()), 1024);
+                sseHub.broadcast("roomTempLogDelta", payload);
+            }
         }
-    }
-
-    private void broadcastTelegram(TelegramLog.TelegramRecord rec) {
-        if (!sseHub.hasClients()) {
-            return;
-        }
-        sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
     }
 
     @Override

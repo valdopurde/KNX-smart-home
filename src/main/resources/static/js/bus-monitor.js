@@ -1,5 +1,7 @@
+import { apiGet } from "./api.js";
 import { $, escapeHtml } from "./ui.js";
 
+const LOGS_POLL_INTERVAL_MS = 5000;
 const safeClassToken = (v) => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
 
 function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, renderRowHtml, filter = null }) {
@@ -33,24 +35,11 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
     }
   }
 
-  function push(rec) {
-    items.unshift(rec);
-    if (items.length > maxItems) items.pop();
-    if (paused) return;
-    if (filter && !filter(rec)) return;
-    const el = $(elId);
-    if (!el) return;
-    if (el.firstElementChild?.classList.contains("log-empty")) {
-      el.innerHTML = "";
-    }
-    const tpl = document.createElement("template");
-    tpl.innerHTML = renderRowHtml(rec).trim();
-    const node = tpl.content.firstElementChild;
-    if (node) {
-      el.prepend(node);
-      while (el.children.length > maxItems) {
-        el.lastElementChild.remove();
-      }
+  function prependBatch(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    items = [...list, ...items].slice(0, maxItems);
+    if (!paused) {
+      renderAll();
     }
   }
 
@@ -66,7 +55,7 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
     });
   }
 
-  return { set, push, renderAll, bindControls };
+  return { set, prependBatch, renderAll, bindControls };
 }
 
 let appLogWarnOnly = false;
@@ -120,12 +109,74 @@ const appLogStream = createLogStream({
     </div>`
 });
 
-export const setTelegrams = telegramStream.set;
-export const pushTelegram = telegramStream.push;
-export const setValloxEvents = valloxStream.set;
-export const pushValloxEvent = valloxStream.push;
-export const setAppLogs = appLogStream.set;
-export const pushAppLog = appLogStream.push;
+let logsTabActive = false;
+let logsLoadedOnce = false;
+let logsPollTimer = null;
+let logsFetchInFlight = false;
+let cursors = { tgSeq: 0, vxSeq: 0, appSeq: 0 };
+
+async function pollLogsOnce() {
+  if (!logsTabActive || logsFetchInFlight) return;
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  logsFetchInFlight = true;
+  try {
+    const url = logsLoadedOnce
+      ? `/api/logs?tgSeq=${cursors.tgSeq}&vxSeq=${cursors.vxSeq}&appSeq=${cursors.appSeq}`
+      : "/api/logs";
+    const data = await apiGet(url);
+    if (!data) return;
+
+    const nextTgSeq = typeof data.tgSeq === "number" ? data.tgSeq : cursors.tgSeq;
+    const nextVxSeq = typeof data.vxSeq === "number" ? data.vxSeq : cursors.vxSeq;
+    const nextAppSeq = typeof data.appSeq === "number" ? data.appSeq : cursors.appSeq;
+    const restarted = logsLoadedOnce
+      && (nextTgSeq < cursors.tgSeq || nextVxSeq < cursors.vxSeq || nextAppSeq < cursors.appSeq);
+
+    if (!logsLoadedOnce || restarted) {
+      telegramStream.set(data.telegrams || []);
+      valloxStream.set(data.valloxEvents || []);
+      appLogStream.set(data.appLogs || []);
+      logsLoadedOnce = true;
+    } else {
+      if (Array.isArray(data.telegrams) && data.telegrams.length) {
+        telegramStream.prependBatch(data.telegrams);
+      }
+      if (Array.isArray(data.valloxEvents) && data.valloxEvents.length) {
+        valloxStream.prependBatch(data.valloxEvents);
+      }
+      if (Array.isArray(data.appLogs) && data.appLogs.length) {
+        appLogStream.prependBatch(data.appLogs);
+      }
+    }
+    cursors = { tgSeq: nextTgSeq, vxSeq: nextVxSeq, appSeq: nextAppSeq };
+  } catch {
+    // Transient network error: next 5s poll will retry cleanly
+  } finally {
+    logsFetchInFlight = false;
+  }
+}
+
+export function setLogsTabActive(active) {
+  const next = Boolean(active);
+  if (next === logsTabActive) {
+    return;
+  }
+  logsTabActive = next;
+  if (logsPollTimer) {
+    clearInterval(logsPollTimer);
+    logsPollTimer = null;
+  }
+  if (logsTabActive) {
+    pollLogsOnce();
+    logsPollTimer = setInterval(pollLogsOnce, LOGS_POLL_INTERVAL_MS);
+  }
+}
+
+export function refreshLogsIfActive() {
+  if (logsTabActive) {
+    pollLogsOnce();
+  }
+}
 
 export function initBusMonitor() {
   telegramStream.bindControls();

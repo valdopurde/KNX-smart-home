@@ -332,4 +332,66 @@ class ApartmentControllerTest {
             java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
         }
     }
+
+    @Test
+    void batchesPassiveBusUpdatesEmitsSingleBucketDeltaAndSkipsLiveLogStreaming() throws Exception {
+        Path stateFile = java.nio.file.Files.createTempFile("knx-batch-test-", ".json");
+        Path tempLogFile = null;
+        try {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            java.io.ByteArrayOutputStream sseOut = new java.io.ByteArrayOutputStream();
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+                SseHub.Client client = sse.register(sseOut);
+                PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+
+                // Inbound passive KNX floor temp broadcast: buffered, NOT streamed immediately
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(25.4)));
+                Thread.sleep(60);
+                assertEquals(0, sseOut.size(), "Passive KNX bus frame must not immediately stream state or telegrams");
+
+                // 20-second scheduled flush emits one coalesced state + single-bucket roomTempLogDelta
+                assertTrue(ctrl.flushPendingState());
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                while (System.nanoTime() < deadline && !sseOut.toString(java.nio.charset.StandardCharsets.UTF_8).contains("roomTempLogDelta")) {
+                    Thread.sleep(10);
+                }
+                String delivered = sseOut.toString(java.nio.charset.StandardCharsets.UTF_8);
+                assertTrue(delivered.contains("event: state\n"), "Flushed batch must emit state");
+                assertTrue(delivered.contains("event: roomTempLogDelta\n"), "Must emit compact roomTempLogDelta");
+                assertTrue(delivered.contains("\"sample\":{"), "Single changed bucket must use {sample:{...}} payload");
+                assertFalse(delivered.contains("event: telegram\n"), "Telegrams must not stream over SSE");
+                assertFalse(delivered.contains("event: appLog\n"), "App logs must not stream over SSE");
+
+                // Subsequent flush with no new changes emits nothing
+                assertFalse(ctrl.flushPendingState());
+
+                // Incremental logsSnapshot returns telegrams on initial call, then empty delta on same cursor
+                Map<String, Object> logs1 = ctrl.logsSnapshot(0L, 0L, 0L);
+                long tgSeq = ((Number) logs1.get("tgSeq")).longValue();
+                long vxSeq = ((Number) logs1.get("vxSeq")).longValue();
+                long appSeq = ((Number) logs1.get("appSeq")).longValue();
+                assertEquals(1, Json.asList(logs1.get("telegrams")).size());
+
+                Map<String, Object> logs2 = ctrl.logsSnapshot(tgSeq, vxSeq, appSeq);
+                assertFalse(logs2.containsKey("telegrams"), "Unchanged logs poll must omit telegrams array");
+
+                sse.unregister(client);
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+            if (tempLogFile != null) {
+                java.nio.file.Files.deleteIfExists(tempLogFile);
+                java.nio.file.Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
 }

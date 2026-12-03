@@ -428,3 +428,52 @@ export function loggedTempAtMinute(points, min, maxDistMin = 9) {
   }
   return best;
 }
+
+/**
+ * Applies either a full roomTempLog replacement ({ roomTempLog: [...] }) or an incremental
+ * single/multi-bucket delta ({ sample: {...} } / { samples: [...] }) onto the existing sorted log,
+ * pruning entries older than the 7-day retention window.
+ */
+export function applyRoomTempLogUpdate(existingLog, payload, nowMs = Date.now()) {
+  if (!payload || typeof payload !== "object") {
+    return Array.isArray(existingLog) ? existingLog : [];
+  }
+  if (Array.isArray(payload.roomTempLog)) {
+    return payload.roomTempLog;
+  }
+  const incoming = payload.sample && typeof payload.sample.ts === "number"
+    ? [payload.sample]
+    : (Array.isArray(payload.samples)
+      ? payload.samples.filter((s) => s && typeof s.ts === "number")
+      : []);
+  if (!incoming.length) {
+    return Array.isArray(existingLog) ? existingLog : [];
+  }
+
+  const next = Array.isArray(existingLog) ? existingLog.slice() : [];
+  for (const sample of incoming) {
+    const ts = sample.ts;
+    const lastIdx = next.length - 1;
+    if (lastIdx >= 0 && next[lastIdx].ts === ts) {
+      next[lastIdx] = sample;
+    } else if (lastIdx < 0 || next[lastIdx].ts < ts) {
+      next.push(sample);
+    } else {
+      let idx = next.findIndex((e) => e.ts >= ts);
+      if (idx < 0) {
+        next.push(sample);
+      } else if (next[idx].ts === ts) {
+        next[idx] = sample;
+      } else {
+        next.splice(idx, 0, sample);
+      }
+    }
+  }
+
+  const cutoffSec = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 1000) - 600;
+  let dropCount = 0;
+  while (dropCount < next.length && next[dropCount].ts < cutoffSec) {
+    dropCount++;
+  }
+  return dropCount > 0 ? next.slice(dropCount) : next;
+}

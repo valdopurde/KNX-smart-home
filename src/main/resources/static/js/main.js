@@ -2,21 +2,14 @@ import { apiGet, apiPost, connectSse } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
+import { applyRoomTempLogUpdate } from "./schedule-data.js";
 import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
 import { renderGatewayInfo } from "./gateway-info.js";
-import {
-  initBusMonitor,
-  pushAppLog,
-  pushTelegram,
-  pushValloxEvent,
-  setAppLogs,
-  setTelegrams,
-  setValloxEvents
-} from "./bus-monitor.js";
+import { initBusMonitor, refreshLogsIfActive, setLogsTabActive } from "./bus-monitor.js";
 
 let state = null;
-let pendingRoomTempLog = null;
+let pendingRoomTempLogUpdates = [];
 let sseLost = false;
 let hasReceivedSseState = false;
 let stateVersion = 0;
@@ -45,28 +38,25 @@ function updateConnectionBadges() {
   }
 }
 
-function syncLogsFromSnapshot(data, onlyIfEmpty) {
-  if (Array.isArray(data.telegrams)) {
-    setTelegrams(data.telegrams, onlyIfEmpty);
-  }
-  if (Array.isArray(data.valloxEvents)) {
-    setValloxEvents(data.valloxEvents, onlyIfEmpty);
-  }
-  if (Array.isArray(data.appLogs)) {
-    setAppLogs(data.appLogs, onlyIfEmpty);
-  }
-}
-
 function renderState(nextState) {
   stateVersion++;
   let mergedState = nextState;
   if (nextState && nextState.roomTempLog === undefined) {
-    const fallbackLog = pendingRoomTempLog || state?.roomTempLog;
-    if (fallbackLog) {
-      mergedState = { ...nextState, roomTempLog: fallbackLog };
+    let baseLog = state?.roomTempLog || [];
+    for (const pending of pendingRoomTempLogUpdates) {
+      baseLog = applyRoomTempLogUpdate(baseLog, pending);
     }
+    if (baseLog.length > 0 || state?.roomTempLog) {
+      mergedState = { ...nextState, roomTempLog: baseLog };
+    }
+  } else if (nextState && Array.isArray(nextState.roomTempLog) && pendingRoomTempLogUpdates.length > 0) {
+    let mergedLog = nextState.roomTempLog;
+    for (const pending of pendingRoomTempLogUpdates) {
+      mergedLog = applyRoomTempLogUpdate(mergedLog, pending);
+    }
+    mergedState = { ...nextState, roomTempLog: mergedLog };
   }
-  pendingRoomTempLog = null;
+  pendingRoomTempLogUpdates = [];
   state = mergedState;
   const baos = mergedState.connections?.baosRest || {};
   const tunnel = mergedState.connections?.knxTunnel || {};
@@ -88,12 +78,11 @@ async function loadInitial() {
     return;
   }
   try {
-    const data = await apiGet("/api/state");
-    // Avoid clobbering newer live state/logs if SSE already delivered the initial snapshot
+    const data = await apiGet("/api/state?slim=1");
+    // Avoid clobbering newer live state if SSE already delivered the initial snapshot
     if (hasReceivedSseState) {
       return;
     }
-    syncLogsFromSnapshot(data, true);
     renderState(data);
   } catch (e) {
     if (!hasReceivedSseState) {
@@ -103,7 +92,11 @@ async function loadInitial() {
 }
 
 initTouchScrollGuard();
-initThemeAndTabs();
+initThemeAndTabs({
+  onTabChange(tabName) {
+    setLogsTabActive(tabName === "bus");
+  }
+});
 initFloatingTooltips();
 initDashboard(getState);
 initScheduleChart(getState);
@@ -129,6 +122,7 @@ refreshBtn.addEventListener("click", async () => {
   refreshBtn.disabled = true;
   try {
     await apiPost("/api/ga/read", {});
+    refreshLogsIfActive();
     toast("Refreshed BAOS & Vallox state");
   } catch (e) {
     toast(e.message, "err");
@@ -176,31 +170,20 @@ function startSse() {
       lastSseActivityAtMs = Date.now();
       hasReceivedSseState = true;
       sseLost = false;
-      // Full snapshots (initial connect / reconnect) include log arrays; resync to close any disconnect gaps.
-      syncLogsFromSnapshot(data, false);
       renderState(data);
     },
     onRoomTempLog(data) {
       lastSseActivityAtMs = Date.now();
-      if (!Array.isArray(data?.roomTempLog)) return;
+      if (!data) return;
       if (state) {
-        state = { ...state, roomTempLog: data.roomTempLog };
-        renderScheduleChartFromState(state);
+        const nextLog = applyRoomTempLogUpdate(state.roomTempLog || [], data);
+        if (nextLog !== state.roomTempLog) {
+          state = { ...state, roomTempLog: nextLog };
+          renderScheduleChartFromState(state);
+        }
       } else {
-        pendingRoomTempLog = data.roomTempLog;
+        pendingRoomTempLogUpdates.push(data);
       }
-    },
-    onTelegram(rec) {
-      lastSseActivityAtMs = Date.now();
-      pushTelegram(rec);
-    },
-    onValloxEvent(rec) {
-      lastSseActivityAtMs = Date.now();
-      pushValloxEvent(rec);
-    },
-    onAppLog(rec) {
-      lastSseActivityAtMs = Date.now();
-      pushAppLog(rec);
     }
   });
 }
@@ -210,6 +193,7 @@ async function refreshStateAfterWake() {
   if (state) {
     renderScheduleChartFromState(state);
   }
+  refreshLogsIfActive();
   const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > 45000);
   // On mobile sleep/network handoff, EventSource may stay stuck in OPEN on a dead TCP socket:
   // force-recreate SSE when closed, lost, or stale so the server pushes a fresh snapshot.
@@ -220,7 +204,7 @@ async function refreshStateAfterWake() {
     wakeFetchInFlight = true;
     const versionBeforeFetch = stateVersion;
     try {
-      const data = await apiGet("/api/state");
+      const data = await apiGet("/api/state?slim=1");
       // Discard stale /api/state if a newer SSE state arrived while this request was in flight.
       if (stateVersion !== versionBeforeFetch) {
         return;
@@ -230,7 +214,6 @@ async function refreshStateAfterWake() {
       if (Number.isFinite(nextTs) && Number.isFinite(curTs) && nextTs < curTs) {
         return;
       }
-      syncLogsFromSnapshot(data, false);
       invalidateScheduleChart();
       renderState(data);
     } catch {

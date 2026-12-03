@@ -366,4 +366,40 @@ class RoomTemperatureLogServiceTest {
             }
         }
     }
+
+    @Test
+    void returnsOnlyChangedBucketsInDeltaSince() {
+        RoomTemperatureLogService svc = new RoomTemperatureLogService(null, false);
+        Instant base = Instant.parse("2026-12-03T10:00:00Z");
+        svc.initDemoHistory(base);
+        long rev0 = svc.revision();
+
+        assertNull(svc.deltaSince(rev0), "No delta expected when revision unchanged");
+
+        // Update current 10-minute bucket -> delta contains strictly 1 bucket (not all 1,008)
+        svc.recordSample(base.plusSeconds(120), 25.9, 21.8, 20.4, true, false);
+        RoomTemperatureLogService.Delta d1 = svc.deltaSince(rev0);
+        assertNotNull(d1);
+        assertFalse(d1.fullSnapshot());
+        assertEquals(1, d1.samples().size());
+        assertEquals(25.9, Json.asDouble(d1.samples().get(0).get("vannituba")), 0.01);
+        assertEquals(Boolean.TRUE, d1.samples().get(0).get("cellBypass"));
+
+        // Roll over across 2 new buckets before next flush -> delta contains strictly those 2 buckets
+        long rev1 = d1.revision();
+        svc.recordSample(base.plusSeconds(600), 25.7, 21.7, 20.3, false, false);
+        svc.recordSample(base.plusSeconds(1200), 25.6, 21.6, 20.2, false, true);
+        RoomTemperatureLogService.Delta d2 = svc.deltaSince(rev1);
+        assertNotNull(d2);
+        assertFalse(d2.fullSnapshot());
+        assertEquals(2, d2.samples().size());
+
+        // Full reload marks fullSnapshot=true for older revisions
+        long revBeforeReload = d2.revision();
+        svc.initDemoHistory(base.plusSeconds(1800));
+        RoomTemperatureLogService.Delta d3 = svc.deltaSince(revBeforeReload);
+        assertNotNull(d3);
+        assertTrue(d3.fullSnapshot());
+        assertEquals(1008, d3.samples().size());
+    }
 }

@@ -48,7 +48,15 @@ public final class ValloxEventLog {
         return rec;
     }
 
+    public long latestSeq() {
+        return ring.latestSeq();
+    }
+
     public List<Map<String, Object>> recentMaps() {
         return ring.recentMaps(ValloxEventRecord::toMap);
+    }
+
+    public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
+        return ring.recentMapsSince(sinceSeq, ValloxEventRecord::toMap);
     }
 }

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyRoomTempLogUpdate,
   areaPathFromSegments,
   booleanWindowAtMinute,
   buildCellStateSeries,
@@ -358,5 +359,54 @@ describe("schedule-chart pure scheduling logic", () => {
     }];
     assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, true, 720, 721), true);
     assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, false, 720, 721), false);
+  });
+
+  it("merges single-bucket and multi-bucket roomTempLog deltas and prunes expired samples", () => {
+    const nowSec = 1_765_000_200;
+    const nowMs = nowSec * 1000;
+    const expiredTs = nowSec - 7 * 24 * 3600 - 1200;
+    const b1 = nowSec - 600;
+    const b2 = nowSec;
+
+    const initial = [
+      { ts: expiredTs, vannituba: 23.0 },
+      { ts: b1, vannituba: 24.0, cellBypass: false }
+    ];
+
+    // 1. Single-bucket delta appends new bucket and prunes >7d expired bucket
+    const afterAppend = applyRoomTempLogUpdate(
+      initial,
+      { sample: { ts: b2, vannituba: 24.5, cellBypass: false } },
+      nowMs
+    );
+    assert.deepEqual(afterAppend, [
+      { ts: b1, vannituba: 24.0, cellBypass: false },
+      { ts: b2, vannituba: 24.5, cellBypass: false }
+    ]);
+
+    // 2. Single-bucket delta updates latest bucket in place (e.g. cellBypass flipped to true)
+    const afterUpdate = applyRoomTempLogUpdate(
+      afterAppend,
+      { sample: { ts: b2, vannituba: 24.6, cellBypass: true } },
+      nowMs
+    );
+    assert.deepEqual(afterUpdate, [
+      { ts: b1, vannituba: 24.0, cellBypass: false },
+      { ts: b2, vannituba: 24.6, cellBypass: true }
+    ]);
+
+    // 3. Multi-bucket delta inserts out-of-order bucket and appends new bucket cleanly
+    const bMid = b1 + 300;
+    const b3 = b2 + 600;
+    const afterMulti = applyRoomTempLogUpdate(
+      afterUpdate,
+      { samples: [{ ts: bMid, vannituba: 24.2 }, { ts: b3, vannituba: 24.7 }] },
+      nowMs + 600_000
+    );
+    assert.deepEqual(afterMulti.map((s) => s.ts), [b1, bMid, b2, b3]);
+
+    // 4. Full snapshot payload replaces log verbatim
+    const replaced = applyRoomTempLogUpdate(afterMulti, { roomTempLog: [{ ts: b3, vannituba: 25.0 }] }, nowMs);
+    assert.deepEqual(replaced, [{ ts: b3, vannituba: 25.0 }]);
   });
 });

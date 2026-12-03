@@ -61,7 +61,15 @@ public final class TelegramLog {
         return rec;
     }
 
+    public long latestSeq() {
+        return ring.latestSeq();
+    }
+
     public List<Map<String, Object>> recentMaps() {
         return ring.recentMaps(TelegramRecord::toMap);
+    }
+
+    public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
+        return ring.recentMapsSince(sinceSeq, TelegramRecord::toMap);
     }
 }

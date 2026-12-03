@@ -73,9 +73,8 @@ public final class DemoSimulator {
 
     public void applyWrite(GroupAddressSpec spec, Object val) {
         states.get(spec.ga()).update(val, "1.1.250", "SIM");
-        TelegramLog.TelegramRecord tx = telegramLog.record("TX", "1.1.250", spec.ga(),
+        telegramLog.record("TX", "1.1.250", spec.ga(),
                 "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), val), spec.label());
-        sseHub.broadcast("telegram", Json.stringify(tx.toMap()));
 
         if (GroupAddressRegistry.GA_VANNITUBA_SETPOINT.equals(spec.ga())) {
             states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR).update(val, "1.1.1", "SIM");
@@ -93,9 +92,8 @@ public final class DemoSimulator {
         double delta = heating ? 0.1 : -0.1;
         double next = Math.round(Math.max(21.5, Math.min(27.5, floor + delta)) * 10.0) / 10.0;
         states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(next, "1.1.1", "SIM");
-        TelegramLog.TelegramRecord rec = telegramLog.record("IND", "1.1.1", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
+        telegramLog.record("IND", "1.1.1", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
                 "GroupValueWrite", KnxValueCodec.formatValue(DptType.DPT_9_001, next), "Vannituba Floor Temp");
-        sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
         onStateChanged.run();
     }
 
@@ -116,9 +114,8 @@ public final class DemoSimulator {
         if (!(current instanceof Boolean b) || b != shouldHeat) {
             states.get(heatGa).update(shouldHeat, src, "SIM");
             GroupAddressSpec heatSpec = GroupAddressRegistry.byGa(heatGa);
-            TelegramLog.TelegramRecord rec = telegramLog.record("IND", src, heatGa, "GroupValueWrite",
+            telegramLog.record("IND", src, heatGa, "GroupValueWrite",
                     KnxValueCodec.formatValue(DptType.DPT_1, shouldHeat), heatSpec.label());
-            sseHub.broadcast("telegram", Json.stringify(rec.toMap()));
         }
     }
 }

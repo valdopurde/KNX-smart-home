@@ -247,10 +247,7 @@ final class ValloxGatewayService {
     }
 
     void recordEvent(String kind, String command, String summary, String details) {
-        ValloxEventLog.ValloxEventRecord rec = eventLog.record(kind, command, summary, details);
-        if (sseHub != null && sseHub.hasClients()) {
-            sseHub.broadcast("valloxEvent", Json.stringify(rec.toMap()));
-        }
+        eventLog.record(kind, command, summary, details);
     }
 
     static String formatWriteSummary(Map<Integer, Integer> writes) {

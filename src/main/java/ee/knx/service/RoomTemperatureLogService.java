@@ -49,6 +49,10 @@ public final class RoomTemperatureLogService implements AutoCloseable {
 
     public record RecordResult(boolean changed, boolean newBucket) {}
 
+    public record Delta(long revision, boolean fullSnapshot, List<Map<String, Object>> samples) {}
+
+    private record StoredSample(TempSample sample, long rev) {}
+
     public record TempSample(
             long bucketEpochSec,
             Double vannituba,
@@ -86,10 +90,11 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     private final boolean diskEnabled;
     private final Object dataLock = new Object();
     private final ReentrantLock ioLock = new ReentrantLock();
-    private final NavigableMap<Long, TempSample> samples = new TreeMap<>();
+    private final NavigableMap<Long, StoredSample> samples = new TreeMap<>();
     private boolean dirty = false;
     private boolean diskHydrated = false;
     private long revision = 0L;
+    private long fullReloadRevision = 0L;
     private List<Map<String, Object>> cachedRecentMaps = null;
 
     public RoomTemperatureLogService(Path file, boolean diskEnabled) {
@@ -198,18 +203,22 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             loaded.pollFirstEntry();
         }
         synchronized (dataLock) {
+            revision++;
             if (!mergeExisting) {
                 samples.clear();
-                samples.putAll(loaded);
+                for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
+                    samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision));
+                }
                 dirty = false;
             } else {
                 for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
-                    samples.merge(entry.getKey(), entry.getValue(),
-                            (inMem, fromDisk) -> mergeBucket(fromDisk, inMem));
+                    samples.merge(entry.getKey(), new StoredSample(entry.getValue(), revision),
+                            (inMem, fromDisk) -> new StoredSample(
+                                    mergeBucket(fromDisk.sample(), inMem.sample()), revision));
                 }
             }
+            fullReloadRevision = revision;
             cachedRecentMaps = null;
-            revision++;
         }
         diskHydrated = true;
         LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
@@ -298,20 +307,24 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             changed = pruneOlderThanLocked(cutoffEpochSec(now));
 
             if (incoming.hasAnyReading()) {
-                TempSample existing = samples.get(bucket);
+                StoredSample existingEntry = samples.get(bucket);
+                TempSample existing = existingEntry != null ? existingEntry.sample() : null;
                 TempSample merged = mergeBucket(existing, incoming);
                 if (!Objects.equals(existing, merged)) {
                     if (existing == null) {
                         newBucket = true;
                     }
-                    samples.put(bucket, merged);
+                    long nextRev = revision + 1;
+                    samples.put(bucket, new StoredSample(merged, nextRev));
+                    revision = nextRev;
                     changed = true;
                 }
+            } else if (changed) {
+                revision++;
             }
 
             if (changed) {
                 cachedRecentMaps = null;
-                revision++;
                 if (diskEnabled) {
                     dirty = true;
                 }
@@ -378,6 +391,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         LocalDate overlapDate = today.minusDays(1);
         synchronized (dataLock) {
             samples.clear();
+            long initRev = revision + 1;
             for (int i = totalBuckets - 1; i >= 0; i--) {
                 long ts = curBucket - i * BUCKET_SECONDS;
                 ZonedDateTime local = Instant.ofEpochSecond(ts).atZone(zone);
@@ -407,11 +421,12 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                         && ((minuteOfDay >= 5 * 60 + 20 && minuteOfDay < 6 * 60 + 30)
                         || (minuteOfDay >= 23 * 60 && minuteOfDay < 23 * 60 + 40)))
                         || (isOverlapDay && minuteOfDay >= 14 * 60 + 30 && minuteOfDay < 15 * 60 + 40);
-                samples.put(ts, new TempSample(ts, van, elu, mag, bypass, valloxHeating));
+                samples.put(ts, new StoredSample(new TempSample(ts, van, elu, mag, bypass, valloxHeating), initRev));
             }
             dirty = false;
             cachedRecentMaps = null;
-            revision++;
+            revision = initRev;
+            fullReloadRevision = initRev;
         }
     }
 
@@ -433,13 +448,35 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         }
     }
 
+    /**
+     * Returns only the bucket(s) added or modified since {@code sinceRevision}, or a full snapshot
+     * if the buffer was reloaded/replaced since {@code sinceRevision}. Returns {@code null} when unchanged.
+     */
+    public Delta deltaSince(long sinceRevision) {
+        synchronized (dataLock) {
+            if (revision == sinceRevision) {
+                return null;
+            }
+            if (fullReloadRevision > 0L && sinceRevision < fullReloadRevision) {
+                return new Delta(revision, true, buildOrGetRecentMapsLocked());
+            }
+            List<Map<String, Object>> changed = new ArrayList<>(2);
+            for (StoredSample entry : samples.values()) {
+                if (entry.rev() > sinceRevision) {
+                    changed.add(java.util.Collections.unmodifiableMap(entry.sample().toMap()));
+                }
+            }
+            return new Delta(revision, false, List.copyOf(changed));
+        }
+    }
+
     private List<Map<String, Object>> buildOrGetRecentMapsLocked() {
         if (cachedRecentMaps != null) {
             return cachedRecentMaps;
         }
         List<Map<String, Object>> out = new ArrayList<>(samples.size());
-        for (TempSample s : samples.values()) {
-            out.add(java.util.Collections.unmodifiableMap(s.toMap()));
+        for (StoredSample entry : samples.values()) {
+            out.add(java.util.Collections.unmodifiableMap(entry.sample().toMap()));
         }
         cachedRecentMaps = List.copyOf(out);
         return cachedRecentMaps;
@@ -481,7 +518,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
     }
 
     private boolean pruneOlderThanLocked(long cutoffEpochSec) {
-        NavigableMap<Long, TempSample> expired = samples.headMap(cutoffEpochSec, false);
+        NavigableMap<Long, StoredSample> expired = samples.headMap(cutoffEpochSec, false);
         if (expired.isEmpty()) {
             return false;
         }

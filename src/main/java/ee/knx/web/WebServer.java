@@ -88,7 +88,15 @@ public final class WebServer implements AutoCloseable {
         String path = ex.getRequestURI().getPath();
         try {
             if ("GET".equals(method) && "/api/state".equals(path)) {
-                sendJson(ex, 200, controller.snapshot());
+                boolean slim = "1".equals(queryParam(ex, "slim")) || "true".equalsIgnoreCase(queryParam(ex, "slim"));
+                sendJson(ex, 200, slim ? controller.sseInitialSnapshot() : controller.snapshot());
+                return;
+            }
+            if ("GET".equals(method) && "/api/logs".equals(path)) {
+                long tgSeq = parseLongQueryParam(ex, "tgSeq", 0L);
+                long vxSeq = parseLongQueryParam(ex, "vxSeq", 0L);
+                long appSeq = parseLongQueryParam(ex, "appSeq", 0L);
+                sendJson(ex, 200, controller.logsSnapshot(tgSeq, vxSeq, appSeq));
                 return;
             }
             if ("GET".equals(method) && "/api/events".equals(path)) {
@@ -550,8 +558,9 @@ public final class WebServer implements AutoCloseable {
             sendError(ex, 503, "Too many live SSE clients");
             return;
         }
-        // Build initial snapshot BEFORE committing 200 headers so any error returns a clean HTTP error.
-        String initialStateJson = Json.stringify(controller.snapshot(), 8192);
+        // Build initial snapshot (state + 7-day temp/cell log, omitting unused Logs tab buffers)
+        // BEFORE committing 200 headers so any error returns a clean HTTP error.
+        String initialStateJson = Json.stringify(controller.sseInitialSnapshot(), 8192);
 
         Headers h = ex.getResponseHeaders();
         h.set("Content-Type", "text/event-stream; charset=utf-8");
@@ -667,6 +676,33 @@ public final class WebServer implements AutoCloseable {
             }
         }
         return false;
+    }
+
+    private static String queryParam(HttpExchange ex, String key) {
+        String rawQuery = ex.getRequestURI().getRawQuery();
+        if (rawQuery == null || rawQuery.isEmpty()) {
+            return null;
+        }
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            String k = eq >= 0 ? pair.substring(0, eq) : pair;
+            if (key.equals(k)) {
+                return eq >= 0 ? pair.substring(eq + 1) : "";
+            }
+        }
+        return null;
+    }
+
+    private static long parseLongQueryParam(HttpExchange ex, String key, long def) {
+        String raw = queryParam(ex, key);
+        if (raw == null || raw.isBlank()) {
+            return def;
+        }
+        try {
+            return Math.max(0L, Long.parseLong(raw.trim()));
+        } catch (NumberFormatException nfe) {
+            return def;
+        }
     }
 
     private static Map<String, Object> readJsonBody(HttpExchange ex) throws IOException {
