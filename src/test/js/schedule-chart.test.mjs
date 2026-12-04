@@ -11,12 +11,15 @@ import {
   buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
+  collectHiddenLegendIds,
   coolingAtMinute,
   fmtMinutes,
+  isRoomHiddenByDefault,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
+  resolveLegendHidden,
   resolveScheduleDay,
   shouldRecomputeScheduleForTimeChange,
   stepPathFromSegments,
@@ -408,5 +411,43 @@ describe("schedule-chart pure scheduling logic", () => {
     // 4. Full snapshot payload replaces log verbatim
     const replaced = applyRoomTempLogUpdate(afterMulti, { roomTempLog: [{ ts: b3, vannituba: 25.0 }] }, nowMs);
     assert.deepEqual(replaced, [{ ts: b3, vannituba: 25.0 }]);
+  });
+
+  it("hides rooms on Away by default on the temperature graph while respecting manual legend overrides", () => {
+    const rooms = [
+      { id: "vannituba", name: "Vannituba", home: true },
+      { id: "elutuba", name: "Elutuba", home: false },
+      { id: "magamistuba", name: "Magamistuba", home: null }
+    ];
+    const overrides = new Map();
+
+    // Defaults: Home -> visible, Away -> hidden, unknown -> visible, non-room series -> visible
+    assert.equal(isRoomHiddenByDefault(rooms[0]), false);
+    assert.equal(isRoomHiddenByDefault(rooms[1]), true);
+    assert.equal(isRoomHiddenByDefault(rooms[2]), false);
+    assert.equal(resolveLegendHidden("vannituba", rooms, overrides), false);
+    assert.equal(resolveLegendHidden("elutuba", rooms, overrides), true);
+    assert.equal(resolveLegendHidden("magamistuba", rooms, overrides), false);
+    assert.equal(resolveLegendHidden("vallox-target", rooms, overrides), false);
+    assert.equal(resolveLegendHidden("actual-temps", rooms, overrides), false);
+    assert.deepEqual(collectHiddenLegendIds(rooms, overrides), ["elutuba"]);
+
+    // Live transition when user has NOT manually toggled a room:
+    // magamistuba resolves from null -> false (Away) -> becomes hidden automatically
+    const updatedRooms = [
+      { id: "vannituba", name: "Vannituba", home: true },
+      { id: "elutuba", name: "Elutuba", home: true },
+      { id: "magamistuba", name: "Magamistuba", home: false }
+    ];
+    assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides), ["magamistuba"]);
+
+    // Manual override: user clicks Away room to show it, and clicks Home room to hide it
+    overrides.set("magamistuba", false);
+    overrides.set("vannituba", true);
+    overrides.set("cooling", true);
+    assert.equal(resolveLegendHidden("magamistuba", updatedRooms, overrides), false);
+    assert.equal(resolveLegendHidden("vannituba", updatedRooms, overrides), true);
+    assert.equal(resolveLegendHidden("cooling", updatedRooms, overrides), true);
+    assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides), ["cooling", "vannituba"]);
   });
 });

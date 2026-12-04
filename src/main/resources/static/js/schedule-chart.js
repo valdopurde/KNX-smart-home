@@ -9,6 +9,7 @@ import {
   buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
+  collectHiddenLegendIds,
   coolingAtMinute,
   fmtMinutes,
   JS_DAY_TO_KEY,
@@ -16,6 +17,7 @@ import {
   loggedCellStateAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
+  resolveLegendHidden,
   resolveScheduleDay,
   shouldRecomputeScheduleForTimeChange,
   stepPathFromSegments,
@@ -37,11 +39,11 @@ const COOLING_COLOR = "#06b6d4";
 const ACTUAL_COOLING_COLOR = "#38bdf8";
 const VALLOX_HEATING_COLOR = "#ef4444";
 const HEAT_RECOVERY_COLOR = "#94a3b8";
-const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#10b981", "#ec4899"];
+const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#ec4899", "#10b981"];
 
 let lastObservedTodayKey = JS_DAY_TO_KEY[new Date().getDay()];
 let selectedScheduleDay = lastObservedTodayKey;
-const hiddenScheduleRooms = new Set();
+const legendHiddenOverrides = new Map();
 let lastBaseSig = null;
 let lastNowSig = null;
 let lastLegendSig = null;
@@ -166,8 +168,8 @@ function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted 
     <span>${escapeHtml(label)}</span>
   `;
   btn.addEventListener("click", () => {
-    if (hiddenScheduleRooms.has(toggleId)) hiddenScheduleRooms.delete(toggleId);
-    else hiddenScheduleRooms.add(toggleId);
+    const currentlyHidden = btn.classList.contains("off");
+    legendHiddenOverrides.set(toggleId, !currentlyHidden);
     lastBaseSig = null;
     lastNowSig = null;
     rerenderFromState();
@@ -426,13 +428,14 @@ export function renderScheduleChart(
 
   const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
   const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
+  const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides);
   const baseSig = JSON.stringify({
     W,
     H,
     day: selectedScheduleDay,
     today,
     cutoffBucket,
-    hidden: [...hiddenScheduleRooms].sort(),
+    hidden: resolvedHidden,
     rooms: (rooms || []).map((r) => [r.id, r.name, r.setpoint]),
     timers: (timers || [])
       .filter((t) => t.dpt === "9.001")
@@ -445,7 +448,7 @@ export function renderScheduleChart(
     tempLogMeta: [roomTempLog?.length || 0, firstLogEntry?.ts ?? null, lastLogEntry]
   });
   const nowSig = isToday ? `${selectedScheduleDay}:${curMin}` : "not-today";
-  const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+  const actualHidden = resolveLegendHidden(ACTUAL_TEMPS_ID, rooms, legendHiddenOverrides);
   const needsTimeRecompute = shouldRecomputeScheduleForTimeChange(
     scheduleSeriesCache, isToday, lastRenderedCurMin, curMin
   );
@@ -476,7 +479,7 @@ export function renderScheduleChart(
     const color = ROOM_COLORS[room.id] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length];
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
     const tempSeries = buildRoomTempSeries(roomTempLog, room.id, selectedScheduleDay, nowMs);
-    return { ...built, tempSeries, color, hidden: hiddenScheduleRooms.has(room.id) };
+    return { ...built, tempSeries, color, hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides) };
   });
 
   const valloxBuilt = buildValloxTempSchedule(valloxInfo, valloxTempTimers, selectedScheduleDay, isToday, curMin);
@@ -485,19 +488,19 @@ export function renderScheduleChart(
       ...valloxBuilt,
       tempSeries: { roomId: VALLOX_TARGET_ID, points: [], runs: [] },
       color: VALLOX_TARGET_COLOR,
-      hidden: hiddenScheduleRooms.has(VALLOX_TARGET_ID)
+      hidden: resolveLegendHidden(VALLOX_TARGET_ID, rooms, legendHiddenOverrides)
     });
   }
   scheduleSeriesCache = series;
 
   const coolingWindows = buildCoolingSchedule(coolingTimers, selectedScheduleDay);
-  const coolingHidden = hiddenScheduleRooms.has("cooling");
+  const coolingHidden = resolveLegendHidden("cooling", rooms, legendHiddenOverrides);
   const enabledCoolingCount = (coolingTimers || []).filter((t) => t.enabled === true).length;
   scheduleCoolingCache = coolingHidden ? [] : coolingWindows;
 
   const cellSeries = buildCellStateSeries(roomTempLog, selectedScheduleDay, nowMs);
   const actualBypassWindows = cellSeries.bypassWindows;
-  const actualCoolingHidden = hiddenScheduleRooms.has(ACTUAL_COOLING_ID);
+  const actualCoolingHidden = resolveLegendHidden(ACTUAL_COOLING_ID, rooms, legendHiddenOverrides);
   const hasCellLog = cellSeries.points.length > 0
     || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.cellBypass === "boolean"));
   scheduleActualCoolingCache = actualCoolingHidden ? [] : actualBypassWindows;
@@ -505,7 +508,7 @@ export function renderScheduleChart(
 
   const valloxHeatingSeries = buildValloxHeatingSeries(roomTempLog, selectedScheduleDay, nowMs);
   const valloxHeatingWindows = valloxHeatingSeries.heatingWindows;
-  const valloxHeatingHidden = hiddenScheduleRooms.has(VALLOX_HEATING_ID);
+  const valloxHeatingHidden = resolveLegendHidden(VALLOX_HEATING_ID, rooms, legendHiddenOverrides);
   const hasValloxHeatingLog = valloxHeatingSeries.points.length > 0
     || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.valloxHeating === "boolean"));
   scheduleValloxHeatingCache = valloxHeatingHidden ? [] : valloxHeatingWindows;
@@ -582,7 +585,7 @@ export function initScheduleChart(getState) {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return;
 
-    const actualHidden = hiddenScheduleRooms.has(ACTUAL_TEMPS_ID);
+    const actualHidden = resolveLegendHidden(ACTUAL_TEMPS_ID, getStateRef()?.rooms, legendHiddenOverrides);
     const visible = getVisibleSeries(scheduleSeriesCache, actualHidden);
     if (
       !visible.length &&

@@ -13,6 +13,36 @@ export function resolveScheduleDay(selectedDay, lastTodayKey, currentTodayKey) {
   return { selectedDay, lastTodayKey, rolledOver: false };
 }
 
+export function isRoomHiddenByDefault(room) {
+  return room?.home === false;
+}
+
+export function resolveLegendHidden(toggleId, rooms, overrides) {
+  if (overrides && overrides.has(toggleId)) {
+    return Boolean(overrides.get(toggleId));
+  }
+  const room = Array.isArray(rooms) ? rooms.find((r) => r && r.id === toggleId) : null;
+  return isRoomHiddenByDefault(room);
+}
+
+export function collectHiddenLegendIds(rooms, overrides) {
+  const hidden = new Set();
+  if (Array.isArray(rooms)) {
+    for (const r of rooms) {
+      if (r && r.id && resolveLegendHidden(r.id, rooms, overrides)) {
+        hidden.add(r.id);
+      }
+    }
+  }
+  if (overrides) {
+    for (const [id, isHidden] of overrides.entries()) {
+      if (isHidden) hidden.add(id);
+      else hidden.delete(id);
+    }
+  }
+  return [...hidden].sort();
+}
+
 export function fmtMinutes(min) {
   const clamped = Math.max(0, Math.min(1440, Math.round(min)));
   if (clamped === 1440) return "24:00";
