@@ -431,9 +431,9 @@ class WebServerIntegrationTest {
             assertTrue(deltaTgs.size() >= 1);
             assertTrue(((Number) deltaLogs.get("tgSeq")).longValue() > tgSeq);
 
-            // 11. SSE stream delivers slim initial state event (no logs arrays)
+            // 11. SSE stream delivers slim initial state event (no logs arrays) and /api/events/close releases client immediately
             HttpResponse<java.io.InputStream> sseResp = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/events"))
+                    HttpRequest.newBuilder(URI.create(base + "/api/events?cid=tab-test-1"))
                             .timeout(Duration.ofSeconds(3))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofInputStream());
@@ -454,6 +454,12 @@ class WebServerIntegrationTest {
                 assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
                 Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
                 assertNotNull(Json.asObject(sseConns.get("shelly")), "Connections must include shelly smart plug info");
+
+                // Explicit disconnect (used when browser tab leaves foreground) releases SSE client immediately
+                HttpResponse<String> closeResp = postJson(http, base + "/api/events/close?cid=tab-test-1", "");
+                assertEquals(200, closeResp.statusCode());
+                assertEquals(Boolean.TRUE, Json.parseObject(closeResp.body()).get("closed"));
+                assertEquals(0, sse.clientCount());
             }
         }
     }

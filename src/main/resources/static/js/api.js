@@ -48,8 +48,9 @@ export function apiDelete(url) {
   return apiRequest("DELETE", url);
 }
 
-export function connectSse({ onOpen, onError, onPing, onState, onRoomTempLog }) {
-  const es = new EventSource("/api/events");
+export function connectSse({ clientId, onOpen, onError, onPing, onState, onRoomTempLog }) {
+  const url = clientId ? `/api/events?cid=${encodeURIComponent(clientId)}` : "/api/events";
+  const es = new EventSource(url);
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
   es.addEventListener("ping", () => onPing?.());
@@ -68,4 +69,22 @@ export function connectSse({ onOpen, onError, onPing, onState, onRoomTempLog }) 
     });
   }
   return es;
+}
+
+export function notifySseDisconnect(clientId) {
+  if (!clientId) return;
+  const url = `/api/events/close?cid=${encodeURIComponent(clientId)}`;
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      navigator.sendBeacon(url);
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+  } catch {
+    // ignore
+  }
 }

@@ -103,6 +103,12 @@ public final class WebServer implements AutoCloseable {
                 handleSse(ex);
                 return;
             }
+            if ("POST".equals(method) && "/api/events/close".equals(path)) {
+                String cid = sanitizeClientId(queryParam(ex, "cid"));
+                boolean closed = cid != null && sseHub.unregisterById(cid);
+                sendJson(ex, 200, Map.of("ok", true, "closed", closed));
+                return;
+            }
             if ("GET".equals(method) && "/api/health".equals(path)) {
                 sendJson(ex, 200, Map.of("status", "ok"));
                 return;
@@ -575,7 +581,8 @@ public final class WebServer implements AutoCloseable {
         ex.sendResponseHeaders(200, 0);
 
         OutputStream out = ex.getResponseBody();
-        SseHub.Client client = sseHub.tryRegister(out, "state", initialStateJson);
+        String clientId = sanitizeClientId(queryParam(ex, "cid"));
+        SseHub.Client client = sseHub.tryRegister(clientId, out, "state", initialStateJson);
         if (client == null) {
             ex.close();
             return;
@@ -681,6 +688,23 @@ public final class WebServer implements AutoCloseable {
             }
         }
         return false;
+    }
+
+    private static String sanitizeClientId(String raw) {
+        if (raw == null || raw.isBlank() || raw.length() > 64) {
+            return null;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '-' || c == '_';
+            if (!ok) {
+                return null;
+            }
+        }
+        return raw;
     }
 
     private static String queryParam(HttpExchange ex, String key) {

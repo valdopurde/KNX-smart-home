@@ -27,7 +27,13 @@ public final class SseHub implements AutoCloseable {
     private static final byte[] STATE_SIGNAL = new byte[0];
     private static final byte[] TEMP_LOG_SIGNAL = new byte[0];
 
+    @FunctionalInterface
+    public interface ClientCountListener {
+        void onChange(boolean joined, int activeClients);
+    }
+
     public static final class Client {
+        private final String clientId;
         private final OutputStream out;
         private final ArrayBlockingQueue<byte[]> queue;
         private final AtomicReference<byte[]> pendingState = new AtomicReference<>();
@@ -38,9 +44,14 @@ public final class SseHub implements AutoCloseable {
         private final CountDownLatch writerDoneLatch = new CountDownLatch(1);
         private volatile Thread writerThread;
 
-        private Client(OutputStream out, int queueCapacity) {
+        private Client(String clientId, OutputStream out, int queueCapacity) {
+            this.clientId = clientId;
             this.out = out;
             this.queue = new ArrayBlockingQueue<>(queueCapacity + 1);
+        }
+
+        public String clientId() {
+            return clientId;
         }
 
         boolean enqueue(byte[] bytes) {
@@ -121,7 +132,7 @@ public final class SseHub implements AutoCloseable {
     private final Object registerLock = new Object();
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
-    private volatile Runnable onClientsChanged;
+    private volatile ClientCountListener onClientsChanged;
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "sse-heartbeat");
         t.setDaemon(true);
@@ -157,17 +168,17 @@ public final class SseHub implements AutoCloseable {
         return clients.size();
     }
 
-    public void setOnClientsChanged(Runnable onClientsChanged) {
+    public void setOnClientsChanged(ClientCountListener onClientsChanged) {
         this.onClientsChanged = onClientsChanged;
     }
 
-    private void notifyClientsChanged() {
+    private void notifyClientsChanged(boolean joined) {
         if (closed.get()) {
             return;
         }
-        Runnable cb = this.onClientsChanged;
+        ClientCountListener cb = this.onClientsChanged;
         if (cb != null) {
-            cb.run();
+            cb.onChange(joined, clients.size());
         }
     }
 
@@ -189,13 +200,17 @@ public final class SseHub implements AutoCloseable {
      * Returns {@code null} if the hub is closed or at capacity.
      */
     public Client tryRegister(OutputStream out, String initialEvent, String initialJsonData) {
+        return tryRegister(null, out, initialEvent, initialJsonData);
+    }
+
+    public Client tryRegister(String clientId, OutputStream out, String initialEvent, String initialJsonData) {
         Client client;
         Thread writer;
         synchronized (registerLock) {
             if (closed.get() || clients.size() >= maxClients) {
                 return null;
             }
-            client = new Client(out, clientQueueCapacity);
+            client = new Client(clientId, out, clientQueueCapacity);
             if (initialEvent != null && initialJsonData != null) {
                 // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
                 // cannot overwrite the full initial state (which includes logs and roomTempLog).
@@ -209,7 +224,7 @@ public final class SseHub implements AutoCloseable {
             clients.add(client);
         }
         writer.start();
-        notifyClientsChanged();
+        notifyClientsChanged(true);
         return client;
     }
 
@@ -247,8 +262,22 @@ public final class SseHub implements AutoCloseable {
         boolean removed = clients.remove(client);
         client.closeQuietly();
         if (removed) {
-            notifyClientsChanged();
+            notifyClientsChanged(false);
         }
+    }
+
+    public boolean unregisterById(String clientId) {
+        if (clientId == null || clientId.isEmpty()) {
+            return false;
+        }
+        boolean anyRemoved = false;
+        for (Client c : clients) {
+            if (clientId.equals(c.clientId())) {
+                unregister(c);
+                anyRemoved = true;
+            }
+        }
+        return anyRemoved;
     }
 
     public void sendEvent(Client client, String eventName, String jsonData) {

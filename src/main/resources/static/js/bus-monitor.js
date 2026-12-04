@@ -110,13 +110,25 @@ const appLogStream = createLogStream({
 });
 
 let logsTabActive = false;
+let pageVisible = typeof document === "undefined" || document.visibilityState !== "hidden";
 let logsLoadedOnce = false;
 let logsPollTimer = null;
 let logsFetchInFlight = false;
 let cursors = { tgSeq: 0, vxSeq: 0, appSeq: 0 };
 
+function syncLogsPolling() {
+  if (logsPollTimer) {
+    clearInterval(logsPollTimer);
+    logsPollTimer = null;
+  }
+  if (logsTabActive && pageVisible) {
+    pollLogsOnce();
+    logsPollTimer = setInterval(pollLogsOnce, LOGS_POLL_INTERVAL_MS);
+  }
+}
+
 async function pollLogsOnce() {
-  if (!logsTabActive || logsFetchInFlight) return;
+  if (!logsTabActive || !pageVisible || logsFetchInFlight) return;
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   logsFetchInFlight = true;
   try {
@@ -162,18 +174,20 @@ export function setLogsTabActive(active) {
     return;
   }
   logsTabActive = next;
-  if (logsPollTimer) {
-    clearInterval(logsPollTimer);
-    logsPollTimer = null;
+  syncLogsPolling();
+}
+
+export function setPageVisible(visible) {
+  const next = Boolean(visible);
+  if (next === pageVisible) {
+    return;
   }
-  if (logsTabActive) {
-    pollLogsOnce();
-    logsPollTimer = setInterval(pollLogsOnce, LOGS_POLL_INTERVAL_MS);
-  }
+  pageVisible = next;
+  syncLogsPolling();
 }
 
 export function refreshLogsIfActive() {
-  if (logsTabActive) {
+  if (logsTabActive && pageVisible) {
     pollLogsOnce();
   }
 }

@@ -1,4 +1,4 @@
-import { apiGet, apiPost, connectSse } from "./api.js";
+import { apiGet, apiPost, connectSse, notifySseDisconnect } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
@@ -6,7 +6,7 @@ import { applyRoomTempLogUpdate } from "./schedule-data.js";
 import { initSettings, renderSettings } from "./settings.js";
 import { initTimers, renderTimers } from "./timers.js";
 import { renderGatewayInfo } from "./gateway-info.js";
-import { initBusMonitor, refreshLogsIfActive, setLogsTabActive } from "./bus-monitor.js";
+import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./bus-monitor.js";
 
 let state = null;
 let pendingRoomTempLogUpdates = [];
@@ -15,8 +15,21 @@ let hasReceivedSseState = false;
 let stateVersion = 0;
 let lastSseActivityAtMs = 0;
 let esRef = null;
+let activeClientId = null;
+let initialLoadTimer = null;
 let wakeFetchInFlight = false;
 const getState = () => state;
+
+function isTabVisible() {
+  return document.visibilityState !== "hidden";
+}
+
+function generateClientId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function updateConnectionBadges() {
   const baos = state?.connections?.baosRest || {};
@@ -76,18 +89,18 @@ function renderState(nextState) {
 }
 
 async function loadInitial() {
-  if (hasReceivedSseState) {
+  if (hasReceivedSseState || !isTabVisible()) {
     return;
   }
   try {
     const data = await apiGet("/api/state?slim=1");
     // Avoid clobbering newer live state if SSE already delivered the initial snapshot
-    if (hasReceivedSseState) {
+    if (hasReceivedSseState || !isTabVisible()) {
       return;
     }
     renderState(data);
   } catch (e) {
-    if (!hasReceivedSseState) {
+    if (!hasReceivedSseState && isTabVisible()) {
       toast("Failed to load initial state: " + e.message, "err");
     }
   }
@@ -140,12 +153,18 @@ refreshBtn.addEventListener("click", async () => {
 });
 
 setInterval(() => {
-  if (state) {
+  if (state && isTabVisible()) {
     renderScheduleChartFromState(state);
   }
 }, 60000);
 
-function startSse() {
+function stopSse({ notifyServer = true } = {}) {
+  if (initialLoadTimer) {
+    clearTimeout(initialLoadTimer);
+    initialLoadTimer = null;
+  }
+  const prevCid = activeClientId;
+  activeClientId = null;
   if (esRef) {
     esRef.onopen = null;
     esRef.onerror = null;
@@ -154,8 +173,23 @@ function startSse() {
     } catch {
       // ignore
     }
+    esRef = null;
   }
+  if (notifyServer && prevCid) {
+    notifySseDisconnect(prevCid);
+  }
+}
+
+function startSse() {
+  if (!isTabVisible()) {
+    stopSse();
+    return;
+  }
+  stopSse({ notifyServer: true });
+  const cid = generateClientId();
+  activeClientId = cid;
   esRef = connectSse({
+    clientId: cid,
     onOpen() {
       lastSseActivityAtMs = Date.now();
       sseLost = false;
@@ -164,6 +198,10 @@ function startSse() {
       }
     },
     onError() {
+      if (!isTabVisible()) {
+        stopSse();
+        return;
+      }
       sseLost = true;
       updateConnectionBadges();
     },
@@ -196,57 +234,80 @@ function startSse() {
   });
 }
 
+function pauseForBackground() {
+  setPageVisible(false);
+  stopSse({ notifyServer: true });
+}
+
 async function refreshStateAfterWake() {
+  if (!isTabVisible()) {
+    pauseForBackground();
+    return;
+  }
+  setPageVisible(true);
   invalidateScheduleChart();
   if (state) {
     renderScheduleChartFromState(state);
   }
-  refreshLogsIfActive();
   const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > 45000);
-  // On mobile sleep/network handoff, EventSource may stay stuck in OPEN on a dead TCP socket:
-  // force-recreate SSE when closed, lost, or stale so the server pushes a fresh snapshot.
-  if (!esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale) {
+  const needsReconnect = !esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale;
+  if (needsReconnect) {
     startSse();
   }
-  if ((stale || sseLost) && !wakeFetchInFlight) {
-    wakeFetchInFlight = true;
-    const versionBeforeFetch = stateVersion;
-    try {
-      const data = await apiGet("/api/state?slim=1");
-      // Discard stale /api/state if a newer SSE state arrived while this request was in flight.
-      if (stateVersion !== versionBeforeFetch) {
-        return;
+  if ((needsReconnect || !hasReceivedSseState) && !wakeFetchInFlight) {
+    // Only fall back to a one-shot REST fetch if SSE was already lost or hasn't delivered quickly.
+    if (sseLost || !hasReceivedSseState) {
+      wakeFetchInFlight = true;
+      const versionBeforeFetch = stateVersion;
+      try {
+        const data = await apiGet("/api/state?slim=1");
+        if (!isTabVisible() || stateVersion !== versionBeforeFetch) {
+          return;
+        }
+        const nextTs = data?.timestamp ? Date.parse(data.timestamp) : Number.NaN;
+        const curTs = state?.timestamp ? Date.parse(state.timestamp) : Number.NaN;
+        if (Number.isFinite(nextTs) && Number.isFinite(curTs) && nextTs < curTs) {
+          return;
+        }
+        invalidateScheduleChart();
+        renderState(data);
+      } catch {
+        // SSE or next retry will recover when network finishes waking
+      } finally {
+        wakeFetchInFlight = false;
       }
-      const nextTs = data?.timestamp ? Date.parse(data.timestamp) : Number.NaN;
-      const curTs = state?.timestamp ? Date.parse(state.timestamp) : Number.NaN;
-      if (Number.isFinite(nextTs) && Number.isFinite(curTs) && nextTs < curTs) {
-        return;
-      }
-      invalidateScheduleChart();
-      renderState(data);
-    } catch {
-      // SSE or next retry will recover when network finishes waking
-    } finally {
-      wakeFetchInFlight = false;
     }
   }
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
+  if (isTabVisible()) {
     refreshStateAfterWake();
+  } else {
+    pauseForBackground();
   }
 });
 
+window.addEventListener("pagehide", () => {
+  pauseForBackground();
+});
+
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted) {
+  if (e.persisted && isTabVisible()) {
     refreshStateAfterWake();
   }
 });
 
 window.addEventListener("online", () => {
-  refreshStateAfterWake();
+  if (isTabVisible()) {
+    refreshStateAfterWake();
+  }
 });
 
-startSse();
-setTimeout(loadInitial, 300);
+if (isTabVisible()) {
+  setPageVisible(true);
+  startSse();
+  initialLoadTimer = setTimeout(loadInitial, 300);
+} else {
+  setPageVisible(false);
+}

@@ -628,8 +628,23 @@ public final class ApartmentController implements AutoCloseable {
         return snapshotBuilder.build(false, true, sseHub.clientCount() + 1);
     }
 
-    private void onSseClientsChanged() {
-        markStateDirty();
+    private void onSseClientsChanged(boolean joined, int activeClients) {
+        // When the first client joins, it already received activeClients=1 in its initial snapshot.
+        // Broadcast immediately when other clients are already connected so their Server -> Clients
+        // count reflects joins and background/tab-close disconnects right away.
+        boolean notifyOtherClients = (!joined && activeClients > 0) || (joined && activeClients > 1);
+        if (!notifyOtherClients) {
+            return;
+        }
+        if (sideEffectExecutor.isShutdown()) {
+            markStateDirty();
+            return;
+        }
+        try {
+            sideEffectExecutor.execute(this::broadcastStateImmediate);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            markStateDirty();
+        }
     }
 
     /**

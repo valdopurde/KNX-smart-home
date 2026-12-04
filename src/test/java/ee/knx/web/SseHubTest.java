@@ -240,22 +240,20 @@ class SseHubTest {
     }
 
     @Test
-    void notifiesOnClientJoinAndLeave() {
-        java.util.concurrent.atomic.AtomicInteger callbacks = new java.util.concurrent.atomic.AtomicInteger();
-        java.util.List<Integer> observedCounts = new java.util.concurrent.CopyOnWriteArrayList<>();
+    void notifiesOnClientJoinAndLeaveAndUnregistersById() {
+        java.util.List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
         try (SseHub hub = new SseHub()) {
-            hub.setOnClientsChanged(() -> {
-                callbacks.incrementAndGet();
-                observedCounts.add(hub.clientCount());
-            });
-            SseHub.Client c1 = hub.register(new ByteArrayOutputStream());
-            SseHub.Client c2 = hub.register(new ByteArrayOutputStream());
-            hub.unregister(c1);
-            hub.unregister(c1); // idempotent: should not double-notify
+            hub.setOnClientsChanged((joined, count) -> events.add((joined ? "+" : "-") + count));
+            SseHub.Client c1 = hub.tryRegister("tab-a", new ByteArrayOutputStream(), null, null);
+            SseHub.Client c2 = hub.tryRegister("tab-b", new ByteArrayOutputStream(), null, null);
+            assertTrue(hub.unregisterById("tab-a"));
+            assertFalse(hub.unregisterById("tab-a")); // idempotent
+            assertFalse(hub.unregisterById("unknown"));
             hub.unregister(c2);
 
-            assertEquals(4, callbacks.get());
-            assertEquals(java.util.List.of(1, 2, 1, 0), observedCounts);
+            assertEquals(java.util.List.of("+1", "+2", "-1", "-0"), events);
+            assertFalse(c1.isOpen());
+            assertFalse(c2.isOpen());
         }
     }
 }
