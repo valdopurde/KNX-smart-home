@@ -121,6 +121,7 @@ public final class SseHub implements AutoCloseable {
     private final Object registerLock = new Object();
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
+    private volatile Runnable onClientsChanged;
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "sse-heartbeat");
         t.setDaemon(true);
@@ -154,6 +155,20 @@ public final class SseHub implements AutoCloseable {
 
     public int clientCount() {
         return clients.size();
+    }
+
+    public void setOnClientsChanged(Runnable onClientsChanged) {
+        this.onClientsChanged = onClientsChanged;
+    }
+
+    private void notifyClientsChanged() {
+        if (closed.get()) {
+            return;
+        }
+        Runnable cb = this.onClientsChanged;
+        if (cb != null) {
+            cb.run();
+        }
     }
 
     public boolean canAcceptClient() {
@@ -194,6 +209,7 @@ public final class SseHub implements AutoCloseable {
             clients.add(client);
         }
         writer.start();
+        notifyClientsChanged();
         return client;
     }
 
@@ -228,8 +244,11 @@ public final class SseHub implements AutoCloseable {
     }
 
     public void unregister(Client client) {
-        clients.remove(client);
+        boolean removed = clients.remove(client);
         client.closeQuietly();
+        if (removed) {
+            notifyClientsChanged();
+        }
     }
 
     public void sendEvent(Client client, String eventName, String jsonData) {

@@ -61,6 +61,8 @@ function renderState(nextState) {
   const baos = mergedState.connections?.baosRest || {};
   const tunnel = mergedState.connections?.knxTunnel || {};
   const vallox = mergedState.connections?.vallox || {};
+  const shelly = mergedState.connections?.shelly || {};
+  const server = mergedState.server || {};
 
   $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
@@ -70,7 +72,7 @@ function renderState(nextState) {
   renderScheduleChartFromState(mergedState);
   renderTimers(mergedState.timers || [], mergedState.coolingTimers || [], mergedState.valloxTempTimers || []);
   renderSettings(vallox);
-  renderGatewayInfo(baos, tunnel, vallox);
+  renderGatewayInfo(baos, tunnel, vallox, shelly, server);
 }
 
 async function loadInitial() {
@@ -111,7 +113,13 @@ initSettings(getState, (updatedValloxFields) => {
     }
   };
   renderSettings(mergedVallox);
-  renderGatewayInfo(state.connections.baosRest || {}, state.connections.knxTunnel || {}, mergedVallox);
+  renderGatewayInfo(
+    state.connections.baosRest || {},
+    state.connections.knxTunnel || {},
+    mergedVallox,
+    state.connections.shelly || {},
+    state.server || {}
+  );
 });
 initTimers(getState);
 initBusMonitor();

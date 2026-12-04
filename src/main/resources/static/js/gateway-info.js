@@ -2,8 +2,8 @@ import { $, escapeHtml, setPill } from "./ui.js";
 
 let lastGatewayInfoSig = null;
 
-export function renderGatewayInfo(baos, tunnel, vallox = {}) {
-  const sig = JSON.stringify([baos, tunnel, vallox]);
+export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server = {}) {
+  const sig = JSON.stringify([baos, tunnel, vallox, shelly, server]);
   if (sig === lastGatewayInfoSig) return;
   lastGatewayInfoSig = sig;
 
@@ -40,6 +40,53 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}) {
     .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
     .join("");
 
+  const isCooling = (vallox.extraTimerMinutes || 0) > 0;
+  const isFireplace = !isCooling && Boolean(vallox.fireplaceActive);
+
+  // Shelly Smart Plug box (always displayed)
+  const shellyUrl = shelly.url || vallox.smartPlugUrl || "—";
+  const shellyWatts = typeof shelly.watts === "number"
+    ? shelly.watts
+    : (typeof vallox.smartPlugWatts === "number" ? vallox.smartPlugWatts : null);
+  const shellyError = shelly.error ?? vallox.smartPlugError ?? null;
+  const shellyPolling = Boolean(shelly.polling) || isFireplace;
+  const shellyThreshold = typeof shelly.thresholdWatts === "number" ? shelly.thresholdWatts : 100;
+
+  if ($("info-shelly-badge")) {
+    if (shellyError) {
+      setPill($("info-shelly-badge"), "pill-err", "Error");
+    } else if (shellyPolling) {
+      setPill($("info-shelly-badge"), "pill-ok", "Polling 1m");
+    } else {
+      setPill($("info-shelly-badge"), "pill-muted", "Idle");
+    }
+  }
+  if ($("shelly-info-dl")) {
+    let lastPollText = "—";
+    if (shelly.lastPollAt) {
+      const d = new Date(shelly.lastPollAt);
+      lastPollText = Number.isNaN(d.getTime())
+        ? String(shelly.lastPollAt)
+        : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+    const shellyRows = [
+      ["Endpoint", shellyUrl],
+      ["Status", shellyPolling ? `Polling every 1m (> ${shellyThreshold} W)` : "Idle (polls during Fireplace)"],
+      ["Power", typeof shellyWatts === "number" ? `${shellyWatts.toFixed(1)} W` : "—"],
+      ["Last Poll", lastPollText],
+      ["Last Error", shellyError || "None"]
+    ];
+    $("shelly-info-dl").innerHTML = shellyRows
+      .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+      .join("");
+  }
+
+  // Server box
+  if ($("server-info-dl")) {
+    const clientCount = typeof server.clients === "number" ? String(server.clients) : "—";
+    $("server-info-dl").innerHTML = `<dt>Clients</dt><dd>${escapeHtml(clientCount)}</dd>`;
+  }
+
   const valloxEndpoint = $("info-vallox-endpoint");
   if (valloxEndpoint) {
     valloxEndpoint.textContent = vallox.host ? `ws://${vallox.host}:${vallox.port || 80}/` : "—";
@@ -51,24 +98,9 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}) {
 
   const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
   const fmtPct = (v) => (typeof v === "number" ? `${v} %` : "—");
-  const isCooling = (vallox.extraTimerMinutes || 0) > 0;
-  const isFireplace = !isCooling && Boolean(vallox.fireplaceActive);
   const isAwayBase = vallox.state === 1;
   const isHomeActive = !isCooling && !isFireplace && vallox.state === 0;
   const isAwayActive = !isCooling && !isFireplace && isAwayBase;
-
-  let plugText = null;
-  if (isFireplace) {
-    if (vallox.smartPlugError) {
-      plugText = `Polling 1m · Error: ${vallox.smartPlugError}`;
-    } else if (typeof vallox.smartPlugWatts === "number") {
-      plugText = `${vallox.smartPlugWatts.toFixed(1)} W (polling 1m)`;
-    } else {
-      plugText = "Polling every 1m (> 100W)";
-    }
-  } else if (typeof vallox.smartPlugWatts === "number") {
-    plugText = `${vallox.smartPlugWatts.toFixed(1)} W (idle)`;
-  }
 
   const heaterText = vallox.heaterOn === true ? "Heating ON" : (vallox.heaterOn === false ? "Idle" : "—");
   const generalItems = [
@@ -80,7 +112,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}) {
     { label: "Supply Air", value: fmtDeg(vallox.supplyAirTempC) },
     { label: "Extract Air", value: fmtDeg(vallox.extractAirTempC) },
     { label: "Humidity", value: vallox.rhPct != null ? `${vallox.rhPct} % RH` : "—" },
-    ...(plugText ? [{ label: "Smart Plug", value: plugText }] : []),
     ...(vallox.error ? [{ label: "Last Error", value: vallox.error, cls: "is-err" }] : [])
   ];
   valloxGeneralEl.innerHTML = generalItems

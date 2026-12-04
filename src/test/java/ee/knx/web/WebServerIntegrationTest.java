@@ -449,6 +449,11 @@ class WebServerIntegrationTest {
                 assertFalse(sseInitial.containsKey("telegrams"), "Initial SSE state must omit telegrams");
                 assertFalse(sseInitial.containsKey("appLogs"), "Initial SSE state must omit appLogs");
                 assertNotNull(sseInitial.get("roomTempLog"), "Initial SSE state must include 7-day roomTempLog");
+                Map<String, Object> sseServer = Json.asObject(sseInitial.get("server"));
+                assertNotNull(sseServer, "Initial SSE state must include server info");
+                assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
+                Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
+                assertNotNull(Json.asObject(sseConns.get("shelly")), "Connections must include shelly smart plug info");
             }
         }
     }

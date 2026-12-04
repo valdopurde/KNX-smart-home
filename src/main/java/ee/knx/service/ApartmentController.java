@@ -165,7 +165,8 @@ public final class ApartmentController implements AutoCloseable {
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, coolingService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
-                telegramLog, AppLog.global());
+                telegramLog, AppLog.global(), sseHub::clientCount);
+        this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
     }
 
     public void start() {
@@ -617,6 +618,18 @@ public final class ApartmentController implements AutoCloseable {
      */
     public Map<String, Object> sseInitialSnapshot() {
         return snapshotBuilder.build(false, true);
+    }
+
+    /**
+     * Initial SSE snapshot prepared right before registering a new SSE client, so the
+     * joining client immediately sees itself counted in {@code server.clients}.
+     */
+    public Map<String, Object> sseInitialSnapshotForJoiningClient() {
+        return snapshotBuilder.build(false, true, sseHub.clientCount() + 1);
+    }
+
+    private void onSseClientsChanged() {
+        markStateDirty();
     }
 
     /**

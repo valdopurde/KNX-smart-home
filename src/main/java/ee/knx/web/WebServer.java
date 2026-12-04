@@ -565,7 +565,7 @@ public final class WebServer implements AutoCloseable {
         }
         // Build initial snapshot (state + 7-day temp/cell log, omitting unused Logs tab buffers)
         // BEFORE committing 200 headers so any error returns a clean HTTP error.
-        String initialStateJson = Json.stringify(controller.sseInitialSnapshot(), 8192);
+        String initialStateJson = Json.stringify(controller.sseInitialSnapshotForJoiningClient(), 8192);
 
         Headers h = ex.getResponseHeaders();
         h.set("Content-Type", "text/event-stream; charset=utf-8");

@@ -189,7 +189,36 @@
 
       <!-- BAOS GATEWAY INFO TAB -->
       <section id="tab-baos" class="tab-panel">
-        <div class="info-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-label">Vallox 096 MV L</div>
+              <div id="info-vallox-endpoint" class="card-sub mono">—</div>
+            </div>
+            <span id="info-vallox-badge" class="pill pill-muted">—</span>
+          </div>
+
+          <div class="vallox-section-label">General</div>
+          <div id="vallox-general-grid" class="vallox-general-grid"></div>
+
+          <div class="vallox-section-label mt-16">Modes</div>
+          <div id="vallox-modes-grid" class="vallox-modes-grid"></div>
+        </div>
+
+        <div class="info-grid mt-16">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-label">Shelly Smart Plug</div>
+              <span id="info-shelly-badge" class="pill pill-muted">—</span>
+            </div>
+            <dl id="shelly-info-dl" class="kv-list"></dl>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="card-label">Server</div>
+            </div>
+            <dl id="server-info-dl" class="kv-list"></dl>
+          </div>
           <div class="card">
             <div class="card-head">
               <div class="card-label">BAOS 777 REST Gateway</div>
@@ -204,22 +233,6 @@
             </div>
             <dl id="tunnel-info-dl" class="kv-list"></dl>
           </div>
-        </div>
-
-        <div class="card mt-16">
-          <div class="card-head">
-            <div>
-              <div class="card-label">Vallox 096 MV L</div>
-              <div id="info-vallox-endpoint" class="card-sub mono">—</div>
-            </div>
-            <span id="info-vallox-badge" class="pill pill-muted">—</span>
-          </div>
-
-          <div class="vallox-section-label">General</div>
-          <div id="vallox-general-grid" class="vallox-general-grid"></div>
-
-          <div class="vallox-section-label mt-16">Modes</div>
-          <div id="vallox-modes-grid" class="vallox-modes-grid"></div>
         </div>
       </section>
     </main>

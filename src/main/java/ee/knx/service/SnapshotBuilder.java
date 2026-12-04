@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -57,6 +58,7 @@ public final class SnapshotBuilder {
     private final RoomTemperatureLogService roomTempLogService;
     private final TelegramLog telegramLog;
     private final AppLog appLog;
+    private final IntSupplier activeClientCountSupplier;
 
     SnapshotBuilder(
             AppConfig config,
@@ -71,7 +73,8 @@ public final class SnapshotBuilder {
             ValloxTempTimerService valloxTempTimerService,
             RoomTemperatureLogService roomTempLogService,
             TelegramLog telegramLog,
-            AppLog appLog
+            AppLog appLog,
+            IntSupplier activeClientCountSupplier
     ) {
         this.config = config;
         this.states = states;
@@ -86,17 +89,30 @@ public final class SnapshotBuilder {
         this.roomTempLogService = roomTempLogService;
         this.telegramLog = telegramLog;
         this.appLog = appLog;
+        this.activeClientCountSupplier = activeClientCountSupplier;
     }
 
     public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
-        return build(includeLogsAndGroupAddresses, includeLogsAndGroupAddresses);
+        return build(includeLogsAndGroupAddresses, includeLogsAndGroupAddresses, null);
     }
 
     public Map<String, Object> build(boolean includeLogsAndGroupAddresses, boolean includeRoomTempLog) {
+        return build(includeLogsAndGroupAddresses, includeRoomTempLog, null);
+    }
+
+    public Map<String, Object> build(
+            boolean includeLogsAndGroupAddresses,
+            boolean includeRoomTempLog,
+            Integer activeClientCountOverride
+    ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", config.demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
         root.put("connections", buildConnections());
+        int activeClients = activeClientCountOverride != null
+                ? activeClientCountOverride
+                : (activeClientCountSupplier != null ? activeClientCountSupplier.getAsInt() : 0);
+        root.put("server", buildServer(activeClients));
         root.put("apartment", buildApartment());
         List<Map<String, Object>> rooms = new ArrayList<>(GroupAddressRegistry.rooms().size());
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
@@ -220,11 +236,36 @@ public final class SnapshotBuilder {
             vallox.put("port", config.valloxPort());
         }
 
+        Map<String, Object> shelly = new LinkedHashMap<>();
+        if (coolingService != null && coolingService.smartPlugClient() != null) {
+            CoolingService.FireplaceStatus fp = coolingService.evaluateFireplace();
+            shelly.put("url", coolingService.smartPlugClient().baseUrl());
+            shelly.put("polling", coolingService.isPlugPollingActive());
+            shelly.put("watts", coolingService.lastPlugWatts());
+            shelly.put("thresholdWatts", CoolingService.SMART_PLUG_POWER_THRESHOLD_W);
+            shelly.put("lastPollAt", fp.lastPlugPollAt());
+            shelly.put("error", coolingService.lastPlugError());
+        } else {
+            shelly.put("url", config.shellyPlugUrl());
+            shelly.put("polling", false);
+            shelly.put("watts", null);
+            shelly.put("thresholdWatts", CoolingService.SMART_PLUG_POWER_THRESHOLD_W);
+            shelly.put("lastPollAt", null);
+            shelly.put("error", null);
+        }
+
         Map<String, Object> connections = new LinkedHashMap<>();
         connections.put("baosRest", baos);
         connections.put("knxTunnel", tunnel);
         connections.put("vallox", vallox);
+        connections.put("shelly", shelly);
         return connections;
+    }
+
+    private static Map<String, Object> buildServer(int activeClients) {
+        Map<String, Object> server = new LinkedHashMap<>();
+        server.put("clients", Math.max(0, activeClients));
+        return server;
     }
 
     private Map<String, Object> buildApartment() {

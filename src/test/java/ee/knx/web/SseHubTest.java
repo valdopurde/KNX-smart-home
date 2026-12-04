@@ -238,4 +238,24 @@ class SseHubTest {
             releaseSlowWrite.countDown();
         }
     }
+
+    @Test
+    void notifiesOnClientJoinAndLeave() {
+        java.util.concurrent.atomic.AtomicInteger callbacks = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<Integer> observedCounts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (SseHub hub = new SseHub()) {
+            hub.setOnClientsChanged(() -> {
+                callbacks.incrementAndGet();
+                observedCounts.add(hub.clientCount());
+            });
+            SseHub.Client c1 = hub.register(new ByteArrayOutputStream());
+            SseHub.Client c2 = hub.register(new ByteArrayOutputStream());
+            hub.unregister(c1);
+            hub.unregister(c1); // idempotent: should not double-notify
+            hub.unregister(c2);
+
+            assertEquals(4, callbacks.get());
+            assertEquals(java.util.List.of(1, 2, 1, 0), observedCounts);
+        }
+    }
 }
