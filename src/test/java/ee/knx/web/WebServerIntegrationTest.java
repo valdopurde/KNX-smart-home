@@ -137,19 +137,19 @@ class WebServerIntegrationTest {
             assertEquals(200, startCool.statusCode());
             Map<String, Object> coolJson = Json.parseObject(startCool.body());
             assertEquals("RUNNING", coolJson.get("state"));
-            assertEquals("Cooling 25min, +15", coolJson.get("buttonLabel"));
+            assertEquals("Cooling 25min | +15", coolJson.get("buttonLabel"));
             assertEquals(Boolean.TRUE, coolJson.get("canExtend"));
             assertEquals(15, Json.asInt(coolJson.get("extendMinutes")));
 
             // Extending active Cooling adds +15 up to 59 min cap (25 -> 40 -> 55 -> 59), then rejects at 59
             Map<String, Object> ext40 = Json.parseObject(postJson(http, base + "/api/apartment/cooling/extend", "{}").body());
             assertEquals(40, Json.asInt(ext40.get("remainingMinutes")));
-            assertEquals("Cooling 40min, +15", ext40.get("buttonLabel"));
+            assertEquals("Cooling 40min | +15", ext40.get("buttonLabel"));
 
             Map<String, Object> ext55 = Json.parseObject(postJson(http, base + "/api/apartment/cooling/extend", "{}").body());
             assertEquals(55, Json.asInt(ext55.get("remainingMinutes")));
             assertEquals(4, Json.asInt(ext55.get("extendMinutes")));
-            assertEquals("Cooling 55min, +4", ext55.get("buttonLabel"));
+            assertEquals("Cooling 55min | +4", ext55.get("buttonLabel"));
 
             Map<String, Object> ext59 = Json.parseObject(postJson(http, base + "/api/apartment/cooling/extend", "{}").body());
             assertEquals(59, Json.asInt(ext59.get("remainingMinutes")));

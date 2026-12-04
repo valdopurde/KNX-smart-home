@@ -157,7 +157,7 @@ export function renderApartment(apt) {
   const ventHeatPill = $("vent-heating-pill");
   if (ventHeatPill) {
     if (apt.ventilationHeating === true) {
-      setPill(ventHeatPill, "pill-heat", "🔥 Heating ON");
+      setPill(ventHeatPill, "pill-heat", "♨️ Heating ON");
     } else if (apt.ventilationHeating === false) {
       setPill(ventHeatPill, "pill-idle", "Idle");
     } else {
@@ -168,7 +168,7 @@ export function renderApartment(apt) {
   const ventPill = $("vent-status-pill");
   if (isCoolingRunning) {
     const coolIndef = Boolean(cooling.indefinite) || cooling.remainingMinutes === 65535;
-    setPill(ventPill, "pill-cool", coolIndef ? "❄️ Cooling" : `❄️ Cooling · ${cooling.remainingMinutes}m`);
+    setPill(ventPill, "pill-cool", coolIndef ? "🌬️ Cooling" : `🌬️ Cooling · ${cooling.remainingMinutes}m`);
   } else if (isFireplaceRunning) {
     const fpIndef = Boolean(fireplace.indefinite) || fireplace.remainingMinutes === 65535;
     const fpLabel = fpIndef ? "🔥 Fireplace" : `🔥 Fireplace · ${fireplace.remainingMinutes}m`;
@@ -356,7 +356,7 @@ function updateRoomCard(card, room) {
 
   const heatPill = card.querySelector('[data-field="heatingPill"]');
   if (room.heating === true) {
-    setPill(heatPill, "pill-heat", "🔥 Heating ON");
+    setPill(heatPill, "pill-heat", "♨️ Heating ON");
   } else if (room.heating === false) {
     setPill(heatPill, "pill-idle", "Idle");
   } else {

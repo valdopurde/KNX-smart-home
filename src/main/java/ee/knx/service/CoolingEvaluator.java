@@ -144,7 +144,7 @@ final class CoolingEvaluator {
             if (indefinite) {
                 label = "Cooling";
             } else if (canExtend) {
-                label = "Cooling " + mins + "min, +" + extendMinutes;
+                label = "Cooling " + mins + "min | +" + extendMinutes;
             } else {
                 label = "Cooling " + mins + "min";
             }
