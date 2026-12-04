@@ -30,6 +30,7 @@ public final class CoolingService implements AutoCloseable {
     public static final int FIREPLACE_RENEW_THRESHOLD_MINUTES = 3;
     public static final double SMART_PLUG_POWER_THRESHOLD_W = 100.0;
     public static final long SMART_PLUG_POLL_INTERVAL_SECONDS = 60L;
+    public static final long SMART_PLUG_PING_INTERVAL_HOURS = 4L;
     public static final int SMART_PLUG_MAX_CONSECUTIVE_FAILURES = 2;
     public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
     public static final double MIN_OUTDOOR_TEMP_C = 1.5;
@@ -139,11 +140,24 @@ public final class CoolingService implements AutoCloseable {
     public ValloxEventLog eventLog() { return gateway.eventLog(); }
     public ValloxClient client() { return gateway.client(); }
     public ValloxProtocol.ValloxData latestData() { return gateway.latestData(); }
+    public boolean isPlugConnected() { return fireplaceMonitor.isPlugConnected(); }
     public Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
     public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
     public boolean isFireplaceActive() { return gateway.isFireplaceActive(); }
     public boolean isRunning() { return gateway.isCoolingRunning(); }
     public boolean isPlugPollingActive() { return fireplaceMonitor.isPlugPollingActive(); }
+
+    public void startSmartPlugPingSchedule(long initialDelay, long period, java.util.concurrent.TimeUnit unit) {
+        fireplaceMonitor.startPeriodicPing(initialDelay, period, unit);
+    }
+
+    public void pingSmartPlug() {
+        fireplaceMonitor.pingSmartPlug();
+    }
+
+    public void pingSmartPlugQuietly() {
+        fireplaceMonitor.pingSmartPlugQuietly();
+    }
 
     public void pollQuietly() {
         try {

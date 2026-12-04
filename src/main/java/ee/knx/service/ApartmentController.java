@@ -177,6 +177,11 @@ public final class ApartmentController implements AutoCloseable {
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
+            coolingService.pingSmartPlugQuietly();
+            coolingService.startSmartPlugPingSchedule(
+                    CoolingService.SMART_PLUG_PING_INTERVAL_HOURS,
+                    CoolingService.SMART_PLUG_PING_INTERVAL_HOURS,
+                    TimeUnit.HOURS);
             roomTempLogService.recordFromStates(states, currentCellBypass(), currentValloxHeating(), Instant.now(), false);
             lastBroadcastTempLogRev = roomTempLogService.revision();
             pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
@@ -212,6 +217,7 @@ public final class ApartmentController implements AutoCloseable {
         // Separate network pollers from local timer execution so slow HTTP/WS calls cannot starve HH:MM timers.
         pollScheduler.scheduleWithFixedDelay(baosPoller::pollQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
         pollScheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
+        coolingService.startSmartPlugPingSchedule(0, CoolingService.SMART_PLUG_PING_INTERVAL_HOURS, TimeUnit.HOURS);
         timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::flushPendingStateQuietly,
@@ -456,6 +462,7 @@ public final class ApartmentController implements AutoCloseable {
             try {
                 baosPoller.pollQuietly();
                 coolingService.pollQuietly();
+                coolingService.pingSmartPlugQuietly();
                 broadcastStateImmediate();
             } finally {
                 refreshInFlight.set(false);

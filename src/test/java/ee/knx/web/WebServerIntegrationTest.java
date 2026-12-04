@@ -453,7 +453,9 @@ class WebServerIntegrationTest {
                 assertNotNull(sseServer, "Initial SSE state must include server info");
                 assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
                 Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
-                assertNotNull(Json.asObject(sseConns.get("shelly")), "Connections must include shelly smart plug info");
+                Map<String, Object> shelly = Json.asObject(sseConns.get("shelly"));
+                assertNotNull(shelly, "Connections must include shelly smart plug info");
+                assertEquals(Boolean.TRUE, shelly.get("connected"), "Demo Shelly ping on startup must mark connected");
 
                 // Explicit disconnect (used when browser tab leaves foreground) releases SSE client immediately
                 HttpResponse<String> closeResp = postJson(http, base + "/api/events/close?cid=tab-test-1", "");

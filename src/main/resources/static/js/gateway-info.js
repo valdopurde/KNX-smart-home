@@ -49,14 +49,17 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     ? shelly.watts
     : (typeof vallox.smartPlugWatts === "number" ? vallox.smartPlugWatts : null);
   const shellyError = shelly.error ?? vallox.smartPlugError ?? null;
+  const shellyConnected = Boolean(shelly.connected);
   const shellyPolling = Boolean(shelly.polling) || isFireplace;
   const shellyThreshold = typeof shelly.thresholdWatts === "number" ? shelly.thresholdWatts : 100;
 
   if ($("info-shelly-badge")) {
     if (shellyError) {
-      setPill($("info-shelly-badge"), "pill-err", "Error");
+      setPill($("info-shelly-badge"), "pill-err", "Offline");
     } else if (shellyPolling) {
       setPill($("info-shelly-badge"), "pill-ok", "Polling 1m");
+    } else if (shellyConnected) {
+      setPill($("info-shelly-badge"), "pill-ok", "Connected");
     } else {
       setPill($("info-shelly-badge"), "pill-muted", "Idle");
     }
@@ -69,9 +72,19 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
         ? String(shelly.lastPollAt)
         : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     }
+    let statusText;
+    if (shellyPolling) {
+      statusText = `Polling every 1m (> ${shellyThreshold} W)`;
+    } else if (shellyError) {
+      statusText = "Offline";
+    } else if (shellyConnected) {
+      statusText = "Connected";
+    } else {
+      statusText = "Idle";
+    }
     const shellyRows = [
       ["Endpoint", shellyUrl],
-      ["Status", shellyPolling ? `Polling every 1m (> ${shellyThreshold} W)` : "Idle (polls during Fireplace)"],
+      ["Status", statusText],
       ["Power", typeof shellyWatts === "number" ? `${shellyWatts.toFixed(1)} W` : "—"],
       ["Last Poll", lastPollText],
       ["Last Error", shellyError || "None"]

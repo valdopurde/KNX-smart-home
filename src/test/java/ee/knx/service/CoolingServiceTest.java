@@ -815,4 +815,41 @@ class CoolingServiceTest {
                     "pollQuietly must notify state listeners even if safety-stop write fails");
         }
     }
+
+    @Test
+    void smartPlugPingTracksConnectedStateWithoutAffectingFireplace() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        ee.knx.shelly.DemoSmartPlugClient plug = new ee.knx.shelly.DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(2.4);
+
+        java.util.concurrent.atomic.AtomicInteger stateChanges = new java.util.concurrent.atomic.AtomicInteger();
+        try (CoolingService svc = new CoolingService(vallox, plug, states, Map.of(), stateChanges::incrementAndGet)) {
+            svc.pollQuietly();
+            assertFalse(svc.isPlugConnected(), "Initially disconnected before first ping");
+
+            // Successful ping marks connected, updates power & timestamp, and leaves Fireplace untouched
+            svc.pingSmartPlug();
+            assertTrue(svc.isPlugConnected());
+            assertEquals(2.4, svc.lastPlugWatts(), 0.01);
+            assertNull(svc.lastPlugError());
+            assertNotNull(svc.evaluateFireplace().lastPlugPollAt());
+            assertFalse(svc.isFireplaceActive());
+
+            // Failed ping flips connected to false and records error
+            plug.setError(new java.io.IOException("Connection timed out"));
+            svc.pingSmartPlug();
+            assertFalse(svc.isPlugConnected());
+            assertEquals("Connection timed out", svc.lastPlugError());
+
+            // Subsequent successful ping recovers connected state and clears error
+            plug.setPowerWatts(0.0);
+            svc.pingSmartPlug();
+            assertTrue(svc.isPlugConnected());
+            assertNull(svc.lastPlugError());
+        }
+    }
 }

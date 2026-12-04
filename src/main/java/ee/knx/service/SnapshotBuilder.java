@@ -239,6 +239,7 @@ public final class SnapshotBuilder {
         Map<String, Object> shelly = new LinkedHashMap<>();
         if (coolingService != null && coolingService.smartPlugClient() != null) {
             CoolingService.FireplaceStatus fp = coolingService.evaluateFireplace();
+            shelly.put("connected", coolingService.isPlugConnected());
             shelly.put("url", coolingService.smartPlugClient().baseUrl());
             shelly.put("polling", coolingService.isPlugPollingActive());
             shelly.put("watts", coolingService.lastPlugWatts());
@@ -246,6 +247,7 @@ public final class SnapshotBuilder {
             shelly.put("lastPollAt", fp.lastPlugPollAt());
             shelly.put("error", coolingService.lastPlugError());
         } else {
+            shelly.put("connected", false);
             shelly.put("url", config.shellyPlugUrl());
             shelly.put("polling", false);
             shelly.put("watts", null);
