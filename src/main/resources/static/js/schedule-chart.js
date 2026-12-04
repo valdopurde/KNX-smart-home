@@ -27,12 +27,12 @@ import {
 const ROOM_COLORS = {
   vannituba: "#f59e0b",
   elutuba: "#a78bfa",
-  magamistuba: "#10b981"
+  magamistuba: "#ec4899"
 };
 const ACTUAL_TEMPS_ID = "actual-temps";
 const ACTUAL_COOLING_ID = "actual-cooling";
 const VALLOX_HEATING_ID = "vallox-heating";
-const VALLOX_TARGET_COLOR = "#ec4899";
+const VALLOX_TARGET_COLOR = "#10b981";
 const COOLING_COLOR = "#06b6d4";
 const ACTUAL_COOLING_COLOR = "#38bdf8";
 const VALLOX_HEATING_COLOR = "#ef4444";
