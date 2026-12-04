@@ -7,9 +7,12 @@ import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -28,13 +31,20 @@ final class ValloxGatewayService {
         void run() throws IOException;
     }
 
+    private record ObservedData(
+            ValloxProtocol.ValloxData data,
+            Instant observedAt,
+            Instant heatingLogSuppressedUntil
+    ) {}
+
     private final ValloxClient valloxClient;
     private final Map<String, GaValueState> states;
     private final ValloxEventLog eventLog;
     private final SseHub sseHub;
+    private final Clock clock;
     private final ReentrantLock lock = new ReentrantLock();
 
-    private volatile ValloxProtocol.ValloxData latestData;
+    private volatile ObservedData observed;
     private volatile Boolean previousProfileHome = null;
 
     ValloxGatewayService(
@@ -43,10 +53,21 @@ final class ValloxGatewayService {
             ValloxEventLog eventLog,
             SseHub sseHub
     ) {
+        this(valloxClient, states, eventLog, sseHub, Clock.systemUTC());
+    }
+
+    ValloxGatewayService(
+            ValloxClient valloxClient,
+            Map<String, GaValueState> states,
+            ValloxEventLog eventLog,
+            SseHub sseHub,
+            Clock clock
+    ) {
         this.valloxClient = valloxClient;
         this.states = states;
         this.eventLog = eventLog;
         this.sseHub = sseHub;
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     <T> T inLock(LockedCall<T> action) throws IOException {
@@ -94,27 +115,65 @@ final class ValloxGatewayService {
     }
 
     ValloxProtocol.ValloxData latestData() {
-        return latestData;
+        ObservedData obs = this.observed;
+        return obs != null ? obs.data() : null;
     }
 
     boolean isFireplaceActive() {
-        ValloxProtocol.ValloxData data = this.latestData;
+        ValloxProtocol.ValloxData data = latestData();
         return data != null && data.isFireplaceActive();
     }
 
     boolean isCoolingRunning() {
-        ValloxProtocol.ValloxData data = this.latestData;
+        ValloxProtocol.ValloxData data = latestData();
         return data != null && data.extraTimerMinutes() > 0;
     }
 
+    /**
+     * Returns the Vallox post-heater state suitable for recording into the 10-minute log.
+     * For {@link CoolingService#COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS} after exiting Cooling mode,
+     * heating events (including cached readings captured during that window) are suppressed
+     * (returns {@code null}) so brief mode-switch heater spikes are not recorded.
+     */
+    Boolean valloxHeatingForLog() {
+        if (!valloxClient.isConnected()) {
+            return null;
+        }
+        ObservedData obs = this.observed;
+        if (obs == null || obs.data() == null) {
+            return null;
+        }
+        if (!obs.data().isHeaterOn()) {
+            return Boolean.FALSE;
+        }
+        Instant suppressedUntil = obs.heatingLogSuppressedUntil();
+        if (suppressedUntil != null) {
+            Instant now = clock.instant();
+            if (obs.observedAt().isBefore(suppressedUntil) || now.isBefore(suppressedUntil)) {
+                return null;
+            }
+        }
+        return Boolean.TRUE;
+    }
+
     ValloxProtocol.ValloxData readTablesLocked() throws IOException {
+        ObservedData prevObs = this.observed;
+        ValloxProtocol.ValloxData prev = prevObs != null ? prevObs.data() : null;
         ValloxProtocol.ValloxData next = valloxClient.readTables();
-        this.latestData = next;
+        Instant now = clock.instant();
+        Instant suppressedUntil = prevObs != null ? prevObs.heatingLogSuppressedUntil() : null;
+        if (next != null && next.extraTimerMinutes() > 0) {
+            suppressedUntil = null;
+        } else if (prev != null && prev.extraTimerMinutes() > 0
+                && next != null && next.extraTimerMinutes() == 0) {
+            suppressedUntil = now.plusSeconds(CoolingService.COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS);
+        }
+        this.observed = new ObservedData(next, now, suppressedUntil);
         return next;
     }
 
     ValloxProtocol.ValloxData ensureDataLocked() throws IOException {
-        ValloxProtocol.ValloxData data = this.latestData;
+        ValloxProtocol.ValloxData data = latestData();
         if (data == null) {
             data = readTablesLocked();
             recordReadEvent(data);

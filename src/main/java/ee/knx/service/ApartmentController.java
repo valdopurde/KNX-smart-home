@@ -233,11 +233,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private Boolean currentValloxHeating() {
-        if (coolingService == null || !coolingService.client().isConnected()) {
-            return null;
-        }
-        ValloxProtocol.ValloxData vd = coolingService.latestData();
-        return vd != null ? vd.isHeaterOn() : null;
+        return coolingService != null ? coolingService.valloxHeatingForLog() : null;
     }
 
     private void onValloxStateChanged() {

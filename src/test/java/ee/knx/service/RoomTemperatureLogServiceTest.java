@@ -402,4 +402,50 @@ class RoomTemperatureLogServiceTest {
         assertTrue(d3.fullSnapshot());
         assertEquals(1008, d3.samples().size());
     }
+
+    @Test
+    void suppressesPostCoolingValloxHeatingSpikeInApartmentControllerAndKnxFrames() throws Exception {
+        ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        Path stateFile = Files.createTempFile("knx-state-postcool-", ".json");
+        Path tempLogFile = null;
+        try {
+            Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                // Put Vallox in Cooling mode and poll so CoolingService observes extraTimerMinutes > 0
+                vallox.writeRegisters(Map.of(ee.knx.vallox.ValloxProtocol.A_CYC_EXTRA_TIMER, 1));
+                ctrl.coolingService().pollQuietly();
+                assertTrue(ctrl.coolingService().isRunning());
+
+                // Cooling ends and electric heater briefly turns on
+                vallox.tickMinute();
+                vallox.setIoHeater(100);
+                ctrl.coolingService().pollQuietly();
+                assertFalse(ctrl.coolingService().isRunning());
+                assertTrue(ctrl.coolingService().latestData().isHeaterOn());
+
+                // KNX room temperature broadcast also arrives during the 45s post-cooling window
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(25.1)));
+
+                List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
+                assertEquals(1, logged.size());
+                assertEquals(Boolean.FALSE, Json.asObject(logged.get(0)).get("valloxHeating"),
+                        "Post-cooling brief Vallox heater spike must not be logged into the 10-minute window");
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            if (tempLogFile != null) {
+                Files.deleteIfExists(tempLogFile);
+                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
 }

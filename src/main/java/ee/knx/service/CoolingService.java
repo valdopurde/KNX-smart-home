@@ -6,6 +6,7 @@ import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ public final class CoolingService implements AutoCloseable {
     public static final int SMART_PLUG_MAX_CONSECUTIVE_FAILURES = 2;
     public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
     public static final double MIN_OUTDOOR_TEMP_C = 1.5;
+    public static final long COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS = 45L;
 
     public static final String STATE_DISABLED = "DISABLED";
     public static final String STATE_ENABLED = "ENABLED";
@@ -129,9 +131,22 @@ public final class CoolingService implements AutoCloseable {
             SseHub sseHub,
             Runnable onStateChanged
     ) {
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog, sseHub, onStateChanged, Clock.systemUTC());
+    }
+
+    CoolingService(
+            ValloxClient valloxClient,
+            SmartPlugClient smartPlugClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            ValloxEventLog eventLog,
+            SseHub sseHub,
+            Runnable onStateChanged,
+            Clock clock
+    ) {
         this.states = states;
         this.onStateChanged = onStateChanged;
-        this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, sseHub);
+        this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, sseHub, clock);
         this.fireplaceMonitor = new FireplaceMonitorService(gateway, smartPlugClient, onStateChanged);
         this.coolingControl = new CoolingControlService(gateway, fireplaceMonitor, states, discoveredRoomNames, onStateChanged);
     }
@@ -140,6 +155,7 @@ public final class CoolingService implements AutoCloseable {
     public ValloxEventLog eventLog() { return gateway.eventLog(); }
     public ValloxClient client() { return gateway.client(); }
     public ValloxProtocol.ValloxData latestData() { return gateway.latestData(); }
+    public Boolean valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
     public boolean isPlugConnected() { return fireplaceMonitor.isPlugConnected(); }
     public Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
     public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
@@ -165,16 +181,20 @@ public final class CoolingService implements AutoCloseable {
                     ValloxProtocol.ValloxData prev,
                     ValloxProtocol.ValloxData next,
                     boolean startedMonitoringExternally,
-                    boolean hadPollError
+                    boolean hadPollError,
+                    boolean heatingLogChanged
             ) {}
             PollSnapshot snap = gateway.inLock(() -> {
                 ValloxProtocol.ValloxData prev = gateway.latestData();
+                Boolean prevHeatingForLog = gateway.valloxHeatingForLog();
                 ValloxProtocol.ValloxData next = gateway.readTablesLocked();
+                Boolean nextHeatingForLog = gateway.valloxHeatingForLog();
                 gateway.updatePreviousProfileIfIdleLocked(next);
                 boolean startedMonitoring = fireplaceMonitor.syncAfterPollLocked(prev, next);
                 boolean hadErr = this.lastPollError != null;
                 this.lastPollError = null;
-                return new PollSnapshot(prev, next, startedMonitoring, hadErr);
+                boolean heatingChanged = !Objects.equals(prevHeatingForLog, nextHeatingForLog);
+                return new PollSnapshot(prev, next, startedMonitoring, hadErr, heatingChanged);
             });
             gateway.recordReadEvent(snap.next());
             if (snap.startedMonitoringExternally()) {
@@ -187,7 +207,7 @@ public final class CoolingService implements AutoCloseable {
                     return;
                 }
             }
-            if (snap.hadPollError() || snap.startedMonitoringExternally()
+            if (snap.hadPollError() || snap.startedMonitoringExternally() || snap.heatingLogChanged()
                     || CoolingEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {
                 onStateChanged.run();
             }
