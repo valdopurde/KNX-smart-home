@@ -7,8 +7,11 @@ Lightweight, zero-dependency **Java 21** web control application and KNX bus ref
 ## Quick Start
 
 ```bash
-# Build executable JAR (Java 21)
+# Build executable JAR and run Java tests (Java 21)
 mvn clean package
+
+# Run frontend JavaScript unit tests (Node.js 20+)
+node --test src/test/js/*.mjs
 
 # Run against live BAOS 777 at 192.168.0.18 (Raspberry Pi 3 B / Java 21+)
 java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError \
@@ -42,9 +45,9 @@ Open `http://localhost` (or `http://server.local` / `http://192.168.0.72`). For 
 ## Web Application Features
 
 - **Home (Dashboard):**
-  - **Ventilatsioon (`5/0/3` + Vallox 096 MV L)** segmented control (**Home / Away / Cooling 25min / Fireplace**) with live Vallox post-heater status indicator and countdowns.
+  - **Ventilatsioon (`5/0/3` + Vallox 096 MV L)** segmented control (**Home / Away / Cooling 25min / Fireplace**) with live Vallox post-heater status indicator, countdowns, and **extendable Cooling** (**+15 min** increments up to **59 min** via `POST /api/apartment/cooling/extend`, subject to heating/frost safety checks).
   - Per-room cards for **Vannituba**, **Elutuba**, and **Magamistuba** with Away/Home toggle, live **Heating ON / Idle** valve indicator, air temperature, **Vannituba floor sensor (`5/1/6`)**, and setpoint stepper/slider (`18.0–26.0 °C`).
-  - **Temperatures:** Interactive 7-day logged room temperature and scheduled setpoint chart (`knx-temp-log.json` + weekly timers).
+  - **Temperatures:** Interactive 7-day 10-minute chart (`knx-temp-log.json` + weekly timers) plotting room temperatures (higher of air/floor for Vannituba), scheduled setpoints, and Vallox cell bypass / post-heater states. Rooms currently in **Away** mode default to hidden, and post-heater logging is suppressed for **45 seconds** after exiting Cooling to filter brief mode-switch spikes.
 - **Timers:**
   - Enable/disable, add, edit, and delete (with confirmation) weekly schedules across three timer types:
     - **BAOS 777 (`/rest/timers`):** Room **Temperature Setpoint** (`DP 5`, `DP 8`, `DP 11`), **All Rooms (`DP 1`, `5/0/2`)**, and **Ventilatsioon (`DP 19`, `5/0/3`)** Away/Home schedules.
@@ -53,11 +56,11 @@ Open `http://localhost` (or `http://server.local` / `http://192.168.0.72`). For 
   - **Auto-staggered seconds:** Computes deterministic 5-second slots from the KNX group address (plus collision avoidance within the same `HH:MM`) so simultaneous BAOS timers do not collide on the 9600 bps KNX bus. Displays `HH:MM` in the table with full `HH:MM:SS` on hover.
 - **Settings, Logs & Info:**
   - **Settings:** View and update Vallox per-mode settings (Home, Away, Cooling, Fireplace fan speeds and supply air target temperatures).
-  - **Logs:** Real-time KNX bus telegrams, Vallox WebSocket exchanges, and Java application server logs streamed over Server-Sent Events (`/api/events`).
-  - **Info:** Live BAOS 777 REST, KNXnet/IP Tunnelling, and Vallox 096 MV L diagnostics.
+  - **Logs:** Live KNX bus telegrams, Vallox WebSocket exchanges, and Java application server logs polled incrementally via `GET /api/logs` every **5 seconds** only while the Logs tab is active and visible. Live UI state and temperature log deltas stream over Server-Sent Events (`/api/events`) and automatically unregister (`POST /api/events/close`) when the browser tab loses focus.
+  - **Info:** Live **Vallox 096 MV L**, **Shelly Smart Plug**, **Server** (active SSE clients), **BAOS 777 REST**, and **KNXnet/IP Tunnelling** diagnostics (with BAOS / KNX / Vallox / Shelly status badges in the header).
 - **Bus Safety & State Caching (`knx-state.json`, `knx-temp-log.json`):**
   - **Startup:** Restores cached bus-only states, local Cooling/Vallox timers, and 7-day room temperature history from disk. Strictly **passive** on the KNX bus — never sends automatic `GroupValueRead` frames at startup or on reconnects.
-  - **Runtime:** Listens passively to KNXnet/IP Tunnelling (`UDP 3671`), polls BAOS REST via HTTP `GET` every **5 minutes** (`300s` default via `--poll-seconds` / `KNX_POLL_SECONDS`), and polls Vallox via WebSocket `READ_TABLES` every **60 seconds** (`--vallox-poll-seconds` / `VALLOX_POLL_SECONDS`). Automatically persists bus-only state changes to `knx-state.json`.
+  - **Runtime:** Listens passively to KNXnet/IP Tunnelling (`UDP 3671`), polls BAOS REST via HTTP `GET` every **5 minutes** (`300s` default via `--poll-seconds` / `KNX_POLL_SECONDS`), polls Vallox via WebSocket `READ_TABLES` every **60 seconds** (`--vallox-poll-seconds` / `VALLOX_POLL_SECONDS`), and runs passive **4-hour Shelly health pings** while Fireplace is idle. Automatically persists bus-only state changes to `knx-state.json`.
   - **Protected GAs:** Never sends `GroupValueRead` to `5/0/2` (Comfort mode), BAOS-exposed GAs, `5/1/5` (Vannituba Away/Home), or `5/1/1` (Vannituba status object) — including on manual bus read requests.
 
 ---
@@ -70,7 +73,7 @@ Designed for **Shelly Plug S Gen3** (`http://192.168.0.190/`, configurable via `
 - **Disable (stop & restore previous Home/Away profile):** `http://server.local/api/fireplace/off`
 - **Status / JSON toggle:** `GET /api/fireplace` or `POST /api/fireplace` with `{"enabled": true|false}`
 
-Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 3 min` remains without an `/off` call, a new 59-min session starts automatically.
+Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 3 min` remains without an `/off` call, a new 59-min session starts automatically. While Fireplace is idle, passive health pings run every **4 hours** (and on manual refresh) to keep the Shelly status badge and Info card current without altering Fireplace state.
 
 ---
 

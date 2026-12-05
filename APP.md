@@ -9,10 +9,10 @@ A lightweight, zero-runtime-dependency Java 21 web application designed for a **
   - **BAOS 777 REST API** (`http://192.168.0.18/rest/`, authenticated with `secret.json`) — reads/writes the 10 ETS-configured datapoints (air temperatures, setpoints, Ventilation `5/0/3`, Comfort mode `5/0/2`), device status, and configured BAOS cron timers.
   - **KNXnet/IP Tunnelling** (`192.168.0.18:3671`, UDP) — passive real-time bus listener + writes for bus-only group addresses (per-room Away/Home `5/1/5`, `5/2/3`, `5/3/3`; Bathroom floor temperature `5/1/6`; heating demand/valve states `5/1/8`, `5/2/0`, `5/3/0`; setpoint mirror `5/1/0`; status flags `5/0/1`, `5/1/1`), plus fallback if BAOS REST is unavailable.
 - **Vallox 096 MV L & Shelly Plug S Gen3 integration:**
-  - Minimal RFC 6455 binary WebSocket client (`ws://192.168.0.193:80/`) for live ventilation telemetry, Cooling (`EXTRA`), Fireplace, and per-mode settings.
-  - Shelly Plug S Gen3 HTTP RPC client (`http://192.168.0.190/rpc/Switch.GetStatus?id=0`) supervising active Fireplace sessions every minute.
-- **Local persistence:** Atomically persists bus-only states and app-managed Cooling / Vallox Target Temp timers in `knx-state.json`, and 7-day 10-minute room temperature history in `knx-temp-log.json` (next to `knx-state.json`).
-- **Live Web UI** — offline-ready ES-module HTML/CSS/JS with Server-Sent Events (`/api/events`) for instant updates whenever a wall controller, floor sensor, heating valve, or Vallox unit changes.
+  - Minimal RFC 6455 binary WebSocket client (`ws://192.168.0.193:80/`) for live ventilation telemetry, extendable Cooling (`EXTRA`), Fireplace, and per-mode settings.
+  - Shelly Plug S Gen3 HTTP RPC client (`http://192.168.0.190/rpc/Switch.GetStatus?id=0`) supervising active Fireplace sessions every minute and running passive 4-hour health pings while idle.
+- **Local persistence:** Atomically persists bus-only states and app-managed Cooling / Vallox Target Temp timers in `knx-state.json`, and 7-day 10-minute room temperature, Vallox bypass, and post-heater history (with 45s post-cooling heater spike suppression) in `knx-temp-log.json` (next to `knx-state.json`).
+- **Live Web UI** — offline-ready ES-module HTML/CSS/JS using Server-Sent Events (`/api/events`) for slim state snapshots and temperature log deltas (auto-pausing via `POST /api/events/close` when backgrounded), plus on-demand 5-second `/api/logs` polling while the Logs tab is active.
 
 ## Build & Test
 
