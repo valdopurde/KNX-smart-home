@@ -256,6 +256,30 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 
 ---
 
+## Planned: Dynamic CO₂ Fan Control (SCD30)
+
+Planned automatic Home-mode fan speed control (`20%–65%`) driven by a Living Room **Sensirion SCD30** sensor connected to the Raspberry Pi 3 B.
+
+- **Sensor & Transport:**
+  - **Placement:** Living room wall opposite the supply vents (~2–4 min natural room mixing lag).
+  - **Raspberry Pi 3 B I²C:** Use software bit-banged I²C (`dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=2,i2c_gpio_scl=3,i2c_gpio_delay_us=5`) to avoid the Pi 3 B hardware I²C clock-stretching bug.
+  - **Sampling:** **20-second** measurement interval on SCD30 (reduces IR lamp self-heating and extends sensor life).
+  - **Bridge:** Java app **polls** a lightweight local Python I²C bridge script (keeps the Java app zero-dependency and portable).
+- **Control Algorithm (Target + Rate-of-Change + Lock Hysteresis):**
+  - **Target & Zone:** User-defined `targetPpm` (around `~500 ppm`, TBD) and `±%` deviation band defining when CO₂ is "in the zone".
+  - **Anticipatory Demand:** Combines EMA-smoothed CO₂ with upward rate-of-change (`dCO2/dt`) to ramp early on sudden occupancy jumps (e.g., 2 people returning or 3 guests joining), with zero integral windup when summer windows are open.
+  - **Decelerating Step Sizing:** Dynamic step proportional to remaining gap (larger initial step, progressively smaller steps until settled), capped at **`+15%` max step** for smooth ramp-up.
+  - **Asymmetric Cadence:** Fast **2-minute** control ticks while ramping up; slower **15–20 minute** ramp-down cadence/horizon for precise settling and avoiding oscillation.
+  - **Steady Hold:** Locks once settled in the zone (zero micro-adjustments) until CO₂ leaves the zone or rises rapidly.
+- **Mode & UI Rules:**
+  - Runs only while Vallox is in **Home** profile (pauses during **Away**, **Cooling**, and **Fireplace**).
+  - When automatic CO₂ fan control is enabled, the manual Home fan `%` control in the Settings UI is **disabled**.
+- **Vallox Flash Protection (Hardcoded, No UI):**
+  - Hardcoded **30 writes / 24h** rolling budget on `A_CYC_HOME_SPEED_SETTING` (`20507`), persisted in `knx-state.json` across restarts.
+  - Reserves the final write for fallback: if exhausted, sets Home fan speed to **`48%`** (unless already `48%`) and holds until the 24h window resets.
+
+---
+
 ## Workspace Scripts
 
 - `scripts/inspect_baos.py` — Lists BAOS 777 rooms, functions, datapoint IDs, KNX group addresses, DPTs, and current values.
