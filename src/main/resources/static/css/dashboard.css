@@ -342,6 +342,13 @@
   flex-shrink: 0;
 }
 
+.legend-swatch-fan {
+  width: 14px;
+  height: 0;
+  border-top: 2.5px dashed #3b82f6;
+  flex-shrink: 0;
+}
+
 .schedule-days {
   display: inline-flex;
   gap: 4px;
@@ -409,6 +416,17 @@
   fill: var(--text-muted);
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.chart-axis-text-pct {
+  fill: #3b82f6;
+  opacity: 0.9;
+}
+
+.chart-axis-line-pct {
+  stroke: #3b82f6;
+  stroke-width: 1;
+  opacity: 0.35;
 }
 
 .chart-now-line {

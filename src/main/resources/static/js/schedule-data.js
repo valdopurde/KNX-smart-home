@@ -1,7 +1,14 @@
 import { ALL_DAYS, DAY_LABELS } from "./ui.js";
 
 export const VALLOX_TARGET_ID = "vallox-target";
+export const FAN_PCT_ID = "fan-pct";
 export const CELL_LOG_BUCKET_MIN = 10;
+
+export function fanPctToY(pct, padT, plotH, pctMin = 0, pctMax = 100) {
+  const span = Math.max(1, pctMax - pctMin);
+  const clamped = Math.max(pctMin, Math.min(pctMax, pct));
+  return padT + ((pctMax - clamped) / span) * plotH;
+}
 export const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve/band if samples are > 20 min apart
 export const TEMP_LOG_RETENTION_MS = 7 * 24 * 3600 * 1000;
 export const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -406,16 +413,7 @@ export function loggedCellStateAtMinute(points, min, maxDistMin = 9) {
   return loggedBucketAtMinute(points, min, maxDistMin);
 }
 
-export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
-  const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
-    const val = entry[roomId];
-    if (typeof val !== "number" || Number.isNaN(val)) return null;
-    return { ts: entry.ts, min, temp: val };
-  });
-  if (!points.length) {
-    return { roomId, points: [], runs: [] };
-  }
-
+function splitContiguousRuns(points) {
   const runs = [];
   for (const pt of points) {
     if (!runs.length) {
@@ -432,15 +430,66 @@ export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.no
       curRun.push(pt);
     }
   }
-
-  return { roomId, points, runs };
+  return runs;
 }
 
-export function polylinePathFromPoints(points, xOf, yOf) {
+export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
+  const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
+    const val = entry[roomId];
+    if (typeof val !== "number" || Number.isNaN(val)) return null;
+    return { ts: entry.ts, min, temp: val };
+  });
+  if (!points.length) {
+    return { roomId, points: [], runs: [] };
+  }
+  return { roomId, points, runs: splitContiguousRuns(points) };
+}
+
+export function buildFanPctSeries(roomTempLog, dayKey, nowMs = Date.now()) {
+  const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
+    const val = entry.fanPct;
+    if (typeof val !== "number" || Number.isNaN(val) || val < 0 || val > 100) return null;
+    return { ts: entry.ts, min, pct: val };
+  });
+  if (!points.length) {
+    return { points: [], runs: [] };
+  }
+  return { points, runs: splitContiguousRuns(points) };
+}
+
+export function computeFanPctDomain(points) {
+  let minP = Infinity;
+  let maxP = -Infinity;
+  if (Array.isArray(points)) {
+    for (const pt of points) {
+      if (pt && typeof pt.pct === "number" && !Number.isNaN(pt.pct)) {
+        if (pt.pct < minP) minP = pt.pct;
+        if (pt.pct > maxP) maxP = pt.pct;
+      }
+    }
+  }
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP)) {
+    return { pctMin: 0, pctMax: 100, pctStep: 20 };
+  }
+  let pctMin = Math.max(0, Math.floor((minP - 10) / 10) * 10);
+  let pctMax = Math.min(100, Math.ceil((maxP + 10) / 10) * 10);
+  if (pctMax - pctMin < 20) {
+    if (pctMin === 0) pctMax = Math.min(100, pctMin + 20);
+    else pctMin = Math.max(0, pctMax - 20);
+  }
+  const span = pctMax - pctMin;
+  let pctStep;
+  if (span <= 50 || span === 70) pctStep = 10;
+  else if (span === 90) pctStep = 30;
+  else pctStep = 20;
+  return { pctMin, pctMax, pctStep };
+}
+
+export function polylinePathFromPoints(points, xOf, yOf, valueKey = "temp") {
   if (!Array.isArray(points) || points.length < 2) return "";
-  let d = `M ${xOf(points[0].min).toFixed(1)} ${yOf(points[0].temp).toFixed(1)}`;
+  let d = `M ${xOf(points[0].min).toFixed(1)} ${yOf(points[0][valueKey]).toFixed(1)}`;
   for (let i = 1; i < points.length; i++) {
-    d += ` L ${xOf(points[i].min).toFixed(1)} ${yOf(points[i].temp).toFixed(1)}`;
+    d += ` L ${xOf(points[i].min).toFixed(1)} ${yOf(points[i][valueKey]).toFixed(1)}`;
   }
   return d;
 }
@@ -457,6 +506,10 @@ export function loggedTempAtMinute(points, min, maxDistMin = 9) {
     }
   }
   return best;
+}
+
+export function loggedFanPctAtMinute(points, min, maxDistMin = 9) {
+  return loggedTempAtMinute(points, min, maxDistMin);
 }
 
 /**

@@ -119,6 +119,10 @@ class RoomTemperatureLogServiceTest {
             List<Object> demoLog = Json.asList(demoSnap.get("roomTempLog"));
             assertNotNull(demoLog);
             assertEquals(1008, demoLog.size());
+            assertTrue(demoLog.stream().map(Json::asObject).allMatch(e -> {
+                Integer fp = Json.asInt(e.get("fanPct"));
+                return fp != null && fp >= 0 && fp <= 100;
+            }), "Demo history should include valid fanPct (0..100) for every 10-minute bucket");
             boolean hasBypassHeatingOverlap = demoLog.stream()
                     .map(Json::asObject)
                     .anyMatch(e -> Boolean.TRUE.equals(e.get("cellBypass"))
@@ -439,6 +443,70 @@ class RoomTemperatureLogServiceTest {
                 assertEquals(1, logged.size());
                 assertEquals(Boolean.FALSE, Json.asObject(logged.get(0)).get("valloxHeating"),
                         "Post-cooling brief Vallox heater spike must not be logged into the 10-minute window");
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            if (tempLogFile != null) {
+                Files.deleteIfExists(tempLogFile);
+                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
+
+    @Test
+    void logsAverageFanPctIn10MinuteBucketsAndPersistsAcrossRestart() throws Exception {
+        Path logFile = Files.createTempFile("temp-log-fan-", ".json");
+        try {
+            Files.deleteIfExists(logFile);
+            RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
+
+            Instant b0 = Instant.parse("2026-12-06T10:02:00Z"); // 10:00 bucket
+            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false, false, 48));
+            assertEquals(48, Json.asInt(writer.recentMaps(b0).get(0).get("fanPct")));
+
+            // Later in the same 10-minute bucket, fanPct changes -> updated to latest reading (30%)
+            assertTrue(writer.recordSample(b0.plusSeconds(120), 24.0, 21.5, 20.0, false, false, 30));
+            assertEquals(30, Json.asInt(writer.recentMaps(b0.plusSeconds(120)).get(0).get("fanPct")));
+
+            // Next bucket with fan-only sample (no room temps) + out-of-range value rejected
+            Instant b1 = Instant.parse("2026-12-06T10:12:00Z");
+            assertTrue(writer.recordSample(b1, null, null, null, null, null, 65));
+            assertFalse(writer.recordSample(b1.plusSeconds(60), null, null, null, null, null, 150));
+            writer.close();
+
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(b1);
+            List<Map<String, Object>> restored = reader.recentMaps(b1);
+            assertEquals(2, restored.size());
+            assertEquals(30, Json.asInt(restored.get(0).get("fanPct")));
+            assertEquals(65, Json.asInt(restored.get(1).get("fanPct")));
+        } finally {
+            Files.deleteIfExists(logFile);
+            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+        }
+
+        // Verify ApartmentController logs Fireplace formula: (supply 60% - extract 0%) * 1.2 = 72%
+        ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        vallox.writeRegisters(Map.of(
+                ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, 0,
+                ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN, 60,
+                ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_TIMER, 15
+        ));
+        Path stateFile = Files.createTempFile("knx-state-fan-", ".json");
+        Path tempLogFile = null;
+        try {
+            Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                ctrl.coolingService().pollQuietly();
+                List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
+                assertEquals(1, logged.size());
+                assertEquals(72, Json.asInt(Json.asObject(logged.get(0)).get("fanPct")));
             }
         } finally {
             Files.deleteIfExists(stateFile);

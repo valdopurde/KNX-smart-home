@@ -105,6 +105,40 @@ class ValloxProtocolTest {
         assertEquals(75, data.fireplaceSupplyFanPct());
         assertEquals(15, data.fireplaceTimeMinutes());
         assertEquals(58, data.rhPct());
+        // extraTimer > 0 takes precedence -> average of extraExtractFanPct (54) and extraSupplyFanPct (46) = 50
+        assertEquals(50, data.averageFanPct());
+    }
+
+    @Test
+    void computesAverageFanPctAcrossAllModes() throws Exception {
+        // Fireplace mode: (supply - extract) * 1.2 -> (60 - 0) * 1.2 = 72%
+        assertEquals(72, decodeFireplaceFanPct(0, 60));
+        // Fireplace mode: (70 - 40) * 1.2 = 36%
+        assertEquals(36, decodeFireplaceFanPct(40, 70));
+        // Fireplace mode overflow: (90 - 0) * 1.2 = 108 -> capped at 100%
+        assertEquals(100, decodeFireplaceFanPct(0, 90));
+        // Fireplace mode negative difference: (20 - 50) * 1.2 = -36 -> clamped to 0%
+        assertEquals(0, decodeFireplaceFanPct(50, 20));
+
+        // Home mode (including RH boost): follows live A_CYC_FAN_SPEED
+        ByteBuffer homeBuf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
+        short[] homeWords = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
+        homeWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_STATE)] = ValloxProtocol.STATE_HOME;
+        homeWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FAN_SPEED)] = 64;
+        homeWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_HOME_SPEED_SETTING)] = 48;
+        for (short w : homeWords) homeBuf.putShort(w);
+        assertEquals(64, ValloxProtocol.decodeReadTablesResponse(homeBuf.array()).averageFanPct());
+    }
+
+    private static int decodeFireplaceFanPct(int extractPct, int supplyPct) throws Exception {
+        ByteBuffer buf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
+        short[] words = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FAN_SPEED)] = (short) supplyPct;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_TIMER)] = 15;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN)] = (short) extractPct;
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN)] = (short) supplyPct;
+        for (short w : words) buf.putShort(w);
+        return ValloxProtocol.decodeReadTablesResponse(buf.array()).averageFanPct();
     }
 
     @Test

@@ -4,17 +4,22 @@ import {
   booleanWindowAtMinute,
   buildCellStateSeries,
   buildCoolingSchedule,
+  buildFanPctSeries,
   buildRoomSchedule,
   buildRoomTempSeries,
   buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
   collectHiddenLegendIds,
+  computeFanPctDomain,
   coolingAtMinute,
+  FAN_PCT_ID,
+  fanPctToY,
   fmtMinutes,
   JS_DAY_TO_KEY,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
+  loggedFanPctAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
   resolveLegendHidden,
@@ -38,6 +43,7 @@ const VALLOX_TARGET_COLOR = "#10b981";
 const COOLING_COLOR = "#06b6d4";
 const ACTUAL_COOLING_COLOR = "#38bdf8";
 const VALLOX_HEATING_COLOR = "#ef4444";
+const FAN_PCT_COLOR = "#3b82f6";
 const HEAT_RECOVERY_COLOR = "#94a3b8";
 const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#ec4899", "#10b981"];
 
@@ -54,6 +60,7 @@ let scheduleActualCoolingCache = [];
 let scheduleCellPointsCache = [];
 let scheduleValloxHeatingCache = [];
 let scheduleValloxHeatingPointsCache = [];
+let scheduleFanPctPointsCache = [];
 let scheduleScaleCache = null;
 let lastHoverClientX = null;
 let activeHoverUpdater = null;
@@ -148,7 +155,7 @@ function renderDayPills(today) {
   });
 }
 
-function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false, striped = null }) {
+function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted = false, striped = null, dashed = false }) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.dataset.legendId = toggleId;
@@ -156,6 +163,8 @@ function createLegendChip({ toggleId, label, hidden, swatchColor = null, dotted 
   let iconHtml;
   if (dotted) {
     iconHtml = `<span class="legend-dots"></span>`;
+  } else if (dashed) {
+    iconHtml = `<span class="legend-swatch-fan"></span>`;
   } else if (striped === "red") {
     iconHtml = `<span class="legend-swatch-striped-red"></span>`;
   } else if (striped) {
@@ -188,7 +197,9 @@ function renderLegend(
   hasCellLog,
   actualCoolingHidden,
   hasValloxHeatingLog,
-  valloxHeatingHidden
+  valloxHeatingHidden,
+  hasFanPctLog,
+  fanPctHidden
 ) {
   const items = series.map((s) => ({
     toggleId: s.room.id,
@@ -196,7 +207,8 @@ function renderLegend(
     hidden: s.hidden,
     swatchColor: s.color,
     dotted: false,
-    striped: null
+    striped: null,
+    dashed: false
   }));
   if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
     items.push({
@@ -205,7 +217,8 @@ function renderLegend(
       hidden: actualHidden,
       swatchColor: null,
       dotted: true,
-      striped: null
+      striped: null,
+      dashed: false
     });
   }
   if (enabledCoolingCount > 0) {
@@ -215,7 +228,8 @@ function renderLegend(
       hidden: coolingHidden,
       swatchColor: COOLING_COLOR,
       dotted: false,
-      striped: null
+      striped: null,
+      dashed: false
     });
   }
   if (hasCellLog) {
@@ -225,7 +239,8 @@ function renderLegend(
       hidden: actualCoolingHidden,
       swatchColor: ACTUAL_COOLING_COLOR,
       dotted: false,
-      striped: "blue"
+      striped: "blue",
+      dashed: false
     });
   }
   if (hasValloxHeatingLog) {
@@ -235,12 +250,24 @@ function renderLegend(
       hidden: valloxHeatingHidden,
       swatchColor: VALLOX_HEATING_COLOR,
       dotted: false,
-      striped: "red"
+      striped: "red",
+      dashed: false
+    });
+  }
+  if (hasFanPctLog) {
+    items.push({
+      toggleId: FAN_PCT_ID,
+      label: "Fan %",
+      hidden: fanPctHidden,
+      swatchColor: FAN_PCT_COLOR,
+      dotted: false,
+      striped: null,
+      dashed: true
     });
   }
 
   const structSig = items
-    .map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}:${i.striped || ""}`)
+    .map((i) => `${i.toggleId}:${i.label}:${i.swatchColor || ""}:${i.dotted ? 1 : 0}:${i.striped || ""}:${i.dashed ? 1 : 0}`)
     .join("|");
   if (structSig === lastLegendSig) {
     for (const item of items) {
@@ -257,7 +284,7 @@ function renderLegend(
 }
 
 function renderGridSvg(scale, series) {
-  const { W, H, padL, padR, padT, plotH, yMin, yMax, xOf, yOf } = scale;
+  const { W, H, padL, padR, padT, plotH, yMin, yMax, xOf, yOf, showFanAxis, pctMin, pctMax, pctStep, yOfPct } = scale;
   const parts = ["<defs>"];
   parts.push(`
     <pattern id="pat-actual-cooling" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -285,6 +312,16 @@ function renderGridSvg(scale, series) {
     const y = yOf(t).toFixed(1);
     parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
     parts.push(`<text class="chart-axis-text" x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
+  }
+
+  if (showFanAxis && yOfPct) {
+    const rightX = (W - padR).toFixed(1);
+    parts.push(`<line class="chart-axis-line-pct" x1="${rightX}" y1="${padT}" x2="${rightX}" y2="${padT + plotH}"/>`);
+    for (let pct = pctMin; pct <= pctMax; pct += pctStep) {
+      const y = yOfPct(pct).toFixed(1);
+      parts.push(`<line class="chart-axis-line-pct" x1="${rightX}" y1="${y}" x2="${(W - padR + 4).toFixed(1)}" y2="${y}"/>`);
+      parts.push(`<text class="chart-axis-text chart-axis-text-pct" x="${(W - padR + 7).toFixed(1)}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="start">${pct}%</text>`);
+    }
   }
 
   const hourStep = W < 460 ? 6 : 3;
@@ -319,9 +356,11 @@ function renderSeriesSvg(
   actualCoolingHidden,
   valloxHeatingWindows,
   valloxHeatingHidden,
-  actualHidden
+  actualHidden,
+  fanPctSeries,
+  fanPctHidden
 ) {
-  const { W, H, padT, plotH, xOf, yOf } = scale;
+  const { W, H, padT, plotH, xOf, yOf, yOfPct } = scale;
   const parts = [];
 
   if (!coolingHidden && coolingWindows.length > 0) {
@@ -343,10 +382,12 @@ function renderSeriesSvg(
     renderStripedBandsSvg(parts, valloxHeatingWindows, "pat-vallox-heating", VALLOX_HEATING_COLOR, padT, plotH, xOf, 8);
   }
 
-  const hasVisibleBands = (!coolingHidden && coolingWindows.length > 0)
+  const hasVisibleFan = !fanPctHidden && (fanPctSeries?.runs?.length || 0) > 0;
+  const hasVisibleOverlays = (!coolingHidden && coolingWindows.length > 0)
     || (!actualCoolingHidden && actualBypassWindows.length > 0)
-    || (!valloxHeatingHidden && valloxHeatingWindows.length > 0);
-  if (!visibleSeries.length && !hasVisibleBands) {
+    || (!valloxHeatingHidden && valloxHeatingWindows.length > 0)
+    || hasVisibleFan;
+  if (!visibleSeries.length && !hasVisibleOverlays) {
     parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
     return parts;
   }
@@ -377,6 +418,21 @@ function renderSeriesSvg(
       }
     }
   }
+
+  if (hasVisibleFan && yOfPct) {
+    for (const run of fanPctSeries.runs) {
+      if (run.length === 1) {
+        parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOfPct(run[0].pct).toFixed(1)}" r="3" fill="${FAN_PCT_COLOR}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
+      } else {
+        parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOfPct, "pct")}" fill="none" stroke="${FAN_PCT_COLOR}" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>`);
+      }
+    }
+    const lastFanPt = fanPctSeries.points[fanPctSeries.points.length - 1];
+    if (lastFanPt) {
+      parts.push(`<circle cx="${xOf(lastFanPt.min).toFixed(1)}" cy="${yOfPct(lastFanPt.pct).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${FAN_PCT_COLOR}" stroke-width="2"/>`);
+    }
+  }
+
   return parts;
 }
 
@@ -514,6 +570,12 @@ export function renderScheduleChart(
   scheduleValloxHeatingCache = valloxHeatingHidden ? [] : valloxHeatingWindows;
   scheduleValloxHeatingPointsCache = valloxHeatingHidden ? [] : valloxHeatingSeries.points;
 
+  const fanPctSeries = buildFanPctSeries(roomTempLog, selectedScheduleDay, nowMs);
+  const fanPctHidden = resolveLegendHidden(FAN_PCT_ID, rooms, legendHiddenOverrides);
+  const hasFanPctLog = fanPctSeries.points.length > 0
+    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.fanPct === "number"));
+  scheduleFanPctPointsCache = fanPctHidden ? [] : fanPctSeries.points;
+
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
   renderLegend(
     legendEl,
@@ -526,20 +588,28 @@ export function renderScheduleChart(
     hasCellLog,
     actualCoolingHidden,
     hasValloxHeatingLog,
-    valloxHeatingHidden
+    valloxHeatingHidden,
+    hasFanPctLog,
+    fanPctHidden
   );
 
   const visibleSeries = getVisibleSeries(series, actualHidden);
+  const showFanAxis = hasFanPctLog && !fanPctHidden;
   const padL = 40;
-  const padR = 14;
+  const padR = showFanAxis ? 42 : 14;
   const padT = 20;
   const padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const { yMin, yMax } = computeYDomain(visibleSeries, actualHidden);
+  const { pctMin, pctMax, pctStep } = computeFanPctDomain(fanPctSeries.points);
   const xOf = (min) => padL + (min / 1440) * plotW;
   const yOf = (temp) => padT + ((yMax - temp) / (yMax - yMin)) * plotH;
-  scheduleScaleCache = { W, H, padL, padR, padT, padB, plotW, plotH, yMin, yMax, xOf, yOf };
+  const yOfPct = (pct) => fanPctToY(pct, padT, plotH, pctMin, pctMax);
+  scheduleScaleCache = {
+    W, H, padL, padR, padT, padB, plotW, plotH, yMin, yMax, xOf, yOf,
+    showFanAxis, pctMin, pctMax, pctStep, yOfPct
+  };
 
   const parts = [
     ...renderGridSvg(scheduleScaleCache, series),
@@ -552,7 +622,9 @@ export function renderScheduleChart(
       actualCoolingHidden,
       valloxHeatingWindows,
       valloxHeatingHidden,
-      actualHidden
+      actualHidden,
+      fanPctSeries,
+      fanPctHidden
     ),
     `<g id="chart-now-layer">${renderNowMarkerSvg(scheduleScaleCache, visibleSeries, isToday, curMin)}</g>`,
     `<g id="chart-hover-layer" style="display:none"></g>`
@@ -593,14 +665,15 @@ export function initScheduleChart(getState) {
       !scheduleActualCoolingCache.length &&
       !scheduleCellPointsCache.length &&
       !scheduleValloxHeatingCache.length &&
-      !scheduleValloxHeatingPointsCache.length
+      !scheduleValloxHeatingPointsCache.length &&
+      !scheduleFanPctPointsCache.length
     ) {
       clearHover();
       return;
     }
 
     lastHoverClientX = clientX;
-    const { W, padL, padT, plotW, plotH, xOf, yOf } = scheduleScaleCache;
+    const { W, padL, padT, plotW, plotH, xOf, yOf, yOfPct } = scheduleScaleCache;
     const svgX = ((clientX - rect.left) / rect.width) * W;
     const clampedX = Math.max(padL, Math.min(padL + plotW, svgX));
     let min = ((clampedX - padL) / plotW) * 1440;
@@ -652,6 +725,10 @@ export function initScheduleChart(getState) {
             items.push(`<circle cx="${xOf(logged.min).toFixed(1)}" cy="${yOf(logged.temp).toFixed(1)}" r="4.8" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2.4"/>`);
           }
         }
+      }
+      const hoverFanPt = loggedFanPctAtMinute(scheduleFanPctPointsCache, min);
+      if (hoverFanPt && yOfPct) {
+        items.push(`<circle cx="${xOf(hoverFanPt.min).toFixed(1)}" cy="${yOfPct(hoverFanPt.pct).toFixed(1)}" r="4.8" fill="var(--bg-elev)" stroke="${FAN_PCT_COLOR}" stroke-width="2.4"/>`);
       }
       hoverLayer.innerHTML = items.join("");
       hoverLayer.style.display = "";
@@ -730,7 +807,19 @@ export function initScheduleChart(getState) {
       `;
     }
 
-    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${scheduledCoolingHtml}${actualCoolingHtml}${valloxHeatingHtml}`;
+    const fanPt = loggedFanPctAtMinute(scheduleFanPctPointsCache, min);
+    let fanPctHtml = "";
+    if (fanPt) {
+      fanPctHtml = `
+        <div class="st-row">
+          <span class="st-room"><span class="legend-swatch-fan"></span>Fan %</span>
+          <span class="st-val">${Math.round(fanPt.pct)}%</span>
+        </div>
+        <div class="st-src">Logged ${fmtMinutes(fanPt.min)}</div>
+      `;
+    }
+
+    tt.innerHTML = `<div class="st-time">${DAY_LABELS[selectedScheduleDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${fanPctHtml}${scheduledCoolingHtml}${actualCoolingHtml}${valloxHeatingHtml}`;
     tt.classList.remove("hidden");
 
     const relX = clientX - rect.left;

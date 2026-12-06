@@ -6,17 +6,22 @@ import {
   booleanWindowAtMinute,
   buildCellStateSeries,
   buildCoolingSchedule,
+  buildFanPctSeries,
   buildRoomSchedule,
   buildRoomTempSeries,
   buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
   collectHiddenLegendIds,
+  computeFanPctDomain,
   coolingAtMinute,
+  FAN_PCT_ID,
+  fanPctToY,
   fmtMinutes,
   isRoomHiddenByDefault,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
+  loggedFanPctAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
   resolveLegendHidden,
@@ -448,6 +453,66 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(resolveLegendHidden("magamistuba", updatedRooms, overrides), false);
     assert.equal(resolveLegendHidden("vannituba", updatedRooms, overrides), true);
     assert.equal(resolveLegendHidden("cooling", updatedRooms, overrides), true);
+    assert.equal(resolveLegendHidden(FAN_PCT_ID, updatedRooms, overrides), false);
     assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides), ["cooling", "vannituba"]);
+  });
+
+  it("builds 10-minute Fan % series, splits outage gaps, builds % polyline, and resolves hover point", () => {
+    const sun1800 = new Date(2026, 11, 6, 18, 0, 0);
+    const nowMs = sun1800.getTime();
+    const sec = (y, m, d, hh, mm) => Math.floor(new Date(y, m, d, hh, mm, 0).getTime() / 1000);
+
+    const log = [
+      // Legacy sample without fanPct -> ignored
+      { ts: sec(2026, 11, 6, 7, 0), vannituba: 24.0 },
+      // Run 1: 08:00 (48%), 08:10 (68%)
+      { ts: sec(2026, 11, 6, 8, 0), vannituba: 24.1, fanPct: 48 },
+      { ts: sec(2026, 11, 6, 8, 10), vannituba: 24.2, fanPct: 68 },
+      // Out-of-range ignored
+      { ts: sec(2026, 11, 6, 8, 20), fanPct: 140 },
+      // Gap > 20 min -> Run 2: 09:00 (30%)
+      { ts: sec(2026, 11, 6, 9, 0), vannituba: 24.0, fanPct: 30 },
+      // Yesterday (Saturday) -> excluded from Sunday
+      { ts: sec(2026, 11, 5, 12, 0), fanPct: 15 }
+    ];
+
+    const sunFan = buildFanPctSeries(log, "sun", nowMs);
+    assert.equal(sunFan.points.length, 3);
+    assert.equal(sunFan.runs.length, 2);
+    assert.deepEqual(sunFan.points.map((p) => [p.min, p.pct]), [
+      [8 * 60, 48],
+      [8 * 60 + 10, 68],
+      [9 * 60, 30]
+    ]);
+
+    const path = polylinePathFromPoints(sunFan.runs[0], (m) => m, (pct) => 100 - pct, "pct");
+    assert.equal(path, "M 480.0 52.0 L 490.0 32.0");
+    assert.equal(loggedFanPctAtMinute(sunFan.points, 8 * 60 + 8).pct, 68);
+    assert.equal(loggedFanPctAtMinute(sunFan.points, 8 * 60 + 35), null);
+
+    const satFan = buildFanPctSeries(log, "sat", nowMs);
+    assert.equal(satFan.points.length, 1);
+    assert.equal(satFan.points[0].pct, 15);
+  });
+
+  it("computes dynamic Fan % Y-axis domain in 10% steps and caps max at 100%", () => {
+    // Fan % 48 -> min 30%, max 60%, step 10%
+    assert.deepEqual(computeFanPctDomain([{ pct: 48 }]), { pctMin: 30, pctMax: 60, pctStep: 10 });
+    // Range 15%..72% -> min 0%, max 90%, step 30%
+    assert.deepEqual(computeFanPctDomain([{ pct: 15 }, { pct: 72 }]), { pctMin: 0, pctMax: 90, pctStep: 30 });
+    // High value 95% -> capped at 100%
+    assert.deepEqual(computeFanPctDomain([{ pct: 48 }, { pct: 95 }]), { pctMin: 30, pctMax: 100, pctStep: 10 });
+    // Constant 100% -> 80%..100% (min 20% span, never > 100%)
+    assert.deepEqual(computeFanPctDomain([{ pct: 100 }]), { pctMin: 80, pctMax: 100, pctStep: 10 });
+    // Constant 0% -> 0%..20% (min 20% span, never < 0%)
+    assert.deepEqual(computeFanPctDomain([{ pct: 0 }]), { pctMin: 0, pctMax: 20, pctStep: 10 });
+    // Empty -> default 0%..100%
+    assert.deepEqual(computeFanPctDomain([]), { pctMin: 0, pctMax: 100, pctStep: 20 });
+
+    // Dynamic fanPctToY mapping for 30%..60%
+    assert.equal(fanPctToY(60, 20, 150, 30, 60), 20);
+    assert.equal(fanPctToY(30, 20, 150, 30, 60), 170);
+    assert.equal(fanPctToY(45, 20, 150, 30, 60), 95);
+    assert.equal(fanPctToY(10, 20, 150, 30, 60), 170); // clamps to pctMin
   });
 });
