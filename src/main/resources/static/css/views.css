@@ -516,6 +516,17 @@
   font-weight: 700;
 }
 
+.temp-input-unit input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.temp-input-unit input[type="number"]::-webkit-outer-spin-button,
+.temp-input-unit input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 .temp-input-unit span {
   position: absolute;
   right: 10px;
