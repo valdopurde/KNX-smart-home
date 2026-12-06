@@ -1,5 +1,5 @@
 import { apiGet, apiPost, connectSse, notifySseDisconnect } from "./api.js";
-import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, setPill, toast } from "./ui.js";
+import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, initUiUpdateModal, setPill, toast } from "./ui.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
 import { applyRoomTempLogUpdate } from "./schedule-data.js";
@@ -82,6 +82,7 @@ function renderState(nextState) {
   const shelly = mergedState.connections?.shelly || {};
   const server = mergedState.server || {};
 
+  uiUpdate.checkServerUiHash(server.uiHash);
   $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
 
@@ -112,6 +113,9 @@ async function loadInitial() {
 }
 
 initTouchScrollGuard();
+const uiUpdate = initUiUpdateModal({
+  onBeforeReload: () => stopSse({ notifyServer: true })
+});
 initThemeAndTabs({
   onTabChange(tabName) {
     setLogsTabActive(tabName === "bus");

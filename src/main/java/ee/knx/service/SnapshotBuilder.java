@@ -59,6 +59,7 @@ public final class SnapshotBuilder {
     private final TelegramLog telegramLog;
     private final AppLog appLog;
     private final IntSupplier activeClientCountSupplier;
+    private final Supplier<String> uiHashSupplier;
 
     SnapshotBuilder(
             AppConfig config,
@@ -74,7 +75,8 @@ public final class SnapshotBuilder {
             RoomTemperatureLogService roomTempLogService,
             TelegramLog telegramLog,
             AppLog appLog,
-            IntSupplier activeClientCountSupplier
+            IntSupplier activeClientCountSupplier,
+            Supplier<String> uiHashSupplier
     ) {
         this.config = config;
         this.states = states;
@@ -90,6 +92,7 @@ public final class SnapshotBuilder {
         this.telegramLog = telegramLog;
         this.appLog = appLog;
         this.activeClientCountSupplier = activeClientCountSupplier;
+        this.uiHashSupplier = uiHashSupplier;
     }
 
     public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
@@ -269,9 +272,13 @@ public final class SnapshotBuilder {
         return connections;
     }
 
-    private static Map<String, Object> buildServer(int activeClients) {
+    private Map<String, Object> buildServer(int activeClients) {
         Map<String, Object> server = new LinkedHashMap<>();
         server.put("clients", Math.max(0, activeClients));
+        String hash = uiHashSupplier != null ? uiHashSupplier.get() : null;
+        if (hash != null && !hash.isBlank()) {
+            server.put("uiHash", hash);
+        }
         return server;
     }
 

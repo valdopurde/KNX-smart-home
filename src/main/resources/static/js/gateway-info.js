@@ -98,7 +98,10 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   // Server box
   if ($("server-info-dl")) {
     const clientCount = typeof server.clients === "number" ? String(server.clients) : "—";
-    $("server-info-dl").innerHTML = `<dt>Clients</dt><dd>${escapeHtml(clientCount)}</dd>`;
+    const uiHash = typeof server.uiHash === "string" && server.uiHash ? server.uiHash : "—";
+    $("server-info-dl").innerHTML =
+      `<dt>Clients</dt><dd>${escapeHtml(clientCount)}</dd>` +
+      `<dt>UI Build</dt><dd class="mono">${escapeHtml(uiHash)}</dd>`;
   }
 
   const valloxEndpoint = $("info-vallox-endpoint");

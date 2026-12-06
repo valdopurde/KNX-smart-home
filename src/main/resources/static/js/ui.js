@@ -261,3 +261,134 @@ export function initTouchScrollGuard() {
     }
   }, true);
 }
+
+export function normalizeUiHash(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "__UI_HASH__") return null;
+  return trimmed;
+}
+
+export function shouldShowUiUpdate(clientHash, serverHash, dismissedHash = null) {
+  const c = normalizeUiHash(clientHash);
+  const s = normalizeUiHash(serverHash);
+  if (!c || !s) return false;
+  if (c === s) return false;
+  return normalizeUiHash(dismissedHash) !== s;
+}
+
+export function collectReloadAssetUrls(origin, resourceUrls = []) {
+  const urls = new Set(["/"]);
+  for (const raw of resourceUrls) {
+    if (typeof raw !== "string" || !raw) continue;
+    try {
+      const parsed = new URL(raw, origin);
+      if (parsed.origin !== origin) continue;
+      if (!parsed.pathname.startsWith("/css/") && !parsed.pathname.startsWith("/js/")) continue;
+      urls.add(parsed.pathname);
+      if (parsed.search) {
+        urls.add(parsed.pathname + parsed.search);
+      }
+    } catch {
+      // ignore malformed URLs
+    }
+  }
+  return [...urls];
+}
+
+export function initUiUpdateModal({ onBeforeReload } = {}) {
+  const modal = $("modal-ui-update");
+  const reloadBtn = $("btn-reload-ui-update");
+  const laterBtn = $("btn-later-ui-update");
+  const closeBtn = $("btn-close-ui-update");
+
+  let clientHash = normalizeUiHash(
+    document.querySelector('meta[name="ui-version"]')?.getAttribute("content")
+  );
+  let latestServerHash = null;
+  let dismissedHash = null;
+  let reloading = false;
+
+  function hide() {
+    modal?.classList.add("hidden");
+  }
+
+  function dismiss() {
+    if (reloading) return;
+    dismissedHash = latestServerHash;
+    hide();
+  }
+
+  async function hardRefresh() {
+    if (reloading) return;
+    reloading = true;
+    if (reloadBtn) {
+      reloadBtn.disabled = true;
+      reloadBtn.textContent = "Refreshing…";
+    }
+    if (laterBtn) laterBtn.disabled = true;
+    if (closeBtn) closeBtn.disabled = true;
+
+    try {
+      onBeforeReload?.();
+    } catch {
+      // ignore
+    }
+
+    try {
+      const resourceUrls = [];
+      if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
+        for (const entry of performance.getEntriesByType("resource")) {
+          if (entry?.name) resourceUrls.push(entry.name);
+        }
+      }
+      document.querySelectorAll('link[rel="stylesheet"][href], script[src]').forEach((el) => {
+        const ref = el.getAttribute("href") || el.getAttribute("src");
+        if (ref) resourceUrls.push(ref);
+      });
+      const toReload = collectReloadAssetUrls(window.location.origin, resourceUrls);
+      const revalidate = Promise.allSettled(
+        toReload.map((u) => fetch(u, { cache: "reload", credentials: "same-origin" }))
+      );
+      await Promise.race([
+        revalidate,
+        new Promise((resolve) => setTimeout(resolve, 2500))
+      ]);
+    } catch {
+      // Proceed to reload even if cache revalidation fails
+    }
+
+    window.location.reload();
+  }
+
+  reloadBtn?.addEventListener("click", hardRefresh);
+  laterBtn?.addEventListener("click", dismiss);
+  closeBtn?.addEventListener("click", dismiss);
+  modal?.addEventListener("click", (e) => {
+    if (e.target === modal) dismiss();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modal && !modal.classList.contains("hidden")) {
+      dismiss();
+    }
+  });
+
+  return {
+    checkServerUiHash(rawServerHash) {
+      const serverHash = normalizeUiHash(rawServerHash);
+      if (!serverHash) return;
+      latestServerHash = serverHash;
+      if (!clientHash) {
+        clientHash = serverHash;
+        return;
+      }
+      if (clientHash === serverHash) {
+        hide();
+        return;
+      }
+      if (shouldShowUiUpdate(clientHash, serverHash, dismissedHash)) {
+        modal?.classList.remove("hidden");
+      }
+    }
+  };
+}

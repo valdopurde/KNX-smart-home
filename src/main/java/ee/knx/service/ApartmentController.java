@@ -106,6 +106,7 @@ public final class ApartmentController implements AutoCloseable {
     private final Object tempLogBroadcastLock = new Object();
     private volatile long lastBroadcastTempLogRev = 0L;
     private volatile KnxTunnelClient knxTunnel;
+    private volatile String uiHash;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this(config, sseHub,
@@ -165,8 +166,12 @@ public final class ApartmentController implements AutoCloseable {
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, coolingService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
-                telegramLog, AppLog.global(), sseHub::clientCount);
+                telegramLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
+    }
+
+    public void setUiHash(String uiHash) {
+        this.uiHash = uiHash;
     }
 
     public void start() {

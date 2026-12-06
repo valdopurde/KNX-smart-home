@@ -54,23 +54,32 @@ public final class WebServer implements AutoCloseable {
     );
 
     private record CachedAsset(byte[] bytes, String contentType, String etag) {}
+    private record StaticAssetsBundle(Map<String, CachedAsset> assets, String uiHash) {}
 
     private final HttpServer server;
     private final ExecutorService executor;
     private final ApartmentController controller;
     private final SseHub sseHub;
     private final Map<String, CachedAsset> staticAssets;
+    private final String uiHash;
 
     public WebServer(String bindAddress, int port, ApartmentController controller, SseHub sseHub) throws IOException {
         this.controller = controller;
         this.sseHub = sseHub;
-        this.staticAssets = loadStaticAssets();
+        StaticAssetsBundle bundle = loadStaticAssets();
+        this.staticAssets = bundle.assets();
+        this.uiHash = bundle.uiHash();
+        this.controller.setUiHash(this.uiHash);
         this.server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         this.server.setExecutor(executor);
 
         server.createContext("/api/", this::handleApi);
         server.createContext("/", this::handleStatic);
+    }
+
+    public String uiHash() {
+        return uiHash;
     }
 
     public void start() {
@@ -659,27 +668,56 @@ public final class WebServer implements AutoCloseable {
         }
     }
 
-    private static Map<String, CachedAsset> loadStaticAssets() throws IOException {
-        Map<String, CachedAsset> map = new LinkedHashMap<>();
-        MessageDigest digest;
+    private static StaticAssetsBundle loadStaticAssets() throws IOException {
+        Map<String, byte[]> rawByPath = new LinkedHashMap<>();
+        MessageDigest assetDigest;
+        MessageDigest bundleDigest;
         try {
-            digest = MessageDigest.getInstance("SHA-256");
+            assetDigest = MessageDigest.getInstance("SHA-256");
+            bundleDigest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
-        for (String path : STATIC_ALLOWLIST) {
+        List<String> sortedPaths = STATIC_ALLOWLIST.stream().sorted().toList();
+        for (String path : sortedPaths) {
             try (InputStream is = WebServer.class.getResourceAsStream("/static" + path)) {
                 if (is == null) {
                     LOG.warning("Missing static web asset on classpath: /static" + path);
                     continue;
                 }
                 byte[] bytes = is.readAllBytes();
-                byte[] hash = digest.digest(bytes);
-                String etag = "\"" + HexFormat.of().formatHex(hash, 0, 8) + "\"";
-                map.put(path, new CachedAsset(bytes, contentTypeFor(path), etag));
+                rawByPath.put(path, bytes);
+                bundleDigest.update(path.getBytes(StandardCharsets.UTF_8));
+                bundleDigest.update((byte) 0);
+                bundleDigest.update(bytes);
+                bundleDigest.update((byte) 0);
             }
         }
-        return Map.copyOf(map);
+        String uiHash = HexFormat.of().formatHex(bundleDigest.digest(), 0, 8);
+
+        Map<String, CachedAsset> map = new LinkedHashMap<>();
+        for (Map.Entry<String, byte[]> entry : rawByPath.entrySet()) {
+            String path = entry.getKey();
+            byte[] bytes = entry.getValue();
+            if ("/index.html".equals(path)) {
+                bytes = injectUiHashIntoIndexHtml(bytes, uiHash);
+            }
+            byte[] hash = assetDigest.digest(bytes);
+            String etag = "\"" + HexFormat.of().formatHex(hash, 0, 8) + "\"";
+            map.put(path, new CachedAsset(bytes, contentTypeFor(path), etag));
+        }
+        return new StaticAssetsBundle(Map.copyOf(map), uiHash);
+    }
+
+    private static byte[] injectUiHashIntoIndexHtml(byte[] rawBytes, String uiHash) {
+        String html = new String(rawBytes, StandardCharsets.UTF_8);
+        String rendered = html
+                .replace("__UI_HASH__", uiHash)
+                .replace("href=\"/css/base.css\"", "href=\"/css/base.css?v=" + uiHash + "\"")
+                .replace("href=\"/css/dashboard.css\"", "href=\"/css/dashboard.css?v=" + uiHash + "\"")
+                .replace("href=\"/css/views.css\"", "href=\"/css/views.css?v=" + uiHash + "\"")
+                .replace("src=\"/js/main.js\"", "src=\"/js/main.js?v=" + uiHash + "\"");
+        return rendered.getBytes(StandardCharsets.UTF_8);
     }
 
     private static boolean etagMatches(String ifNoneMatch, String etag) {

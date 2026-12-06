@@ -45,6 +45,12 @@ class WebServerIntegrationTest {
             assertEquals(200, htmlResp.statusCode());
             assertTrue(htmlResp.body().contains("KNX Apartment"));
             assertTrue(htmlResp.body().contains("/js/main.js"));
+            String uiHash = server.uiHash();
+            assertNotNull(uiHash);
+            assertTrue(uiHash.matches("[0-9a-f]{16}"), "Expected 16-char hex uiHash, got: " + uiHash);
+            assertTrue(htmlResp.body().contains("<meta name=\"ui-version\" content=\"" + uiHash + "\">"));
+            assertTrue(htmlResp.body().contains("/js/main.js?v=" + uiHash));
+            assertFalse(htmlResp.body().contains("__UI_HASH__"));
 
             for (String asset : List.of("/favicon.svg", "/css/base.css", "/css/dashboard.css", "/css/views.css",
                     "/js/main.js", "/js/api.js", "/js/ui.js", "/js/dashboard.js", "/js/settings.js",
@@ -486,6 +492,7 @@ class WebServerIntegrationTest {
                 Map<String, Object> sseServer = Json.asObject(sseInitial.get("server"));
                 assertNotNull(sseServer, "Initial SSE state must include server info");
                 assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
+                assertEquals(uiHash, sseServer.get("uiHash"), "Initial SSE state must include matching server.uiHash");
                 Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
                 Map<String, Object> shelly = Json.asObject(sseConns.get("shelly"));
                 assertNotNull(shelly, "Connections must include shelly smart plug info");
