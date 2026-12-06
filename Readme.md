@@ -258,24 +258,28 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 
 ## Planned: Dynamic CO₂ Fan Control (SCD30)
 
-Planned automatic Home-mode fan speed control (`20%–65%`) driven by a Living Room **Sensirion SCD30** sensor connected to the Raspberry Pi 3 B.
+Planned automatic Home-mode fan speed control (`20%–65%`) driven by a Living Room **Sensirion SCD30** sensor connected to the Raspberry Pi 3 B, tuned for the **`55 m²` × `2.7 m` (`148.5 m³`)** apartment volume (~`45–160 min` natural air-change time constant across `20%–65%` airflow).
 
 - **Sensor & Transport:**
   - **Placement:** Living room wall opposite the supply vents (~2–4 min natural room mixing lag).
   - **Raspberry Pi 3 B I²C:** Use software bit-banged I²C (`dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=2,i2c_gpio_scl=3,i2c_gpio_delay_us=5`) to avoid the Pi 3 B hardware I²C clock-stretching bug.
-  - **Sampling:** **20-second** measurement interval on SCD30 (reduces IR lamp self-heating and extends sensor life).
-  - **Bridge:** Java app **polls** a lightweight local Python I²C bridge script (keeps the Java app zero-dependency and portable).
-- **Control Algorithm (Target + Rate-of-Change + Lock Hysteresis):**
-  - **Target & Zone:** User-defined `targetPpm` (around `~500 ppm`, TBD) and `±%` deviation band defining when CO₂ is "in the zone".
-  - **Anticipatory Demand:** Combines EMA-smoothed CO₂ with upward rate-of-change (`dCO2/dt`) to ramp early on sudden occupancy jumps (e.g., 2 people returning or 3 guests joining), with zero integral windup when summer windows are open.
-  - **Decelerating Step Sizing:** Dynamic step proportional to remaining gap (larger initial step, progressively smaller steps until settled), capped at **`+15%` max step** for smooth ramp-up.
-  - **Asymmetric Cadence:** Fast **2-minute** control ticks while ramping up; slower **15–20 minute** ramp-down cadence/horizon for precise settling and avoiding oscillation.
+  - **Sampling & Calibration:** **20-second** measurement interval on SCD30 (reduces IR lamp self-heating and extends sensor life); verify whether Automatic Self-Calibration (ASC) gets regular ~400 ppm baseline exposure or use manual Forced Recalibration (FRC).
+  - **Bridge:** Java app **polls** a lightweight local Python I²C bridge script (or Linux `scd30_i2c` IIO sysfs if enabled on Pi OS) to keep the Java app zero-dependency and portable.
+- **Control Algorithm (Volume-Aware Target + Trend + Low-Write Hysteresis):**
+  - **Target & Zone:** User-defined `targetPpm` defaulting to **`750 ppm`** (~`330 ppm` above ~`420 ppm` outdoor air — comfortably achievable for 1–2 occupants in `148.5 m³`) with a `±%` deadband (e.g. `±10%` ≈ `675–825 ppm`) wider than SCD30 accuracy (`±(30 ppm + 3%)`).
+  - **Anticipatory Demand:** Combines EMA-smoothed CO₂ with a **5–10 minute** `dCO2/dt` regression slope scaled to the `148.5 m³` volume (`G ≈ V·dC/dt + Q·(C − C_out)`) to estimate required airflow directly on sudden occupancy jumps, with zero integral windup when summer windows are open.
+  - **Write-Efficient Step Sizing:** Jumps directly to the estimated fan `%` (rather than multi-step ladders that burn flash writes), with a **`≥ 5%` minimum delta** to ignore tiny changes.
+  - **Relaxed Asymmetric Cadence:** **10-minute** ramp-up evaluation / minimum dwell (letting the `148.5 m³` air volume mix before re-evaluating) and **20–30 minute** ramp-down hold/cadence to match the room's air-change time constant and avoid oscillation.
   - **Steady Hold:** Locks once settled in the zone (zero micro-adjustments) until CO₂ leaves the zone or rises rapidly.
-- **Mode & UI Rules:**
+- **Night Mode & Failsafes (Hardcoded):**
+  - **Night Floor (`23:00–09:30`):** Hardcoded minimum Home fan speed of **`48%`** overnight so the bedroom stays ventilated while the single living-room sensor sees low CO₂ (control may still ramp above `48%` if CO₂ exceeds target).
+  - **Stale / Faulty Sensor Fallback:** If SCD30 readings are missing, `0`, or stale (`> 5 min`), hold **`48%`** instead of ramping down to `20%`.
+- **Mode, Rollout & UI Rules:**
   - Runs only while Vallox is in **Home** profile (pauses during **Away**, **Cooling**, and **Fireplace**).
-  - When automatic CO₂ fan control is enabled, the manual Home fan `%` control in the Settings UI is **disabled**.
+  - When automatic CO₂ fan control is enabled, the manual Home fan `%` control in the Settings UI is **disabled** (restoring the saved manual `%` when auto is turned off).
+  - **Shadow Mode First:** Log live CO₂ and computed target `%` to the 7-day chart before enabling live Vallox writes to validate `750 ppm`, room lag, and daily write count.
 - **Vallox Flash Protection (Hardcoded, No UI):**
-  - Hardcoded **30 writes / 24h** rolling budget on `A_CYC_HOME_SPEED_SETTING` (`20507`), persisted in `knx-state.json` across restarts.
+  - Hardcoded **10 writes / 24h** rolling budget on `A_CYC_HOME_SPEED_SETTING` (`20507`), persisted in `knx-state.json` across restarts (leaves ~7–8 daytime CO₂ adjustments after up to 2 night-floor transitions at `23:00` / `09:30`).
   - Reserves the final write for fallback: if exhausted, sets Home fan speed to **`48%`** (unless already `48%`) and holds until the 24h window resets.
 
 ---
