@@ -175,6 +175,9 @@ final class FireplaceMonitorService {
             if (data != null && data.extraTimerMinutes() > 0) {
                 writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
             }
+            if (data != null && data.isBoostActive()) {
+                writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
+            }
             writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, duration);
             gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
                     "UI: Start Fireplace %dmin (sup=%d%%, ext=%d%%)",
@@ -202,6 +205,9 @@ final class FireplaceMonitorService {
             Map<Integer, Integer> writes = new LinkedHashMap<>();
             if (data.extraTimerMinutes() > 0) {
                 writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+            }
+            if (data.isBoostActive()) {
+                writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
             }
             writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, CoolingService.API_FIREPLACE_DURATION_MINUTES);
             gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,

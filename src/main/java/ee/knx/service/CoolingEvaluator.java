@@ -25,10 +25,25 @@ final class CoolingEvaluator {
         if (data == null || !data.extraTimerEnabled()) {
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
         }
+        if (data != null && data.isBoostActive()) {
+            writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
+        }
         if (data != null && data.isFireplaceActive()) {
             writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
         }
         writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, durationMinutes);
+        return writes;
+    }
+
+    static Map<Integer, Integer> buildStartBoostWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
+        Map<Integer, Integer> writes = new LinkedHashMap<>();
+        if (data != null && data.extraTimerMinutes() > 0) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+        }
+        if (data != null && data.isFireplaceActive()) {
+            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+        }
+        writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, durationMinutes);
         return writes;
     }
 
@@ -67,6 +82,20 @@ final class CoolingEvaluator {
                     double t = ValloxProtocol.validateAndRoundTargetTempC(targetTempC);
                     if (Math.abs(data.awayTargetTempC() - t) > 0.05) {
                         writes.put(ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
+                    }
+                }
+            }
+            case "boost" -> {
+                if (fanSpeedPct != null) {
+                    int pct = validateFanPct("Boost fan speed", fanSpeedPct, 10, 100);
+                    if (data.boostSpeedPct() != pct) {
+                        writes.put(ValloxProtocol.A_CYC_BOOST_SPEED_SETTING, pct);
+                    }
+                }
+                if (targetTempC != null) {
+                    double t = ValloxProtocol.validateAndRoundTargetTempC(targetTempC);
+                    if (Math.abs(data.boostTargetTempC() - t) > 0.05) {
+                        writes.put(ValloxProtocol.A_CYC_BOOST_AIR_TEMP_TARGET, ValloxProtocol.celsiusToCentiKelvin(t));
                     }
                 }
             }
@@ -115,7 +144,7 @@ final class CoolingEvaluator {
                 }
             }
             default -> throw new IllegalArgumentException(
-                    "Unknown Vallox mode: " + normalizedMode + " (expected home, away, cooling, or fireplace)");
+                    "Unknown Vallox mode: " + normalizedMode + " (expected home, away, boost, cooling, or fireplace)");
         }
         return writes;
     }
@@ -191,6 +220,41 @@ final class CoolingEvaluator {
         return reasons;
     }
 
+    static CoolingService.BoostStatus evaluateBoost(
+            ValloxProtocol.ValloxData vallox,
+            boolean valloxConnected
+    ) {
+        String defaultLabel = "Boost " + CoolingService.BOOST_DURATION_MINUTES + "min";
+        if (!valloxConnected || vallox == null) {
+            return new CoolingService.BoostStatus(
+                    CoolingService.STATE_DISABLED, 0, false, defaultLabel,
+                    "Vallox ventilation data is missing", false, 0);
+        }
+        if (vallox.isBoostActive()) {
+            boolean indefinite = vallox.isBoostIndefinite();
+            int mins = vallox.boostTimerMinutes();
+            int extendMinutes = 0;
+            if (!indefinite && mins < CoolingService.BOOST_MAX_MINUTES) {
+                extendMinutes = Math.min(
+                        CoolingService.BOOST_EXTEND_INCREMENT_MINUTES,
+                        CoolingService.BOOST_MAX_MINUTES - mins);
+            }
+            boolean canExtend = extendMinutes > 0;
+            String label;
+            if (indefinite) {
+                label = "Boost";
+            } else if (canExtend) {
+                label = "Boost " + mins + "min | +" + extendMinutes;
+            } else {
+                label = "Boost " + mins + "min";
+            }
+            return new CoolingService.BoostStatus(
+                    CoolingService.STATE_RUNNING, mins, indefinite, label, null, canExtend, extendMinutes);
+        }
+        return new CoolingService.BoostStatus(
+                CoolingService.STATE_ENABLED, 0, false, defaultLabel, null, false, 0);
+    }
+
     static CoolingService.FireplaceStatus evaluateFireplace(
             ValloxProtocol.ValloxData vallox,
             boolean valloxConnected,
@@ -238,6 +302,12 @@ final class CoolingEvaluator {
         if (d.extraTimerMinutes() > 0) {
             return "Cooling (" + d.extraTimerMinutes() + "m)";
         }
+        if (d.isBoostIndefinite()) {
+            return "Boost";
+        }
+        if (d.isBoostActive()) {
+            return "Boost (" + d.boostTimerMinutes() + "m)";
+        }
         if (d.isFireplaceIndefinite()) {
             return "Fireplace";
         }
@@ -259,6 +329,7 @@ final class CoolingEvaluator {
                 || a.fireplaceSupplyFanPct() != b.fireplaceSupplyFanPct()
                 || a.homeSpeedPct() != b.homeSpeedPct()
                 || a.awaySpeedPct() != b.awaySpeedPct()
+                || a.boostSpeedPct() != b.boostSpeedPct()
                 || a.extraExtractFanPct() != b.extraExtractFanPct()
                 || a.extraSupplyFanPct() != b.extraSupplyFanPct()
                 || a.cellState() != b.cellState()

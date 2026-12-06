@@ -51,3 +51,41 @@ describe("Vallox settings Cooling profile payload diffing", () => {
     });
   });
 });
+
+describe("Vallox settings Boost mode payload diffing", () => {
+  const boostDef = MODE_DEFS.find((d) => d.id === "boost");
+
+  it("defines fanSpeedPct (20513) and targetTempC (20514) fields", () => {
+    assert.ok(boostDef, "boost MODE_DEF should exist");
+    const boostFan = boostDef.fields.find((f) => f.key === "fanSpeedPct");
+    const boostTemp = boostDef.fields.find((f) => f.key === "targetTempC");
+    assert.equal(boostFan.liveKey, "boostSpeedPct");
+    assert.equal(boostFan.min, 10);
+    assert.equal(boostFan.max, 100);
+    assert.equal(boostTemp.liveKey, "boostTargetTempC");
+    assert.equal(boostTemp.min, 5);
+    assert.equal(boostTemp.max, 18);
+  });
+
+  it("emits only modified Boost fields", () => {
+    const vallox = { boostSpeedPct: 74, boostTargetTempC: 15.0 };
+    const st = {
+      draft: { fanSpeedPct: 80, targetTempC: 15.0 },
+      touchedFields: new Set(["fanSpeedPct"])
+    };
+    assert.deepEqual(buildModeSettingsPayload(boostDef, st, vallox), {
+      mode: "boost",
+      fanSpeedPct: 80
+    });
+
+    const stBoth = {
+      draft: { fanSpeedPct: 80, targetTempC: 16.5 },
+      touchedFields: new Set(["fanSpeedPct", "targetTempC"])
+    };
+    assert.deepEqual(buildModeSettingsPayload(boostDef, stBoth, vallox), {
+      mode: "boost",
+      fanSpeedPct: 80,
+      targetTempC: 16.5
+    });
+  });
+});

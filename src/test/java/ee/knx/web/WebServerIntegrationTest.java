@@ -169,7 +169,34 @@ class WebServerIntegrationTest {
             assertEquals(200, postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}").statusCode());
             assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":false}").statusCode());
 
-            // 5c. Fireplace mode: enabled even while bathroom setpoint is 25.5 (heating), exposes fireplace fans
+            // 5c. Boost mode: enabled even while bathroom setpoint is 25.5 (heating), defaults to 25min and extends up to 59min
+            HttpResponse<String> startBoost = postJson(http, base + "/api/apartment/boost", "{}");
+            assertEquals(200, startBoost.statusCode());
+            Map<String, Object> boostJson = Json.parseObject(startBoost.body());
+            assertEquals("RUNNING", boostJson.get("state"));
+            assertEquals(25, Json.asInt(boostJson.get("remainingMinutes")));
+            assertEquals("Boost 25min | +15", boostJson.get("buttonLabel"));
+            assertEquals(Boolean.TRUE, boostJson.get("canExtend"));
+            assertEquals(15, Json.asInt(boostJson.get("extendMinutes")));
+
+            Map<String, Object> boostExt40 = Json.parseObject(postJson(http, base + "/api/apartment/boost/extend", "{}").body());
+            assertEquals(40, Json.asInt(boostExt40.get("remainingMinutes")));
+            assertEquals("Boost 40min | +15", boostExt40.get("buttonLabel"));
+
+            Map<String, Object> boostState = getJson(http, base + "/api/state");
+            Map<String, Object> boostVallox = Json.asObject(Json.asObject(boostState.get("connections")).get("vallox"));
+            assertEquals(Boolean.TRUE, boostVallox.get("boostActive"));
+            assertEquals("Boost (40m)", boostVallox.get("profile"));
+            assertEquals(74, Json.asInt(boostVallox.get("boostSpeedPct")));
+            assertEquals(15.0, Json.asDouble(boostVallox.get("boostTargetTempC")), 0.01);
+
+            // Switching Ventilation to Away cancels Boost cleanly
+            assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":false}").statusCode());
+            Map<String, Object> afterCancelBoost = Json.asObject(
+                    Json.asObject(getJson(http, base + "/api/state").get("apartment")).get("boost"));
+            assertEquals("ENABLED", afterCancelBoost.get("state"));
+
+            // 5d. Fireplace mode: enabled even while bathroom setpoint is 25.5 (heating), exposes fireplace fans
             HttpResponse<String> startFp = postJson(http, base + "/api/apartment/fireplace", "{}");
             assertEquals(200, startFp.statusCode());
             Map<String, Object> fpResp = Json.parseObject(startFp.body());
@@ -310,6 +337,13 @@ class WebServerIntegrationTest {
             assertEquals(200, editHomeMode.statusCode());
             assertEquals(52, Json.asInt(Json.parseObject(editHomeMode.body()).get("homeSpeedPct")));
             assertEquals(17.0, Json.asDouble(Json.parseObject(editHomeMode.body()).get("homeTargetTempC")), 0.01);
+
+            HttpResponse<String> editBoostMode = postJson(http, base + "/api/vallox/mode-settings",
+                    "{\"mode\":\"boost\",\"fanSpeedPct\":78,\"targetTempC\":16.5}");
+            assertEquals(200, editBoostMode.statusCode());
+            Map<String, Object> boostModeJson = Json.parseObject(editBoostMode.body());
+            assertEquals(78, Json.asInt(boostModeJson.get("boostSpeedPct")));
+            assertEquals(16.5, Json.asDouble(boostModeJson.get("boostTargetTempC")), 0.01);
 
             HttpResponse<String> editCoolMode = postJson(http, base + "/api/vallox/mode-settings",
                     "{\"mode\":\"cooling\",\"fanSpeedPct\":60,\"targetTempC\":7.0}");

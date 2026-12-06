@@ -26,6 +26,9 @@ public final class CoolingService implements AutoCloseable {
     public static final int COOLING_DURATION_MINUTES = 25;
     public static final int COOLING_EXTEND_INCREMENT_MINUTES = 15;
     public static final int COOLING_MAX_MINUTES = 59;
+    public static final int BOOST_DURATION_MINUTES = 25;
+    public static final int BOOST_EXTEND_INCREMENT_MINUTES = 15;
+    public static final int BOOST_MAX_MINUTES = 59;
     public static final int DEFAULT_FIREPLACE_DURATION_MINUTES = 15;
     public static final int API_FIREPLACE_DURATION_MINUTES = 59;
     public static final int FIREPLACE_RENEW_THRESHOLD_MINUTES = 3;
@@ -57,6 +60,28 @@ public final class CoolingService implements AutoCloseable {
             m.put("indefinite", indefinite);
             m.put("buttonLabel", buttonLabel);
             m.put("disabledReasons", disabledReasons);
+            m.put("canExtend", canExtend);
+            m.put("extendMinutes", extendMinutes);
+            return m;
+        }
+    }
+
+    public record BoostStatus(
+            String state,
+            int remainingMinutes,
+            boolean indefinite,
+            String buttonLabel,
+            String disabledReason,
+            boolean canExtend,
+            int extendMinutes
+    ) {
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("state", state);
+            m.put("remainingMinutes", remainingMinutes);
+            m.put("indefinite", indefinite);
+            m.put("buttonLabel", buttonLabel);
+            m.put("disabledReason", disabledReason);
             m.put("canExtend", canExtend);
             m.put("extendMinutes", extendMinutes);
             return m;
@@ -160,6 +185,7 @@ public final class CoolingService implements AutoCloseable {
     public Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
     public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
     public boolean isFireplaceActive() { return gateway.isFireplaceActive(); }
+    public boolean isBoostActive() { return gateway.isBoostActive(); }
     public boolean isRunning() { return gateway.isCoolingRunning(); }
     public boolean isPlugPollingActive() { return fireplaceMonitor.isPlugPollingActive(); }
 
@@ -231,6 +257,66 @@ public final class CoolingService implements AutoCloseable {
         return coolingControl.extendCooling("UI");
     }
 
+    public BoostStatus startBoost() throws IOException {
+        boolean started = gateway.inLock(() -> {
+            BoostStatus current = evaluateBoost();
+            if (STATE_RUNNING.equals(current.state())) {
+                return false;
+            }
+            if (!STATE_ENABLED.equals(current.state())) {
+                throw new IllegalArgumentException(current.disabledReason() != null
+                        ? current.disabledReason()
+                        : "Vallox ventilation data is missing");
+            }
+            ValloxProtocol.ValloxData data = gateway.latestData();
+            gateway.capturePreviousProfileIfIdleLocked(data);
+            Map<Integer, Integer> writes = CoolingEvaluator.buildStartBoostWrites(data, BOOST_DURATION_MINUTES);
+            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+            gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
+                    String.format(java.util.Locale.ROOT,
+                            "UI: Start Boost %dmin (fan=%d%%, target=%.1f°C)",
+                            BOOST_DURATION_MINUTES,
+                            updated.boostSpeedPct(),
+                            updated.boostTargetTempC()));
+            gateway.recordReadEvent(updated);
+            return true;
+        });
+        if (started) {
+            onStateChanged.run();
+        }
+        return evaluateBoost();
+    }
+
+    public BoostStatus extendBoost() throws IOException {
+        boolean extended = gateway.inLock(() -> {
+            BoostStatus current = evaluateBoost();
+            if (!STATE_RUNNING.equals(current.state())) {
+                throw new IllegalArgumentException("Boost is not currently running");
+            }
+            if (!current.canExtend() || current.extendMinutes() <= 0) {
+                throw new IllegalArgumentException(
+                        "Boost timer is already at maximum (" + BOOST_MAX_MINUTES + " min)");
+            }
+            int prevMinutes = current.remainingMinutes();
+            int addedMinutes = current.extendMinutes();
+            int targetMinutes = Math.min(BOOST_MAX_MINUTES, prevMinutes + addedMinutes);
+            ValloxProtocol.ValloxData data = gateway.latestData();
+            Map<Integer, Integer> writes = CoolingEvaluator.buildStartBoostWrites(data, targetMinutes);
+            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
+                    String.format(java.util.Locale.ROOT,
+                            "UI: Extend Boost +%dmin (%dmin -> %dmin)",
+                            addedMinutes, prevMinutes, targetMinutes));
+            gateway.recordReadEvent(updated);
+            return true;
+        });
+        if (extended) {
+            onStateChanged.run();
+        }
+        return evaluateBoost();
+    }
+
     CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
         return coolingControl.startCooling(durationMinutes, sourceLabel);
     }
@@ -287,22 +373,27 @@ public final class CoolingService implements AutoCloseable {
             gateway.setPreviousProfileHomeLocked(home);
             ValloxProtocol.ValloxData data = gateway.latestData();
             boolean stopExtra = data != null && data.extraTimerMinutes() > 0;
+            boolean stopBoost = data != null && data.isBoostActive();
             boolean stopFireplace = data != null && data.isFireplaceActive();
-            if (stopExtra || stopFireplace) {
+            if (stopExtra || stopBoost || stopFireplace) {
                 int targetState = home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
                 String profileName = home ? "Home" : "Away";
                 Map<Integer, Integer> writes = new LinkedHashMap<>();
+                java.util.List<String> stopped = new java.util.ArrayList<>(3);
                 if (stopExtra) {
                     writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+                    stopped.add("Cooling");
+                }
+                if (stopBoost) {
+                    writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
+                    stopped.add("Boost");
                 }
                 if (stopFireplace) {
                     writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+                    stopped.add("Fireplace");
                 }
                 writes.put(ValloxProtocol.A_CYC_STATE, targetState);
-                String stoppedLabel = (stopExtra && stopFireplace)
-                        ? "Cooling & Fireplace"
-                        : (stopExtra ? "Cooling" : "Fireplace");
-                gateway.writeAndRefreshLocked(writes, "Stop " + stoppedLabel + " -> " + profileName);
+                gateway.writeAndRefreshLocked(writes, "Stop " + String.join(" & ", stopped) + " -> " + profileName);
                 fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
                 return true;
             }
@@ -321,6 +412,10 @@ public final class CoolingService implements AutoCloseable {
 
     public CoolingStatus evaluate() {
         return coolingControl.evaluate();
+    }
+
+    public BoostStatus evaluateBoost() {
+        return CoolingEvaluator.evaluateBoost(gateway.latestData(), gateway.client().isConnected());
     }
 
     public FireplaceStatus evaluateFireplace() {

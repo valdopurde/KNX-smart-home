@@ -192,6 +192,16 @@ public final class WebServer implements AutoCloseable {
                 sendOk(ex, 200, status.toMap());
                 return true;
             }
+            case "/api/apartment/boost" -> {
+                CoolingService.BoostStatus status = controller.startVentilationBoost();
+                sendOk(ex, 200, status.toMap());
+                return true;
+            }
+            case "/api/apartment/boost/extend" -> {
+                CoolingService.BoostStatus status = controller.extendVentilationBoost();
+                sendOk(ex, 200, status.toMap());
+                return true;
+            }
             case "/api/apartment/fireplace" -> {
                 CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
                 sendOk(ex, 200, status.toMap());
@@ -308,6 +318,8 @@ public final class WebServer implements AutoCloseable {
             resp.put("homeTargetTempC", updated.homeTargetTempC());
             resp.put("awaySpeedPct", updated.awaySpeedPct());
             resp.put("awayTargetTempC", updated.awayTargetTempC());
+            resp.put("boostSpeedPct", updated.boostSpeedPct());
+            resp.put("boostTargetTempC", updated.boostTargetTempC());
             resp.put("extraExtractFanPct", updated.extraExtractFanPct());
             resp.put("extraSupplyFanPct", updated.extraSupplyFanPct());
             resp.put("extraTargetTempC", updated.extraTargetTempC());

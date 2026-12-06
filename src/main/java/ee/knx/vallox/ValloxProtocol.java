@@ -45,6 +45,7 @@ public final class ValloxProtocol {
     public static final int A_CYC_AWAY_AIR_TEMP_TARGET = 20502;
     public static final int A_CYC_HOME_SPEED_SETTING = 20507;
     public static final int A_CYC_HOME_AIR_TEMP_TARGET = 20508;
+    public static final int A_CYC_BOOST_SPEED_SETTING = 20513;
     public static final int A_CYC_BOOST_AIR_TEMP_TARGET = 20514;
     public static final int A_CYC_FIREPLACE_TIME = 20545;
     public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
@@ -92,6 +93,7 @@ public final class ValloxProtocol {
             int rhPct,
             int homeSpeedPct,
             int awaySpeedPct,
+            int boostSpeedPct,
             double homeTargetTempC,
             double awayTargetTempC,
             double boostTargetTempC,
@@ -129,6 +131,10 @@ public final class ValloxProtocol {
             return extraTimerMinutes == TIMER_INDEFINITE;
         }
 
+        public boolean isBoostActive() {
+            return boostTimerMinutes > 0;
+        }
+
         public boolean isBoostIndefinite() {
             return boostTimerMinutes == TIMER_INDEFINITE;
         }
@@ -156,6 +162,8 @@ public final class ValloxProtocol {
             int pct;
             if (extraTimerMinutes > 0) {
                 pct = (int) Math.round((extraExtractFanPct + extraSupplyFanPct) / 2.0);
+            } else if (boostTimerMinutes > 0) {
+                pct = fanSpeedPct;
             } else if (fireplaceTimerMinutes > 0) {
                 pct = (int) Math.round((fireplaceSupplyFanPct - fireplaceExtractFanPct) * 1.2);
             } else {
@@ -239,6 +247,7 @@ public final class ValloxProtocol {
                 readReg(words, A_CYC_RH_VALUE),
                 readReg(words, A_CYC_HOME_SPEED_SETTING),
                 readReg(words, A_CYC_AWAY_SPEED_SETTING),
+                readReg(words, A_CYC_BOOST_SPEED_SETTING),
                 centiKelvinToCelsius(readReg(words, A_CYC_HOME_AIR_TEMP_TARGET)),
                 centiKelvinToCelsius(readReg(words, A_CYC_AWAY_AIR_TEMP_TARGET)),
                 centiKelvinToCelsius(readReg(words, A_CYC_BOOST_AIR_TEMP_TARGET)),

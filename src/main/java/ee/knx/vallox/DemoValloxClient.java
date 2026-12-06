@@ -15,12 +15,15 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile String lastError = null;
     private volatile int state = ValloxProtocol.STATE_HOME;
     private volatile int extraTimerMinutes = 0;
+    private volatile int boostTimerMinutes = 0;
     private volatile int fireplaceTimerMinutes = 0;
     private volatile int cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
     private volatile int homeSpeedPct = 49;
     private volatile int awaySpeedPct = 15;
+    private volatile int boostSpeedPct = 74;
     private volatile double homeTargetTempC = 18.0;
     private volatile double awayTargetTempC = 18.0;
+    private volatile double boostTargetTempC = 15.0;
     private volatile double extraTargetTempC = 5.0;
     private volatile int extraExtractFanPct = 48;
     private volatile int extraSupplyFanPct = 48;
@@ -41,6 +44,8 @@ public final class DemoValloxClient implements ValloxClient {
         int effectiveFan;
         if (extraTimerMinutes > 0) {
             effectiveFan = (int) Math.round((extraExtractFanPct + extraSupplyFanPct) / 2.0);
+        } else if (boostTimerMinutes > 0) {
+            effectiveFan = boostSpeedPct;
         } else if (fireplaceTimerMinutes > 0) {
             effectiveFan = (int) Math.round((fireplaceExtractFanPct + fireplaceSupplyFanPct) / 2.0);
         } else {
@@ -50,7 +55,7 @@ public final class DemoValloxClient implements ValloxClient {
         return new ValloxProtocol.ValloxData(
                 state,
                 extraTimerMinutes,
-                0,
+                boostTimerMinutes,
                 fireplaceTimerMinutes,
                 cellState,
                 effectiveFan,
@@ -62,9 +67,10 @@ public final class DemoValloxClient implements ValloxClient {
                 52,
                 homeSpeedPct,
                 awaySpeedPct,
+                boostSpeedPct,
                 homeTargetTempC,
                 awayTargetTempC,
-                15.0,
+                boostTargetTempC,
                 extraTargetTempC,
                 extraExtractFanPct,
                 extraSupplyFanPct,
@@ -87,6 +93,8 @@ public final class DemoValloxClient implements ValloxClient {
                 this.cellState = this.extraTimerMinutes > 0
                         ? ValloxProtocol.CELL_BYPASS
                         : ValloxProtocol.CELL_HEAT_RECOVERY;
+            } else if (addr == ValloxProtocol.A_CYC_BOOST_TIMER) {
+                this.boostTimerMinutes = Math.max(0, val);
             } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIMER) {
                 this.fireplaceTimerMinutes = Math.max(0, val);
             } else if (addr == ValloxProtocol.A_CYC_STATE) {
@@ -97,10 +105,14 @@ public final class DemoValloxClient implements ValloxClient {
                 this.homeSpeedPct = val;
             } else if (addr == ValloxProtocol.A_CYC_AWAY_SPEED_SETTING) {
                 this.awaySpeedPct = val;
+            } else if (addr == ValloxProtocol.A_CYC_BOOST_SPEED_SETTING) {
+                this.boostSpeedPct = val;
             } else if (addr == ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET) {
                 this.homeTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
             } else if (addr == ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET) {
                 this.awayTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
+            } else if (addr == ValloxProtocol.A_CYC_BOOST_AIR_TEMP_TARGET) {
+                this.boostTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
             } else if (addr == ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET) {
                 this.extraTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
             } else if (addr == ValloxProtocol.A_CYC_EXTRA_EXTR_FAN) {
@@ -126,6 +138,10 @@ public final class DemoValloxClient implements ValloxClient {
             if (extraTimerMinutes == 0) {
                 cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
             }
+            changed = true;
+        }
+        if (boostTimerMinutes > 0 && boostTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
+            boostTimerMinutes--;
             changed = true;
         }
         if (fireplaceTimerMinutes > 0 && fireplaceTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {

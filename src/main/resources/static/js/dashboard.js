@@ -26,10 +26,12 @@ async function setVentilationMode(home) {
   ventActionInFlight = true;
   const modeLabel = home ? "Home" : "Away";
   const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
+  const wasBoost = getStateRef()?.apartment?.boost?.state === "RUNNING";
   const wasFireplace = getStateRef()?.apartment?.fireplace?.state === "RUNNING";
   try {
     await apiPost("/api/apartment/ventilation", { home });
     if (wasCooling) toast(`Stopped Cooling & set Ventilation to ${modeLabel}`);
+    else if (wasBoost) toast(`Stopped Boost & set Ventilation to ${modeLabel}`);
     else if (wasFireplace) toast(`Stopped Fireplace & set Ventilation to ${modeLabel}`);
     else toast(`Ventilation set to ${modeLabel} (5/0/3)`);
   } catch (e) {
@@ -65,6 +67,41 @@ export function initDashboard(getState) {
 
   $("btn-vent-home").addEventListener("click", () => setVentilationMode(true));
   $("btn-vent-away").addEventListener("click", () => setVentilationMode(false));
+
+  $("btn-vent-boost")?.addEventListener("click", async () => {
+    if (ventActionInFlight) return;
+    const boost = getStateRef()?.apartment?.boost;
+    const bState = boost?.state || "DISABLED";
+    if (bState === "RUNNING") {
+      if (!boost?.canExtend || !(boost?.extendMinutes > 0)) {
+        return;
+      }
+      ventActionInFlight = true;
+      const added = boost.extendMinutes;
+      try {
+        const res = await apiPost("/api/apartment/boost/extend", {});
+        toast(`Extended Boost +${added}min (${res.remainingMinutes}min left)`);
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        ventActionInFlight = false;
+      }
+      return;
+    }
+    if (bState !== "ENABLED") {
+      toast(`Boost disabled: ${boost?.disabledReason || "Vallox ventilation data is missing"}`, "err");
+      return;
+    }
+    ventActionInFlight = true;
+    try {
+      const res = await apiPost("/api/apartment/boost", {});
+      toast(`Started Boost ${res.remainingMinutes || 25}min on Vallox`);
+    } catch (e) {
+      toast(e.message, "err");
+    } finally {
+      ventActionInFlight = false;
+    }
+  });
 
   $("btn-vent-cooling").addEventListener("click", async () => {
     if (ventActionInFlight) return;
@@ -140,6 +177,15 @@ export function renderApartment(apt) {
     buttonLabel: "Cooling 25min",
     disabledReasons: []
   };
+  const boost = apt.boost || {
+    state: "DISABLED",
+    remainingMinutes: 0,
+    indefinite: false,
+    buttonLabel: "Boost 25min",
+    disabledReason: "Vallox ventilation data is missing",
+    canExtend: false,
+    extendMinutes: 0
+  };
   const fireplace = apt.fireplace || {
     state: "DISABLED",
     remainingMinutes: 0,
@@ -148,7 +194,8 @@ export function renderApartment(apt) {
     disabledReason: "Vallox ventilation data is missing"
   };
   const isCoolingRunning = cooling.state === "RUNNING";
-  const isFireplaceRunning = !isCoolingRunning && fireplace.state === "RUNNING";
+  const isBoostRunning = !isCoolingRunning && boost.state === "RUNNING";
+  const isFireplaceRunning = !isCoolingRunning && !isBoostRunning && fireplace.state === "RUNNING";
 
   const ventCard = $("vent-card");
   if (ventCard) {
@@ -169,6 +216,9 @@ export function renderApartment(apt) {
   if (isCoolingRunning) {
     const coolIndef = Boolean(cooling.indefinite) || cooling.remainingMinutes === 65535;
     setPill(ventPill, "pill-cool", coolIndef ? "🌬️ Cooling" : `🌬️ Cooling · ${cooling.remainingMinutes}m`);
+  } else if (isBoostRunning) {
+    const boostIndef = Boolean(boost.indefinite) || boost.remainingMinutes === 65535;
+    setPill(ventPill, "pill-boost", boostIndef ? "⚡ Boost" : `⚡ Boost · ${boost.remainingMinutes}m`);
   } else if (isFireplaceRunning) {
     const fpIndef = Boolean(fireplace.indefinite) || fireplace.remainingMinutes === 65535;
     const fpLabel = fpIndef ? "🔥 Fireplace" : `🔥 Fireplace · ${fireplace.remainingMinutes}m`;
@@ -180,8 +230,18 @@ export function renderApartment(apt) {
   } else {
     setPill(ventPill, "pill-muted", "Unknown");
   }
-  $("btn-vent-home").className = "seg-btn" + (!isCoolingRunning && !isFireplaceRunning && apt.ventilationHome === true ? " active-home" : "");
-  $("btn-vent-away").className = "seg-btn" + (!isCoolingRunning && !isFireplaceRunning && apt.ventilationHome === false ? " active-away" : "");
+  const hasOverride = isCoolingRunning || isBoostRunning || isFireplaceRunning;
+  $("btn-vent-home").className = "seg-btn" + (!hasOverride && apt.ventilationHome === true ? " active-home" : "");
+  $("btn-vent-away").className = "seg-btn" + (!hasOverride && apt.ventilationHome === false ? " active-away" : "");
+
+  renderVentActionBtn($("btn-vent-boost"), {
+    isRunning: isBoostRunning,
+    isPressableWhileRunning: isBoostRunning && Boolean(boost.canExtend) && (boost.extendMinutes || 0) > 0,
+    isEnabled: boost.state === "ENABLED",
+    label: boost.buttonLabel || "Boost 25min",
+    activeClass: "active-boost",
+    tooltipText: `Boost disabled:\n• ${boost.disabledReason || "Vallox ventilation data is missing"}`
+  });
 
   const coolingReasons = cooling.disabledReasons?.length
     ? cooling.disabledReasons.map((r) => `• ${r}`).join("\n")

@@ -21,6 +21,15 @@ export const MODE_DEFS = [
     ]
   },
   {
+    id: "boost",
+    title: "Boost Mode",
+    subtitle: "Registers 20513 (fan) · 20514 (target)",
+    fields: [
+      { key: "fanSpeedPct", liveKey: "boostSpeedPct", label: "Fan Speed (Extract & Supply)", unit: "%", min: 10, max: 100, step: 1, ticks: ["10%", "55%", "100%"] },
+      { key: "targetTempC", liveKey: "boostTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 0.5, decimals: 1, ticks: ["5°", "12°", "18°"] }
+    ]
+  },
+  {
     id: "cooling",
     title: "Cooling Profile",
     subtitle: "EXTRA registers 20494 & 20495 (fans) · 20493 (target)",

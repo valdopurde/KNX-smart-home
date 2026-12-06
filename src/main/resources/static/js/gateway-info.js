@@ -41,7 +41,8 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     .join("");
 
   const isCooling = (vallox.extraTimerMinutes || 0) > 0;
-  const isFireplace = !isCooling && Boolean(vallox.fireplaceActive);
+  const isBoost = !isCooling && (Boolean(vallox.boostActive) || (vallox.boostTimerMinutes || 0) > 0);
+  const isFireplace = !isCooling && !isBoost && Boolean(vallox.fireplaceActive);
 
   // Shelly Smart Plug box (always displayed)
   const shellyUrl = shelly.url || vallox.smartPlugUrl || "—";
@@ -112,8 +113,8 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
   const fmtPct = (v) => (typeof v === "number" ? `${v} %` : "—");
   const isAwayBase = vallox.state === 1;
-  const isHomeActive = !isCooling && !isFireplace && vallox.state === 0;
-  const isAwayActive = !isCooling && !isFireplace && isAwayBase;
+  const isHomeActive = !isCooling && !isBoost && !isFireplace && vallox.state === 0;
+  const isAwayActive = !isCooling && !isBoost && !isFireplace && isAwayBase;
 
   const heaterText = vallox.heaterOn === true ? "Heating ON" : (vallox.heaterOn === false ? "Idle" : "—");
   const generalItems = [
@@ -159,6 +160,19 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
       extractFan: fmtPct(vallox.awaySpeedPct),
       supplyFan: fmtPct(vallox.awaySpeedPct),
       targetTemp: fmtDeg(vallox.awayTargetTempC)
+    },
+    {
+      title: "Boost Mode",
+      active: isBoost,
+      badge: isBoost
+        ? (vallox.boostIndefinite || vallox.boostTimerMinutes === 65535
+          ? "Active"
+          : `Active · ${vallox.boostTimerMinutes}m`)
+        : null,
+      badgeCls: "pill-boost",
+      extractFan: fmtPct(vallox.boostSpeedPct),
+      supplyFan: fmtPct(vallox.boostSpeedPct),
+      targetTemp: fmtDeg(vallox.boostTargetTempC)
     },
     {
       title: "Cooling Profile",

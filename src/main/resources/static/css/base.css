@@ -18,6 +18,9 @@
   --cool: #06b6d4;
   --cool-soft: rgba(6, 182, 212, 0.16);
   --cool-border: rgba(6, 182, 212, 0.45);
+  --boost: #8b5cf6;
+  --boost-soft: rgba(139, 92, 246, 0.18);
+  --boost-border: rgba(139, 92, 246, 0.48);
   --fireplace: #f97316;
   --fireplace-soft: rgba(249, 115, 22, 0.18);
   --fireplace-border: rgba(249, 115, 22, 0.48);
@@ -47,6 +50,9 @@
   --cool: #0891b2;
   --cool-soft: rgba(8, 145, 178, 0.14);
   --cool-border: rgba(8, 145, 178, 0.42);
+  --boost: #7c3aed;
+  --boost-soft: rgba(124, 58, 237, 0.14);
+  --boost-border: rgba(124, 58, 237, 0.45);
   --fireplace: #ea580c;
   --fireplace-soft: rgba(234, 88, 12, 0.14);
   --fireplace-border: rgba(234, 88, 12, 0.45);
@@ -188,6 +194,12 @@ body {
   color: var(--cool);
   background: var(--cool-soft);
   border-color: var(--cool-border);
+}
+
+.pill-boost {
+  color: var(--boost);
+  background: var(--boost-soft);
+  border-color: var(--boost-border);
 }
 
 .pill-fireplace {

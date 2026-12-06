@@ -124,6 +124,11 @@ final class ValloxGatewayService {
         return data != null && data.isFireplaceActive();
     }
 
+    boolean isBoostActive() {
+        ValloxProtocol.ValloxData data = latestData();
+        return data != null && data.isBoostActive();
+    }
+
     boolean isCoolingRunning() {
         ValloxProtocol.ValloxData data = latestData();
         return data != null && data.extraTimerMinutes() > 0;
@@ -211,7 +216,7 @@ final class ValloxGatewayService {
             Double targetTempC
     ) throws IOException {
         if (mode == null || mode.isBlank()) {
-            throw new IllegalArgumentException("Field 'mode' is required (home, away, cooling, fireplace)");
+            throw new IllegalArgumentException("Field 'mode' is required (home, away, boost, cooling, fireplace)");
         }
         String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
         return inLock(() -> {
@@ -258,13 +263,13 @@ final class ValloxGatewayService {
     }
 
     void updatePreviousProfileIfIdleLocked(ValloxProtocol.ValloxData data) {
-        if (data != null && data.extraTimerMinutes() == 0 && !data.isFireplaceActive()) {
+        if (data != null && data.extraTimerMinutes() == 0 && !data.isBoostActive() && !data.isFireplaceActive()) {
             this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
         }
     }
 
     void capturePreviousProfileIfIdleLocked(ValloxProtocol.ValloxData data) {
-        if (data != null && data.extraTimerMinutes() == 0 && !data.isFireplaceActive()) {
+        if (data != null && data.extraTimerMinutes() == 0 && !data.isBoostActive() && !data.isFireplaceActive()) {
             this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
             return;
         }
@@ -295,6 +300,9 @@ final class ValloxGatewayService {
         String summary = CoolingEvaluator.formatProfileLabel(d)
                 + " · " + d.cellStateLabel()
                 + " · Extra=" + (d.isExtraIndefinite() ? "∞" : d.extraTimerMinutes() + "m")
+                + (d.isBoostActive()
+                        ? (" · Boost=" + (d.isBoostIndefinite() ? "∞" : d.boostTimerMinutes() + "m"))
+                        : "")
                 + (d.isFireplaceActive()
                         ? (" · Fp=" + (d.isFireplaceIndefinite() ? "∞" : d.fireplaceTimerMinutes() + "m"))
                         : "");

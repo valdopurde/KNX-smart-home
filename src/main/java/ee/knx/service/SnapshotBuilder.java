@@ -203,6 +203,9 @@ public final class SnapshotBuilder {
                 vallox.put("profile", CoolingEvaluator.formatProfileLabel(vd));
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
                 vallox.put("extraIndefinite", vd.isExtraIndefinite());
+                vallox.put("boostTimerMinutes", vd.boostTimerMinutes());
+                vallox.put("boostIndefinite", vd.isBoostIndefinite());
+                vallox.put("boostActive", vd.isBoostActive());
                 vallox.put("fireplaceTimerMinutes", vd.fireplaceTimerMinutes());
                 vallox.put("fireplaceIndefinite", vd.isFireplaceIndefinite());
                 vallox.put("fireplaceActive", vd.isFireplaceActive());
@@ -223,8 +226,10 @@ public final class SnapshotBuilder {
                 vallox.put("targetTempC", vd.activeTargetTempC());
                 vallox.put("homeSpeedPct", vd.homeSpeedPct());
                 vallox.put("awaySpeedPct", vd.awaySpeedPct());
+                vallox.put("boostSpeedPct", vd.boostSpeedPct());
                 vallox.put("homeTargetTempC", vd.homeTargetTempC());
                 vallox.put("awayTargetTempC", vd.awayTargetTempC());
+                vallox.put("boostTargetTempC", vd.boostTargetTempC());
                 vallox.put("extraTargetTempC", vd.extraTargetTempC());
                 vallox.put("extraExtractFanPct", vd.extraExtractFanPct());
                 vallox.put("extraSupplyFanPct", vd.extraSupplyFanPct());
@@ -300,6 +305,7 @@ public final class SnapshotBuilder {
                 ventHeating = vd.isHeaterOn();
             }
             m.put("cooling", coolingService.evaluate().toMap());
+            m.put("boost", coolingService.evaluateBoost().toMap());
             m.put("fireplace", coolingService.evaluateFireplace().toMap());
         }
         m.put("ventilationHeating", ventHeating);

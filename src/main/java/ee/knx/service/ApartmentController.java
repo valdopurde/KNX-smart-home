@@ -509,6 +509,18 @@ public final class ApartmentController implements AutoCloseable {
         return st;
     }
 
+    public CoolingService.BoostStatus startVentilationBoost() throws IOException {
+        CoolingService.BoostStatus st = coolingService.startBoost();
+        broadcastStateImmediate();
+        return st;
+    }
+
+    public CoolingService.BoostStatus extendVentilationBoost() throws IOException {
+        CoolingService.BoostStatus st = coolingService.extendBoost();
+        broadcastStateImmediate();
+        return st;
+    }
+
     public CoolingService.FireplaceStatus startVentilationFireplace() throws IOException {
         CoolingService.FireplaceStatus st = coolingService.startFireplace();
         broadcastStateImmediate();

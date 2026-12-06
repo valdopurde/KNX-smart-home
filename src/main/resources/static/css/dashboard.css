@@ -28,8 +28,8 @@
   border: 1px solid var(--border);
 }
 
-.segmented.segmented-4 {
-  grid-template-columns: 0.78fr 0.78fr 1.44fr 1fr;
+.segmented.segmented-5 {
+  grid-template-columns: 0.72fr 0.72fr 1.25fr 1.25fr 0.95fr;
 }
 
 .seg-btn {
@@ -74,6 +74,25 @@
 }
 
 .seg-btn.active-cooling.is-pressable:active {
+  transform: scale(0.98);
+}
+
+.seg-btn.active-boost {
+  background: var(--boost);
+  color: #ffffff;
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-btn.active-boost.is-pressable {
+  cursor: pointer;
+}
+
+.seg-btn.active-boost.is-pressable:hover {
+  filter: brightness(1.1);
+}
+
+.seg-btn.active-boost.is-pressable:active {
   transform: scale(0.98);
 }
 
@@ -502,8 +521,11 @@
 }
 
 @media (max-width: 640px) {
-  .segmented.segmented-4 {
+  .segmented.segmented-5 {
     grid-template-columns: 1fr 1fr;
+  }
+  .segmented.segmented-5 #btn-vent-fireplace {
+    grid-column: 1 / -1;
   }
   .schedule-chart-wrap {
     height: 220px;
