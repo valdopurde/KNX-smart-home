@@ -48,6 +48,9 @@ class WebServerIntegrationTest {
             String uiHash = server.uiHash();
             assertNotNull(uiHash);
             assertTrue(uiHash.matches("[0-9a-f]{16}"), "Expected 16-char hex uiHash, got: " + uiHash);
+            String uiVersion = server.uiVersion();
+            assertNotNull(uiVersion);
+            assertTrue(uiVersion.matches("v\\d+(?:\\.\\d+)+"), "Expected version like v1.5, got: " + uiVersion);
             assertTrue(htmlResp.body().contains("<meta name=\"ui-version\" content=\"" + uiHash + "\">"));
             assertTrue(htmlResp.body().contains("/js/main.js?v=" + uiHash));
             assertFalse(htmlResp.body().contains("__UI_HASH__"));
@@ -493,6 +496,7 @@ class WebServerIntegrationTest {
                 assertNotNull(sseServer, "Initial SSE state must include server info");
                 assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
                 assertEquals(uiHash, sseServer.get("uiHash"), "Initial SSE state must include matching server.uiHash");
+                assertEquals(uiVersion, sseServer.get("uiVersion"), "Initial SSE state must include matching server.uiVersion");
                 Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
                 Map<String, Object> shelly = Json.asObject(sseConns.get("shelly"));
                 assertNotNull(shelly, "Connections must include shelly smart plug info");

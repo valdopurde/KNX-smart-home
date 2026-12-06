@@ -82,7 +82,7 @@ function renderState(nextState) {
   const shelly = mergedState.connections?.shelly || {};
   const server = mergedState.server || {};
 
-  uiUpdate.checkServerUiHash(server.uiHash);
+  uiUpdate.checkServerUiHash(server.uiHash, server.uiVersion);
   $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
 

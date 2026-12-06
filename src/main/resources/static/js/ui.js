@@ -269,6 +269,12 @@ export function normalizeUiHash(raw) {
   return trimmed;
 }
 
+export function normalizeUiVersion(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed || null;
+}
+
 export function shouldShowUiUpdate(clientHash, serverHash, dismissedHash = null) {
   const c = normalizeUiHash(clientHash);
   const s = normalizeUiHash(serverHash);
@@ -298,6 +304,8 @@ export function collectReloadAssetUrls(origin, resourceUrls = []) {
 
 export function initUiUpdateModal({ onBeforeReload } = {}) {
   const modal = $("modal-ui-update");
+  const versionWrapEl = $("ui-update-version-wrap");
+  const versionEl = $("ui-update-version");
   const reloadBtn = $("btn-reload-ui-update");
   const laterBtn = $("btn-later-ui-update");
   const closeBtn = $("btn-close-ui-update");
@@ -374,7 +382,7 @@ export function initUiUpdateModal({ onBeforeReload } = {}) {
   });
 
   return {
-    checkServerUiHash(rawServerHash) {
+    checkServerUiHash(rawServerHash, rawServerVersion = null) {
       const serverHash = normalizeUiHash(rawServerHash);
       if (!serverHash) return;
       latestServerHash = serverHash;
@@ -387,6 +395,16 @@ export function initUiUpdateModal({ onBeforeReload } = {}) {
         return;
       }
       if (shouldShowUiUpdate(clientHash, serverHash, dismissedHash)) {
+        const serverVersion = normalizeUiVersion(rawServerVersion);
+        if (versionWrapEl && versionEl) {
+          if (serverVersion) {
+            versionEl.textContent = serverVersion;
+            versionWrapEl.classList.remove("hidden");
+          } else {
+            versionEl.textContent = "";
+            versionWrapEl.classList.add("hidden");
+          }
+        }
         modal?.classList.remove("hidden");
       }
     }

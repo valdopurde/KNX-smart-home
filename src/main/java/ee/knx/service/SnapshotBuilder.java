@@ -60,6 +60,7 @@ public final class SnapshotBuilder {
     private final AppLog appLog;
     private final IntSupplier activeClientCountSupplier;
     private final Supplier<String> uiHashSupplier;
+    private final Supplier<String> uiVersionSupplier;
 
     SnapshotBuilder(
             AppConfig config,
@@ -76,7 +77,8 @@ public final class SnapshotBuilder {
             TelegramLog telegramLog,
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
-            Supplier<String> uiHashSupplier
+            Supplier<String> uiHashSupplier,
+            Supplier<String> uiVersionSupplier
     ) {
         this.config = config;
         this.states = states;
@@ -93,6 +95,7 @@ public final class SnapshotBuilder {
         this.appLog = appLog;
         this.activeClientCountSupplier = activeClientCountSupplier;
         this.uiHashSupplier = uiHashSupplier;
+        this.uiVersionSupplier = uiVersionSupplier;
     }
 
     public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
@@ -278,6 +281,10 @@ public final class SnapshotBuilder {
         String hash = uiHashSupplier != null ? uiHashSupplier.get() : null;
         if (hash != null && !hash.isBlank()) {
             server.put("uiHash", hash);
+        }
+        String version = uiVersionSupplier != null ? uiVersionSupplier.get() : null;
+        if (version != null && !version.isBlank()) {
+            server.put("uiVersion", version);
         }
         return server;
     }
