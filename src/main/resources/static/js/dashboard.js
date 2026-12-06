@@ -413,6 +413,7 @@ function updateRoomCard(card, room) {
 
   const isHeating = room.heating === true;
   card.classList.toggle("heating-on", isHeating);
+  card.classList.toggle("room-away", room.home === false);
 
   const heatPill = card.querySelector('[data-field="heatingPill"]');
   if (room.heating === true) {
