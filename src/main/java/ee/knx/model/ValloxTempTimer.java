@@ -1,5 +1,6 @@
 package ee.knx.model;
 
+import ee.knx.json.JsonObject;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.util.List;
@@ -9,6 +10,7 @@ import java.util.List;
  * (A_CYC_HOME_AIR_TEMP_TARGET 20508 & A_CYC_AWAY_AIR_TEMP_TARGET 20502, 5.0..18.0 °C).
  * Persisted locally in knx-state.json.
  */
+@JsonObject
 public record ValloxTempTimer(
         int id,
         String name,

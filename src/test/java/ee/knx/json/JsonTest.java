@@ -76,4 +76,132 @@ class JsonTest {
         assertEquals(Boolean.TRUE, Json.asBoolean(0.5));
         assertEquals("[1,2,3]", Json.stringify(new int[] {1, 2, 3}));
     }
+
+    private enum Mode { HOME, AWAY }
+
+    @JsonObject
+    private record SimpleDto(
+            String name,
+            int count,
+            boolean active,
+            Double optionalTemp,
+            List<String> tags,
+            @JsonIgnore String internalSecret
+    ) {
+        @JsonProperty("summary")
+        String summary() {
+            return name + ":" + count;
+        }
+    }
+
+    @JsonObject(omitNulls = true)
+    private record SparseDto(
+            @JsonProperty("ts") long epochSec,
+            Double value,
+            Mode mode,
+            SimpleDto nested
+    ) {}
+
+    @JsonObject
+    private record ValidatedDto(int port) {
+        ValidatedDto {
+            if (port < 1 || port > 65535) {
+                throw new IllegalArgumentException("Invalid port: " + port);
+            }
+        }
+    }
+
+    @JsonObject
+    private record DuplicateKeyDto(
+            String name,
+            @JsonProperty("name") String alias
+    ) {}
+
+    @JsonObject
+    private record BadMethodDto(String name) {
+        @JsonProperty("bad")
+        String bad(int arg) {
+            return name + arg;
+        }
+    }
+
+    private record PlainRecord(String x) {}
+
+    @Test
+    void serializesAndDeserializesJsonObjectRecords() {
+        SimpleDto dto = new SimpleDto("living", 3, true, null, List.of("mon", "tue"), "secret");
+        String json = Json.stringify(dto);
+        assertEquals(
+                "{\"name\":\"living\",\"count\":3,\"active\":true,\"optionalTemp\":null,\"tags\":[\"mon\",\"tue\"],\"summary\":\"living:3\"}",
+                json
+        );
+
+        SimpleDto parsed = Json.parse(json, SimpleDto.class);
+        assertEquals("living", parsed.name());
+        assertEquals(3, parsed.count());
+        assertTrue(parsed.active());
+        assertNull(parsed.optionalTemp());
+        assertEquals(List.of("mon", "tue"), parsed.tags());
+        assertNull(parsed.internalSecret(), "@JsonIgnore component must not be populated from JSON");
+
+        // toMap & asObject honor @JsonProperty, @JsonIgnore, and omitNulls
+        Map<String, Object> asMap = Json.toMap(dto);
+        assertFalse(asMap.containsKey("internalSecret"));
+        assertEquals("living:3", asMap.get("summary"));
+        assertEquals(asMap, Json.asObject(dto));
+
+        // omitNulls = true + @JsonProperty rename + nested @JsonObject + Enum
+        SparseDto sparse = new SparseDto(1700000000L, null, Mode.HOME, dto);
+        String sparseJson = Json.stringify(sparse);
+        assertFalse(sparseJson.contains("\"value\""), "omitNulls must skip null fields");
+        assertTrue(sparseJson.startsWith("{\"ts\":1700000000,\"mode\":\"HOME\",\"nested\":{"));
+
+        SparseDto roundTrip = Json.parse(sparseJson, SparseDto.class);
+        assertEquals(1700000000L, roundTrip.epochSec());
+        assertNull(roundTrip.value());
+        assertEquals(Mode.HOME, roundTrip.mode());
+        assertNotNull(roundTrip.nested());
+        assertEquals("living", roundTrip.nested().name());
+        assertEquals(List.of("mon", "tue"), roundTrip.nested().tags());
+
+        // toMap converts nested @JsonObject records too
+        Map<String, Object> sparseMap = Json.toMap(sparse);
+        assertFalse(sparseMap.containsKey("value"));
+        assertEquals(1700000000L, sparseMap.get("ts"));
+        assertEquals("living", Json.asObject(sparseMap.get("nested")).get("name"));
+    }
+
+    @Test
+    void validatesRecordDeserializationAndAnnotations() {
+        // Missing required primitive field fails fast
+        assertThrows(IllegalArgumentException.class, () -> Json.parse("{\"name\":\"x\"}", SimpleDto.class));
+
+        // Compact constructor validation exception propagates directly
+        IllegalArgumentException ctorErr = assertThrows(
+                IllegalArgumentException.class,
+                () -> Json.parse("{\"port\":70000}", ValidatedDto.class)
+        );
+        assertTrue(ctorErr.getMessage().contains("Invalid port"));
+        assertEquals(8080, Json.parse("{\"port\":8080}", ValidatedDto.class).port());
+
+        // Non-@JsonObject record is rejected by toMap/parse, and falls back to toString in stringify
+        PlainRecord plain = new PlainRecord("hi");
+        assertThrows(IllegalArgumentException.class, () -> Json.toMap(plain));
+        assertThrows(IllegalArgumentException.class, () -> Json.parse("{\"x\":\"hi\"}", PlainRecord.class));
+        assertNull(Json.asObject(plain));
+
+        // Misconfigured annotations fail fast
+        assertThrows(IllegalStateException.class, () -> Json.stringify(new DuplicateKeyDto("a", "b")));
+        assertThrows(IllegalStateException.class, () -> Json.stringify(new BadMethodDto("a")));
+    }
+
+    @Test
+    void supportsAsLongEdgeCases() {
+        assertNull(Json.asLong(null));
+        assertEquals(1700000000000L, Json.asLong(1700000000000L));
+        assertEquals(42L, Json.asLong(42));
+        assertEquals(99L, Json.asLong("99"));
+        assertThrows(IllegalArgumentException.class, () -> Json.asLong(12.5));
+        assertThrows(IllegalArgumentException.class, () -> Json.asLong("nope"));
+    }
 }

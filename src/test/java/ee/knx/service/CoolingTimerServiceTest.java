@@ -160,7 +160,7 @@ class CoolingTimerServiceTest {
             CoolingService.CoolingStatus indefStatus = cooling.evaluate();
             assertTrue(indefStatus.indefinite());
             assertEquals("Cooling", indefStatus.buttonLabel());
-            assertEquals(Boolean.TRUE, indefStatus.toMap().get("indefinite"));
+            assertEquals(Boolean.TRUE, ee.knx.json.Json.toMap(indefStatus).get("indefinite"));
         }
     }
 }

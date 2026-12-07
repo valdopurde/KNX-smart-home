@@ -386,8 +386,8 @@ class RoomTemperatureLogServiceTest {
         assertNotNull(d1);
         assertFalse(d1.fullSnapshot());
         assertEquals(1, d1.samples().size());
-        assertEquals(25.9, Json.asDouble(d1.samples().get(0).get("vannituba")), 0.01);
-        assertEquals(Boolean.TRUE, d1.samples().get(0).get("cellBypass"));
+        assertEquals(25.9, d1.samples().get(0).vannituba(), 0.01);
+        assertEquals(Boolean.TRUE, d1.samples().get(0).cellBypass());
 
         // Roll over across 2 new buckets before next flush -> delta contains strictly those 2 buckets
         long rev1 = d1.revision();

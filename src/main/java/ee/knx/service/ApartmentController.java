@@ -688,11 +688,11 @@ public final class ApartmentController implements AutoCloseable {
         long vxSeq = coolingService != null ? coolingService.eventLog().latestSeq() : 0L;
         long appSeq = AppLog.global().latestSeq();
 
-        List<Map<String, Object>> tg = telegramLog.recentMapsSince(sinceTgSeq);
-        List<Map<String, Object>> vx = coolingService != null
-                ? coolingService.eventLog().recentMapsSince(sinceVxSeq)
+        List<TelegramLog.TelegramRecord> tg = telegramLog.recentSince(sinceTgSeq);
+        List<ValloxEventLog.ValloxEventRecord> vx = coolingService != null
+                ? coolingService.eventLog().recentSince(sinceVxSeq)
                 : List.of();
-        List<Map<String, Object>> app = AppLog.global().recentMapsSince(sinceAppSeq);
+        List<AppLog.AppLogRecord> app = AppLog.global().recentSince(sinceAppSeq);
 
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("tgSeq", tgSeq);

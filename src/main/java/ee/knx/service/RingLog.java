@@ -52,11 +52,11 @@ final class RingLog<T> {
         }
     }
 
-    List<Map<String, Object>> recentMaps(Function<T, Map<String, Object>> mapper) {
-        return recentMapsSince(0L, mapper);
+    List<T> recent() {
+        return recentSince(0L);
     }
 
-    List<Map<String, Object>> recentMapsSince(long sinceSeq, Function<T, Map<String, Object>> mapper) {
+    List<T> recentSince(long sinceSeq) {
         synchronized (lock) {
             if (entries.isEmpty()) {
                 return List.of();
@@ -66,14 +66,30 @@ final class RingLog<T> {
             if (effectiveSince == seq) {
                 return List.of();
             }
-            List<Map<String, Object>> list = new ArrayList<>();
+            List<T> list = new ArrayList<>();
             for (Entry<T> entry : entries) {
                 if (entry.seq() <= effectiveSince) {
                     break;
                 }
-                list.add(mapper.apply(entry.value()));
+                list.add(entry.value());
             }
             return list;
         }
+    }
+
+    List<Map<String, Object>> recentMaps(Function<T, Map<String, Object>> mapper) {
+        return recentMapsSince(0L, mapper);
+    }
+
+    List<Map<String, Object>> recentMapsSince(long sinceSeq, Function<T, Map<String, Object>> mapper) {
+        List<T> items = recentSince(sinceSeq);
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> list = new ArrayList<>(items.size());
+        for (T item : items) {
+            list.add(mapper.apply(item));
+        }
+        return list;
     }
 }

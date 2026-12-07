@@ -27,7 +27,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -365,10 +364,10 @@ public final class StateStore implements AutoCloseable {
         root.put("savedAt", Instant.now().toString());
         root.put("busOnlyStates", cachedBusOnlyStates);
         if (!cachedCoolingTimers.isEmpty()) {
-            root.put("coolingTimers", serializeWeeklyTimers(cachedCoolingTimers, "durationMinutes", CoolingTimer::durationMinutes));
+            root.put("coolingTimers", cachedCoolingTimers);
         }
         if (!cachedValloxTempTimers.isEmpty()) {
-            root.put("valloxTempTimers", serializeWeeklyTimers(cachedValloxTempTimers, "targetTempC", ValloxTempTimer::targetTempC));
+            root.put("valloxTempTimers", cachedValloxTempTimers);
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));
@@ -380,24 +379,6 @@ public final class StateStore implements AutoCloseable {
             }
             return false;
         }
-    }
-
-    private static <T extends WeeklyTimer<T>> List<Map<String, Object>> serializeWeeklyTimers(
-            List<T> timers, String valueKey, Function<T, Object> valueExtractor
-    ) {
-        List<Map<String, Object>> list = new ArrayList<>(timers.size());
-        for (T t : timers) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", t.id());
-            m.put("name", t.name());
-            m.put("enabled", t.enabled());
-            m.put(valueKey, valueExtractor.apply(t));
-            m.put("daysOfWeek", t.daysOfWeek());
-            m.put("hour", t.hour());
-            m.put("minute", t.minute());
-            list.add(m);
-        }
-        return list;
     }
 
     private static List<CoolingTimer> parseCoolingTimers(Object raw) {

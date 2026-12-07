@@ -1,11 +1,14 @@
 package ee.knx.model;
 
+import ee.knx.json.JsonObject;
+
 import java.util.List;
 
 /**
  * Application-managed weekly Cooling timer (persisted in knx-state.json, triggered directly
  * against Vallox 096 MV L via A_CYC_EXTRA_TIMER without relying on KNX/BAOS timers).
  */
+@JsonObject
 public record CoolingTimer(
         int id,
         String name,

@@ -132,13 +132,13 @@ public final class SnapshotBuilder {
         root.put("coolingTimers", buildCoolingTimers());
         root.put("valloxTempTimers", buildValloxTempTimers());
         if (includeRoomTempLog) {
-            root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentMaps() : List.of());
+            root.put("roomTempLog", roomTempLogService != null ? roomTempLogService.recentSamples() : List.of());
         }
         root.put("timerTargets", buildTimerTargets());
         if (includeLogsAndGroupAddresses) {
-            root.put("telegrams", telegramLog.recentMaps());
-            root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recentMaps() : List.of());
-            root.put("appLogs", appLog != null ? appLog.recentMaps() : List.of());
+            root.put("telegrams", telegramLog.recent());
+            root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recent() : List.of());
+            root.put("appLogs", appLog != null ? appLog.recent() : List.of());
         }
         return root;
     }
@@ -318,9 +318,9 @@ public final class SnapshotBuilder {
             if (vd != null) {
                 ventHeating = vd.isHeaterOn();
             }
-            m.put("cooling", coolingService.evaluate().toMap());
-            m.put("boost", coolingService.evaluateBoost().toMap());
-            m.put("fireplace", coolingService.evaluateFireplace().toMap());
+            m.put("cooling", coolingService.evaluate());
+            m.put("boost", coolingService.evaluateBoost());
+            m.put("fireplace", coolingService.evaluateFireplace());
         }
         m.put("ventilationHeating", ventHeating);
         return m;

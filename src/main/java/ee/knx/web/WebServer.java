@@ -203,27 +203,27 @@ public final class WebServer implements AutoCloseable {
             }
             case "/api/apartment/cooling" -> {
                 CoolingService.CoolingStatus status = controller.startVentilationCooling();
-                sendOk(ex, 200, status.toMap());
+                sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/cooling/extend" -> {
                 CoolingService.CoolingStatus status = controller.extendVentilationCooling();
-                sendOk(ex, 200, status.toMap());
+                sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/boost" -> {
                 CoolingService.BoostStatus status = controller.startVentilationBoost();
-                sendOk(ex, 200, status.toMap());
+                sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/boost/extend" -> {
                 CoolingService.BoostStatus status = controller.extendVentilationBoost();
-                sendOk(ex, 200, status.toMap());
+                sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/fireplace" -> {
                 CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
-                sendOk(ex, 200, status.toMap());
+                sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/comfort" -> {
@@ -269,18 +269,18 @@ public final class WebServer implements AutoCloseable {
     private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
         if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
             CoolingService.FireplaceStatus status = controller.enableFireplaceFromApi();
-            Map<String, Object> resp = new LinkedHashMap<>(status.toMap());
+            Map<String, Object> resp = Json.toMap(status);
             resp.put("durationMinutes", CoolingService.API_FIREPLACE_DURATION_MINUTES);
             sendOk(ex, 200, resp);
             return true;
         }
         if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
             CoolingService.FireplaceStatus status = controller.disableFireplaceFromApi();
-            sendOk(ex, 200, status.toMap());
+            sendOk(ex, 200, status);
             return true;
         }
         if ("/api/fireplace".equals(path) && "GET".equals(method)) {
-            sendOk(ex, 200, controller.coolingService().evaluateFireplace().toMap());
+            sendOk(ex, 200, controller.coolingService().evaluateFireplace());
             return true;
         }
         if ("/api/fireplace".equals(path) && "POST".equals(method)) {
@@ -295,7 +295,7 @@ public final class WebServer implements AutoCloseable {
             CoolingService.FireplaceStatus status = enabled
                     ? controller.enableFireplaceFromApi()
                     : controller.disableFireplaceFromApi();
-            sendOk(ex, 200, status.toMap());
+            sendOk(ex, 200, status);
             return true;
         }
         return false;
@@ -814,6 +814,10 @@ public final class WebServer implements AutoCloseable {
             return Map.of();
         }
         return Json.parseObject(text);
+    }
+
+    private static void sendOk(HttpExchange ex, int status, Record body) {
+        sendOk(ex, status, Json.toMap(body));
     }
 
     private static void sendOk(HttpExchange ex, int status, Map<String, Object> body) {

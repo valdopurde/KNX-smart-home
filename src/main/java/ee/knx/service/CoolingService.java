@@ -1,5 +1,7 @@
 package ee.knx.service;
 
+import ee.knx.json.JsonObject;
+import ee.knx.json.JsonProperty;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
@@ -44,6 +46,7 @@ public final class CoolingService implements AutoCloseable {
     public static final String STATE_ENABLED = "ENABLED";
     public static final String STATE_RUNNING = "RUNNING";
 
+    @JsonObject
     public record CoolingStatus(
             String state,
             int remainingMinutes,
@@ -52,20 +55,9 @@ public final class CoolingService implements AutoCloseable {
             List<String> disabledReasons,
             boolean canExtend,
             int extendMinutes
-    ) {
-        public Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("state", state);
-            m.put("remainingMinutes", remainingMinutes);
-            m.put("indefinite", indefinite);
-            m.put("buttonLabel", buttonLabel);
-            m.put("disabledReasons", disabledReasons);
-            m.put("canExtend", canExtend);
-            m.put("extendMinutes", extendMinutes);
-            return m;
-        }
-    }
+    ) {}
 
+    @JsonObject
     public record BoostStatus(
             String state,
             int remainingMinutes,
@@ -74,20 +66,9 @@ public final class CoolingService implements AutoCloseable {
             String disabledReason,
             boolean canExtend,
             int extendMinutes
-    ) {
-        public Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("state", state);
-            m.put("remainingMinutes", remainingMinutes);
-            m.put("indefinite", indefinite);
-            m.put("buttonLabel", buttonLabel);
-            m.put("disabledReason", disabledReason);
-            m.put("canExtend", canExtend);
-            m.put("extendMinutes", extendMinutes);
-            return m;
-        }
-    }
+    ) {}
 
+    @JsonObject
     public record FireplaceStatus(
             String state,
             int remainingMinutes,
@@ -99,23 +80,9 @@ public final class CoolingService implements AutoCloseable {
             String lastPlugPollAt,
             String lastPlugError
     ) {
+        @JsonProperty("fireplaceActive")
         public boolean isActive() {
             return STATE_RUNNING.equals(state);
-        }
-
-        public Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("state", state);
-            m.put("fireplaceActive", isActive());
-            m.put("remainingMinutes", remainingMinutes);
-            m.put("indefinite", indefinite);
-            m.put("configuredMinutes", configuredMinutes);
-            m.put("buttonLabel", buttonLabel);
-            m.put("disabledReason", disabledReason);
-            m.put("lastPlugWatts", lastPlugWatts);
-            m.put("lastPlugPollAt", lastPlugPollAt);
-            m.put("lastPlugError", lastPlugError);
-            return m;
         }
     }
 

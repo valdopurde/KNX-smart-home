@@ -1,7 +1,9 @@
 package ee.knx.service;
 
+import ee.knx.json.Json;
+import ee.knx.json.JsonObject;
+
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -12,6 +14,7 @@ public final class ValloxEventLog {
 
     private static final int MAX_EVENTS = 100;
 
+    @JsonObject
     public record ValloxEventRecord(
             String time,
             long epochMs,
@@ -19,18 +22,7 @@ public final class ValloxEventLog {
             String command,
             String summary,
             String details
-    ) {
-        public Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("time", time);
-            m.put("epochMs", epochMs);
-            m.put("kind", kind);
-            m.put("command", command);
-            m.put("summary", summary);
-            m.put("details", details);
-            return m;
-        }
-    }
+    ) {}
 
     private final RingLog<ValloxEventRecord> ring = new RingLog<>(MAX_EVENTS);
 
@@ -52,11 +44,19 @@ public final class ValloxEventLog {
         return ring.latestSeq();
     }
 
+    public List<ValloxEventRecord> recent() {
+        return ring.recent();
+    }
+
+    public List<ValloxEventRecord> recentSince(long sinceSeq) {
+        return ring.recentSince(sinceSeq);
+    }
+
     public List<Map<String, Object>> recentMaps() {
-        return ring.recentMaps(ValloxEventRecord::toMap);
+        return ring.recentMaps(Json::toMap);
     }
 
     public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
-        return ring.recentMapsSince(sinceSeq, ValloxEventRecord::toMap);
+        return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 }

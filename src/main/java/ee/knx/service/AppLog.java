@@ -1,7 +1,9 @@
 package ee.knx.service;
 
+import ee.knx.json.Json;
+import ee.knx.json.JsonObject;
+
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -18,23 +20,14 @@ public final class AppLog {
     private static final int MAX_ENTRIES = 200;
     private static final AppLog GLOBAL = new AppLog();
 
+    @JsonObject
     public record AppLogRecord(
             String time,
             long epochMs,
             String level,
             String logger,
             String message
-    ) {
-        public Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("time", time);
-            m.put("epochMs", epochMs);
-            m.put("level", level);
-            m.put("logger", logger);
-            m.put("message", message);
-            return m;
-        }
-    }
+    ) {}
 
     private final RingLog<AppLogRecord> ring = new RingLog<>(MAX_ENTRIES);
     private final SimpleFormatter messageFormatter = new SimpleFormatter();
@@ -81,12 +74,20 @@ public final class AppLog {
         return ring.latestSeq();
     }
 
+    public List<AppLogRecord> recent() {
+        return ring.recent();
+    }
+
+    public List<AppLogRecord> recentSince(long sinceSeq) {
+        return ring.recentSince(sinceSeq);
+    }
+
     public List<Map<String, Object>> recentMaps() {
-        return ring.recentMaps(AppLogRecord::toMap);
+        return ring.recentMaps(Json::toMap);
     }
 
     public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
-        return ring.recentMapsSince(sinceSeq, AppLogRecord::toMap);
+        return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 
     public Handler createHandler() {
