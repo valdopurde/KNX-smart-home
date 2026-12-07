@@ -9,6 +9,7 @@ export const VALLOX_TEMP_MIN = 5.0;
 export const VALLOX_TEMP_MAX = 18.0;
 export const VALLOX_TEMP_DEFAULT = 18.0;
 export const VALLOX_TEMP_DP_KEY = "vallox-temp";
+export const VALLOX_TEMP_MAX_TIMERS = 2;
 
 export const TIMER_KINDS = {
   baos: {

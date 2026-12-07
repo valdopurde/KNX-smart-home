@@ -37,6 +37,7 @@ final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
     private final Supplier<List<T>> loadFn;
     private final Consumer<List<T>> saveFn;
     private final Runnable onStateChanged;
+    private final int maxTimers;
 
     private final Object lock = new Object();
     private volatile List<T> timers = List.of();
@@ -51,11 +52,23 @@ final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
             Consumer<List<T>> saveFn,
             Runnable onStateChanged
     ) {
+        this(entityLabel, log, loadFn, saveFn, onStateChanged, 0);
+    }
+
+    LocalWeeklyTimerService(
+            String entityLabel,
+            Logger log,
+            Supplier<List<T>> loadFn,
+            Consumer<List<T>> saveFn,
+            Runnable onStateChanged,
+            int maxTimers
+    ) {
         this.entityLabel = entityLabel;
         this.log = log;
         this.loadFn = loadFn;
         this.saveFn = saveFn;
         this.onStateChanged = onStateChanged;
+        this.maxTimers = maxTimers;
     }
 
     List<T> timers() {
@@ -85,6 +98,10 @@ final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
     int createTimer(IntFunction<T> factory) {
         int id;
         synchronized (lock) {
+            if (maxTimers > 0 && timers.size() >= maxTimers) {
+                throw new IllegalArgumentException(
+                        "Maximum of " + maxTimers + " " + entityLabel + "s allowed");
+            }
             advanceNextIdLocked(timers);
             id = nextId++;
             List<T> updated = new ArrayList<>(timers.size() + 1);

@@ -9,6 +9,7 @@ import {
   VALLOX_TEMP_DEFAULT,
   VALLOX_TEMP_DP_KEY,
   VALLOX_TEMP_MAX,
+  VALLOX_TEMP_MAX_TIMERS,
   VALLOX_TEMP_MIN
 } from "./timer-kinds.js";
 
@@ -83,6 +84,15 @@ function getAvailableDatapoints(target) {
   return dps;
 }
 
+function isValloxTempLimitReached() {
+  return editingTimerKind === null
+    && (getStateRef()?.valloxTempTimers || []).length >= VALLOX_TEMP_MAX_TIMERS;
+}
+
+function isDatapointOptionDisabled(dp) {
+  return dp?.kind === "valloxTemp" && isValloxTempLimitReached();
+}
+
 function getSelectedTimerTarget() {
   const targets = getTimerTargets();
   return targets.find((t) => t.roomId === addTimerRoomId) || targets[0];
@@ -92,7 +102,9 @@ function getSelectedTimerDatapoint() {
   const dps = getAvailableDatapoints(getSelectedTimerTarget());
   if (dps.length <= 1) return dps[0] || null;
   const selVal = $("timer-dp-select").value;
-  return dps.find((d) => getDatapointKey(d) === selVal) || dps[0];
+  return dps.find((d) => getDatapointKey(d) === selVal && !isDatapointOptionDisabled(d))
+    || dps.find((d) => !isDatapointOptionDisabled(d))
+    || dps[0];
 }
 
 function setAddTimerBoolValue(val) {
@@ -188,9 +200,13 @@ function updateAddTimerValueUI(presetValue = undefined) {
   }
 }
 
-function formatDpOptionLabel(dp) {
+function formatDpOptionLabel(dp, disabled = false) {
   if (dp.kind === "cooling") return `${escapeHtml(dp.label)} (Vallox · App Timer)`;
-  if (dp.kind === "valloxTemp") return `${escapeHtml(dp.label)} (App Timer)`;
+  if (dp.kind === "valloxTemp") {
+    return disabled
+      ? `${escapeHtml(dp.label)} (Max ${VALLOX_TEMP_MAX_TIMERS} reached)`
+      : `${escapeHtml(dp.label)} (App Timer)`;
+  }
   return `${escapeHtml(dp.label)} (DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)})`;
 }
 
@@ -219,10 +235,18 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
     staticEl.classList.add("hidden");
     selectEl.classList.remove("hidden");
     selectEl.innerHTML = dps
-      .map((dp) => `<option value="${escapeHtml(getDatapointKey(dp))}">${formatDpOptionLabel(dp)}</option>`)
+      .map((dp) => {
+        const disabled = isDatapointOptionDisabled(dp);
+        return `<option value="${escapeHtml(getDatapointKey(dp))}"${disabled ? " disabled" : ""}>${formatDpOptionLabel(dp, disabled)}</option>`;
+      })
       .join("");
-    if (presetDpKey != null && dps.some((dp) => getDatapointKey(dp) === String(presetDpKey))) {
+    if (presetDpKey != null && dps.some((dp) => getDatapointKey(dp) === String(presetDpKey) && !isDatapointOptionDisabled(dp))) {
       selectEl.value = String(presetDpKey);
+    } else {
+      const firstEnabled = dps.find((dp) => !isDatapointOptionDisabled(dp));
+      if (firstEnabled) {
+        selectEl.value = getDatapointKey(firstEnabled);
+      }
     }
   }
 
@@ -369,6 +393,9 @@ function buildValidatedSubmission(dp, name, days, hour, minute) {
     return { kind: "cooling", payload: { name, durationMinutes, days, hour, minute } };
   }
   if (dp.kind === "valloxTemp") {
+    if (isValloxTempLimitReached()) {
+      throw new Error(`Maximum of ${VALLOX_TEMP_MAX_TIMERS} Vallox Target Temp timers allowed`);
+    }
     let targetTemp = Number($("timer-temp-val").value);
     if (Number.isNaN(targetTemp) || targetTemp < VALLOX_TEMP_MIN || targetTemp > VALLOX_TEMP_MAX) {
       throw new Error(`Vallox target temp must be between ${VALLOX_TEMP_MIN.toFixed(1)} and ${VALLOX_TEMP_MAX.toFixed(1)} °C`);

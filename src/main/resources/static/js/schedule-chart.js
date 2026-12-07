@@ -484,7 +484,7 @@ export function renderScheduleChart(
 
   const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
   const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
-  const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides);
+  const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides, valloxTempTimers);
   const baseSig = JSON.stringify({
     W,
     H,
@@ -544,7 +544,7 @@ export function renderScheduleChart(
       ...valloxBuilt,
       tempSeries: { roomId: VALLOX_TARGET_ID, points: [], runs: [] },
       color: VALLOX_TARGET_COLOR,
-      hidden: resolveLegendHidden(VALLOX_TARGET_ID, rooms, legendHiddenOverrides)
+      hidden: resolveLegendHidden(VALLOX_TARGET_ID, rooms, legendHiddenOverrides, valloxTempTimers)
     });
   }
   scheduleSeriesCache = series;

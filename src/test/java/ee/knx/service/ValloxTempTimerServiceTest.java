@@ -95,6 +95,16 @@ class ValloxTempTimerServiceTest {
             svc.updateTimer(id, "Morning Warm", 17.0, List.of("thu"), 7, 30);
             assertEquals(17.0, svc.timers().get(0).targetTempC(), 0.01);
 
+            // Max 2 Vallox Target Temp timers allowed; editing existing while at 2 still succeeds
+            int id2 = svc.createTimer("Night Cool", 15.0, List.of("thu"), 22, 0);
+            assertEquals(2, svc.timers().size());
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.createTimer("Third Timer", 16.5, List.of("thu"), 14, 0));
+            svc.updateTimer(id2, "Night Cool Edited", 15.5, List.of("thu"), 22, 30);
+            assertEquals(15.5, svc.timers().get(1).targetTempC(), 0.01);
+            svc.deleteTimer(id2);
+            assertEquals(1, svc.timers().size());
+
             // Wrong day -> does not fire (stays at default 18.0)
             svc.checkAndTriggerDueTimers(ZonedDateTime.of(2026, 11, 25, 7, 30, 0, 0, ZoneId.of("UTC")));
             assertEquals(18.0, vallox.readTables().homeTargetTempC(), 0.01);

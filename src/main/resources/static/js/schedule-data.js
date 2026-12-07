@@ -24,22 +24,32 @@ export function isRoomHiddenByDefault(room) {
   return room?.home === false;
 }
 
-export function resolveLegendHidden(toggleId, rooms, overrides) {
+export function isValloxTargetHiddenByDefault(valloxTempTimers) {
+  return !Array.isArray(valloxTempTimers) || !valloxTempTimers.some((t) => t && t.enabled === true);
+}
+
+export function resolveLegendHidden(toggleId, rooms, overrides, valloxTempTimers = []) {
   if (overrides && overrides.has(toggleId)) {
     return Boolean(overrides.get(toggleId));
+  }
+  if (toggleId === VALLOX_TARGET_ID) {
+    return isValloxTargetHiddenByDefault(valloxTempTimers);
   }
   const room = Array.isArray(rooms) ? rooms.find((r) => r && r.id === toggleId) : null;
   return isRoomHiddenByDefault(room);
 }
 
-export function collectHiddenLegendIds(rooms, overrides) {
+export function collectHiddenLegendIds(rooms, overrides, valloxTempTimers = []) {
   const hidden = new Set();
   if (Array.isArray(rooms)) {
     for (const r of rooms) {
-      if (r && r.id && resolveLegendHidden(r.id, rooms, overrides)) {
+      if (r && r.id && resolveLegendHidden(r.id, rooms, overrides, valloxTempTimers)) {
         hidden.add(r.id);
       }
     }
+  }
+  if (resolveLegendHidden(VALLOX_TARGET_ID, rooms, overrides, valloxTempTimers)) {
+    hidden.add(VALLOX_TARGET_ID);
   }
   if (overrides) {
     for (const [id, isHidden] of overrides.entries()) {

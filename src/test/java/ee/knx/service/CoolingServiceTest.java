@@ -850,6 +850,33 @@ class CoolingServiceTest {
             svc.pingSmartPlug();
             assertTrue(svc.isPlugConnected());
             assertNull(svc.lastPlugError());
+
+            // Starting Fireplace via API (/api/fireplace/on) after a failed ping marks Shelly connected immediately
+            plug.setError(new java.io.IOException("Brief Wi-Fi hiccup"));
+            svc.pingSmartPlug();
+            assertFalse(svc.isPlugConnected());
+            assertNotNull(svc.lastPlugError());
+
+            svc.startFireplaceFromApi();
+            assertTrue(svc.isPlugConnected(), "API Fireplace trigger from Shelly must immediately mark Shelly connected");
+            assertNull(svc.lastPlugError());
+            assertTrue(svc.isFireplaceActive());
+            svc.stopFireplaceFromApi();
+
+            // Startup/external Fireplace while disconnected: passive ping still probes and marks connected without stopping Fireplace
+            plug.setError(new java.io.IOException("Offline before start"));
+            svc.pingSmartPlug();
+            assertFalse(svc.isPlugConnected());
+            plug.setPowerWatts(2.4); // below 100W, passive ping must NOT exit Fireplace
+            vallox.writeRegisters(Map.of(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 15));
+            svc.pollQuietly();
+            assertTrue(svc.isPlugPollingActive());
+            assertFalse(svc.isPlugConnected());
+
+            svc.pingSmartPlug();
+            assertTrue(svc.isPlugConnected(), "Passive ping must still recover disconnected state during active polling");
+            assertNull(svc.lastPlugError());
+            assertTrue(svc.isFireplaceActive(), "Passive ping must not exit Fireplace");
         }
     }
 

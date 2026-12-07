@@ -19,6 +19,7 @@ import {
   fanPctToY,
   fmtMinutes,
   isRoomHiddenByDefault,
+  isValloxTargetHiddenByDefault,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
   loggedFanPctAtMinute,
@@ -426,16 +427,27 @@ describe("schedule-chart pure scheduling logic", () => {
     ];
     const overrides = new Map();
 
+    const activeVxTimers = [{ id: 1, enabled: true, targetTempC: 16.0, hour: 22, minute: 0, daysOfWeek: ["mon"] }];
+    const disabledVxTimers = [{ id: 1, enabled: false, targetTempC: 16.0, hour: 22, minute: 0, daysOfWeek: ["mon"] }];
+
     // Defaults: Home -> visible, Away -> hidden, unknown -> visible, non-room series -> visible
     assert.equal(isRoomHiddenByDefault(rooms[0]), false);
     assert.equal(isRoomHiddenByDefault(rooms[1]), true);
     assert.equal(isRoomHiddenByDefault(rooms[2]), false);
-    assert.equal(resolveLegendHidden("vannituba", rooms, overrides), false);
-    assert.equal(resolveLegendHidden("elutuba", rooms, overrides), true);
-    assert.equal(resolveLegendHidden("magamistuba", rooms, overrides), false);
-    assert.equal(resolveLegendHidden("vallox-target", rooms, overrides), false);
-    assert.equal(resolveLegendHidden("actual-temps", rooms, overrides), false);
-    assert.deepEqual(collectHiddenLegendIds(rooms, overrides), ["elutuba"]);
+    assert.equal(isValloxTargetHiddenByDefault([]), true);
+    assert.equal(isValloxTargetHiddenByDefault(disabledVxTimers), true);
+    assert.equal(isValloxTargetHiddenByDefault(activeVxTimers), false);
+
+    assert.equal(resolveLegendHidden("vannituba", rooms, overrides, activeVxTimers), false);
+    assert.equal(resolveLegendHidden("elutuba", rooms, overrides, activeVxTimers), true);
+    assert.equal(resolveLegendHidden("magamistuba", rooms, overrides, activeVxTimers), false);
+    assert.equal(resolveLegendHidden("vallox-target", rooms, overrides, activeVxTimers), false);
+    assert.equal(resolveLegendHidden("vallox-target", rooms, overrides, []), true);
+    assert.equal(resolveLegendHidden("vallox-target", rooms, overrides, disabledVxTimers), true);
+    assert.equal(resolveLegendHidden("actual-temps", rooms, overrides, activeVxTimers), false);
+    assert.deepEqual(collectHiddenLegendIds(rooms, overrides, activeVxTimers), ["elutuba"]);
+    assert.deepEqual(collectHiddenLegendIds(rooms, overrides, []), ["elutuba", "vallox-target"]);
+    assert.deepEqual(collectHiddenLegendIds(rooms, overrides, disabledVxTimers), ["elutuba", "vallox-target"]);
 
     // Live transition when user has NOT manually toggled a room:
     // magamistuba resolves from null -> false (Away) -> becomes hidden automatically
@@ -444,17 +456,19 @@ describe("schedule-chart pure scheduling logic", () => {
       { id: "elutuba", name: "Elutuba", home: true },
       { id: "magamistuba", name: "Magamistuba", home: false }
     ];
-    assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides), ["magamistuba"]);
+    assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides, activeVxTimers), ["magamistuba"]);
 
-    // Manual override: user clicks Away room to show it, and clicks Home room to hide it
+    // Manual override: user clicks Away room or disabled Vallox Target to show it, and clicks Home room to hide it
     overrides.set("magamistuba", false);
     overrides.set("vannituba", true);
     overrides.set("cooling", true);
-    assert.equal(resolveLegendHidden("magamistuba", updatedRooms, overrides), false);
-    assert.equal(resolveLegendHidden("vannituba", updatedRooms, overrides), true);
-    assert.equal(resolveLegendHidden("cooling", updatedRooms, overrides), true);
-    assert.equal(resolveLegendHidden(FAN_PCT_ID, updatedRooms, overrides), false);
-    assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides), ["cooling", "vannituba"]);
+    overrides.set("vallox-target", false);
+    assert.equal(resolveLegendHidden("magamistuba", updatedRooms, overrides, disabledVxTimers), false);
+    assert.equal(resolveLegendHidden("vannituba", updatedRooms, overrides, disabledVxTimers), true);
+    assert.equal(resolveLegendHidden("cooling", updatedRooms, overrides, disabledVxTimers), true);
+    assert.equal(resolveLegendHidden("vallox-target", updatedRooms, overrides, disabledVxTimers), false);
+    assert.equal(resolveLegendHidden(FAN_PCT_ID, updatedRooms, overrides, disabledVxTimers), false);
+    assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides, disabledVxTimers), ["cooling", "vannituba"]);
   });
 
   it("builds 10-minute Fan % series, splits outage gaps, builds % polyline, and resolves hover point", () => {

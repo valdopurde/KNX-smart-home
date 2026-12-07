@@ -17,6 +17,8 @@ public final class ValloxTempTimerService {
 
     private static final Logger LOG = Logger.getLogger(ValloxTempTimerService.class.getName());
 
+    public static final int MAX_TIMERS = 2;
+
     public record TriggerResult(Instant triggeredAt, boolean applied, String message) {}
 
     private final CoolingService coolingService;
@@ -33,7 +35,8 @@ public final class ValloxTempTimerService {
                 LOG,
                 stateStore::loadValloxTempTimers,
                 stateStore::saveValloxTempTimers,
-                onStateChanged
+                onStateChanged,
+                MAX_TIMERS
         );
     }
 

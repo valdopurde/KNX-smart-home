@@ -373,10 +373,23 @@ class WebServerIntegrationTest {
             assertEquals(400, postJson(http, base + "/api/vallox/mode-settings",
                     "{\"mode\":\"home\",\"fanSpeedPct\":5}").statusCode());
 
+            // Demo starts with 2 Vallox Target Temp timers -> creating a 3rd is rejected with 400
+            assertEquals(400, postJson(http, base + "/api/vallox-temp-timers",
+                    "{\"name\":\"Vallox Third\",\"targetTemp\":16.0,\"days\":[\"mon\"],\"hour\":14,\"minute\":0}").statusCode());
+
+            // Deleting one demo timer frees a slot (max 2) so a new one can be created, edited, toggled, and deleted
+            assertEquals(200, http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/vallox-temp-timers/2")).DELETE().build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode());
+
             HttpResponse<String> createVxTimer = postJson(http, base + "/api/vallox-temp-timers",
                     "{\"name\":\"Vallox Evening\",\"targetTemp\":16.0,\"days\":[\"mon\",\"fri\"],\"hour\":21,\"minute\":45}");
             assertEquals(201, createVxTimer.statusCode());
             int vxTimerId = Json.asInt(Json.parseObject(createVxTimer.body()).get("id"));
+
+            // Now back at 2 -> another create is rejected with 400, while editing existing succeeds
+            assertEquals(400, postJson(http, base + "/api/vallox-temp-timers",
+                    "{\"name\":\"Vallox Overflow\",\"targetTemp\":16.0,\"days\":[\"mon\"],\"hour\":15,\"minute\":0}").statusCode());
 
             assertEquals(200, postJson(http, base + "/api/vallox-temp-timers/" + vxTimerId + "/enabled",
                     "{\"enabled\":false}").statusCode());
