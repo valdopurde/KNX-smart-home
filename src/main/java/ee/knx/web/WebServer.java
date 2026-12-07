@@ -24,8 +24,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Lightweight embedded Java 21 HTTP server using virtual threads.
@@ -35,8 +33,6 @@ public final class WebServer implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(WebServer.class.getName());
     private static final int MAX_JSON_BODY_BYTES = 64 * 1024;
-    private static final Pattern UI_VERSION_PATTERN = Pattern.compile(
-            "class=\"subtitle\"[^>]*>[^<]*?\\b(v\\d+(?:\\.\\d+)+)\\b");
     private static final Set<String> STATIC_ALLOWLIST = Set.of(
             "/index.html",
             "/favicon.svg",
@@ -58,7 +54,7 @@ public final class WebServer implements AutoCloseable {
     );
 
     private record CachedAsset(byte[] bytes, String contentType, String etag) {}
-    private record StaticAssetsBundle(Map<String, CachedAsset> assets, String uiHash, String uiVersion) {}
+    private record StaticAssetsBundle(Map<String, CachedAsset> assets, String uiHash) {}
 
     private final HttpServer server;
     private final ExecutorService executor;
@@ -66,7 +62,6 @@ public final class WebServer implements AutoCloseable {
     private final SseHub sseHub;
     private final Map<String, CachedAsset> staticAssets;
     private final String uiHash;
-    private final String uiVersion;
 
     public WebServer(String bindAddress, int port, ApartmentController controller, SseHub sseHub) throws IOException {
         this.controller = controller;
@@ -74,8 +69,7 @@ public final class WebServer implements AutoCloseable {
         StaticAssetsBundle bundle = loadStaticAssets();
         this.staticAssets = bundle.assets();
         this.uiHash = bundle.uiHash();
-        this.uiVersion = bundle.uiVersion();
-        this.controller.setUiInfo(this.uiHash, this.uiVersion);
+        this.controller.setUiHash(this.uiHash);
         this.server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         this.server.setExecutor(executor);
@@ -86,10 +80,6 @@ public final class WebServer implements AutoCloseable {
 
     public String uiHash() {
         return uiHash;
-    }
-
-    public String uiVersion() {
-        return uiVersion;
     }
 
     public void start() {
@@ -704,7 +694,6 @@ public final class WebServer implements AutoCloseable {
             }
         }
         String uiHash = HexFormat.of().formatHex(bundleDigest.digest(), 0, 8);
-        String uiVersion = extractUiVersion(rawByPath.get("/index.html"));
 
         Map<String, CachedAsset> map = new LinkedHashMap<>();
         for (Map.Entry<String, byte[]> entry : rawByPath.entrySet()) {
@@ -717,16 +706,7 @@ public final class WebServer implements AutoCloseable {
             String etag = "\"" + HexFormat.of().formatHex(hash, 0, 8) + "\"";
             map.put(path, new CachedAsset(bytes, contentTypeFor(path), etag));
         }
-        return new StaticAssetsBundle(Map.copyOf(map), uiHash, uiVersion);
-    }
-
-    static String extractUiVersion(byte[] rawIndexHtml) {
-        if (rawIndexHtml == null || rawIndexHtml.length == 0) {
-            return null;
-        }
-        String html = new String(rawIndexHtml, StandardCharsets.UTF_8);
-        Matcher m = UI_VERSION_PATTERN.matcher(html);
-        return m.find() ? m.group(1) : null;
+        return new StaticAssetsBundle(Map.copyOf(map), uiHash);
     }
 
     private static byte[] injectUiHashIntoIndexHtml(byte[] rawBytes, String uiHash) {

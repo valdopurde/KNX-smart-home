@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { collectReloadAssetUrls, normalizeUiHash, normalizeUiVersion, shouldShowUiUpdate } from "../../main/resources/static/js/ui.js";
+import { collectReloadAssetUrls, normalizeUiHash, shouldShowUiUpdate } from "../../main/resources/static/js/ui.js";
 
 describe("UI update version check", () => {
   it("normalizes placeholder and blank hashes to null", () => {
@@ -9,12 +9,6 @@ describe("UI update version check", () => {
     assert.equal(normalizeUiHash("   "), null);
     assert.equal(normalizeUiHash("__UI_HASH__"), null);
     assert.equal(normalizeUiHash(" a1b2c3d4 "), "a1b2c3d4");
-  });
-
-  it("normalizes UI version labels regardless of whether version number changed", () => {
-    assert.equal(normalizeUiVersion(null), null);
-    assert.equal(normalizeUiVersion("   "), null);
-    assert.equal(normalizeUiVersion(" v1.5 "), "v1.5");
   });
 
   it("prompts only when client and server hashes differ and server hash was not dismissed", () => {

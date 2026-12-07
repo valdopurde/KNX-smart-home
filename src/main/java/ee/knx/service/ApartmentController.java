@@ -107,7 +107,6 @@ public final class ApartmentController implements AutoCloseable {
     private volatile long lastBroadcastTempLogRev = 0L;
     private volatile KnxTunnelClient knxTunnel;
     private volatile String uiHash;
-    private volatile String uiVersion;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this(config, sseHub,
@@ -167,13 +166,12 @@ public final class ApartmentController implements AutoCloseable {
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, coolingService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
-                telegramLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash, () -> this.uiVersion);
+                telegramLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
     }
 
-    public void setUiInfo(String uiHash, String uiVersion) {
+    public void setUiHash(String uiHash) {
         this.uiHash = uiHash;
-        this.uiVersion = uiVersion;
     }
 
     public void start() {
