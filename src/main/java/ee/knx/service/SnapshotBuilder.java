@@ -196,7 +196,6 @@ public final class SnapshotBuilder {
         String currentMonth = YearMonth.now(ZoneId.systemDefault()).toString();
         tunnel.put("heatingMinutesMonth", currentMonth);
         tunnel.put("heatingMinutesCurrentMonth", heatingByMonth.getOrDefault(currentMonth, 0));
-        tunnel.put("heatingMinutesTotal", stateStore != null ? stateStore.totalHeatingMinutes() : 0);
         tunnel.put("heatingMinutesByMonth", heatingByMonth);
 
         Map<String, Object> vallox = new LinkedHashMap<>();

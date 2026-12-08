@@ -295,16 +295,6 @@ public final class StateStore implements AutoCloseable {
         }
     }
 
-    public int totalHeatingMinutes() {
-        long sum = 0L;
-        synchronized (heatingLock) {
-            for (int v : heatingMinutesByMonth.values()) {
-                sum += Math.max(0, v);
-            }
-        }
-        return (int) Math.min(Integer.MAX_VALUE, sum);
-    }
-
     public void flushHeatingMinutesIfDirty() {
         if (!enabled || !heatingMinutesDirty.get()) {
             return;

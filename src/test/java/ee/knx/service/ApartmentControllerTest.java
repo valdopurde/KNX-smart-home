@@ -414,8 +414,8 @@ class ApartmentControllerTest {
                 // Minute 0 (2026-11-30 23:55): 0 rooms heating -> +0
                 java.time.Instant t0 = java.time.ZonedDateTime.of(2026, 11, 30, 23, 55, 0, 0, zone).toInstant();
                 ctrl.sampleMinute(t0, false);
-                assertEquals(0, Json.asInt(Json.asObject(
-                        Json.asObject(ctrl.snapshot().get("connections")).get("knxTunnel")).get("heatingMinutesTotal")));
+                assertTrue(Json.asObject(Json.asObject(
+                        Json.asObject(ctrl.snapshot().get("connections")).get("knxTunnel")).get("heatingMinutesByMonth")).isEmpty());
 
                 // 1 room heating (Vannituba 5/1/8) at 23:56 -> +1 (Nov=1)
                 ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/8"),
@@ -447,7 +447,6 @@ class ApartmentControllerTest {
 
                 Map<String, Object> tunnel = Json.asObject(
                         Json.asObject(ctrl.snapshot().get("connections")).get("knxTunnel"));
-                assertEquals(8, Json.asInt(tunnel.get("heatingMinutesTotal")));
                 assertNotNull(tunnel.get("heatingMinutesMonth"));
                 assertNotNull(tunnel.get("heatingMinutesCurrentMonth"));
                 Map<String, Object> byMonth = Json.asObject(tunnel.get("heatingMinutesByMonth"));
@@ -461,7 +460,6 @@ class ApartmentControllerTest {
                 ctrl2.loadPersistedState();
                 Map<String, Object> tunnel2 = Json.asObject(
                         Json.asObject(ctrl2.snapshot().get("connections")).get("knxTunnel"));
-                assertEquals(8, Json.asInt(tunnel2.get("heatingMinutesTotal")));
                 Map<String, Object> byMonth2 = Json.asObject(tunnel2.get("heatingMinutesByMonth"));
                 assertEquals(6, Json.asInt(byMonth2.get("2026-11")));
                 assertEquals(2, Json.asInt(byMonth2.get("2026-12")));

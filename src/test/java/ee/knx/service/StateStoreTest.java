@@ -143,7 +143,6 @@ class StateStoreTest {
             // Recording in memory must NOT write to disk immediately
             assertFalse(Files.exists(stateFile));
             assertTrue(store.isHeatingMinutesDirty());
-            assertEquals(6, store.totalHeatingMinutes());
             assertEquals(Map.of("2026-11", 3, "2026-12", 3), store.heatingMinutesByMonth());
 
             // Flushing writes integer monthly counters to knx-state.json and clears dirty flag
@@ -165,7 +164,6 @@ class StateStoreTest {
         Map<String, GaValueState> restored = emptyStates();
         try (StateStore reader = new StateStore(stateFile, true)) {
             reader.loadInto(restored);
-            assertEquals(8, reader.totalHeatingMinutes());
             assertEquals(Map.of("2026-11", 3, "2026-12", 5), reader.heatingMinutesByMonth());
             assertFalse(reader.isHeatingMinutesDirty());
         }
