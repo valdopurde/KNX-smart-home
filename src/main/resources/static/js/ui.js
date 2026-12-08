@@ -299,24 +299,14 @@ export function collectReloadAssetUrls(origin, resourceUrls = []) {
 export function initUiUpdateModal({ onBeforeReload } = {}) {
   const modal = $("modal-ui-update");
   const reloadBtn = $("btn-reload-ui-update");
-  const laterBtn = $("btn-later-ui-update");
-  const closeBtn = $("btn-close-ui-update");
 
   let clientHash = normalizeUiHash(
     document.querySelector('meta[name="ui-version"]')?.getAttribute("content")
   );
-  let latestServerHash = null;
-  let dismissedHash = null;
   let reloading = false;
 
   function hide() {
     modal?.classList.add("hidden");
-  }
-
-  function dismiss() {
-    if (reloading) return;
-    dismissedHash = latestServerHash;
-    hide();
   }
 
   async function hardRefresh() {
@@ -326,8 +316,6 @@ export function initUiUpdateModal({ onBeforeReload } = {}) {
       reloadBtn.disabled = true;
       reloadBtn.textContent = "Refreshing…";
     }
-    if (laterBtn) laterBtn.disabled = true;
-    if (closeBtn) closeBtn.disabled = true;
 
     try {
       onBeforeReload?.();
@@ -362,22 +350,11 @@ export function initUiUpdateModal({ onBeforeReload } = {}) {
   }
 
   reloadBtn?.addEventListener("click", hardRefresh);
-  laterBtn?.addEventListener("click", dismiss);
-  closeBtn?.addEventListener("click", dismiss);
-  modal?.addEventListener("click", (e) => {
-    if (e.target === modal) dismiss();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && modal && !modal.classList.contains("hidden")) {
-      dismiss();
-    }
-  });
 
   return {
     checkServerUiHash(rawServerHash) {
       const serverHash = normalizeUiHash(rawServerHash);
       if (!serverHash) return;
-      latestServerHash = serverHash;
       if (!clientHash) {
         clientHash = serverHash;
         return;
@@ -386,7 +363,7 @@ export function initUiUpdateModal({ onBeforeReload } = {}) {
         hide();
         return;
       }
-      if (shouldShowUiUpdate(clientHash, serverHash, dismissedHash)) {
+      if (shouldShowUiUpdate(clientHash, serverHash, null)) {
         modal?.classList.remove("hidden");
       }
     }
