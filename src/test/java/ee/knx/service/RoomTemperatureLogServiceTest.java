@@ -74,10 +74,11 @@ class RoomTemperatureLogServiceTest {
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
             Instant base = Instant.parse("2026-11-22T08:00:00Z");
-            // Write 1,020 samples spaced 10 minutes apart (170 hours total > 168h / 7 days)
+            // Write 1,020 samples spaced 10 minutes apart (170 hours total > 168h / 7 days).
+            // Defer disk sync until the final bucket rollover to avoid 1,020 redundant fsyncs in the test.
             for (int i = 0; i < 1020; i++) {
                 Instant ts = base.plusSeconds(i * 600L);
-                writer.recordSample(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0);
+                writer.recordSampleInternal(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0, null, null, null, i == 1019);
             }
 
             Instant latest = base.plusSeconds(1019 * 600L);

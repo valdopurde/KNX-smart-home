@@ -311,7 +311,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, true).changed();
     }
 
-    private RecordResult recordSampleInternal(
+    RecordResult recordSampleInternal(
             Instant now,
             Double vannituba,
             Double elutuba,
