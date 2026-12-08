@@ -112,6 +112,26 @@
   color: var(--text-muted);
 }
 
+#btn-vent-home:not(.active-home) {
+  color: var(--vent-home-tint);
+}
+
+#btn-vent-boost:not(.active-boost) {
+  color: var(--vent-boost-tint);
+}
+
+#btn-vent-cooling:not(.active-cooling) {
+  color: var(--vent-cool-tint);
+}
+
+#btn-vent-fireplace:not(.active-fireplace) {
+  color: var(--vent-fireplace-tint);
+}
+
+#vent-card .seg-btn:not(.active-home):not(.active-away):not(.active-boost):not(.active-cooling):not(.active-fireplace):not(.seg-btn-disabled):hover {
+  color: var(--text);
+}
+
 .rooms-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
