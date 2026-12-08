@@ -23,7 +23,10 @@ import java.io.IOException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -101,10 +104,12 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean tempLogFlushPending = new AtomicBoolean(false);
+    private final AtomicBoolean heatingFlushPending = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
     private final AtomicBoolean stateDirty = new AtomicBoolean(false);
     private final Object tempLogBroadcastLock = new Object();
     private volatile long lastBroadcastTempLogRev = 0L;
+    private volatile long lastHeatingFlushBucket = Long.MIN_VALUE;
     private volatile KnxTunnelClient knxTunnel;
     private volatile String uiHash;
 
@@ -166,7 +171,7 @@ public final class ApartmentController implements AutoCloseable {
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, coolingService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
-                telegramLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
+                stateStore, telegramLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
     }
 
@@ -179,6 +184,13 @@ public final class ApartmentController implements AutoCloseable {
             LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
             baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
             roomTempLogService.initDemoHistory(Instant.now());
+            YearMonth curMonth = YearMonth.now(ZoneId.systemDefault());
+            Map<String, Integer> demoHeating = new LinkedHashMap<>();
+            demoHeating.put(curMonth.minusMonths(3).toString(), 610);
+            demoHeating.put(curMonth.minusMonths(2).toString(), 1180);
+            demoHeating.put(curMonth.minusMonths(1).toString(), 1420);
+            demoHeating.put(curMonth.toString(), 485);
+            stateStore.initDemoHeatingMinutes(demoHeating);
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
@@ -266,16 +278,65 @@ public final class ApartmentController implements AutoCloseable {
 
     private void sampleRoomTempsQuietly() {
         try {
-            RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                    states, currentCellBypass(), currentValloxHeating(), currentFanPct(), Instant.now(), false);
-            if (res.newBucket()) {
-                scheduleTempLogFlush();
-            }
-            if (res.changed()) {
-                markStateDirty();
-            }
+            sampleMinute(Instant.now(), true);
         } catch (Exception ex) {
             LOG.log(Level.WARNING, "Room temperature log error: " + ex.getMessage());
+        }
+    }
+
+    void sampleMinute(Instant now, boolean asyncFlush) {
+        int activeHeatingRooms = countActiveHeatingRooms();
+        boolean heatingUpdated = false;
+        if (activeHeatingRooms > 0) {
+            YearMonth month = YearMonth.from(now.atZone(ZoneId.systemDefault()));
+            stateStore.recordHeatingMinutes(month, activeHeatingRooms);
+            heatingUpdated = true;
+        }
+
+        long bucket = RoomTemperatureLogService.alignToBucket(now.getEpochSecond());
+        boolean bucketRolled = false;
+        long prevBucket = lastHeatingFlushBucket;
+        if (prevBucket == Long.MIN_VALUE) {
+            lastHeatingFlushBucket = bucket;
+        } else if (bucket != prevBucket) {
+            lastHeatingFlushBucket = bucket;
+            bucketRolled = true;
+        }
+
+        if (bucketRolled && stateStore.isHeatingMinutesDirty()) {
+            if (asyncFlush) {
+                scheduleHeatingMinutesFlush();
+            } else {
+                stateStore.flushHeatingMinutesIfDirty();
+            }
+        }
+
+        RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
+                states, currentCellBypass(), currentValloxHeating(), currentFanPct(), now, !asyncFlush);
+        if (res.newBucket() && asyncFlush) {
+            scheduleTempLogFlush();
+        }
+        if (res.changed() || heatingUpdated) {
+            markStateDirty();
+        }
+    }
+
+    private int countActiveHeatingRooms() {
+        int count = 0;
+        for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
+            if (Boolean.TRUE.equals(GaValueState.boolVal(states, rd.heatingGa()))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void scheduleHeatingMinutesFlush() {
+        if (heatingFlushPending.compareAndSet(false, true)) {
+            submitSideEffect("heating minutes flush", () -> {
+                heatingFlushPending.set(false);
+                stateStore.flushHeatingMinutesIfDirty();
+            });
         }
     }
 

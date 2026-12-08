@@ -394,4 +394,85 @@ class ApartmentControllerTest {
             }
         }
     }
+
+    @Test
+    void countsFloorHeatingMinutesByActiveRoomsPerMonthAndFlushesOnTenMinuteBucket() throws Exception {
+        Path stateFile = java.nio.file.Files.createTempFile("knx-heating-min-", ".json");
+        Path tempLogFile = null;
+        try {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+                PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+
+                // Minute 0 (2026-11-30 23:55): 0 rooms heating -> +0
+                java.time.Instant t0 = java.time.ZonedDateTime.of(2026, 11, 30, 23, 55, 0, 0, zone).toInstant();
+                ctrl.sampleMinute(t0, false);
+                assertEquals(0, Json.asInt(Json.asObject(
+                        Json.asObject(ctrl.snapshot().get("connections")).get("knxTunnel")).get("heatingMinutesTotal")));
+
+                // 1 room heating (Vannituba 5/1/8) at 23:56 -> +1 (Nov=1)
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/8"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                ctrl.sampleMinute(t0.plusSeconds(60), false);
+
+                // 2 rooms heating (Vannituba + Elutuba 5/2/0) at 23:57 -> +2 (Nov=3)
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/0"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                ctrl.sampleMinute(t0.plusSeconds(120), false);
+
+                // 3 rooms heating (+ Magamistuba 5/3/0) at 23:58 -> +3 (Nov=6)
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/3/0"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                ctrl.sampleMinute(t0.plusSeconds(180), false);
+
+                // Still inside the same 10-minute bucket (23:50..23:59): heating flush has not written stateFile yet
+                assertFalse(java.nio.file.Files.exists(stateFile),
+                        "Heating minutes must not flush to disk every minute inside the same 10-minute bucket");
+
+                // Roll into next 10-minute bucket AND next month (2026-12-01 00:00) with 2 rooms heating -> +2 (Dec=2) and flush!
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/3/0"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
+                java.time.Instant tNextBucket = java.time.ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, zone).toInstant();
+                ctrl.sampleMinute(tNextBucket, false);
+
+                assertTrue(java.nio.file.Files.exists(stateFile),
+                        "10-minute bucket rollover must flush dirty heating minutes to knx-state.json");
+
+                Map<String, Object> tunnel = Json.asObject(
+                        Json.asObject(ctrl.snapshot().get("connections")).get("knxTunnel"));
+                assertEquals(8, Json.asInt(tunnel.get("heatingMinutesTotal")));
+                assertNotNull(tunnel.get("heatingMinutesMonth"));
+                assertNotNull(tunnel.get("heatingMinutesCurrentMonth"));
+                Map<String, Object> byMonth = Json.asObject(tunnel.get("heatingMinutesByMonth"));
+                assertEquals(6, Json.asInt(byMonth.get("2026-11")));
+                assertEquals(2, Json.asInt(byMonth.get("2026-12")));
+            }
+
+            // Reload in a fresh controller instance and verify persisted totals appear in snapshot
+            try (SseHub sse2 = new SseHub();
+                 ApartmentController ctrl2 = new ApartmentController(liveCfg, sse2)) {
+                ctrl2.loadPersistedState();
+                Map<String, Object> tunnel2 = Json.asObject(
+                        Json.asObject(ctrl2.snapshot().get("connections")).get("knxTunnel"));
+                assertEquals(8, Json.asInt(tunnel2.get("heatingMinutesTotal")));
+                Map<String, Object> byMonth2 = Json.asObject(tunnel2.get("heatingMinutesByMonth"));
+                assertEquals(6, Json.asInt(byMonth2.get("2026-11")));
+                assertEquals(2, Json.asInt(byMonth2.get("2026-12")));
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+            if (tempLogFile != null) {
+                java.nio.file.Files.deleteIfExists(tempLogFile);
+                java.nio.file.Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
 }

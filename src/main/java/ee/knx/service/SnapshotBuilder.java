@@ -15,6 +15,8 @@ import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -56,6 +58,7 @@ public final class SnapshotBuilder {
     private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
     private final RoomTemperatureLogService roomTempLogService;
+    private final StateStore stateStore;
     private final TelegramLog telegramLog;
     private final AppLog appLog;
     private final IntSupplier activeClientCountSupplier;
@@ -73,6 +76,7 @@ public final class SnapshotBuilder {
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
             RoomTemperatureLogService roomTempLogService,
+            StateStore stateStore,
             TelegramLog telegramLog,
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
@@ -89,6 +93,7 @@ public final class SnapshotBuilder {
         this.coolingTimerService = coolingTimerService;
         this.valloxTempTimerService = valloxTempTimerService;
         this.roomTempLogService = roomTempLogService;
+        this.stateStore = stateStore;
         this.telegramLog = telegramLog;
         this.appLog = appLog;
         this.activeClientCountSupplier = activeClientCountSupplier;
@@ -187,6 +192,12 @@ public final class SnapshotBuilder {
             tunnel.put("host", config.knxHost());
             tunnel.put("port", config.knxPort());
         }
+        Map<String, Integer> heatingByMonth = stateStore != null ? stateStore.heatingMinutesByMonth() : Map.of();
+        String currentMonth = YearMonth.now(ZoneId.systemDefault()).toString();
+        tunnel.put("heatingMinutesMonth", currentMonth);
+        tunnel.put("heatingMinutesCurrentMonth", heatingByMonth.getOrDefault(currentMonth, 0));
+        tunnel.put("heatingMinutesTotal", stateStore != null ? stateStore.totalHeatingMinutes() : 0);
+        tunnel.put("heatingMinutesByMonth", heatingByMonth);
 
         Map<String, Object> vallox = new LinkedHashMap<>();
         if (coolingService != null) {

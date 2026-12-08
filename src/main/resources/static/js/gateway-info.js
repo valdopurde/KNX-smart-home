@@ -2,6 +2,49 @@ import { $, escapeHtml, setPill } from "./ui.js";
 
 let lastGatewayInfoSig = null;
 
+function previousThreeMonths(yearMonthStr) {
+  let year;
+  let month;
+  const m = typeof yearMonthStr === "string" ? /^(\d{4})-(\d{2})$/.exec(yearMonthStr.trim()) : null;
+  if (m) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+  } else {
+    const now = new Date();
+    year = now.getFullYear();
+    month = now.getMonth() + 1;
+  }
+  const out = [];
+  for (let i = 1; i <= 3; i++) {
+    let pm = month - i;
+    let py = year;
+    while (pm <= 0) {
+      pm += 12;
+      py -= 1;
+    }
+    out.push(`${py}-${String(pm).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+export function formatHeatingMinutesDisplay(tunnel = {}) {
+  const byMonth = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
+    ? tunnel.heatingMinutesByMonth
+    : {};
+  const curMonth = typeof tunnel.heatingMinutesMonth === "string" && tunnel.heatingMinutesMonth
+    ? tunnel.heatingMinutesMonth
+    : null;
+  const curMins = typeof tunnel.heatingMinutesCurrentMonth === "number"
+    ? tunnel.heatingMinutesCurrentMonth
+    : (curMonth && typeof byMonth[curMonth] === "number" ? byMonth[curMonth] : null);
+  const label = typeof curMins === "number" ? `${curMins} min` : "—";
+  const prevMonths = previousThreeMonths(curMonth);
+  const tooltip = typeof curMins === "number"
+    ? prevMonths.map((ym) => `${ym}: ${typeof byMonth[ym] === "number" ? byMonth[ym] : 0} min`).join("\n")
+    : "";
+  return { label, tooltip };
+}
+
 export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server = {}) {
   const sig = JSON.stringify([baos, tunnel, vallox, shelly, server]);
   if (sig === lastGatewayInfoSig) return;
@@ -30,14 +73,19 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
     .join("");
 
+  const { label: heatingLabel, tooltip: heatingTooltip } = formatHeatingMinutesDisplay(tunnel);
+
   const tunnelRows = [
     ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
     ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
     ["Assigned Tunnel PA", tunnel.tunnelAddress || "—"],
+    ["Heating Minutes", heatingLabel, heatingTooltip],
     ["Last Error", tunnel.error || "None"]
   ];
   $("tunnel-info-dl").innerHTML = tunnelRows
-    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+    .map(([k, v, tooltip]) => tooltip
+      ? `<dt>${escapeHtml(k)}</dt><dd><span class="time-hover" data-tooltip="${escapeHtml(tooltip)}">${escapeHtml(String(v))}</span></dd>`
+      : `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
     .join("");
 
   const isCooling = (vallox.extraTimerMinutes || 0) > 0;
