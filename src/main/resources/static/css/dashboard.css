@@ -163,6 +163,10 @@
   font-weight: 700;
 }
 
+.room-climate {
+  display: contents;
+}
+
 .temps-row {
   display: grid;
   grid-template-columns: 1fr;
@@ -265,6 +269,10 @@
 
 .setpoint-display {
   text-align: center;
+}
+
+.setpoint-mobile-label {
+  display: none;
 }
 
 .setpoint-num {
@@ -547,12 +555,94 @@
   .segmented.segmented-5 #btn-vent-fireplace {
     grid-column: 1 / -1;
   }
-  .room-card.room-away .temps-row,
-  .room-card.room-away .setpoint-box {
+  .room-card.room-away .room-climate {
     display: none;
   }
-  .temps-row.dual {
-    grid-template-columns: 1fr;
+  .room-climate {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 11px 12px;
+  }
+  .room-climate.mobile-show-floor {
+    border-color: rgba(245, 158, 11, 0.32);
+  }
+  .room-climate .setpoint-box,
+  .room-climate .setpoint-controls {
+    display: contents;
+  }
+  .room-climate .setpoint-head,
+  .room-climate .sp-slider,
+  .room-climate .slider-ticks {
+    display: none;
+  }
+  .room-climate [data-action="step-down"] {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+  .room-climate [data-action="step-up"] {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+  .room-climate .temps-row {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+  }
+  .room-climate .temp-box {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .room-climate .floor-box .temp-label {
+    color: var(--heat);
+  }
+  .room-climate .temp-val {
+    margin-top: 0;
+    font-size: 1.7rem;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .room-climate .temp-val .unit {
+    font-size: 0.9rem;
+  }
+  .room-climate .setpoint-display {
+    grid-column: 2;
+    grid-row: 2;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .room-climate .setpoint-mobile-label {
+    display: inline;
+    opacity: 0.72;
+  }
+  .room-climate .setpoint-num {
+    font-size: 0.96rem;
+    line-height: 1;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .room-climate .setpoint-num.is-pending {
+    color: var(--accent);
   }
   .temps-row.dual:not(.mobile-show-floor) .floor-box {
     display: none;

@@ -304,27 +304,30 @@ function createRoomCard(room) {
       <button class="seg-btn" data-action="away">Away</button>
     </div>
 
-    <div class="temps-row ${room.hasFloorSensor ? "dual" : ""}">
-      <div class="temp-box air-box">
-        <div class="temp-label"><span>Air</span></div>
-        <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
-      </div>
-      ${floorHtml}
-    </div>
-
-    <div class="setpoint-box">
-      <div class="setpoint-head">
-        <span class="temp-label">Target</span>
-      </div>
-      <div class="setpoint-controls">
-        <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
-        <div class="setpoint-display">
-          <div class="setpoint-num"><span data-field="setpoint">—</span> °C</div>
+    <div class="room-climate">
+      <div class="temps-row ${room.hasFloorSensor ? "dual" : ""}">
+        <div class="temp-box air-box">
+          <div class="temp-label"><span>Air</span></div>
+          <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
         </div>
-        <button class="step-btn" data-action="step-up" aria-label="Increase setpoint">+</button>
+        ${floorHtml}
       </div>
-      <input class="sp-slider" type="range" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
-      <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
+
+      <div class="setpoint-box">
+        <div class="setpoint-head">
+          <span class="temp-label">Target</span>
+        </div>
+        <div class="setpoint-controls">
+          <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
+          <div class="setpoint-display">
+            <span class="temp-label setpoint-mobile-label">Target</span>
+            <div class="setpoint-num"><span data-field="setpoint">—</span> °C</div>
+          </div>
+          <button class="step-btn" data-action="step-up" aria-label="Increase setpoint">+</button>
+        </div>
+        <input class="sp-slider" type="range" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
+        <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
+      </div>
     </div>
   `;
 
@@ -436,6 +439,7 @@ function updateRoomCard(card, room) {
     const hasFloor = typeof room.floorTemp === "number";
     const showFloor = hasFloor && (!hasAir || room.floorTemp > room.airTemp);
     card.querySelector(".temps-row")?.classList.toggle("mobile-show-floor", showFloor);
+    card.querySelector(".room-climate")?.classList.toggle("mobile-show-floor", showFloor);
   }
 
   const pending = pendingSetpoints.get(room.id);
