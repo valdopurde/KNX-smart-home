@@ -305,7 +305,7 @@ function createRoomCard(room) {
     </div>
 
     <div class="temps-row ${room.hasFloorSensor ? "dual" : ""}">
-      <div class="temp-box">
+      <div class="temp-box air-box">
         <div class="temp-label"><span>Air</span></div>
         <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
       </div>
@@ -432,6 +432,10 @@ function updateRoomCard(card, room) {
   card.querySelector('[data-field="airTemp"]').textContent = fmtTemp(room.airTemp);
   if (room.hasFloorSensor) {
     card.querySelector('[data-field="floorTemp"]').textContent = fmtTemp(room.floorTemp);
+    const hasAir = typeof room.airTemp === "number";
+    const hasFloor = typeof room.floorTemp === "number";
+    const showFloor = hasFloor && (!hasAir || room.floorTemp > room.airTemp);
+    card.querySelector(".temps-row")?.classList.toggle("mobile-show-floor", showFloor);
   }
 
   const pending = pendingSetpoints.get(room.id);

@@ -551,6 +551,15 @@
   .room-card.room-away .setpoint-box {
     display: none;
   }
+  .temps-row.dual {
+    grid-template-columns: 1fr;
+  }
+  .temps-row.dual:not(.mobile-show-floor) .floor-box {
+    display: none;
+  }
+  .temps-row.dual.mobile-show-floor .air-box {
+    display: none;
+  }
   .schedule-chart-wrap {
     height: 220px;
   }
