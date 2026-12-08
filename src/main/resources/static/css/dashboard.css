@@ -559,6 +559,9 @@
 }
 
 @media (max-width: 640px) {
+  #vent-status-pill {
+    display: none;
+  }
   .segmented.segmented-5 {
     grid-template-columns: 1fr 1fr;
   }
