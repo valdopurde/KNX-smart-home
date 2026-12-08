@@ -248,16 +248,26 @@
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background 0.12s, border-color 0.12s, transform 0.08s;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s;
 }
 
-.step-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .step-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
+
+.step-btn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .step-btn:active {
+  border-color: var(--accent);
+  color: var(--accent);
   transform: scale(0.95);
+  transition-duration: 0s;
 }
 
 .step-btn-sm {
