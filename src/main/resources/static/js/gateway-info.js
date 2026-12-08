@@ -1,6 +1,7 @@
-import { $, escapeHtml, setPill } from "./ui.js";
+import { $, escapeHtml, refreshActiveTooltip, setPill } from "./ui.js";
 
 let lastGatewayInfoSig = null;
+let lastTunnelInfoHtml = null;
 
 // Estimated floor heating cost coefficient (€ per active room-minute):
 // ~0.70 kW average per room zone (~55 m² / 3 rooms at 30 °C supply water) * 105 €/MWh / 60 min
@@ -101,11 +102,16 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     ["Estimated Cost", costLabel, costTooltip],
     ["Last Error", tunnel.error || "None"]
   ];
-  $("tunnel-info-dl").innerHTML = tunnelRows
+  const tunnelHtml = tunnelRows
     .map(([k, v, tooltip]) => tooltip
-      ? `<dt>${escapeHtml(k)}</dt><dd><span class="time-hover" data-tooltip="${escapeHtml(tooltip)}">${escapeHtml(String(v))}</span></dd>`
+      ? `<dt>${escapeHtml(k)}</dt><dd><span class="time-hover" tabindex="0" data-tooltip="${escapeHtml(tooltip)}" aria-label="${escapeHtml(`${v} (${tooltip.replace(/\n/g, ", ")})`)}">${escapeHtml(String(v))}</span></dd>`
       : `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
     .join("");
+  if (tunnelHtml !== lastTunnelInfoHtml) {
+    lastTunnelInfoHtml = tunnelHtml;
+    $("tunnel-info-dl").innerHTML = tunnelHtml;
+    refreshActiveTooltip();
+  }
 
   const isCooling = (vallox.extraTimerMinutes || 0) > 0;
   const isBoost = !isCooling && (Boolean(vallox.boostActive) || (vallox.boostTimerMinutes || 0) > 0);
