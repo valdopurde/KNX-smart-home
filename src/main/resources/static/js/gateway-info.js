@@ -2,6 +2,10 @@ import { $, escapeHtml, setPill } from "./ui.js";
 
 let lastGatewayInfoSig = null;
 
+// Estimated floor heating cost coefficient (€ per active room-minute):
+// ~0.70 kW average per room zone (~55 m² / 3 rooms at 30 °C supply water) * 105 €/MWh / 60 min
+export const HEATING_EUR_PER_MINUTE = 0.001225;
+
 function previousThreeMonths(yearMonthStr) {
   let year;
   let month;
@@ -38,11 +42,20 @@ export function formatHeatingMinutesDisplay(tunnel = {}) {
     ? tunnel.heatingMinutesCurrentMonth
     : (curMonth && typeof byMonth[curMonth] === "number" ? byMonth[curMonth] : null);
   const label = typeof curMins === "number" ? `${curMins} min` : "—";
+  const costLabel = typeof curMins === "number"
+    ? `${(curMins * HEATING_EUR_PER_MINUTE).toFixed(2)} €`
+    : "—";
   const prevMonths = previousThreeMonths(curMonth);
   const tooltip = typeof curMins === "number"
     ? prevMonths.map((ym) => `${ym}: ${typeof byMonth[ym] === "number" ? byMonth[ym] : 0} min`).join("\n")
     : "";
-  return { label, tooltip };
+  const costTooltip = typeof curMins === "number"
+    ? prevMonths.map((ym) => {
+      const m = typeof byMonth[ym] === "number" ? byMonth[ym] : 0;
+      return `${ym}: ${(m * HEATING_EUR_PER_MINUTE).toFixed(2)} €`;
+    }).join("\n")
+    : "";
+  return { label, tooltip, costLabel, costTooltip };
 }
 
 export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server = {}) {
@@ -73,13 +86,19 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
     .join("");
 
-  const { label: heatingLabel, tooltip: heatingTooltip } = formatHeatingMinutesDisplay(tunnel);
+  const {
+    label: heatingLabel,
+    tooltip: heatingTooltip,
+    costLabel,
+    costTooltip
+  } = formatHeatingMinutesDisplay(tunnel);
 
   const tunnelRows = [
     ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
     ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
     ["Assigned Tunnel PA", tunnel.tunnelAddress || "—"],
     ["Heating Minutes", heatingLabel, heatingTooltip],
+    ["Estimated Cost", costLabel, costTooltip],
     ["Last Error", tunnel.error || "None"]
   ];
   $("tunnel-info-dl").innerHTML = tunnelRows
