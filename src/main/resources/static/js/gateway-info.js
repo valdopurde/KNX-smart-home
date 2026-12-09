@@ -88,6 +88,10 @@ function previousThreeMonths(yearMonthStr) {
   return out;
 }
 
+export function formatHeatingHours(minutes) {
+  return `${(minutes / 60).toFixed(1)} h`;
+}
+
 export function formatHeatingMinutesDisplay(tunnel = {}) {
   const byMonth = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
     ? tunnel.heatingMinutesByMonth
@@ -98,13 +102,16 @@ export function formatHeatingMinutesDisplay(tunnel = {}) {
   const curMins = typeof tunnel.heatingMinutesCurrentMonth === "number"
     ? tunnel.heatingMinutesCurrentMonth
     : (curMonth && typeof byMonth[curMonth] === "number" ? byMonth[curMonth] : null);
-  const label = typeof curMins === "number" ? `${curMins} min` : "—";
+  const label = typeof curMins === "number" ? formatHeatingHours(curMins) : "—";
   const costLabel = typeof curMins === "number"
     ? `${(curMins * HEATING_EUR_PER_MINUTE).toFixed(2)} €`
     : "—";
   const prevMonths = previousThreeMonths(curMonth);
   const tooltip = typeof curMins === "number"
-    ? prevMonths.map((ym) => `${ym}: ${typeof byMonth[ym] === "number" ? byMonth[ym] : 0} min`).join("\n")
+    ? prevMonths.map((ym) => {
+      const m = typeof byMonth[ym] === "number" ? byMonth[ym] : 0;
+      return `${ym}: ${formatHeatingHours(m)}`;
+    }).join("\n")
     : "";
   const costTooltip = typeof curMins === "number"
     ? prevMonths.map((ym) => {
@@ -201,6 +208,7 @@ export function buildMonthlyCostSeries(tunnel = {}, vallox = {}, maxMonths = 12)
   let totalEur = 0;
   const months = rawMonths.map((ym) => {
     const knxMinutes = typeof knxByMonth[ym] === "number" && knxByMonth[ym] > 0 ? knxByMonth[ym] : 0;
+    const knxHours = knxMinutes / 60;
     const valloxWattMinutes = typeof valloxByMonth[ym] === "number" && valloxByMonth[ym] > 0 ? valloxByMonth[ym] : 0;
     const knxEur = knxMinutes * HEATING_EUR_PER_MINUTE;
     const valloxKwh = valloxWattMinutes / 60000;
@@ -211,13 +219,14 @@ export function buildMonthlyCostSeries(tunnel = {}, vallox = {}, maxMonths = 12)
     const tooltip = [
       ym,
       `Total: ${sumEur.toFixed(2)} €`,
-      `KNX: ${knxEur.toFixed(2)} € (${knxMinutes} min)`,
+      `KNX: ${knxEur.toFixed(2)} € (${formatHeatingHours(knxMinutes)})`,
       `Vallox: ${valloxEur.toFixed(2)} € (${valloxKwh.toFixed(2)} kWh)`
     ].join("\n");
     return {
       ym,
       label: formatMonthAxisLabel(ym, spansMultipleYears),
       knxMinutes,
+      knxHours,
       knxEur,
       valloxWattMinutes,
       valloxEur,
@@ -357,7 +366,7 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
     ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
     ["Assigned Tunnel PA", tunnel.tunnelAddress || "—"],
-    ["Heating Minutes", heatingLabel, heatingTooltip],
+    ["Heating Hours", heatingLabel, heatingTooltip],
     ["Estimated Cost", costLabel, costTooltip],
     ["Last Error", tunnel.error || "None"]
   ];
