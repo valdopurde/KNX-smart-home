@@ -473,4 +473,64 @@ class ApartmentControllerTest {
             }
         }
     }
+
+    @Test
+    void demoModeEntersVentilationHeatingAfterFireplaceDelayAndCancelsOnExit() throws Exception {
+        assertEquals(10L, ApartmentController.DEMO_FIREPLACE_HEATING_DELAY_SECONDS);
+
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
+
+            ctrl.setDemoFireplaceHeatingDelayMs(80L);
+            ctrl.start();
+
+            // Initially idle (not heating)
+            assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+
+            // 1. Switch to Fireplace via UI -> initially not heating, then enters heating after delay
+            ctrl.startVentilationFireplace();
+            assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (!Boolean.TRUE.equals(Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"))
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(15);
+            }
+            Map<String, Object> heatingSnap = ctrl.snapshot();
+            assertEquals(Boolean.TRUE, Json.asObject(heatingSnap.get("apartment")).get("ventilationHeating"),
+                    "Demo ventilation should enter heating mode after Fireplace delay");
+            assertEquals(Boolean.TRUE, Json.asObject(
+                    Json.asObject(heatingSnap.get("connections")).get("vallox")).get("heaterOn"));
+
+            // Leaving Fireplace back to Home immediately clears demo heating
+            ctrl.setVentilation(true);
+            assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+            assertEquals(Boolean.FALSE, Json.asObject(
+                    Json.asObject(ctrl.snapshot().get("connections")).get("vallox")).get("heaterOn"));
+
+            // 2. Cancelling Fireplace before the delay expires prevents heating from activating
+            ctrl.setDemoFireplaceHeatingDelayMs(150L);
+            ctrl.startVentilationFireplace();
+            ctrl.setVentilation(false);
+            Thread.sleep(250);
+            assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"),
+                    "Cancelled Fireplace session must not turn on heating after delay");
+
+            // 3. API Fireplace trigger (/api/fireplace/on) also activates heating after delay and /api/fireplace/off clears it
+            ctrl.setDemoFireplaceHeatingDelayMs(60L);
+            ctrl.enableFireplaceFromApi();
+            deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (!Boolean.TRUE.equals(Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"))
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(15);
+            }
+            assertEquals(Boolean.TRUE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+            ctrl.disableFireplaceFromApi();
+            assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+        }
+    }
 }

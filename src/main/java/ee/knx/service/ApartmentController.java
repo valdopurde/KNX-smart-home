@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -52,6 +53,7 @@ public final class ApartmentController implements AutoCloseable {
     public static final double MIN_SETPOINT_C = 18.0;
     public static final double MAX_SETPOINT_C = 26.0;
     public static final long STATE_BROADCAST_INTERVAL_SECONDS = 20L;
+    public static final long DEMO_FIREPLACE_HEATING_DELAY_SECONDS = 10L;
 
     private final AppConfig config;
     private final SseHub sseHub;
@@ -108,6 +110,10 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
     private final AtomicBoolean stateDirty = new AtomicBoolean(false);
     private final Object tempLogBroadcastLock = new Object();
+    private final Object demoFireplaceHeatingLock = new Object();
+    private ScheduledFuture<?> demoFireplaceHeatingFuture;
+    private long demoFireplaceHeatingGeneration = 0L;
+    private volatile long demoFireplaceHeatingDelayMs = TimeUnit.SECONDS.toMillis(DEMO_FIREPLACE_HEATING_DELAY_SECONDS);
     private volatile long lastBroadcastTempLogRev = 0L;
     private volatile long lastHeatingFlushBucket = Long.MIN_VALUE;
     private volatile KnxTunnelClient knxTunnel;
@@ -208,6 +214,7 @@ public final class ApartmentController implements AutoCloseable {
             timerScheduler.scheduleAtFixedRate(this::flushPendingStateQuietly,
                     STATE_BROADCAST_INTERVAL_SECONDS, STATE_BROADCAST_INTERVAL_SECONDS, TimeUnit.SECONDS);
             if (valloxClient instanceof DemoValloxClient demoVallox) {
+                demoVallox.setOnFireplaceActiveChanged(active -> onDemoFireplaceActiveChanged(demoVallox, active));
                 pollScheduler.scheduleAtFixedRate(() -> {
                     if (demoVallox.tickMinute()) {
                         coolingService.pollQuietly();
@@ -240,6 +247,39 @@ public final class ApartmentController implements AutoCloseable {
         timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::flushPendingStateQuietly,
                 STATE_BROADCAST_INTERVAL_SECONDS, STATE_BROADCAST_INTERVAL_SECONDS, TimeUnit.SECONDS);
+    }
+
+    void setDemoFireplaceHeatingDelayMs(long delayMs) {
+        this.demoFireplaceHeatingDelayMs = Math.max(0L, delayMs);
+    }
+
+    private void onDemoFireplaceActiveChanged(DemoValloxClient demoVallox, boolean active) {
+        synchronized (demoFireplaceHeatingLock) {
+            demoFireplaceHeatingGeneration++;
+            if (demoFireplaceHeatingFuture != null) {
+                demoFireplaceHeatingFuture.cancel(false);
+                demoFireplaceHeatingFuture = null;
+            }
+            if (!active || pollScheduler.isShutdown()) {
+                return;
+            }
+            long expectedGen = demoFireplaceHeatingGeneration;
+            long delayMs = this.demoFireplaceHeatingDelayMs;
+            demoFireplaceHeatingFuture = pollScheduler.schedule(() -> {
+                boolean activated;
+                synchronized (demoFireplaceHeatingLock) {
+                    if (demoFireplaceHeatingGeneration != expectedGen) {
+                        return;
+                    }
+                    demoFireplaceHeatingFuture = null;
+                    activated = demoVallox.activateFireplaceDemoHeater();
+                }
+                if (activated) {
+                    coolingService.pollQuietly();
+                    broadcastStateImmediate();
+                }
+            }, delayMs, TimeUnit.MILLISECONDS);
+        }
     }
 
     private Boolean currentCellBypass() {
@@ -834,6 +874,16 @@ public final class ApartmentController implements AutoCloseable {
 
     @Override
     public void close() {
+        if (valloxClient instanceof DemoValloxClient demoVallox) {
+            demoVallox.setOnFireplaceActiveChanged(null);
+        }
+        synchronized (demoFireplaceHeatingLock) {
+            demoFireplaceHeatingGeneration++;
+            if (demoFireplaceHeatingFuture != null) {
+                demoFireplaceHeatingFuture.cancel(false);
+                demoFireplaceHeatingFuture = null;
+            }
+        }
         shutdownExecutor("timerScheduler", timerScheduler);
         shutdownExecutor("pollScheduler", pollScheduler);
         shutdownExecutor("sideEffectExecutor", sideEffectExecutor);

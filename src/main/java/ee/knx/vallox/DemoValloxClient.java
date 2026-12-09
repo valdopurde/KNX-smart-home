@@ -2,6 +2,7 @@ package ee.knx.vallox;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * In-memory simulated Vallox 096 MV L client for --demo mode and deterministic unit testing.
@@ -33,6 +34,8 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int fireplaceTimeMinutes = 15;
     private volatile double outdoorAirTempC = 11.5;
     private volatile int ioHeater = 0;
+    private boolean fireplaceDemoHeaterActive = false;
+    private volatile Consumer<Boolean> onFireplaceActiveChanged = null;
 
     public DemoValloxClient(String host, int port) {
         this.host = host;
@@ -84,71 +87,121 @@ public final class DemoValloxClient implements ValloxClient {
     }
 
     @Override
-    public synchronized void writeRegisters(Map<Integer, Integer> registerValues) {
-        for (Map.Entry<Integer, Integer> entry : registerValues.entrySet()) {
-            int addr = entry.getKey();
-            int val = entry.getValue();
-            if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER) {
-                this.extraTimerMinutes = Math.max(0, val);
-                this.cellState = this.extraTimerMinutes > 0
-                        ? ValloxProtocol.CELL_BYPASS
-                        : ValloxProtocol.CELL_HEAT_RECOVERY;
-            } else if (addr == ValloxProtocol.A_CYC_BOOST_TIMER) {
-                this.boostTimerMinutes = Math.max(0, val);
-            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIMER) {
-                this.fireplaceTimerMinutes = Math.max(0, val);
-            } else if (addr == ValloxProtocol.A_CYC_STATE) {
-                this.state = (val == ValloxProtocol.STATE_AWAY)
-                        ? ValloxProtocol.STATE_AWAY
-                        : ValloxProtocol.STATE_HOME;
-            } else if (addr == ValloxProtocol.A_CYC_HOME_SPEED_SETTING) {
-                this.homeSpeedPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_AWAY_SPEED_SETTING) {
-                this.awaySpeedPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_BOOST_SPEED_SETTING) {
-                this.boostSpeedPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET) {
-                this.homeTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
-            } else if (addr == ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET) {
-                this.awayTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
-            } else if (addr == ValloxProtocol.A_CYC_BOOST_AIR_TEMP_TARGET) {
-                this.boostTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
-            } else if (addr == ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET) {
-                this.extraTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
-            } else if (addr == ValloxProtocol.A_CYC_EXTRA_EXTR_FAN) {
-                this.extraExtractFanPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_EXTRA_SUPP_FAN) {
-                this.extraSupplyFanPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED) {
-                this.extraTimerEnabled = val != 0;
-            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN) {
-                this.fireplaceExtractFanPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN) {
-                this.fireplaceSupplyFanPct = val;
-            } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIME) {
-                this.fireplaceTimeMinutes = Math.max(1, val);
+    public void writeRegisters(Map<Integer, Integer> registerValues) {
+        Boolean fireplaceTransition = null;
+        synchronized (this) {
+            boolean wasFireplaceActive = this.fireplaceTimerMinutes > 0;
+            for (Map.Entry<Integer, Integer> entry : registerValues.entrySet()) {
+                int addr = entry.getKey();
+                int val = entry.getValue();
+                if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER) {
+                    this.extraTimerMinutes = Math.max(0, val);
+                    this.cellState = this.extraTimerMinutes > 0
+                            ? ValloxProtocol.CELL_BYPASS
+                            : ValloxProtocol.CELL_HEAT_RECOVERY;
+                } else if (addr == ValloxProtocol.A_CYC_BOOST_TIMER) {
+                    this.boostTimerMinutes = Math.max(0, val);
+                } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIMER) {
+                    this.fireplaceTimerMinutes = Math.max(0, val);
+                } else if (addr == ValloxProtocol.A_CYC_STATE) {
+                    this.state = (val == ValloxProtocol.STATE_AWAY)
+                            ? ValloxProtocol.STATE_AWAY
+                            : ValloxProtocol.STATE_HOME;
+                } else if (addr == ValloxProtocol.A_CYC_HOME_SPEED_SETTING) {
+                    this.homeSpeedPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_AWAY_SPEED_SETTING) {
+                    this.awaySpeedPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_BOOST_SPEED_SETTING) {
+                    this.boostSpeedPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_HOME_AIR_TEMP_TARGET) {
+                    this.homeTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
+                } else if (addr == ValloxProtocol.A_CYC_AWAY_AIR_TEMP_TARGET) {
+                    this.awayTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
+                } else if (addr == ValloxProtocol.A_CYC_BOOST_AIR_TEMP_TARGET) {
+                    this.boostTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
+                } else if (addr == ValloxProtocol.A_CYC_EXTRA_AIR_TEMP_TARGET) {
+                    this.extraTargetTempC = ValloxProtocol.centiKelvinToCelsius(val);
+                } else if (addr == ValloxProtocol.A_CYC_EXTRA_EXTR_FAN) {
+                    this.extraExtractFanPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_EXTRA_SUPP_FAN) {
+                    this.extraSupplyFanPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED) {
+                    this.extraTimerEnabled = val != 0;
+                } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN) {
+                    this.fireplaceExtractFanPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN) {
+                    this.fireplaceSupplyFanPct = val;
+                } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIME) {
+                    this.fireplaceTimeMinutes = Math.max(1, val);
+                }
+            }
+            boolean isFireplaceActive = this.fireplaceTimerMinutes > 0;
+            if (!isFireplaceActive && this.fireplaceDemoHeaterActive) {
+                this.ioHeater = 0;
+                this.fireplaceDemoHeaterActive = false;
+            }
+            if (wasFireplaceActive != isFireplaceActive) {
+                fireplaceTransition = isFireplaceActive;
             }
         }
+        notifyFireplaceTransition(fireplaceTransition);
     }
 
-    public synchronized boolean tickMinute() {
+    public boolean tickMinute() {
         boolean changed = false;
-        if (extraTimerMinutes > 0 && extraTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
-            extraTimerMinutes--;
-            if (extraTimerMinutes == 0) {
-                cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
+        Boolean fireplaceTransition = null;
+        synchronized (this) {
+            boolean wasFireplaceActive = this.fireplaceTimerMinutes > 0;
+            if (extraTimerMinutes > 0 && extraTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
+                extraTimerMinutes--;
+                if (extraTimerMinutes == 0) {
+                    cellState = ValloxProtocol.CELL_HEAT_RECOVERY;
+                }
+                changed = true;
             }
-            changed = true;
+            if (boostTimerMinutes > 0 && boostTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
+                boostTimerMinutes--;
+                changed = true;
+            }
+            if (fireplaceTimerMinutes > 0 && fireplaceTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
+                fireplaceTimerMinutes--;
+                changed = true;
+            }
+            boolean isFireplaceActive = this.fireplaceTimerMinutes > 0;
+            if (!isFireplaceActive && this.fireplaceDemoHeaterActive) {
+                this.ioHeater = 0;
+                this.fireplaceDemoHeaterActive = false;
+            }
+            if (wasFireplaceActive != isFireplaceActive) {
+                fireplaceTransition = isFireplaceActive;
+            }
         }
-        if (boostTimerMinutes > 0 && boostTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
-            boostTimerMinutes--;
-            changed = true;
-        }
-        if (fireplaceTimerMinutes > 0 && fireplaceTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
-            fireplaceTimerMinutes--;
-            changed = true;
-        }
+        notifyFireplaceTransition(fireplaceTransition);
         return changed;
+    }
+
+    public void setOnFireplaceActiveChanged(Consumer<Boolean> listener) {
+        this.onFireplaceActiveChanged = listener;
+    }
+
+    public synchronized boolean activateFireplaceDemoHeater() {
+        if (fireplaceTimerMinutes <= 0 || extraTimerMinutes > 0) {
+            return false;
+        }
+        boolean changed = this.ioHeater == 0;
+        this.ioHeater = 1;
+        this.fireplaceDemoHeaterActive = true;
+        return changed;
+    }
+
+    private void notifyFireplaceTransition(Boolean active) {
+        if (active == null) {
+            return;
+        }
+        Consumer<Boolean> listener = this.onFireplaceActiveChanged;
+        if (listener != null) {
+            listener.accept(active);
+        }
     }
 
     public synchronized void setBaseProfileHome(boolean home) {
@@ -165,6 +218,7 @@ public final class DemoValloxClient implements ValloxClient {
 
     public synchronized void setIoHeater(int ioHeater) {
         this.ioHeater = Math.max(0, ioHeater);
+        this.fireplaceDemoHeaterActive = false;
     }
 
     public synchronized void setConnected(boolean connected, String error) {
