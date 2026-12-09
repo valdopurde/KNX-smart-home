@@ -151,14 +151,38 @@ final class ValloxGatewayService {
         if (!obs.data().isHeaterOn()) {
             return Boolean.FALSE;
         }
-        Instant suppressedUntil = obs.heatingLogSuppressedUntil();
-        if (suppressedUntil != null) {
-            Instant now = clock.instant();
-            if (obs.observedAt().isBefore(suppressedUntil) || now.isBefore(suppressedUntil)) {
-                return null;
-            }
+        if (isHeatingSuppressed(obs)) {
+            return null;
         }
         return Boolean.TRUE;
+    }
+
+    /**
+     * Returns estimated Vallox post-heater power in Watts (0..900 W) suitable for
+     * recording monthly heating watt-minutes. Returns 0 when disconnected, heater is off,
+     * or inside the post-cooling heating suppression window.
+     */
+    int valloxHeaterWattsForLog() {
+        if (!valloxClient.isConnected()) {
+            return 0;
+        }
+        ObservedData obs = this.observed;
+        if (obs == null || obs.data() == null || !obs.data().isHeaterOn()) {
+            return 0;
+        }
+        if (isHeatingSuppressed(obs)) {
+            return 0;
+        }
+        return obs.data().estimatedHeaterWatts();
+    }
+
+    private boolean isHeatingSuppressed(ObservedData obs) {
+        Instant suppressedUntil = obs.heatingLogSuppressedUntil();
+        if (suppressedUntil == null) {
+            return false;
+        }
+        Instant now = clock.instant();
+        return obs.observedAt().isBefore(suppressedUntil) || now.isBefore(suppressedUntil);
     }
 
     ValloxProtocol.ValloxData readTablesLocked() throws IOException {
@@ -306,10 +330,11 @@ final class ValloxGatewayService {
                 + (d.isFireplaceActive()
                         ? (" · Fp=" + (d.isFireplaceIndefinite() ? "∞" : d.fireplaceTimerMinutes() + "m"))
                         : "");
+        String heaterStr = d.isHeaterOn() ? ("ON(" + d.estimatedHeaterWatts() + "W)") : "off";
         String details = String.format(Locale.ROOT,
-                "fan=%d%% heater=%s out=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
-                d.fanSpeedPct(), d.isHeaterOn() ? "ON" : "off",
-                d.outdoorAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct());
+                "fan=%d%% heater=%s out=%.1f°C cell=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
+                d.fanSpeedPct(), heaterStr,
+                d.outdoorAirTempC(), d.supplyCellAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct());
         recordEvent("RX", "READ_TABLES", summary, details);
     }
 

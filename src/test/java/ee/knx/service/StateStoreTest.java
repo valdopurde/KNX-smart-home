@@ -168,4 +168,38 @@ class StateStoreTest {
             assertFalse(reader.isHeatingMinutesDirty());
         }
     }
+
+    @Test
+    void accumulatesFlushesAndRestoresMonthlyValloxHeatingWattMinutes(@TempDir Path dir) throws Exception {
+        Path stateFile = dir.resolve("vallox-heating-state.json");
+        try (StateStore store = new StateStore(stateFile, true, 60_000L)) {
+            store.recordValloxHeatingWattMinutes(java.time.YearMonth.of(2026, 11), 240);
+            store.recordValloxHeatingWattMinutes(java.time.YearMonth.of(2026, 11), 560);
+            store.recordValloxHeatingWattMinutes(java.time.YearMonth.of(2026, 12), 900);
+
+            assertFalse(Files.exists(stateFile));
+            assertTrue(store.isHeatingMinutesDirty());
+            assertEquals(Map.of("2026-11", 800, "2026-12", 900), store.valloxHeatingWattMinutesByMonth());
+
+            store.flushHeatingMinutesIfDirty();
+            assertTrue(Files.exists(stateFile));
+            assertFalse(store.isHeatingMinutesDirty());
+
+            String raw = Files.readString(stateFile);
+            assertTrue(raw.contains("\"valloxHeatingWattMinutesByMonth\""));
+            assertTrue(raw.contains("\"2026-11\":800"));
+            assertTrue(raw.contains("\"2026-12\":900"));
+
+            // Additional watt-minutes recorded before close() are flushed on shutdown
+            store.recordValloxHeatingWattMinutes(java.time.YearMonth.of(2026, 12), 350);
+            assertTrue(store.isHeatingMinutesDirty());
+        }
+
+        Map<String, GaValueState> restored = emptyStates();
+        try (StateStore reader = new StateStore(stateFile, true)) {
+            reader.loadInto(restored);
+            assertEquals(Map.of("2026-11", 800, "2026-12", 1250), reader.valloxHeatingWattMinutesByMonth());
+            assertFalse(reader.isHeatingMinutesDirty());
+        }
+    }
 }

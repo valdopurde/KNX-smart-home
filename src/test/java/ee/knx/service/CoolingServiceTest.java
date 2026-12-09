@@ -935,6 +935,8 @@ class CoolingServiceTest {
             assertFalse(svc.isRunning(), "Cooling should have exited");
             assertTrue(svc.latestData().isHeaterOn(), "Live telemetry must still report real heater=ON");
             assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed right on cooling exit (t=0s)");
+            assertEquals(0, svc.valloxHeaterWattsForLog(),
+                    "Heater watts for monthly accumulation must be 0 during post-cooling suppression");
 
             // At t=+10s and t=+44s with heater still ON -> still suppressed
             nowRef.set(java.time.Instant.parse("2026-12-04T14:11:10Z"));
@@ -963,6 +965,8 @@ class CoolingServiceTest {
             svc.pollQuietly();
             assertEquals(Boolean.TRUE, svc.valloxHeatingForLog(),
                     "Fresh poll at/after 45s with heater still ON must record heating");
+            assertTrue(svc.valloxHeaterWattsForLog() > 0,
+                    "Fresh poll at/after 45s with heater still ON must report positive estimated watts");
             assertTrue(stateChanges.get() > changesBefore,
                     "Poll transitioning out of suppression while heater is ON must notify state listeners");
             Map<String, Object> bucket1410After = tempLog.recentMaps(nowRef.get()).stream()

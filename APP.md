@@ -11,7 +11,7 @@ A lightweight, zero-runtime-dependency Java 21 web application designed for a **
 - **Vallox 096 MV L & Shelly Plug S Gen3 integration:**
   - Minimal RFC 6455 binary WebSocket client (`ws://192.168.0.193:80/`) for live ventilation telemetry, extendable Boost and Cooling (`EXTRA`), Fireplace, and per-mode settings.
   - Shelly Plug S Gen3 HTTP RPC client (`http://192.168.0.190/rpc/Switch.GetStatus?id=0`) supervising active Fireplace sessions every minute and running passive startup / 4-hour health pings while idle.
-- **Local persistence:** Atomically persists bus-only states, app-managed Cooling / Vallox Target Temp timers, and monthly heating minutes in `knx-state.json`, and 7-day 10-minute room temperature, Vallox bypass, post-heater (with 45s post-cooling spike suppression), and effective fan `%` history in `knx-temp-log.json` (next to `knx-state.json`).
+- **Local persistence:** Atomically persists bus-only states, app-managed Cooling / Vallox Target Temp timers, monthly KNX heating minutes, and monthly Vallox post-heater watt-minutes in `knx-state.json`, and 7-day 10-minute room temperature, Vallox bypass, post-heater (with 45s post-cooling spike suppression), and effective fan `%` history in `knx-temp-log.json` (next to `knx-state.json`).
 - **Live Web UI** — offline-ready ES-module HTML/CSS/JS using Server-Sent Events (`/api/events`) for slim state snapshots (20s background cadence, immediate on user actions) and temperature log deltas (auto-pausing via `POST /api/events/close` when backgrounded), plus UI build update prompts and on-demand 5-second `/api/logs` polling while the Logs tab is active.
 
 ## Build & Test

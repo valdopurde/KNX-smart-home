@@ -197,6 +197,12 @@ public final class ApartmentController implements AutoCloseable {
             demoHeating.put(curMonth.minusMonths(1).toString(), 1420);
             demoHeating.put(curMonth.toString(), 485);
             stateStore.initDemoHeatingMinutes(demoHeating);
+            Map<String, Integer> demoValloxHeating = new LinkedHashMap<>();
+            demoValloxHeating.put(curMonth.minusMonths(3).toString(), 185_400);
+            demoValloxHeating.put(curMonth.minusMonths(2).toString(), 412_800);
+            demoValloxHeating.put(curMonth.minusMonths(1).toString(), 648_000);
+            demoValloxHeating.put(curMonth.toString(), 216_000);
+            stateStore.initDemoValloxHeatingWattMinutes(demoValloxHeating);
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
@@ -294,6 +300,10 @@ public final class ApartmentController implements AutoCloseable {
         return coolingService != null ? coolingService.valloxHeatingForLog() : null;
     }
 
+    private int currentValloxHeaterWatts() {
+        return coolingService != null ? coolingService.valloxHeaterWattsForLog() : 0;
+    }
+
     private Integer currentFanPct() {
         if (coolingService == null || !coolingService.client().isConnected()) {
             return null;
@@ -325,11 +335,16 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     void sampleMinute(Instant now, boolean asyncFlush) {
+        YearMonth month = YearMonth.from(now.atZone(ZoneId.systemDefault()));
         int activeHeatingRooms = countActiveHeatingRooms();
         boolean heatingUpdated = false;
         if (activeHeatingRooms > 0) {
-            YearMonth month = YearMonth.from(now.atZone(ZoneId.systemDefault()));
             stateStore.recordHeatingMinutes(month, activeHeatingRooms);
+            heatingUpdated = true;
+        }
+        int valloxHeaterWatts = currentValloxHeaterWatts();
+        if (valloxHeaterWatts > 0) {
+            stateStore.recordValloxHeatingWattMinutes(month, valloxHeaterWatts);
             heatingUpdated = true;
         }
 

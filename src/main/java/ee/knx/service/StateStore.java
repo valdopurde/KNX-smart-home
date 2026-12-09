@@ -63,6 +63,7 @@ public final class StateStore implements AutoCloseable {
     private List<CoolingTimer> cachedCoolingTimers = List.of();
     private List<ValloxTempTimer> cachedValloxTempTimers = List.of();
     private final NavigableMap<String, Integer> heatingMinutesByMonth = new TreeMap<>();
+    private final NavigableMap<String, Integer> valloxHeatingWattMinutesByMonth = new TreeMap<>();
     private long heatingMinutesRevision = 0L;
     private boolean initializedFromDisk = false;
 
@@ -93,10 +94,13 @@ public final class StateStore implements AutoCloseable {
             if (root == null) return;
             this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
             this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
-            Map<String, Integer> loadedHeating = parseHeatingMinutesByMonth(root.get("heatingMinutesByMonth"));
+            Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
+            Map<String, Integer> loadedValloxHeating = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (heatingLock) {
                 heatingMinutesByMonth.clear();
                 heatingMinutesByMonth.putAll(loadedHeating);
+                valloxHeatingWattMinutesByMonth.clear();
+                valloxHeatingWattMinutesByMonth.putAll(loadedValloxHeating);
                 heatingMinutesDirty.set(false);
             }
             this.initializedFromDisk = true;
@@ -295,6 +299,52 @@ public final class StateStore implements AutoCloseable {
         }
     }
 
+    /**
+     * Accumulates estimated Vallox electric post-heater watt-minutes for the given local month in memory only.
+     * Flushed to disk on the 10-minute cadence via {@link #flushHeatingMinutesIfDirty()}
+     * or piggybacked onto any other state save and {@link #close()}.
+     */
+    public void recordValloxHeatingWattMinutes(YearMonth month, int wattMinutes) {
+        if (month == null || wattMinutes <= 0) {
+            return;
+        }
+        String key = month.toString();
+        synchronized (heatingLock) {
+            int cur = valloxHeatingWattMinutesByMonth.getOrDefault(key, 0);
+            int next = (int) Math.min(Integer.MAX_VALUE, (long) cur + wattMinutes);
+            valloxHeatingWattMinutesByMonth.put(key, next);
+            heatingMinutesRevision++;
+            if (enabled) {
+                heatingMinutesDirty.set(true);
+            }
+        }
+    }
+
+    public void initDemoValloxHeatingWattMinutes(Map<String, Integer> demoMonths) {
+        if (demoMonths == null) {
+            return;
+        }
+        synchronized (heatingLock) {
+            valloxHeatingWattMinutesByMonth.clear();
+            for (Map.Entry<String, Integer> e : demoMonths.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue() >= 0) {
+                    valloxHeatingWattMinutesByMonth.put(e.getKey(), e.getValue());
+                }
+            }
+            heatingMinutesRevision++;
+            heatingMinutesDirty.set(false);
+        }
+    }
+
+    public Map<String, Integer> valloxHeatingWattMinutesByMonth() {
+        synchronized (heatingLock) {
+            if (valloxHeatingWattMinutesByMonth.isEmpty()) {
+                return Map.of();
+            }
+            return Collections.unmodifiableMap(new LinkedHashMap<>(valloxHeatingWattMinutesByMonth));
+        }
+    }
+
     public void flushHeatingMinutesIfDirty() {
         if (!enabled || !heatingMinutesDirty.get()) {
             return;
@@ -433,13 +483,19 @@ public final class StateStore implements AutoCloseable {
                 if (cachedValloxTempTimers.isEmpty()) {
                     cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
                 }
-                Map<String, Integer> diskHeating = parseHeatingMinutesByMonth(root.get("heatingMinutesByMonth"));
-                if (!diskHeating.isEmpty()) {
+                Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
+                Map<String, Integer> diskValloxHeating = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
+                if (!diskHeating.isEmpty() || !diskValloxHeating.isEmpty()) {
                     synchronized (heatingLock) {
                         for (Map.Entry<String, Integer> e : diskHeating.entrySet()) {
                             int inMem = heatingMinutesByMonth.getOrDefault(e.getKey(), 0);
                             int merged = (int) Math.min(Integer.MAX_VALUE, (long) e.getValue() + inMem);
                             heatingMinutesByMonth.put(e.getKey(), merged);
+                        }
+                        for (Map.Entry<String, Integer> e : diskValloxHeating.entrySet()) {
+                            int inMem = valloxHeatingWattMinutesByMonth.getOrDefault(e.getKey(), 0);
+                            int merged = (int) Math.min(Integer.MAX_VALUE, (long) e.getValue() + inMem);
+                            valloxHeatingWattMinutesByMonth.put(e.getKey(), merged);
                         }
                     }
                 }
@@ -465,11 +521,15 @@ public final class StateStore implements AutoCloseable {
 
     private boolean writeAtomically(boolean throwOnError) {
         Map<String, Integer> heatingSnapshot;
+        Map<String, Integer> valloxHeatingSnapshot;
         long heatingRevSnapshot;
         synchronized (heatingLock) {
             heatingSnapshot = heatingMinutesByMonth.isEmpty()
                     ? Map.of()
                     : new LinkedHashMap<>(heatingMinutesByMonth);
+            valloxHeatingSnapshot = valloxHeatingWattMinutesByMonth.isEmpty()
+                    ? Map.of()
+                    : new LinkedHashMap<>(valloxHeatingWattMinutesByMonth);
             heatingRevSnapshot = heatingMinutesRevision;
         }
         Map<String, Object> root = new LinkedHashMap<>();
@@ -483,6 +543,9 @@ public final class StateStore implements AutoCloseable {
         }
         if (!heatingSnapshot.isEmpty()) {
             root.put("heatingMinutesByMonth", heatingSnapshot);
+        }
+        if (!valloxHeatingSnapshot.isEmpty()) {
+            root.put("valloxHeatingWattMinutesByMonth", valloxHeatingSnapshot);
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));
@@ -501,7 +564,7 @@ public final class StateStore implements AutoCloseable {
         }
     }
 
-    private static Map<String, Integer> parseHeatingMinutesByMonth(Object raw) {
+    private static Map<String, Integer> parseMonthlyIntMap(Object raw) {
         Map<String, Object> obj = Json.asObject(raw);
         if (obj == null || obj.isEmpty()) {
             return Map.of();

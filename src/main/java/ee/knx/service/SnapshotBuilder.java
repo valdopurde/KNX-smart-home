@@ -229,6 +229,7 @@ public final class SnapshotBuilder {
                 vallox.put("cellStateLabel", vd.cellStateLabel());
                 vallox.put("ioHeater", vd.ioHeater());
                 vallox.put("heaterOn", vd.isHeaterOn());
+                vallox.put("estimatedHeaterWatts", vd.estimatedHeaterWatts());
                 vallox.put("fanSpeedPct", vd.fanSpeedPct());
                 vallox.put("extractAirTempC", vd.extractAirTempC());
                 vallox.put("exhaustAirTempC", vd.exhaustAirTempC());
@@ -253,6 +254,12 @@ public final class SnapshotBuilder {
             vallox.put("host", config.valloxHost());
             vallox.put("port", config.valloxPort());
         }
+        Map<String, Integer> valloxHeatingByMonth = stateStore != null
+                ? stateStore.valloxHeatingWattMinutesByMonth()
+                : Map.of();
+        vallox.put("heatingWattMinutesMonth", currentMonth);
+        vallox.put("heatingWattMinutesCurrentMonth", valloxHeatingByMonth.getOrDefault(currentMonth, 0));
+        vallox.put("heatingWattMinutesByMonth", valloxHeatingByMonth);
 
         Map<String, Object> shelly = new LinkedHashMap<>();
         if (coolingService != null && coolingService.smartPlugClient() != null) {

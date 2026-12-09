@@ -148,6 +148,7 @@ public final class CoolingService implements AutoCloseable {
     public ValloxClient client() { return gateway.client(); }
     public ValloxProtocol.ValloxData latestData() { return gateway.latestData(); }
     public Boolean valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
+    public int valloxHeaterWattsForLog() { return gateway.valloxHeaterWattsForLog(); }
     public boolean isPlugConnected() { return fireplaceMonitor.isPlugConnected(); }
     public Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
     public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }

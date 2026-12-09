@@ -62,6 +62,12 @@ public final class ValloxProtocol {
     public static final int CELL_BYPASS = 2;
     public static final int CELL_DEFROSTING = 3;
 
+    // Vallox 096 MV L post-heater power estimation constants:
+    // P = rho * cp * Q_supply * (T_supply - T_supply_cell), clamped to 0..900 W
+    public static final double VALLOX_096_MAX_SUPPLY_AIRFLOW_LPS = 81.0; // Rated max supply airflow @ 100 Pa (l/s)
+    public static final double AIR_VOLUMETRIC_HEAT_CAPACITY_W_PER_LPS_C = 1.22; // rho * cp (~1.22 W / (l/s * °C))
+    public static final int POST_HEATER_MAX_WATTS = 900; // Rated electric post-heater capacity (W)
+
     private static final int[][] TABLE_BLOCKS = {
             {0, 35, 0},
             {256, 282, 36},
@@ -170,6 +176,47 @@ public final class ValloxProtocol {
                 pct = fanSpeedPct;
             }
             return Math.max(0, Math.min(100, pct));
+        }
+
+        /**
+         * Active supply fan percentage (0..100%) for the current operating mode,
+         * used to estimate supply volumetric airflow through the post-heater.
+         */
+        public int activeSupplyFanPct() {
+            int pct;
+            if (extraTimerMinutes > 0) {
+                pct = extraSupplyFanPct;
+            } else if (boostTimerMinutes > 0) {
+                pct = fanSpeedPct;
+            } else if (fireplaceTimerMinutes > 0) {
+                pct = fireplaceSupplyFanPct;
+            } else {
+                pct = fanSpeedPct;
+            }
+            return Math.max(0, Math.min(100, pct));
+        }
+
+        /**
+         * Estimates live electric post-heater power in Watts (0..900 W) from the temperature
+         * rise across the post-heater ({@code supplyAirTempC - supplyCellAirTempC}) and the
+         * active supply fan airflow. Returns 0 when {@code A_CYC_IO_HEATER} is off, airflow is 0,
+         * or {@code supplyAirTempC <= supplyCellAirTempC}.
+         */
+        public int estimatedHeaterWatts() {
+            if (!isHeaterOn()) {
+                return 0;
+            }
+            int supplyPct = activeSupplyFanPct();
+            if (supplyPct <= 0) {
+                return 0;
+            }
+            double deltaT = supplyAirTempC - supplyCellAirTempC;
+            if (!Double.isFinite(deltaT) || deltaT <= 0.0) {
+                return 0;
+            }
+            double airflowLps = VALLOX_096_MAX_SUPPLY_AIRFLOW_LPS * (supplyPct / 100.0);
+            double watts = AIR_VOLUMETRIC_HEAT_CAPACITY_W_PER_LPS_C * airflowLps * deltaT;
+            return Math.max(0, Math.min(POST_HEATER_MAX_WATTS, (int) Math.round(watts)));
         }
     }
 

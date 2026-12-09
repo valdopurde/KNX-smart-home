@@ -201,4 +201,53 @@ class ValloxProtocolTest {
         assertEquals(ValloxProtocol.TIMER_INDEFINITE, demo.readTables().extraTimerMinutes());
         assertTrue(demo.readTables().isExtraIndefinite());
     }
+
+    @Test
+    void estimatesHeaterWattsFromSupplyCellDeltaAndActiveSupplyFan() {
+        java.time.Instant now = java.time.Instant.now();
+
+        // Heater OFF -> 0 W even if supplyAir > supplyCellAir
+        ValloxProtocol.ValloxData heaterOff = new ValloxProtocol.ValloxData(
+                ValloxProtocol.STATE_HOME, 0, 0, 0, ValloxProtocol.CELL_HEAT_RECOVERY,
+                50, 22.0, 12.0, 0.0, 14.0, 18.0, 45,
+                50, 15, 74, 18.0, 18.0, 15.0, 5.0,
+                48, 48, true, 0, 70, 15, 0, now);
+        assertEquals(0, heaterOff.estimatedHeaterWatts());
+
+        // Heater ON, Home mode 50% fan, supplyCell=14.0 -> supply=18.0 (ΔT=4.0 °C)
+        // Q = 81.0 * 0.50 = 40.5 l/s; P = 1.22 * 40.5 * 4.0 = 197.64 -> 198 W
+        ValloxProtocol.ValloxData homeHeating = new ValloxProtocol.ValloxData(
+                ValloxProtocol.STATE_HOME, 0, 0, 0, ValloxProtocol.CELL_HEAT_RECOVERY,
+                50, 22.0, 12.0, -5.0, 14.0, 18.0, 45,
+                50, 15, 74, 18.0, 18.0, 15.0, 5.0,
+                48, 48, true, 0, 70, 15, 1, now);
+        assertEquals(50, homeHeating.activeSupplyFanPct());
+        assertEquals(198, homeHeating.estimatedHeaterWatts());
+
+        // Fireplace mode: extract=0%, supply=70% (fanSpeedPct may be lower/average, must use fireplaceSupplyFanPct)
+        // supplyCell=10.0 -> supply=18.0 (ΔT=8.0 °C); Q = 81.0 * 0.70 = 56.7 l/s; P = 1.22 * 56.7 * 8.0 = 553.39 -> 553 W
+        ValloxProtocol.ValloxData fireplaceHeating = new ValloxProtocol.ValloxData(
+                ValloxProtocol.STATE_HOME, 0, 0, 15, ValloxProtocol.CELL_HEAT_RECOVERY,
+                35, 22.0, 12.0, 2.0, 10.0, 18.0, 45,
+                50, 15, 74, 18.0, 18.0, 15.0, 5.0,
+                48, 48, true, 0, 70, 15, 1, now);
+        assertEquals(70, fireplaceHeating.activeSupplyFanPct());
+        assertEquals(553, fireplaceHeating.estimatedHeaterWatts());
+
+        // Fireplace cell cools further (supplyCell=2.0 -> supply=18.0, ΔT=16.0 °C): clamped to 900 W
+        ValloxProtocol.ValloxData clampedHeating = new ValloxProtocol.ValloxData(
+                ValloxProtocol.STATE_HOME, 0, 0, 10, ValloxProtocol.CELL_HEAT_RECOVERY,
+                35, 22.0, 12.0, -5.0, 2.0, 18.0, 45,
+                50, 15, 74, 18.0, 18.0, 15.0, 5.0,
+                48, 48, true, 0, 70, 15, 1, now);
+        assertEquals(ValloxProtocol.POST_HEATER_MAX_WATTS, clampedHeating.estimatedHeaterWatts());
+
+        // Negative/zero deltaT with heater on -> 0 W
+        ValloxProtocol.ValloxData zeroDelta = new ValloxProtocol.ValloxData(
+                ValloxProtocol.STATE_HOME, 0, 0, 15, ValloxProtocol.CELL_HEAT_RECOVERY,
+                35, 22.0, 12.0, 10.0, 18.5, 18.0, 45,
+                50, 15, 74, 18.0, 18.0, 15.0, 5.0,
+                48, 48, true, 0, 70, 15, 1, now);
+        assertEquals(0, zeroDelta.estimatedHeaterWatts());
+    }
 }

@@ -2,10 +2,14 @@ import { $, escapeHtml, refreshActiveTooltip, setPill } from "./ui.js";
 
 let lastGatewayInfoSig = null;
 let lastTunnelInfoHtml = null;
+let lastValloxGeneralHtml = null;
 
 // Estimated floor heating cost coefficient (€ per active room-minute):
 // ~0.70 kW average per room zone (~55 m² / 3 rooms at 30 °C supply water) * 105 €/MWh / 60 min
 export const HEATING_EUR_PER_MINUTE = 0.001225;
+
+// Hardcoded electricity tariff (€/kWh) for Vallox electric post-heater cost estimates
+export const VALLOX_HEATING_EUR_PER_KWH = 0.19783;
 
 function previousThreeMonths(yearMonthStr) {
   let year;
@@ -54,6 +58,36 @@ export function formatHeatingMinutesDisplay(tunnel = {}) {
     ? prevMonths.map((ym) => {
       const m = typeof byMonth[ym] === "number" ? byMonth[ym] : 0;
       return `${ym}: ${(m * HEATING_EUR_PER_MINUTE).toFixed(2)} €`;
+    }).join("\n")
+    : "";
+  return { label, tooltip, costLabel, costTooltip };
+}
+
+export function formatValloxHeatingDisplay(vallox = {}) {
+  const byMonth = vallox.heatingWattMinutesByMonth && typeof vallox.heatingWattMinutesByMonth === "object"
+    ? vallox.heatingWattMinutesByMonth
+    : {};
+  const curMonth = typeof vallox.heatingWattMinutesMonth === "string" && vallox.heatingWattMinutesMonth
+    ? vallox.heatingWattMinutesMonth
+    : null;
+  const curWmin = typeof vallox.heatingWattMinutesCurrentMonth === "number"
+    ? vallox.heatingWattMinutesCurrentMonth
+    : (curMonth && typeof byMonth[curMonth] === "number" ? byMonth[curMonth] : null);
+  const label = typeof curWmin === "number" ? `${(curWmin / 60000).toFixed(2)} kWh` : "—";
+  const costLabel = typeof curWmin === "number"
+    ? `${((curWmin / 60000) * VALLOX_HEATING_EUR_PER_KWH).toFixed(2)} €`
+    : "—";
+  const prevMonths = previousThreeMonths(curMonth);
+  const tooltip = typeof curWmin === "number"
+    ? prevMonths.map((ym) => {
+      const w = typeof byMonth[ym] === "number" ? byMonth[ym] : 0;
+      return `${ym}: ${(w / 60000).toFixed(2)} kWh`;
+    }).join("\n")
+    : "";
+  const costTooltip = typeof curWmin === "number"
+    ? prevMonths.map((ym) => {
+      const w = typeof byMonth[ym] === "number" ? byMonth[ym] : 0;
+      return `${ym}: ${((w / 60000) * VALLOX_HEATING_EUR_PER_KWH).toFixed(2)} €`;
     }).join("\n")
     : "";
   return { label, tooltip, costLabel, costTooltip };
@@ -192,7 +226,16 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   const isHomeActive = !isCooling && !isBoost && !isFireplace && vallox.state === 0;
   const isAwayActive = !isCooling && !isBoost && !isFireplace && isAwayBase;
 
-  const heaterText = vallox.heaterOn === true ? "Heating ON" : (vallox.heaterOn === false ? "Idle" : "—");
+  const heaterWatts = typeof vallox.estimatedHeaterWatts === "number" ? vallox.estimatedHeaterWatts : null;
+  const heaterText = vallox.heaterOn === true
+    ? (heaterWatts != null && heaterWatts > 0 ? `Heating ON (~${heaterWatts} W)` : "Heating ON")
+    : (vallox.heaterOn === false ? "Idle" : "—");
+  const {
+    label: valloxHeatingLabel,
+    tooltip: valloxHeatingTooltip,
+    costLabel: valloxCostLabel,
+    costTooltip: valloxCostTooltip
+  } = formatValloxHeatingDisplay(vallox);
   const generalItems = [
     { label: "Active Profile", value: vallox.profile || "—" },
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
@@ -202,16 +245,28 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     { label: "Supply Air", value: fmtDeg(vallox.supplyAirTempC) },
     { label: "Extract Air", value: fmtDeg(vallox.extractAirTempC) },
     { label: "Humidity", value: vallox.rhPct != null ? `${vallox.rhPct} % RH` : "—" },
+    { label: "Heating Energy", value: valloxHeatingLabel, tooltip: valloxHeatingTooltip },
+    { label: "Estimated Cost", value: valloxCostLabel, tooltip: valloxCostTooltip },
     ...(vallox.error ? [{ label: "Last Error", value: vallox.error, cls: "is-err" }] : [])
   ];
-  valloxGeneralEl.innerHTML = generalItems
-    .map((item) => `
+  const valloxGeneralHtml = generalItems
+    .map((item) => {
+      const valHtml = item.tooltip
+        ? `<span class="time-hover" tabindex="0" data-tooltip="${escapeHtml(item.tooltip)}" aria-label="${escapeHtml(`${item.value} (${item.tooltip.replace(/\n/g, ", ")})`)}">${escapeHtml(String(item.value))}</span>`
+        : escapeHtml(String(item.value));
+      return `
       <div class="vallox-stat">
         <div class="vallox-stat-label">${escapeHtml(item.label)}</div>
-        <div class="vallox-stat-val ${item.cls || ""}">${escapeHtml(String(item.value))}</div>
+        <div class="vallox-stat-val ${item.cls || ""}">${valHtml}</div>
       </div>
-    `)
+    `;
+    })
     .join("");
+  if (valloxGeneralHtml !== lastValloxGeneralHtml) {
+    lastValloxGeneralHtml = valloxGeneralHtml;
+    valloxGeneralEl.innerHTML = valloxGeneralHtml;
+    refreshActiveTooltip();
+  }
 
   const fpTargetBase = isAwayBase ? vallox.awayTargetTempC : vallox.homeTargetTempC;
   const fpTargetLabel = typeof fpTargetBase === "number"

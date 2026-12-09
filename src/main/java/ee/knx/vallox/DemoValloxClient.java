@@ -33,6 +33,8 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int fireplaceSupplyFanPct = 70;
     private volatile int fireplaceTimeMinutes = 15;
     private volatile double outdoorAirTempC = 11.5;
+    private volatile Double supplyCellAirTempOverrideC = null;
+    private volatile Double supplyAirTempOverrideC = null;
     private volatile int ioHeater = 0;
     private boolean fireplaceDemoHeaterActive = false;
     private volatile Consumer<Boolean> onFireplaceActiveChanged = null;
@@ -54,7 +56,13 @@ public final class DemoValloxClient implements ValloxClient {
         } else {
             effectiveFan = state == ValloxProtocol.STATE_AWAY ? awaySpeedPct : homeSpeedPct;
         }
-        double supplyTemp = extraTimerMinutes > 0 ? 16.2 : 21.3;
+        int effectiveHeater = extraTimerMinutes > 0 ? 0 : ioHeater;
+        double supplyCellTemp = supplyCellAirTempOverrideC != null
+                ? supplyCellAirTempOverrideC
+                : (effectiveHeater > 0 ? 12.0 : 21.4);
+        double supplyTemp = supplyAirTempOverrideC != null
+                ? supplyAirTempOverrideC
+                : (extraTimerMinutes > 0 ? 16.2 : (effectiveHeater > 0 ? 18.0 : 21.3));
         return new ValloxProtocol.ValloxData(
                 state,
                 extraTimerMinutes,
@@ -65,7 +73,7 @@ public final class DemoValloxClient implements ValloxClient {
                 22.2,
                 12.6,
                 outdoorAirTempC,
-                21.4,
+                supplyCellTemp,
                 supplyTemp,
                 52,
                 homeSpeedPct,
@@ -81,7 +89,7 @@ public final class DemoValloxClient implements ValloxClient {
                 fireplaceExtractFanPct,
                 fireplaceSupplyFanPct,
                 fireplaceTimeMinutes,
-                extraTimerMinutes > 0 ? 0 : ioHeater,
+                effectiveHeater,
                 Instant.now()
         );
     }
@@ -214,6 +222,14 @@ public final class DemoValloxClient implements ValloxClient {
 
     public synchronized void setOutdoorAirTempC(double outdoorAirTempC) {
         this.outdoorAirTempC = outdoorAirTempC;
+    }
+
+    public synchronized void setSupplyCellAirTempC(Double supplyCellAirTempC) {
+        this.supplyCellAirTempOverrideC = supplyCellAirTempC;
+    }
+
+    public synchronized void setSupplyAirTempC(Double supplyAirTempC) {
+        this.supplyAirTempOverrideC = supplyAirTempC;
     }
 
     public synchronized void setIoHeater(int ioHeater) {

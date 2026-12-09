@@ -533,4 +533,91 @@ class ApartmentControllerTest {
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
         }
     }
+
+    @Test
+    void sampleMinuteRecalculatesValloxWattMinutesAsCellCoolsAndPersistsOnRollover() throws Exception {
+        Path stateFile = java.nio.file.Files.createTempFile("knx-vallox-wmin-", ".json");
+        java.nio.file.Files.deleteIfExists(stateFile);
+        Path tempLogFile = null;
+        try {
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+            ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+            // Fireplace mode: extract=0%, supply=70% (Q = 56.7 l/s)
+            vallox.writeRegisters(Map.of(
+                    ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, 0,
+                    ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN, 70,
+                    ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_TIMER, 15
+            ));
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                java.time.Instant t0 = java.time.ZonedDateTime.of(2026, 11, 30, 23, 56, 0, 0, zone).toInstant();
+
+                // Minute 0: Fireplace just started, cell still warm, heater still OFF -> +0 W·min
+                vallox.setIoHeater(0);
+                vallox.setSupplyCellAirTempC(19.0);
+                vallox.setSupplyAirTempC(18.5);
+                ctrl.coolingService().pollQuietly();
+                ctrl.sampleMinute(t0, false);
+                Map<String, Object> vx0 = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
+                assertTrue(Json.asObject(vx0.get("heatingWattMinutesByMonth")).isEmpty());
+                assertEquals(0, Json.asInt(vx0.get("estimatedHeaterWatts")));
+
+                // Minute 1: Cell cooled to 14.0 °C, heater turns ON holding supply at 18.0 °C (ΔT=4.0 °C -> 277 W)
+                vallox.setIoHeater(1);
+                vallox.setSupplyCellAirTempC(14.0);
+                vallox.setSupplyAirTempC(18.0);
+                ctrl.coolingService().pollQuietly();
+                ctrl.sampleMinute(t0.plusSeconds(60), false);
+
+                // Minute 2: Cell cooled further to 10.0 °C, supply stays 18.0 °C (ΔT=8.0 °C -> 553 W; Nov=830)
+                vallox.setSupplyCellAirTempC(10.0);
+                ctrl.coolingService().pollQuietly();
+                ctrl.sampleMinute(t0.plusSeconds(120), false);
+
+                // Still inside 23:50..23:59 bucket: must not flush to disk yet
+                assertFalse(java.nio.file.Files.exists(stateFile),
+                        "Vallox watt-minutes must not flush to disk before 10-minute bucket rollover");
+
+                // Roll into next 10-minute bucket AND next month (2026-12-01 00:00): cell at 2.0 °C -> clamped 900 W
+                vallox.setSupplyCellAirTempC(2.0);
+                ctrl.coolingService().pollQuietly();
+                java.time.Instant tNextBucket = java.time.ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, zone).toInstant();
+                ctrl.sampleMinute(tNextBucket, false);
+
+                assertTrue(java.nio.file.Files.exists(stateFile),
+                        "10-minute bucket rollover must flush dirty Vallox watt-minutes to knx-state.json");
+
+                Map<String, Object> vx = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
+                assertNotNull(vx.get("heatingWattMinutesMonth"));
+                assertNotNull(vx.get("heatingWattMinutesCurrentMonth"));
+                assertEquals(900, Json.asInt(vx.get("estimatedHeaterWatts")));
+                Map<String, Object> byMonth = Json.asObject(vx.get("heatingWattMinutesByMonth"));
+                assertEquals(830, Json.asInt(byMonth.get("2026-11")));
+                assertEquals(900, Json.asInt(byMonth.get("2026-12")));
+            }
+
+            // Reload in a fresh controller instance and verify persisted Vallox watt-minutes appear in snapshot
+            try (SseHub sse2 = new SseHub();
+                 ApartmentController ctrl2 = new ApartmentController(liveCfg, sse2, vallox)) {
+                ctrl2.loadPersistedState();
+                Map<String, Object> vx2 = Json.asObject(Json.asObject(ctrl2.snapshot().get("connections")).get("vallox"));
+                Map<String, Object> byMonth2 = Json.asObject(vx2.get("heatingWattMinutesByMonth"));
+                assertEquals(830, Json.asInt(byMonth2.get("2026-11")));
+                assertEquals(900, Json.asInt(byMonth2.get("2026-12")));
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+            if (tempLogFile != null) {
+                java.nio.file.Files.deleteIfExists(tempLogFile);
+                java.nio.file.Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
 }
