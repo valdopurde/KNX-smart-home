@@ -28,6 +28,8 @@
   --vent-boost-tint: #a99cd8;
   --vent-cool-tint: #7ac0d4;
   --vent-fireplace-tint: #c99d81;
+  --cost-knx: #d49b5a;
+  --cost-vallox: #6a9bc9;
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.16);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
@@ -64,6 +66,8 @@
   --vent-boost-tint: #6d5aa6;
   --vent-cool-tint: #3e7c91;
   --vent-fireplace-tint: #9c6544;
+  --cost-knx: #c88842;
+  --cost-vallox: #4d82b8;
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.12);
   --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);

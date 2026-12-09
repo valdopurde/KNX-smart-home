@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   HEATING_EUR_PER_MINUTE,
   VALLOX_HEATING_EUR_PER_KWH,
+  buildMonthlyCostSeries,
   formatHeatingMinutesDisplay,
   formatValloxHeatingDisplay
 } from "../../main/resources/static/js/gateway-info.js";
@@ -78,5 +79,89 @@ describe("Vallox card heating energy display", () => {
     assert.equal(res.tooltip, "2027-01: 0.00 kWh\n2026-12: 1.00 kWh\n2026-11: 0.00 kWh");
     assert.equal(res.costLabel, "0.00 €");
     assert.equal(res.costTooltip, "2027-01: 0.00 €\n2026-12: 0.20 €\n2026-11: 0.00 €");
+  });
+});
+
+describe("Info tab monthly estimated heating cost chart", () => {
+  it("sums KNX and Vallox monthly cost estimates with breakdown tooltips and nice Y-axis scale", () => {
+    const series = buildMonthlyCostSeries(
+      {
+        heatingMinutesMonth: "2026-12",
+        heatingMinutesByMonth: {
+          "2026-09": 610,
+          "2026-10": 1180,
+          "2026-11": 1420,
+          "2026-12": 485
+        }
+      },
+      {
+        heatingWattMinutesMonth: "2026-12",
+        heatingWattMinutesByMonth: {
+          "2026-09": 185400,
+          "2026-10": 412800,
+          "2026-11": 648000,
+          "2026-12": 216000
+        }
+      }
+    );
+
+    assert.equal(series.currentMonth, "2026-12");
+    assert.deepEqual(series.months.map((m) => m.ym), ["2026-09", "2026-10", "2026-11", "2026-12"]);
+    assert.deepEqual(series.months.map((m) => m.label), ["Sep", "Oct", "Nov", "Dec"]);
+    assert.equal(series.months[2].knxEur.toFixed(2), "1.74");
+    assert.equal(series.months[2].valloxEur.toFixed(2), "2.14");
+    assert.equal(series.months[2].totalEur.toFixed(2), "3.88");
+    assert.equal(
+      series.months[2].tooltip,
+      "2026-11\nTotal: 3.88 €\nKNX: 1.74 € (1420 min)\nVallox: 2.14 € (10.80 kWh)"
+    );
+    assert.equal(series.months[3].isCurrent, true);
+    assert.equal(series.months[2].isCurrent, false);
+    assert.equal(series.totalEur.toFixed(2), "9.35");
+    assert.ok(series.maxEur >= series.months[2].totalEur);
+    assert.equal(series.maxEur, series.yStep * 4);
+  });
+
+  it("fills gaps across year rollover, includes year suffix, and caps window to maxMonths", () => {
+    const series = buildMonthlyCostSeries(
+      {
+        heatingMinutesMonth: "2027-02",
+        heatingMinutesByMonth: {
+          "2025-11": 100,
+          "2026-11": 1000
+        }
+      },
+      {
+        heatingWattMinutesMonth: "2027-02",
+        heatingWattMinutesByMonth: {
+          "2027-01": 120000
+        }
+      },
+      12
+    );
+
+    assert.equal(series.months.length, 12);
+    assert.equal(series.months[0].ym, "2026-03");
+    assert.equal(series.months[11].ym, "2027-02");
+    assert.equal(series.months[0].label, "Mar '26");
+    assert.equal(series.months[10].label, "Jan '27");
+    assert.equal(series.months[8].knxMinutes, 1000);
+    assert.equal(series.months[8].valloxWattMinutes, 0);
+    assert.equal(series.months[9].totalEur, 0);
+    assert.equal(series.months[10].knxMinutes, 0);
+    assert.equal(series.months[10].valloxWattMinutes, 120000);
+    assert.equal(series.months[10].totalEur.toFixed(2), "0.40");
+  });
+
+  it("handles all-zero history with a clean default 1 € scale and 4-month window", () => {
+    const series = buildMonthlyCostSeries(
+      { heatingMinutesMonth: "2026-12", heatingMinutesByMonth: {} },
+      { heatingWattMinutesMonth: "2026-12", heatingWattMinutesByMonth: {} }
+    );
+
+    assert.equal(series.months.length, 4);
+    assert.equal(series.maxEur, 1);
+    assert.equal(series.yStep, 0.25);
+    assert.equal(series.totalEur, 0);
   });
 });
