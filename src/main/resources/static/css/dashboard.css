@@ -10,14 +10,6 @@
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.card-head-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
 .segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -559,9 +551,6 @@
 }
 
 @media (max-width: 640px) {
-  #vent-status-pill {
-    display: none;
-  }
   .segmented.segmented-5 {
     grid-template-columns: 1fr 1fr;
   }

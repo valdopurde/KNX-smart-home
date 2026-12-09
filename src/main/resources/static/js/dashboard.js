@@ -173,14 +173,11 @@ export function renderApartment(apt) {
 
   const cooling = apt.cooling || {
     state: "DISABLED",
-    remainingMinutes: 0,
     buttonLabel: "Cooling 25min",
     disabledReasons: []
   };
   const boost = apt.boost || {
     state: "DISABLED",
-    remainingMinutes: 0,
-    indefinite: false,
     buttonLabel: "Boost 25min",
     disabledReason: "Vallox ventilation data is missing",
     canExtend: false,
@@ -188,8 +185,6 @@ export function renderApartment(apt) {
   };
   const fireplace = apt.fireplace || {
     state: "DISABLED",
-    remainingMinutes: 0,
-    indefinite: false,
     buttonLabel: "Fireplace",
     disabledReason: "Vallox ventilation data is missing"
   };
@@ -212,24 +207,6 @@ export function renderApartment(apt) {
     }
   }
 
-  const ventPill = $("vent-status-pill");
-  if (isCoolingRunning) {
-    const coolIndef = Boolean(cooling.indefinite) || cooling.remainingMinutes === 65535;
-    setPill(ventPill, "pill-cool", coolIndef ? "🌬️ Cooling" : `🌬️ Cooling · ${cooling.remainingMinutes}m`);
-  } else if (isBoostRunning) {
-    const boostIndef = Boolean(boost.indefinite) || boost.remainingMinutes === 65535;
-    setPill(ventPill, "pill-boost", boostIndef ? "⚡ Boost" : `⚡ Boost · ${boost.remainingMinutes}m`);
-  } else if (isFireplaceRunning) {
-    const fpIndef = Boolean(fireplace.indefinite) || fireplace.remainingMinutes === 65535;
-    const fpLabel = fpIndef ? "🔥 Fireplace" : `🔥 Fireplace · ${fireplace.remainingMinutes}m`;
-    setPill(ventPill, "pill-fireplace", fpLabel);
-  } else if (apt.ventilationHome === true) {
-    setPill(ventPill, "pill-ok", "Home");
-  } else if (apt.ventilationHome === false) {
-    setPill(ventPill, "pill-away", "Away");
-  } else {
-    setPill(ventPill, "pill-muted", "Unknown");
-  }
   const hasOverride = isCoolingRunning || isBoostRunning || isFireplaceRunning;
   $("btn-vent-home").className = "seg-btn" + (!hasOverride && apt.ventilationHome === true ? " active-home" : "");
   $("btn-vent-away").className = "seg-btn" + (!hasOverride && apt.ventilationHome === false ? " active-away" : "");
