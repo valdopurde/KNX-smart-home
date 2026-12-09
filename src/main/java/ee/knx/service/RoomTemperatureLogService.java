@@ -454,7 +454,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                         || (isOverlapDay && minuteOfDay >= 14 * 60 + 30 && minuteOfDay < 15 * 60 + 40);
                 // Demo fan %:
                 // - Home baseline 48%, weekday daytime Away 15%, morning shower RH boost 68%,
-                //   evening Fireplace 72% ((60% supply - 0% extract) * 1.2), bypass cooling 52%
+                //   evening Fireplace 78% ((60% supply - 0% extract) * 1.3), bypass cooling 52%
                 int dow = local.getDayOfWeek().getValue(); // 1=Mon..7=Sun
                 int fanPct;
                 if (bypass) {
@@ -462,7 +462,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 } else if (minuteOfDay >= 7 * 60 + 30 && minuteOfDay < 8 * 60) {
                     fanPct = 68;
                 } else if (minuteOfDay >= 19 * 60 && minuteOfDay < 19 * 60 + 40) {
-                    fanPct = 72;
+                    fanPct = 78;
                 } else if (dow <= 5 && minuteOfDay >= 9 * 60 + 30 && minuteOfDay < 16 * 60) {
                     fanPct = 15;
                 } else {

@@ -114,13 +114,13 @@ class ValloxProtocolTest {
 
     @Test
     void computesAverageFanPctAcrossAllModes() throws Exception {
-        // Fireplace mode: (supply - extract) * 1.2 -> (60 - 0) * 1.2 = 72%
-        assertEquals(72, decodeFireplaceFanPct(0, 60));
-        // Fireplace mode: (70 - 40) * 1.2 = 36%
-        assertEquals(36, decodeFireplaceFanPct(40, 70));
-        // Fireplace mode overflow: (90 - 0) * 1.2 = 108 -> capped at 100%
+        // Fireplace mode: (supply - extract) * 1.3 -> (60 - 0) * 1.3 = 78%
+        assertEquals(78, decodeFireplaceFanPct(0, 60));
+        // Fireplace mode: (70 - 40) * 1.3 = 39%
+        assertEquals(39, decodeFireplaceFanPct(40, 70));
+        // Fireplace mode overflow: (90 - 0) * 1.3 = 117 -> capped at 100%
         assertEquals(100, decodeFireplaceFanPct(0, 90));
-        // Fireplace mode negative difference: (20 - 50) * 1.2 = -36 -> clamped to 0%
+        // Fireplace mode negative difference: (20 - 50) * 1.3 = -39 -> clamped to 0%
         assertEquals(0, decodeFireplaceFanPct(50, 20));
 
         // Home mode (including RH boost): follows live A_CYC_FAN_SPEED

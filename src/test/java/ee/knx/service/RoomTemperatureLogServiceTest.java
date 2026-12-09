@@ -486,7 +486,7 @@ class RoomTemperatureLogServiceTest {
             Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
         }
 
-        // Verify ApartmentController logs Fireplace formula: (supply 60% - extract 0%) * 1.2 = 72%
+        // Verify ApartmentController logs Fireplace formula: (supply 60% - extract 0%) * 1.3 = 78%
         ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
         vallox.writeRegisters(Map.of(
                 ee.knx.vallox.ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, 0,
@@ -507,7 +507,7 @@ class RoomTemperatureLogServiceTest {
                 ctrl.coolingService().pollQuietly();
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
-                assertEquals(72, Json.asInt(Json.asObject(logged.get(0)).get("fanPct")));
+                assertEquals(78, Json.asInt(Json.asObject(logged.get(0)).get("fanPct")));
             }
         } finally {
             Files.deleteIfExists(stateFile);
