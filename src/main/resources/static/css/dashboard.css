@@ -302,6 +302,8 @@
   margin-top: 2px;
 }
 
+/* Intentionally global (room cards + Settings) on touch devices: hides range sliders
+   to save vertical space on mobile, relying on the +/- stepper buttons instead. */
 @media (pointer: coarse) {
   .sp-slider,
   .slider-ticks {

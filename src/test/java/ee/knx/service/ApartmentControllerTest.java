@@ -620,4 +620,65 @@ class ApartmentControllerTest {
             }
         }
     }
+
+    @Test
+    void sideEffectRejectionPreservesFlaggedTasksAndResetsPendingFlagsOnDrop() throws Exception {
+        java.util.concurrent.CountDownLatch workerStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseWorker = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor exec = new java.util.concurrent.ThreadPoolExecutor(
+                1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(2),
+                ApartmentController::handleRejectedSideEffect
+        );
+        try {
+            // Occupy the single worker thread so subsequent tasks sit in the 2-slot queue
+            exec.execute(() -> {
+                workerStarted.countDown();
+                try {
+                    releaseWorker.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(workerStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            java.util.concurrent.atomic.AtomicBoolean safetyFlag = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.concurrent.atomic.AtomicBoolean safetyRan = new java.util.concurrent.atomic.AtomicBoolean(false);
+            java.util.concurrent.atomic.AtomicBoolean expendableRan = new java.util.concurrent.atomic.AtomicBoolean(false);
+            java.util.concurrent.atomic.AtomicBoolean flushFlag = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.concurrent.atomic.AtomicBoolean flushRan = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+            // Queue slot 1: flagged safety task; slot 2: expendable broadcast task
+            exec.execute(new ApartmentController.SideEffectTask("safety", () -> safetyRan.set(true), safetyFlag));
+            exec.execute(new ApartmentController.SideEffectTask("broadcast", () -> expendableRan.set(true), null));
+            // 3rd queued task overflows capacity 2: must evict expendable broadcast, keeping flagged safety task
+            exec.execute(new ApartmentController.SideEffectTask("flush", () -> flushRan.set(true), flushFlag));
+
+            assertEquals(2, exec.getQueue().size());
+            assertTrue(safetyFlag.get(), "Flagged safety task must stay queued while an expendable task exists");
+
+            // Now both slots hold flagged tasks; a 4th task must evict the oldest flagged task AND reset its flag
+            java.util.concurrent.atomic.AtomicBoolean thirdFlag = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.concurrent.CountDownLatch thirdDone = new java.util.concurrent.CountDownLatch(1);
+            exec.execute(new ApartmentController.SideEffectTask("third", thirdDone::countDown, thirdFlag));
+
+            assertFalse(safetyFlag.get(), "Evicted flagged task must have its pending flag reset so it cannot wedge");
+
+            releaseWorker.countDown();
+            assertTrue(thirdDone.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(expendableRan.get());
+            assertFalse(safetyRan.get());
+            assertTrue(flushRan.get());
+            assertFalse(flushFlag.get());
+            assertFalse(thirdFlag.get());
+        } finally {
+            releaseWorker.countDown();
+            exec.shutdownNow();
+        }
+
+        // Rejected submission after shutdown must also reset its pending flag
+        java.util.concurrent.atomic.AtomicBoolean afterShutdownFlag = new java.util.concurrent.atomic.AtomicBoolean(true);
+        exec.execute(new ApartmentController.SideEffectTask("post-shutdown", () -> {}, afterShutdownFlag));
+        assertFalse(afterShutdownFlag.get(), "Task rejected after shutdown must reset its pending flag");
+    }
 }

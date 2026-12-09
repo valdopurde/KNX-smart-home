@@ -58,8 +58,8 @@ function niceCostAxis(maxTotalEur) {
   return { yStep, maxEur: yStep * 4 };
 }
 
-function formatAxisEur(val, yStep) {
-  const decimals = yStep < 1 ? 2 : 0;
+export function formatAxisEur(val, yStep) {
+  const decimals = yStep < 1 ? 2 : (Math.abs(yStep - Math.round(yStep)) < 1e-9 ? 0 : 1);
   return `${val.toFixed(decimals)} €`;
 }
 

@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -99,7 +100,7 @@ public final class ApartmentController implements AutoCloseable {
                 t.setDaemon(true);
                 return t;
             },
-            new ThreadPoolExecutor.DiscardOldestPolicy()
+            ApartmentController::handleRejectedSideEffect
     );
 
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
@@ -388,10 +389,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private void scheduleHeatingMinutesFlush() {
         if (heatingFlushPending.compareAndSet(false, true)) {
-            submitSideEffect("heating minutes flush", () -> {
-                heatingFlushPending.set(false);
-                stateStore.flushHeatingMinutesIfDirty();
-            });
+            submitSideEffect("heating minutes flush", stateStore::flushHeatingMinutesIfDirty, heatingFlushPending);
         }
     }
 
@@ -524,38 +522,101 @@ public final class ApartmentController implements AutoCloseable {
 
     private void scheduleTempLogFlush() {
         if (tempLogFlushPending.compareAndSet(false, true)) {
-            submitSideEffect("roomTempLog flush", () -> {
-                tempLogFlushPending.set(false);
-                roomTempLogService.flushIfDirty();
-            });
+            submitSideEffect("roomTempLog flush", roomTempLogService::flushIfDirty, tempLogFlushPending);
         }
     }
 
     private void scheduleSafetyStopCheck() {
         if (safetyStopPending.compareAndSet(false, true)) {
-            submitSideEffect("cooling safety stop check", () -> {
-                safetyStopPending.set(false);
-                coolingService.enforceSafetyStopIfHeating();
-            });
+            submitSideEffect("cooling safety stop check", coolingService::enforceSafetyStopIfHeating, safetyStopPending);
         }
     }
 
-    private void submitSideEffect(String name, Runnable task) {
+    private boolean submitSideEffect(String name, Runnable task) {
+        return submitSideEffect(name, task, null);
+    }
+
+    private boolean submitSideEffect(String name, Runnable task, AtomicBoolean pendingFlag) {
+        SideEffectTask wrapped = new SideEffectTask(name, task, pendingFlag);
         if (sideEffectExecutor.isShutdown()) {
-            return;
+            wrapped.onDropped();
+            return false;
         }
         try {
-            sideEffectExecutor.execute(() -> {
-                try {
-                    task.run();
-                } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Async side effect (" + name + ") failed: " + ex.getMessage());
-                }
-            });
+            sideEffectExecutor.execute(wrapped);
+            return true;
         } catch (RuntimeException ex) {
+            wrapped.onDropped();
             if (!sideEffectExecutor.isShutdown()) {
                 LOG.log(Level.WARNING, "Rejected async side effect (" + name + "): " + ex.getMessage());
             }
+            return false;
+        }
+    }
+
+    static final class SideEffectTask implements Runnable {
+        private final String name;
+        private final Runnable delegate;
+        private final AtomicBoolean pendingFlag;
+
+        SideEffectTask(String name, Runnable delegate, AtomicBoolean pendingFlag) {
+            this.name = name;
+            this.delegate = delegate;
+            this.pendingFlag = pendingFlag;
+        }
+
+        boolean hasPendingFlag() {
+            return pendingFlag != null;
+        }
+
+        @Override
+        public void run() {
+            if (pendingFlag != null) {
+                pendingFlag.set(false);
+            }
+            try {
+                delegate.run();
+            } catch (Exception ex) {
+                LOG.log(Level.WARNING, "Async side effect (" + name + ") failed: " + ex.getMessage());
+            }
+        }
+
+        void onDropped() {
+            if (pendingFlag != null) {
+                pendingFlag.set(false);
+            }
+        }
+    }
+
+    static void handleRejectedSideEffect(Runnable rejectedTask, ThreadPoolExecutor executor) {
+        if (executor.isShutdown()) {
+            dropSideEffect(rejectedTask);
+            return;
+        }
+        BlockingQueue<Runnable> queue = executor.getQueue();
+        Runnable evicted = evictExpendableSideEffect(queue);
+        if (evicted != null) {
+            dropSideEffect(evicted);
+            if (queue.offer(rejectedTask)) {
+                return;
+            }
+        }
+        dropSideEffect(rejectedTask);
+        LOG.log(Level.WARNING, "Dropped async side effect because queue is full");
+    }
+
+    private static Runnable evictExpendableSideEffect(BlockingQueue<Runnable> queue) {
+        for (Runnable r : queue) {
+            if (r instanceof SideEffectTask st && !st.hasPendingFlag() && queue.remove(r)) {
+                return r;
+            }
+        }
+        return queue.poll();
+    }
+
+    private static void dropSideEffect(Runnable task) {
+        if (task instanceof SideEffectTask st) {
+            st.onDropped();
         }
     }
 
@@ -783,13 +844,7 @@ public final class ApartmentController implements AutoCloseable {
         if (!notifyOtherClients) {
             return;
         }
-        if (sideEffectExecutor.isShutdown()) {
-            markStateDirty();
-            return;
-        }
-        try {
-            sideEffectExecutor.execute(this::broadcastStateImmediate);
-        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        if (!submitSideEffect("SSE client count broadcast", this::broadcastStateImmediate)) {
             markStateDirty();
         }
     }

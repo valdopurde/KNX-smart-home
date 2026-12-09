@@ -4,6 +4,7 @@ import {
   HEATING_EUR_PER_MINUTE,
   VALLOX_HEATING_EUR_PER_KWH,
   buildMonthlyCostSeries,
+  formatAxisEur,
   formatHeatingMinutesDisplay,
   formatValloxHeatingDisplay
 } from "../../main/resources/static/js/gateway-info.js";
@@ -163,5 +164,23 @@ describe("Info tab monthly estimated heating cost chart", () => {
     assert.equal(series.maxEur, 1);
     assert.equal(series.yStep, 0.25);
     assert.equal(series.totalEur, 0);
+  });
+
+  it("formats fractional Y-axis steps like 2.5 € with 1 decimal place instead of uneven rounded integers", () => {
+    // 6531 min * 0.001225 ≈ 8.00 € -> rawStep = 2.24 -> nice yStep = 2.5, maxEur = 10
+    const series = buildMonthlyCostSeries(
+      {
+        heatingMinutesMonth: "2026-12",
+        heatingMinutesByMonth: { "2026-12": 6531 }
+      },
+      { heatingWattMinutesMonth: "2026-12", heatingWattMinutesByMonth: {} }
+    );
+
+    assert.equal(series.yStep, 2.5);
+    assert.equal(series.maxEur, 10);
+    const ticks = [0, 1, 2, 3, 4].map((i) => formatAxisEur(i * series.yStep, series.yStep));
+    assert.deepEqual(ticks, ["0.0 €", "2.5 €", "5.0 €", "7.5 €", "10.0 €"]);
+    assert.equal(formatAxisEur(0.5, 0.25), "0.50 €");
+    assert.equal(formatAxisEur(4, 2), "4 €");
   });
 });

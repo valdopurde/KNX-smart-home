@@ -30,6 +30,13 @@ final class FireplaceMonitorService {
     private final ValloxGatewayService gateway;
     private final SmartPlugClient smartPlugClient;
     private final Runnable onStateChanged;
+    /**
+     * Lightweight I/O-free lock guarding plug polling/ping futures, generation, failure count,
+     * and snapshot updates. Never acquires {@code gateway.lock} while held (lock order is
+     * strictly {@code gateway.lock -> plugLock}) so snapshot reads and passive pings never
+     * stall behind blocking Vallox WebSocket I/O.
+     */
+    private final Object plugLock = new Object();
     private final ScheduledExecutorService plugScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "shelly-plug-poller");
         t.setDaemon(true);
@@ -37,10 +44,11 @@ final class FireplaceMonitorService {
     });
 
     private volatile PlugSnapshot plugSnapshot = PlugSnapshot.EMPTY;
-    private volatile int consecutivePlugFailures = 0;
+    private int consecutivePlugFailures = 0;
     private ScheduledFuture<?> plugPollFuture = null;
     private ScheduledFuture<?> plugPingFuture = null;
     private long fireplaceMonitorGeneration = 0L;
+    private boolean closed = false;
 
     FireplaceMonitorService(
             ValloxGatewayService gateway,
@@ -69,16 +77,19 @@ final class FireplaceMonitorService {
     }
 
     void startPeriodicPing(long initialDelay, long period, TimeUnit unit) {
-        if (smartPlugClient == null || plugScheduler.isShutdown()) {
+        if (smartPlugClient == null) {
             return;
         }
-        gateway.inLockUncheckedVoid(() -> {
+        synchronized (plugLock) {
+            if (closed || plugScheduler.isShutdown()) {
+                return;
+            }
             if (plugPingFuture != null) {
                 plugPingFuture.cancel(false);
             }
             plugPingFuture = plugScheduler.scheduleWithFixedDelay(
                     this::pingSmartPlugQuietly, initialDelay, period, unit);
-        });
+        }
     }
 
     void pingSmartPlugQuietly() {
@@ -99,13 +110,15 @@ final class FireplaceMonitorService {
         }
         try {
             SmartPlugClient.PlugStatus plug = smartPlugClient.readStatus();
-            boolean updated = gateway.inLockUnchecked(() -> {
-                if (isPlugPollingLocked() && this.plugSnapshot.connected()) {
-                    return false;
+            boolean updated;
+            synchronized (plugLock) {
+                if (closed || (isPlugPollingLocked() && this.plugSnapshot.connected())) {
+                    updated = false;
+                } else {
+                    this.plugSnapshot = new PlugSnapshot(true, plug.activePowerWatts(), Instant.now(), null);
+                    updated = true;
                 }
-                this.plugSnapshot = new PlugSnapshot(true, plug.activePowerWatts(), Instant.now(), null);
-                return true;
-            });
+            }
             if (updated) {
                 LOG.info(String.format(Locale.ROOT,
                         "Shelly smart plug ping OK (%.1f W, output=%s) at %s",
@@ -114,14 +127,16 @@ final class FireplaceMonitorService {
             }
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            boolean updated = gateway.inLockUnchecked(() -> {
-                if (isPlugPollingLocked() && this.plugSnapshot.connected()) {
-                    return false;
+            boolean updated;
+            synchronized (plugLock) {
+                if (closed || (isPlugPollingLocked() && this.plugSnapshot.connected())) {
+                    updated = false;
+                } else {
+                    PlugSnapshot cur = this.plugSnapshot;
+                    this.plugSnapshot = new PlugSnapshot(false, cur.watts(), cur.pollAt(), err);
+                    updated = true;
                 }
-                PlugSnapshot cur = this.plugSnapshot;
-                this.plugSnapshot = new PlugSnapshot(false, cur.watts(), cur.pollAt(), err);
-                return true;
-            });
+            }
             if (updated) {
                 LOG.log(Level.WARNING, "Shelly smart plug ping failed: " + err);
                 onStateChanged.run();
@@ -130,7 +145,9 @@ final class FireplaceMonitorService {
     }
 
     boolean isPlugPollingActive() {
-        return gateway.inLockUnchecked(this::isPlugPollingLocked);
+        synchronized (plugLock) {
+            return isPlugPollingLocked();
+        }
     }
 
     private boolean isPlugPollingLocked() {
@@ -152,19 +169,32 @@ final class FireplaceMonitorService {
      * Returns true if monitoring was newly started for an externally activated Fireplace session.
      */
     boolean syncAfterPollLocked(ValloxProtocol.ValloxData prev, ValloxProtocol.ValloxData next) {
-        if (next.isFireplaceActive() && smartPlugClient != null && plugPollFuture == null) {
-            gateway.capturePreviousProfileIfIdleLocked(prev != null ? prev : next);
-            PlugSnapshot cur = this.plugSnapshot;
-            this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.watts(), cur.pollAt(), null);
-            this.consecutivePlugFailures = 0;
-            startPlugPollingLocked();
-            if (!cur.connected()) {
-                scheduleImmediatePingIfPeriodicLocked();
+        if (next.isFireplaceActive() && smartPlugClient != null) {
+            boolean needsStart;
+            synchronized (plugLock) {
+                needsStart = !closed && plugPollFuture == null;
             }
-            return true;
+            if (needsStart) {
+                gateway.capturePreviousProfileIfIdleLocked(prev != null ? prev : next);
+                synchronized (plugLock) {
+                    if (!closed && plugPollFuture == null) {
+                        PlugSnapshot cur = this.plugSnapshot;
+                        this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.watts(), cur.pollAt(), null);
+                        this.consecutivePlugFailures = 0;
+                        startPlugPollingLocked();
+                        if (!cur.connected()) {
+                            scheduleImmediatePingIfPeriodicLocked();
+                        }
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
-        if (!next.isFireplaceActive() && plugPollFuture != null) {
-            stopPlugPollingAndResetFailuresLocked();
+        synchronized (plugLock) {
+            if (plugPollFuture != null) {
+                stopPlugPollingAndResetFailuresLocked();
+            }
         }
         return false;
     }
@@ -197,12 +227,14 @@ final class FireplaceMonitorService {
                     data != null ? data.fireplaceSupplyFanPct() : 0,
                     data != null ? data.fireplaceExtractFanPct() : 0));
             if (smartPlugClient != null) {
-                PlugSnapshot cur = this.plugSnapshot;
-                this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.watts(), cur.pollAt(), null);
-                this.consecutivePlugFailures = 0;
-                startPlugPollingLocked();
-                if (!cur.connected()) {
-                    scheduleImmediatePingIfPeriodicLocked();
+                synchronized (plugLock) {
+                    PlugSnapshot cur = this.plugSnapshot;
+                    this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.watts(), cur.pollAt(), null);
+                    this.consecutivePlugFailures = 0;
+                    startPlugPollingLocked();
+                    if (!cur.connected()) {
+                        scheduleImmediatePingIfPeriodicLocked();
+                    }
                 }
             }
             return true;
@@ -230,10 +262,12 @@ final class FireplaceMonitorService {
                     CoolingService.API_FIREPLACE_DURATION_MINUTES,
                     data.fireplaceSupplyFanPct(),
                     data.fireplaceExtractFanPct()));
-            PlugSnapshot cur = this.plugSnapshot;
-            this.plugSnapshot = new PlugSnapshot(smartPlugClient != null, cur.watts(), cur.pollAt(), null);
-            this.consecutivePlugFailures = 0;
-            startPlugPollingLocked();
+            synchronized (plugLock) {
+                PlugSnapshot cur = this.plugSnapshot;
+                this.plugSnapshot = new PlugSnapshot(smartPlugClient != null, cur.watts(), cur.pollAt(), null);
+                this.consecutivePlugFailures = 0;
+                startPlugPollingLocked();
+            }
         });
         onStateChanged.run();
         return evaluate();
@@ -244,13 +278,15 @@ final class FireplaceMonitorService {
     }
 
     void pollSmartPlugForFireplace() {
-        Long monitorGen = gateway.inLockUnchecked(() -> {
-            if (!gateway.isFireplaceActive() || smartPlugClient == null) {
+        Long monitorGen;
+        synchronized (plugLock) {
+            if (closed || !gateway.isFireplaceActive() || smartPlugClient == null) {
                 stopPlugPollingAndResetFailuresLocked();
-                return null;
+                monitorGen = null;
+            } else {
+                monitorGen = this.fireplaceMonitorGeneration;
             }
-            return this.fireplaceMonitorGeneration;
-        });
+        }
         if (monitorGen == null) {
             return;
         }
@@ -259,18 +295,19 @@ final class FireplaceMonitorService {
         try {
             plug = smartPlugClient.readStatus();
         } catch (Exception ex) {
-            Integer failures = gateway.inLockUnchecked(() -> {
-                if (this.fireplaceMonitorGeneration != monitorGen) {
-                    return null;
-                }
-                if (!gateway.isFireplaceActive()) {
+            Integer failures;
+            synchronized (plugLock) {
+                if (closed || this.fireplaceMonitorGeneration != monitorGen) {
+                    failures = null;
+                } else if (!gateway.isFireplaceActive()) {
                     stopPlugPollingAndResetFailuresLocked();
-                    return null;
+                    failures = null;
+                } else {
+                    PlugSnapshot cur = this.plugSnapshot;
+                    this.plugSnapshot = new PlugSnapshot(false, cur.watts(), cur.pollAt(), ex.getMessage());
+                    failures = ++this.consecutivePlugFailures;
                 }
-                PlugSnapshot cur = this.plugSnapshot;
-                this.plugSnapshot = new PlugSnapshot(false, cur.watts(), cur.pollAt(), ex.getMessage());
-                return ++this.consecutivePlugFailures;
-            });
+            }
             if (failures == null) {
                 return;
             }
@@ -293,18 +330,21 @@ final class FireplaceMonitorService {
             return;
         }
 
-        boolean stillActive = gateway.inLockUnchecked(() -> {
-            if (this.fireplaceMonitorGeneration != monitorGen) {
-                return false;
+        boolean stillActive;
+        synchronized (plugLock) {
+            if (closed || this.fireplaceMonitorGeneration != monitorGen) {
+                stillActive = false;
+            } else {
+                this.plugSnapshot = new PlugSnapshot(true, plug.activePowerWatts(), Instant.now(), null);
+                this.consecutivePlugFailures = 0;
+                if (!gateway.isFireplaceActive()) {
+                    stopPlugPollingLocked();
+                    stillActive = false;
+                } else {
+                    stillActive = true;
+                }
             }
-            this.plugSnapshot = new PlugSnapshot(true, plug.activePowerWatts(), Instant.now(), null);
-            this.consecutivePlugFailures = 0;
-            if (!gateway.isFireplaceActive()) {
-                stopPlugPollingLocked();
-                return false;
-            }
-            return true;
-        });
+        }
         if (!stillActive) {
             return;
         }
@@ -327,17 +367,20 @@ final class FireplaceMonitorService {
         }
 
         gateway.inLockUncheckedVoid(() -> {
-            if (this.fireplaceMonitorGeneration != monitorGen) {
-                return;
-            }
-            if (!gateway.isFireplaceActive()) {
-                stopPlugPollingLocked();
-                return;
+            synchronized (plugLock) {
+                if (closed || this.fireplaceMonitorGeneration != monitorGen) {
+                    return;
+                }
+                if (!gateway.isFireplaceActive()) {
+                    stopPlugPollingLocked();
+                    return;
+                }
             }
             try {
                 ValloxProtocol.ValloxData current = gateway.readTablesLocked();
                 gateway.recordReadEvent(current);
                 if (current.extraTimerMinutes() == 0
+                        && !current.isBoostActive()
                         && !current.isFireplaceIndefinite()
                         && current.fireplaceTimerMinutes() <= CoolingService.FIREPLACE_RENEW_THRESHOLD_MINUTES) {
                     Map<Integer, Integer> writes = new LinkedHashMap<>();
@@ -349,9 +392,10 @@ final class FireplaceMonitorService {
                     gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
                             "Renew Fireplace %dmin (Shelly %.1f W > 100W)",
                             CoolingService.API_FIREPLACE_DURATION_MINUTES, plug.activePowerWatts()));
-                } else if (current.extraTimerMinutes() > 0 && !current.isFireplaceActive()) {
-                    // Cooling was started externally after Fireplace hit 0: do not clobber Cooling.
-                    stopPlugPollingAndResetFailuresLocked();
+                } else if ((current.extraTimerMinutes() > 0 || current.isBoostActive())
+                        && !current.isFireplaceActive()) {
+                    // Cooling or Boost was started externally after Fireplace hit 0: do not clobber it.
+                    stopPlugPollingAndResetFailures();
                 }
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "Vallox check/renew during smart plug poll failed: " + ex.getMessage());
@@ -360,7 +404,13 @@ final class FireplaceMonitorService {
         onStateChanged.run();
     }
 
-    void stopPlugPollingAndResetFailuresLocked() {
+    void stopPlugPollingAndResetFailures() {
+        synchronized (plugLock) {
+            stopPlugPollingAndResetFailuresLocked();
+        }
+    }
+
+    private void stopPlugPollingAndResetFailuresLocked() {
         this.consecutivePlugFailures = 0;
         stopPlugPollingLocked();
     }
@@ -369,9 +419,12 @@ final class FireplaceMonitorService {
             String reason, Long expectedMonitorGen
     ) throws IOException {
         boolean exited = gateway.inLock(() -> {
-            if (expectedMonitorGen != null
-                    && (this.fireplaceMonitorGeneration != expectedMonitorGen || !gateway.isFireplaceActive())) {
-                return false;
+            if (expectedMonitorGen != null) {
+                synchronized (plugLock) {
+                    if (this.fireplaceMonitorGeneration != expectedMonitorGen || !gateway.isFireplaceActive()) {
+                        return false;
+                    }
+                }
             }
             ValloxProtocol.ValloxData data = gateway.latestData();
             if (data == null) {
@@ -392,7 +445,7 @@ final class FireplaceMonitorService {
                 gateway.writeAndRefreshLocked(writes, "Stop Fireplace (" + reason + ") -> " + profileName);
             }
             // Cancel plug polling only after the Vallox write succeeded (or Fireplace is confirmed inactive).
-            stopPlugPollingAndResetFailuresLocked();
+            stopPlugPollingAndResetFailures();
             return true;
         });
         if (exited) {
@@ -411,7 +464,7 @@ final class FireplaceMonitorService {
 
     private void startPlugPollingLocked() {
         stopPlugPollingLocked();
-        if (smartPlugClient == null || plugScheduler.isShutdown()) {
+        if (closed || smartPlugClient == null || plugScheduler.isShutdown()) {
             return;
         }
         plugPollFuture = plugScheduler.scheduleWithFixedDelay(
@@ -430,21 +483,22 @@ final class FireplaceMonitorService {
     }
 
     private void scheduleImmediatePingIfPeriodicLocked() {
-        if (plugPingFuture == null || smartPlugClient == null || plugScheduler.isShutdown()) {
+        if (closed || plugPingFuture == null || smartPlugClient == null || plugScheduler.isShutdown()) {
             return;
         }
         plugScheduler.execute(this::pingSmartPlugQuietly);
     }
 
     void close() {
-        gateway.inLockUncheckedVoid(() -> {
+        synchronized (plugLock) {
+            closed = true;
             if (plugPingFuture != null) {
                 plugPingFuture.cancel(false);
                 plugPingFuture = null;
             }
             stopPlugPollingAndResetFailuresLocked();
-        });
-        plugScheduler.shutdownNow();
+            plugScheduler.shutdownNow();
+        }
         if (smartPlugClient != null) {
             smartPlugClient.close();
         }

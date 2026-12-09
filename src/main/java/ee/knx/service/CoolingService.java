@@ -240,7 +240,7 @@ public final class CoolingService implements AutoCloseable {
             gateway.capturePreviousProfileIfIdleLocked(data);
             Map<Integer, Integer> writes = CoolingEvaluator.buildStartBoostWrites(data, BOOST_DURATION_MINUTES);
             ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
-            fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+            fireplaceMonitor.stopPlugPollingAndResetFailures();
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(java.util.Locale.ROOT,
                             "UI: Start Boost %dmin (fan=%d%%, target=%.1f°C)",
@@ -362,10 +362,10 @@ public final class CoolingService implements AutoCloseable {
                 }
                 writes.put(ValloxProtocol.A_CYC_STATE, targetState);
                 gateway.writeAndRefreshLocked(writes, "Stop " + String.join(" & ", stopped) + " -> " + profileName);
-                fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+                fireplaceMonitor.stopPlugPollingAndResetFailures();
                 return true;
             }
-            fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+            fireplaceMonitor.stopPlugPollingAndResetFailures();
             return false;
         });
     }

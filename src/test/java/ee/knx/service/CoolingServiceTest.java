@@ -9,6 +9,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
@@ -1088,6 +1089,117 @@ class CoolingServiceTest {
             svc.startBoost();
             assertEquals(0, vallox.readTables().extraTimerMinutes());
             assertEquals(25, vallox.readTables().boostTimerMinutes());
+        }
+    }
+
+    @Test
+    void fireplaceSmartPlugPollDoesNotClobberExternallyStartedBoost() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(450.0);
+
+        try (CoolingService svc = new CoolingService(vallox, plug, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            svc.startFireplaceFromApi();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            // Externally replace Fireplace with Boost directly on Vallox (without CoolingService seeing it yet)
+            vallox.writeRegisters(Map.of(
+                    ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0,
+                    ValloxProtocol.A_CYC_BOOST_TIMER, 20
+            ));
+
+            // 1-minute Shelly poll reads >100W and inspects Vallox: must NOT overwrite Boost with Fireplace
+            svc.pollSmartPlugForFireplace();
+
+            ValloxProtocol.ValloxData after = vallox.readTables();
+            assertEquals(20, after.boostTimerMinutes(), "Externally started Boost must not be clobbered");
+            assertEquals(0, after.fireplaceTimerMinutes(), "Fireplace must not be renewed while Boost is active");
+            assertFalse(svc.isPlugPollingActive(), "Plug polling must stop once Boost replaced Fireplace");
+        }
+    }
+
+    @Test
+    void plugPollingStatusAndPassivePingDoNotBlockWhileValloxPollHoldsGatewayLock() throws Exception {
+        Map<String, GaValueState> states = new java.util.concurrent.ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        java.util.concurrent.CountDownLatch readEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowReadFinish = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean blockNextRead = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        ValloxClient blockingVallox = new ValloxClient() {
+            @Override
+            public String host() { return delegate.host(); }
+
+            @Override
+            public int port() { return delegate.port(); }
+
+            @Override
+            public boolean isConnected() { return delegate.isConnected(); }
+
+            @Override
+            public String lastError() { return delegate.lastError(); }
+
+            @Override
+            public ValloxProtocol.ValloxData readTables() throws java.io.IOException {
+                if (blockNextRead.compareAndSet(true, false)) {
+                    readEntered.countDown();
+                    try {
+                        allowReadFinish.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return delegate.readTables();
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws java.io.IOException {
+                delegate.writeRegisters(registerValues);
+            }
+
+            @Override
+            public void close() { delegate.close(); }
+        };
+
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(12.5);
+
+        try (CoolingService svc = new CoolingService(blockingVallox, plug, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+
+            blockNextRead.set(true);
+            Thread slowPoll = new Thread(svc::pollQuietly, "test-slow-vallox-poll");
+            slowPoll.start();
+            assertTrue(readEntered.await(2, java.util.concurrent.TimeUnit.SECONDS),
+                    "Background Vallox poll should hold gateway lock inside readTables()");
+
+            java.util.concurrent.CountDownLatch nonBlockingDone = new java.util.concurrent.CountDownLatch(1);
+            Thread probe = new Thread(() -> {
+                assertFalse(svc.isPlugPollingActive());
+                svc.pingSmartPlug();
+                assertTrue(svc.isPlugConnected());
+                assertEquals(12.5, svc.lastPlugWatts(), 0.01);
+                nonBlockingDone.countDown();
+            }, "test-plug-probe");
+            probe.start();
+
+            try {
+                assertTrue(nonBlockingDone.await(1, java.util.concurrent.TimeUnit.SECONDS),
+                        "isPlugPollingActive() and pingSmartPlug() must not block on ValloxGatewayService.lock");
+            } finally {
+                allowReadFinish.countDown();
+                slowPoll.join(2000);
+                probe.join(2000);
+            }
         }
     }
 }

@@ -48,6 +48,14 @@ export function apiDelete(url) {
   return apiRequest("DELETE", url);
 }
 
+export function isSseActivityStale(lastActivityAtMs, startedAtMs, nowMs = Date.now(), staleAfterMs = 50_000) {
+  const refAtMs = Math.max(Number(lastActivityAtMs) || 0, Number(startedAtMs) || 0);
+  if (refAtMs <= 0) {
+    return false;
+  }
+  return (nowMs - refAtMs) > staleAfterMs;
+}
+
 export function connectSse({ clientId, onOpen, onError, onPing, onState, onRoomTempLog }) {
   const url = clientId ? `/api/events?cid=${encodeURIComponent(clientId)}` : "/api/events";
   const es = new EventSource(url);

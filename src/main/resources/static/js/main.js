@@ -1,4 +1,4 @@
-import { apiGet, apiPost, connectSse, notifySseDisconnect } from "./api.js";
+import { apiGet, apiPost, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, initUiUpdateModal, setPill, toast } from "./ui.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
@@ -8,12 +8,17 @@ import { initTimers, renderTimers } from "./timers.js";
 import { renderGatewayInfo } from "./gateway-info.js";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./bus-monitor.js";
 
+const SSE_WAKE_STALE_MS = 45_000;
+const SSE_WATCHDOG_CHECK_MS = 20_000;
+const SSE_WATCHDOG_STALE_MS = 50_000;
+
 let state = null;
 let pendingRoomTempLogUpdates = [];
 let sseLost = false;
 let hasReceivedSseState = false;
 let stateVersion = 0;
 let lastSseActivityAtMs = 0;
+let sseStartedAtMs = 0;
 let esRef = null;
 let activeClientId = null;
 let initialLoadTimer = null;
@@ -167,6 +172,22 @@ setInterval(() => {
   }
 }, 60000);
 
+function checkSseWatchdog() {
+  if (!isTabVisible()) {
+    return;
+  }
+  const closed = !esRef || esRef.readyState === EventSource.CLOSED;
+  const stale = isSseActivityStale(lastSseActivityAtMs, sseStartedAtMs, Date.now(), SSE_WATCHDOG_STALE_MS);
+  if (!closed && !stale) {
+    return;
+  }
+  sseLost = true;
+  updateConnectionBadges();
+  startSse();
+}
+
+setInterval(checkSseWatchdog, SSE_WATCHDOG_CHECK_MS);
+
 function stopSse({ notifyServer = true } = {}) {
   if (initialLoadTimer) {
     clearTimeout(initialLoadTimer);
@@ -174,6 +195,7 @@ function stopSse({ notifyServer = true } = {}) {
   }
   const prevCid = activeClientId;
   activeClientId = null;
+  sseStartedAtMs = 0;
   if (esRef) {
     esRef.onopen = null;
     esRef.onerror = null;
@@ -197,9 +219,11 @@ function startSse() {
   stopSse({ notifyServer: true });
   const cid = generateClientId();
   activeClientId = cid;
+  sseStartedAtMs = Date.now();
   esRef = connectSse({
     clientId: cid,
     onOpen() {
+      if (activeClientId !== cid) return;
       lastSseActivityAtMs = Date.now();
       sseLost = false;
       if (state) {
@@ -207,6 +231,7 @@ function startSse() {
       }
     },
     onError() {
+      if (activeClientId !== cid) return;
       if (!isTabVisible()) {
         stopSse();
         return;
@@ -215,6 +240,7 @@ function startSse() {
       updateConnectionBadges();
     },
     onPing() {
+      if (activeClientId !== cid) return;
       lastSseActivityAtMs = Date.now();
       if (sseLost) {
         sseLost = false;
@@ -222,12 +248,14 @@ function startSse() {
       }
     },
     onState(data) {
+      if (activeClientId !== cid) return;
       lastSseActivityAtMs = Date.now();
       hasReceivedSseState = true;
       sseLost = false;
       renderState(data);
     },
     onRoomTempLog(data) {
+      if (activeClientId !== cid) return;
       lastSseActivityAtMs = Date.now();
       if (!data) return;
       if (state) {
@@ -258,7 +286,7 @@ async function refreshStateAfterWake() {
   if (state) {
     renderScheduleChartFromState(state);
   }
-  const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > 45000);
+  const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > SSE_WAKE_STALE_MS);
   const needsReconnect = !esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale;
   if (needsReconnect) {
     startSse();

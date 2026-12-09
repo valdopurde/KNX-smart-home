@@ -163,7 +163,7 @@ final class CoolingControlService {
 
         Map<Integer, Integer> writes = CoolingEvaluator.buildStartCoolingWrites(data, durationMinutes);
         ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
-        fireplaceMonitor.stopPlugPollingAndResetFailuresLocked();
+        fireplaceMonitor.stopPlugPollingAndResetFailures();
         gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                 String.format(Locale.ROOT,
                         "%s: Start Cooling %dmin (target=%.1f°C, sup=%d%%, ext=%d%%)",
