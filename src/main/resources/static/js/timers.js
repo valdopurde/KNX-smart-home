@@ -75,9 +75,6 @@ export function renderTimers(
 
       const targetLabel = kindCfg.formatTargetLabel(t);
       const badgeHtml = kindCfg.badgeHtml(t);
-      const roomTagHtml = group.roomName
-        ? `<span class="timer-room-tag"><span class="timer-room-dot" aria-hidden="true"></span>${escapeHtml(group.roomName)}</span>`
-        : "";
       const timeText = t.timeFormatted || "—";
       let fullTimeTitle;
       if (kindCfg.isAppTimer) {
@@ -98,7 +95,7 @@ export function renderTimers(
           </label>
         </td>
         <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
-        <td>${roomTagHtml}<span class="timer-target-label">${escapeHtml(targetLabel)}</span>${badgeHtml}</td>
+        <td>${escapeHtml(targetLabel)}${badgeHtml}</td>
         <td class="mono"><strong>${escapeHtml(t.formattedValue || String(t.targetValue ?? "—"))}</strong></td>
         <td class="mono"><span class="time-hover" tabindex="0" data-tooltip="${escapeHtml(fullTimeTitle)}" aria-label="${escapeHtml(fullTimeTitle)}">${escapeHtml(timeText)}</span></td>
         <td>${renderDayChips(t.daysOfWeek || [])}</td>

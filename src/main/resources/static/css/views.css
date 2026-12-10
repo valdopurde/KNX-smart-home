@@ -426,16 +426,11 @@
 }
 
 .timer-room-dot {
-  width: 7px;
-  height: 7px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--room-color);
   flex-shrink: 0;
-}
-
-.timer-group-head .timer-room-dot {
-  width: 9px;
-  height: 9px;
 }
 
 .timer-group-name {
@@ -467,25 +462,6 @@
 
 .timer-row-group-end td {
   border-bottom-color: var(--room-border);
-}
-
-.timer-room-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  margin-right: 6px;
-  border-radius: 999px;
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--room-color);
-  background: var(--room-soft);
-  border: 1px solid var(--room-border);
-  vertical-align: middle;
-}
-
-.timer-target-label {
-  vertical-align: middle;
 }
 
 .timer-row-disabled {
