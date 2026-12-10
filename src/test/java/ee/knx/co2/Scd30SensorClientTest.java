@@ -1,0 +1,183 @@
+package ee.knx.co2;
+
+import ee.knx.service.Co2SensorService;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class Scd30SensorClientTest {
+
+    @Test
+    void parsesValidAndRejectsInvalidReadingJson() throws Exception {
+        Co2SensorClient.Co2Reading reading = Scd30SensorClient.parseReadingJson(
+                "{\"co2Ppm\":642.6,\"tempC\":22.15,\"rhPct\":44.3}\n");
+        assertEquals(642.6, reading.co2Ppm(), 0.01);
+        assertEquals(643, reading.roundedPpm());
+        assertEquals(22.15, reading.tempC(), 0.01);
+        assertEquals(44.3, reading.rhPct(), 0.01);
+
+        // Handles optional trailing line after diagnostic text
+        Co2SensorClient.Co2Reading multiline = Scd30SensorClient.parseReadingJson(
+                "warmup\n{\"co2Ppm\":510.0,\"tempC\":null,\"rhPct\":null}");
+        assertEquals(510, multiline.roundedPpm());
+        assertNull(multiline.tempC());
+        assertNull(multiline.rhPct());
+
+        // Rejects empty, malformed, zero, or out-of-range readings
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson(""));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{not-json"));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":0.0}"));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":15000.0}"));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"tempC\":21.5}"));
+    }
+
+    @Test
+    void passesInitFlagOnlyUntilFirstSuccessfulReadAndPropagatesErrors() throws Exception {
+        String stubScript = """
+                import json, sys
+                args = sys.argv[1:]
+                has_init = "--init" in args
+                bus = int(args[args.index("--bus") + 1])
+                interval = int(args[args.index("--interval") + 1])
+                co2 = 600.0 + bus * 10 + interval + (1.0 if has_init else 2.0)
+                print(json.dumps({"co2Ppm": co2, "tempC": 21.5, "rhPct": 43.0}))
+                """;
+        try (Scd30SensorClient client = new Scd30SensorClient(
+                1, 120, null, List.of("python3", "-"),
+                stubScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
+            Co2SensorClient.Co2Reading first = client.readMeasurement();
+            assertEquals(731.0, first.co2Ppm(), 0.01, "First call must include --init");
+
+            Co2SensorClient.Co2Reading second = client.readMeasurement();
+            assertEquals(732.0, second.co2Ppm(), 0.01, "Subsequent call must omit --init");
+        }
+        assertEquals(120, Scd30SensorClient.DEFAULT_MEASUREMENT_INTERVAL_SECONDS);
+        assertEquals(280L, Scd30SensorClient.defaultInitTimeoutSeconds(120));
+        assertEquals(270L, Scd30SensorClient.defaultSteadyTimeoutSeconds(120));
+
+        // Fails cleanly when configured /dev/i2c device is absent
+        try (Scd30SensorClient missingDev = new Scd30SensorClient(
+                99, 20, Path.of("/nonexistent/i2c-99"), List.of("python3", "-"),
+                stubScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
+            IOException ex = assertThrows(IOException.class, missingDev::readMeasurement);
+            assertTrue(ex.getMessage().contains("I2C device not found"));
+        }
+
+        // Propagates stderr from failing reader process
+        String failingScript = "import sys; print('clock stretch timeout', file=sys.stderr); sys.exit(1)\n";
+        try (Scd30SensorClient failing = new Scd30SensorClient(
+                1, 20, null, List.of("python3", "-"),
+                failingScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
+            IOException ex = assertThrows(IOException.class, failing::readMeasurement);
+            assertTrue(ex.getMessage().contains("clock stretch timeout"));
+        }
+    }
+
+    @Test
+    void bundledPythonScd30CodecComputesSensirionCrcAndDecodesMeasurements() throws Exception {
+        byte[] scriptBytes;
+        try (InputStream is = Scd30SensorClient.class.getResourceAsStream("/scripts/scd30_read.py")) {
+            assertNotNull(is, "Bundled /scripts/scd30_read.py resource must exist");
+            scriptBytes = is.readAllBytes();
+        }
+        String scriptText = new String(scriptBytes, StandardCharsets.UTF_8);
+        String verifyCode = """
+                import struct, sys
+                src = sys.stdin.read()
+                ns = {"__name__": "scd30_read"}
+                exec(compile(src, "scd30_read.py", "exec"), ns)
+                crc8 = ns["crc8"]
+                build_command = ns["build_command"]
+                decode_measurement = ns["decode_measurement"]
+                is_valid_co2 = ns["is_valid_co2"]
+                CMD_START_PERIODIC = ns["CMD_START_PERIODIC"]
+                CMD_SET_INTERVAL = ns["CMD_SET_INTERVAL"]
+
+                # Sensirion SCD30 datasheet CRC-8 test vectors
+                assert crc8(bytes([0xBE, 0xEF])) == 0x92
+                assert crc8(bytes([0x00, 0x00])) == 0x81
+                assert build_command(CMD_START_PERIODIC, 0) == bytes([0x00, 0x10, 0x00, 0x00, 0x81])
+                assert build_command(CMD_SET_INTERVAL, 20) == bytes([0x46, 0x00, 0x00, 0x14, crc8(bytes([0x00, 0x14]))])
+
+                # Encode synthetic 18-byte SCD30 measurement frame (CO2=684.5, Temp=21.75, RH=45.5)
+                def pack_float(val):
+                    b = struct.pack(">f", val)
+                    return b[0:2] + bytes([crc8(b[0:2])]) + b[2:4] + bytes([crc8(b[2:4])])
+
+                frame = pack_float(684.5) + pack_float(21.75) + pack_float(45.5)
+                co2, temp, rh = decode_measurement(frame)
+                assert abs(co2 - 684.5) < 0.01
+                assert abs(temp - 21.75) < 0.01
+                assert abs(rh - 45.5) < 0.01
+                assert is_valid_co2(co2)
+                assert not is_valid_co2(0.0)
+                assert not is_valid_co2(float("nan"))
+
+                # Corrupt 1 byte -> must raise OSError CRC mismatch
+                bad = bytearray(frame)
+                bad[2] ^= 0xFF
+                try:
+                    decode_measurement(bytes(bad))
+                    raise AssertionError("Expected CRC mismatch error")
+                except OSError as e:
+                    assert "CRC mismatch" in str(e)
+                print("PYTHON_SCD30_CODEC_OK")
+                """;
+
+        Process p = new ProcessBuilder("python3", "-c", verifyCode).start();
+        try (var os = p.getOutputStream()) {
+            os.write(scriptText.getBytes(StandardCharsets.UTF_8));
+        }
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        assertEquals(0, p.waitFor(), "Python self-test failed: " + err);
+        assertTrue(out.endsWith("PYTHON_SCD30_CODEC_OK"), "Unexpected output: " + out);
+    }
+
+    @Test
+    void co2SensorServiceTracksConnectivityAndInvokesCallbacks() {
+        DemoCo2SensorClient demo = new DemoCo2SensorClient();
+        demo.setReading(712.4, 21.9, 42.5);
+        AtomicInteger readingCalls = new AtomicInteger();
+        AtomicInteger stateChanges = new AtomicInteger();
+
+        try (Co2SensorService svc = new Co2SensorService(
+                demo,
+                (reading, now) -> readingCalls.incrementAndGet(),
+                stateChanges::incrementAndGet)) {
+            assertTrue(svc.pollQuietly());
+            assertTrue(svc.isConnected());
+            assertNull(svc.lastError());
+            assertEquals(712, svc.latestReading().roundedPpm());
+            assertEquals(1, readingCalls.get());
+            assertEquals(1, stateChanges.get());
+
+            // Failure transitions connected -> false and notifies once for same error
+            demo.setError(new IOException("I2C read failed"));
+            assertFalse(svc.pollQuietly());
+            assertFalse(svc.isConnected());
+            assertEquals("I2C read failed", svc.lastError());
+            assertEquals(2, stateChanges.get());
+
+            // Repeated identical failure suppresses redundant state change notifications
+            assertFalse(svc.pollQuietly());
+            assertEquals(2, stateChanges.get());
+
+            // Recovery updates reading and connected flag
+            demo.setReading(655.0, 22.0, 44.0);
+            assertTrue(svc.pollQuietly());
+            assertTrue(svc.isConnected());
+            assertNull(svc.lastError());
+            assertEquals(655, svc.latestReading().roundedPpm());
+            assertEquals(2, readingCalls.get());
+            assertEquals(3, stateChanges.get());
+        }
+    }
+}

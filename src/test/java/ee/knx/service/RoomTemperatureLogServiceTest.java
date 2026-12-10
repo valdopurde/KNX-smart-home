@@ -124,6 +124,10 @@ class RoomTemperatureLogServiceTest {
                 Integer fp = Json.asInt(e.get("fanPct"));
                 return fp != null && fp >= 0 && fp <= 100;
             }), "Demo history should include valid fanPct (0..100) for every 10-minute bucket");
+            assertTrue(demoLog.stream().map(Json::asObject).allMatch(e -> {
+                Integer co2 = Json.asInt(e.get("co2Ppm"));
+                return co2 != null && co2 >= 250 && co2 <= 10_000;
+            }), "Demo history should include valid co2Ppm (250..10000) for every 10-minute bucket");
             boolean hasBypassHeatingOverlap = demoLog.stream()
                     .map(Json::asObject)
                     .anyMatch(e -> Boolean.TRUE.equals(e.get("cellBypass"))
@@ -508,6 +512,71 @@ class RoomTemperatureLogServiceTest {
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
                 assertEquals(78, Json.asInt(Json.asObject(logged.get(0)).get("fanPct")));
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            if (tempLogFile != null) {
+                Files.deleteIfExists(tempLogFile);
+                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            }
+        }
+    }
+
+    @Test
+    void logsCo2PpmIn10MinuteBucketsAndPersistsAcrossRestart() throws Exception {
+        Path logFile = Files.createTempFile("temp-log-co2-", ".json");
+        try {
+            Files.deleteIfExists(logFile);
+            RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
+
+            Instant b0 = Instant.parse("2026-12-11T10:02:00Z"); // 10:00 bucket
+            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false, false, 48, 615));
+            assertEquals(615, Json.asInt(writer.recentMaps(b0).get(0).get("co2Ppm")));
+
+            // Standalone CO2 update in the same bucket updates co2Ppm without erasing room temps or fanPct
+            assertTrue(writer.recordCo2(b0.plusSeconds(180), 690, true).changed());
+            Map<String, Object> merged = writer.recentMaps(b0.plusSeconds(180)).get(0);
+            assertEquals(690, Json.asInt(merged.get("co2Ppm")));
+            assertEquals(21.5, Json.asDouble(merged.get("elutuba")), 0.01);
+            assertEquals(48, Json.asInt(merged.get("fanPct")));
+
+            // Next bucket with CO2-only reading + out-of-range values (0 ppm / 20000 ppm) ignored
+            Instant b1 = Instant.parse("2026-12-11T10:12:00Z");
+            assertTrue(writer.recordCo2(b1, 745, true).changed());
+            assertFalse(writer.recordCo2(b1.plusSeconds(60), 0, true).changed());
+            assertFalse(writer.recordCo2(b1.plusSeconds(120), 20_000, true).changed());
+            writer.close();
+
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(b1);
+            List<Map<String, Object>> restored = reader.recentMaps(b1);
+            assertEquals(2, restored.size());
+            assertEquals(690, Json.asInt(restored.get(0).get("co2Ppm")));
+            assertEquals(745, Json.asInt(restored.get(1).get("co2Ppm")));
+        } finally {
+            Files.deleteIfExists(logFile);
+            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+        }
+
+        // Verify ApartmentController logs CO2 readings from Co2SensorClient into knx-temp-log.json
+        ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        ee.knx.co2.DemoCo2SensorClient co2 = new ee.knx.co2.DemoCo2SensorClient();
+        co2.setReading(812.6, 22.1, 45.0);
+        Path stateFile = Files.createTempFile("knx-state-co2-", ".json");
+        Path tempLogFile = null;
+        try {
+            Files.deleteIfExists(stateFile);
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            tempLogFile = liveCfg.tempLogFile();
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox, null, co2)) {
+                assertTrue(ctrl.co2SensorService().pollQuietly());
+                List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
+                assertEquals(1, logged.size());
+                assertEquals(813, Json.asInt(Json.asObject(logged.get(0)).get("co2Ppm")));
             }
         } finally {
             Files.deleteIfExists(stateFile);

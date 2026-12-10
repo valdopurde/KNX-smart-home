@@ -1,6 +1,9 @@
 package ee.knx.service;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.co2.Co2SensorClient;
+import ee.knx.co2.DemoCo2SensorClient;
+import ee.knx.co2.Scd30SensorClient;
 import ee.knx.config.AppConfig;
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
@@ -72,11 +75,12 @@ public final class ApartmentController implements AutoCloseable {
     private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
     private final RoomTemperatureLogService roomTempLogService;
+    private final Co2SensorService co2SensorService;
     private final BaosPoller baosPoller;
     private final KnxWriteRouter writeRouter;
     private final SnapshotBuilder snapshotBuilder;
 
-    private final ScheduledExecutorService pollScheduler = Executors.newScheduledThreadPool(2, new java.util.concurrent.ThreadFactory() {
+    private final ScheduledExecutorService pollScheduler = Executors.newScheduledThreadPool(3, new java.util.concurrent.ThreadFactory() {
         private final AtomicInteger seq = new AtomicInteger(1);
         @Override
         public Thread newThread(Runnable r) {
@@ -126,16 +130,28 @@ public final class ApartmentController implements AutoCloseable {
                         ? new DemoValloxClient(config.valloxHost(), config.valloxPort())
                         : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort()),
                 null,
+                null,
                 config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
     }
 
     public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient) {
-        this(config, sseHub, valloxClient, null,
+        this(config, sseHub, valloxClient, null, null,
                 config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
     }
 
     public ApartmentController(AppConfig config, SseHub sseHub, ValloxClient valloxClient, SmartPlugClient smartPlugClient) {
-        this(config, sseHub, valloxClient, smartPlugClient,
+        this(config, sseHub, valloxClient, smartPlugClient, null,
+                config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
+    }
+
+    public ApartmentController(
+            AppConfig config,
+            SseHub sseHub,
+            ValloxClient valloxClient,
+            SmartPlugClient smartPlugClient,
+            Co2SensorClient co2SensorClient
+    ) {
+        this(config, sseHub, valloxClient, smartPlugClient, co2SensorClient,
                 config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)));
     }
 
@@ -144,6 +160,7 @@ public final class ApartmentController implements AutoCloseable {
             SseHub sseHub,
             ValloxClient valloxClient,
             SmartPlugClient suppliedSmartPlug,
+            Co2SensorClient suppliedCo2Sensor,
             HttpClient sharedHttpClient
     ) {
         this.config = config;
@@ -157,12 +174,20 @@ public final class ApartmentController implements AutoCloseable {
                 : (config.demoMode()
                         ? new DemoSmartPlugClient(config.shellyPlugUrl())
                         : new ShellyPlugClient(config.shellyPlugUrl(), sharedHttpClient));
+        Co2SensorClient co2Client = suppliedCo2Sensor != null
+                ? suppliedCo2Sensor
+                : (config.demoMode()
+                        ? new DemoCo2SensorClient()
+                        : new Scd30SensorClient(
+                                config.co2I2cBus(),
+                                Scd30SensorClient.DEFAULT_MEASUREMENT_INTERVAL_SECONDS));
 
         this.stateStore = new StateStore(config.stateFile(), !config.demoMode());
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastStateImmediate);
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::markStateDirty);
         this.valloxClient = valloxClient;
         this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
+        this.co2SensorService = new Co2SensorService(co2Client, this::onCo2Reading, this::markStateDirty);
         this.coolingService = new CoolingService(valloxClient, smartPlugClient, states, discoveredRoomNames,
                 valloxEventLog, sseHub, this::onValloxStateChanged);
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastStateImmediate);
@@ -207,6 +232,7 @@ public final class ApartmentController implements AutoCloseable {
             coolingTimerService.initDemoTimers();
             valloxTempTimerService.initDemoTimers();
             coolingService.pollQuietly();
+            co2SensorService.pollQuietly();
             coolingService.pingSmartPlugQuietly();
             coolingService.startSmartPlugPingSchedule(
                     CoolingService.SMART_PLUG_PING_INTERVAL_HOURS,
@@ -216,6 +242,8 @@ public final class ApartmentController implements AutoCloseable {
                     states, currentCellBypass(), currentValloxHeating(), currentFanPct(), Instant.now(), false);
             lastBroadcastTempLogRev = roomTempLogService.revision();
             pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
+            pollScheduler.scheduleWithFixedDelay(
+                    co2SensorService::pollQuietly, config.co2PollSeconds(), config.co2PollSeconds(), TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
             timerScheduler.scheduleAtFixedRate(this::flushPendingStateQuietly,
@@ -249,6 +277,7 @@ public final class ApartmentController implements AutoCloseable {
         // Separate network pollers from local timer execution so slow HTTP/WS calls cannot starve HH:MM timers.
         pollScheduler.scheduleWithFixedDelay(baosPoller::pollQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
         pollScheduler.scheduleWithFixedDelay(coolingService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
+        pollScheduler.scheduleWithFixedDelay(co2SensorService::pollQuietly, 0, config.co2PollSeconds(), TimeUnit.SECONDS);
         coolingService.startSmartPlugPingSchedule(0, CoolingService.SMART_PLUG_PING_INTERVAL_HOURS, TimeUnit.HOURS);
         timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(this::sampleRoomTempsQuietly, 60, 60, TimeUnit.SECONDS);
@@ -325,6 +354,19 @@ public final class ApartmentController implements AutoCloseable {
             }
         }
         markStateDirty();
+    }
+
+    private void onCo2Reading(Co2SensorClient.Co2Reading reading, Instant now) {
+        if (reading == null) {
+            return;
+        }
+        RoomTemperatureLogService.RecordResult res = roomTempLogService.recordCo2(now, reading.roundedPpm(), false);
+        if (res.newBucket()) {
+            scheduleTempLogFlush();
+        }
+        if (res.changed()) {
+            markStateDirty();
+        }
     }
 
     private void sampleRoomTempsQuietly() {
@@ -639,6 +681,7 @@ public final class ApartmentController implements AutoCloseable {
         if (config.demoMode()) {
             demoSimulator.tick();
             coolingService.pollQuietly();
+            co2SensorService.pollQuietly();
             broadcastStateImmediate();
             return;
         }
@@ -653,6 +696,9 @@ public final class ApartmentController implements AutoCloseable {
                 coolingService.pollQuietly();
                 coolingService.pingSmartPlugQuietly();
                 broadcastStateImmediate();
+                if (co2SensorService.pollQuietly()) {
+                    broadcastStateImmediate();
+                }
             } finally {
                 refreshInFlight.set(false);
             }
@@ -723,6 +769,10 @@ public final class ApartmentController implements AutoCloseable {
 
     public CoolingService coolingService() {
         return coolingService;
+    }
+
+    public Co2SensorService co2SensorService() {
+        return co2SensorService;
     }
 
     public int createCoolingTimer(
@@ -958,6 +1008,7 @@ public final class ApartmentController implements AutoCloseable {
         shutdownExecutor("pollScheduler", pollScheduler);
         shutdownExecutor("sideEffectExecutor", sideEffectExecutor);
         runQuietly("coolingService", coolingService::close);
+        runQuietly("co2SensorService", co2SensorService::close);
         KnxTunnelClient tunnel = this.knxTunnel;
         if (tunnel != null) {
             runQuietly("knxTunnel", tunnel::close);

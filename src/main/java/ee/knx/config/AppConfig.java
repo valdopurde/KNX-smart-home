@@ -1,5 +1,6 @@
 package ee.knx.config;
 
+import ee.knx.co2.Scd30SensorClient;
 import ee.knx.http.HttpClients;
 
 import java.net.URI;
@@ -20,9 +21,13 @@ public record AppConfig(
         int valloxPort,
         int valloxPollSeconds,
         String shellyPlugUrl,
+        int co2I2cBus,
+        int co2PollSeconds,
         boolean demoMode
 ) {
     public static final String DEFAULT_SHELLY_PLUG_URL = "http://192.168.0.190";
+    public static final int DEFAULT_CO2_I2C_BUS = Scd30SensorClient.DEFAULT_I2C_BUS;
+    public static final int DEFAULT_CO2_POLL_SECONDS = 300;
 
     public AppConfig {
         knxHost = requireNonBlank(knxHost, "knxHost");
@@ -39,6 +44,31 @@ public record AppConfig(
         shellyPlugUrl = validateHttpUrl(
                 (shellyPlugUrl == null || shellyPlugUrl.isBlank()) ? DEFAULT_SHELLY_PLUG_URL : shellyPlugUrl,
                 "shellyPlugUrl");
+        if (co2I2cBus < 0) {
+            throw new IllegalArgumentException("co2I2cBus must be >= 0: " + co2I2cBus);
+        }
+        co2PollSeconds = Math.max(20, co2PollSeconds);
+    }
+
+    public AppConfig(
+            String knxHost,
+            int knxPort,
+            String baosBaseUrl,
+            Path secretFile,
+            Path stateFile,
+            String httpBind,
+            int httpPort,
+            int pollIntervalSeconds,
+            String valloxHost,
+            int valloxPort,
+            int valloxPollSeconds,
+            String shellyPlugUrl,
+            boolean demoMode
+    ) {
+        this(knxHost, knxPort, baosBaseUrl, secretFile, stateFile,
+                httpBind, httpPort, pollIntervalSeconds,
+                valloxHost, valloxPort, valloxPollSeconds,
+                shellyPlugUrl, DEFAULT_CO2_I2C_BUS, DEFAULT_CO2_POLL_SECONDS, demoMode);
     }
 
     public AppConfig(
@@ -58,7 +88,7 @@ public record AppConfig(
         this(knxHost, knxPort, baosBaseUrl, secretFile, stateFile,
                 httpBind, httpPort, pollIntervalSeconds,
                 valloxHost, valloxPort, valloxPollSeconds,
-                DEFAULT_SHELLY_PLUG_URL, demoMode);
+                DEFAULT_SHELLY_PLUG_URL, DEFAULT_CO2_I2C_BUS, DEFAULT_CO2_POLL_SECONDS, demoMode);
     }
 
     public AppConfig(
@@ -105,6 +135,8 @@ public record AppConfig(
         int valloxPort = intEnv("VALLOX_PORT", 80);
         int valloxPollSeconds = intEnv("VALLOX_POLL_SECONDS", 60);
         String shellyPlugUrl = env("SHELLY_PLUG_URL", DEFAULT_SHELLY_PLUG_URL);
+        int co2I2cBus = intEnv("CO2_I2C_BUS", DEFAULT_CO2_I2C_BUS);
+        int co2PollSeconds = intEnv("CO2_POLL_SECONDS", DEFAULT_CO2_POLL_SECONDS);
         boolean demo = boolEnv("KNX_DEMO", false);
 
         for (int i = 0; i < args.length; i++) {
@@ -131,6 +163,8 @@ public record AppConfig(
                 case "--vallox-port" -> valloxPort = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
                 case "--vallox-poll-seconds" -> valloxPollSeconds = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
                 case "--shelly-url" -> shellyPlugUrl = requireNonBlank(readFlagValue(args, ++i, flag, inlineVal), flag);
+                case "--co2-i2c-bus" -> co2I2cBus = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
+                case "--co2-poll-seconds" -> co2PollSeconds = Integer.parseInt(readFlagValue(args, ++i, flag, inlineVal).trim());
                 case "--demo" -> {
                     if (inlineVal != null) throw new IllegalArgumentException(flag + " does not accept a value");
                     demo = true;
@@ -171,6 +205,8 @@ public record AppConfig(
                 valloxPort,
                 valloxPollSeconds,
                 shellyPlugUrl,
+                co2I2cBus,
+                co2PollSeconds,
                 demo
         );
     }
@@ -291,6 +327,8 @@ public record AppConfig(
                   --vallox-port <port>   Vallox WebSocket port (default: 80, env: VALLOX_PORT)
                   --vallox-poll-seconds  Vallox poll interval, min 20s (default: 60, env: VALLOX_POLL_SECONDS)
                   --shelly-url <url>     Shelly Plug S Gen3 URL (default: http://192.168.0.190, env: SHELLY_PLUG_URL)
+                  --co2-i2c-bus <num>    SCD30 Linux I2C bus number (default: 1, env: CO2_I2C_BUS)
+                  --co2-poll-seconds <s> SCD30 CO2 poll interval, min 20s (default: 300, env: CO2_POLL_SECONDS)
                   --demo                 Run with simulated KNX bus & BAOS gateway (env: KNX_DEMO=true)
                   -h, --help             Show this help
                 """);

@@ -21,6 +21,8 @@ class AppConfigTest {
                 "--vallox-host", "10.0.0.50",
                 "--vallox-port", "8081",
                 "--vallox-poll-seconds", "5",
+                "--co2-i2c-bus", "3",
+                "--co2-poll-seconds", "5",
                 "--demo"
         });
 
@@ -35,6 +37,8 @@ class AppConfigTest {
         assertEquals("10.0.0.50", cfg.valloxHost());
         assertEquals(8081, cfg.valloxPort());
         assertEquals(20, cfg.valloxPollSeconds(), "Vallox poll interval must clamp to minimum 20s");
+        assertEquals(3, cfg.co2I2cBus());
+        assertEquals(20, cfg.co2PollSeconds(), "CO2 poll interval must clamp to minimum 20s");
         assertTrue(cfg.demoMode());
     }
 

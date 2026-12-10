@@ -5,6 +5,7 @@ import {
   areaPathFromSegments,
   booleanWindowAtMinute,
   buildCellStateSeries,
+  buildCo2Series,
   buildCoolingSchedule,
   buildFanPctSeries,
   buildRoomSchedule,
@@ -12,7 +13,10 @@ import {
   buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
+  CO2_PPM_ID,
+  co2PpmToY,
   collectHiddenLegendIds,
+  computeCo2Domain,
   computeFanPctDomain,
   coolingAtMinute,
   FAN_PCT_ID,
@@ -22,6 +26,7 @@ import {
   isValloxTargetHiddenByDefault,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
+  loggedCo2AtMinute,
   loggedFanPctAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
@@ -468,6 +473,7 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(resolveLegendHidden("cooling", updatedRooms, overrides, disabledVxTimers), true);
     assert.equal(resolveLegendHidden("vallox-target", updatedRooms, overrides, disabledVxTimers), false);
     assert.equal(resolveLegendHidden(FAN_PCT_ID, updatedRooms, overrides, disabledVxTimers), false);
+    assert.equal(resolveLegendHidden(CO2_PPM_ID, updatedRooms, overrides, disabledVxTimers), false);
     assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides, disabledVxTimers), ["cooling", "vannituba"]);
   });
 
@@ -528,5 +534,63 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(fanPctToY(30, 20, 150, 30, 60), 170);
     assert.equal(fanPctToY(45, 20, 150, 30, 60), 95);
     assert.equal(fanPctToY(10, 20, 150, 30, 60), 170); // clamps to pctMin
+  });
+
+  it("builds 10-minute CO2 series, splits outage gaps, builds ppm polyline, and resolves hover point", () => {
+    const fri1800 = new Date(2026, 11, 11, 18, 0, 0);
+    const nowMs = fri1800.getTime();
+    const sec = (y, m, d, hh, mm) => Math.floor(new Date(y, m, d, hh, mm, 0).getTime() / 1000);
+
+    const log = [
+      // Legacy sample without co2Ppm -> ignored
+      { ts: sec(2026, 11, 11, 7, 0), vannituba: 24.0 },
+      // Run 1: 08:00 (520 ppm), 08:10 (680 ppm)
+      { ts: sec(2026, 11, 11, 8, 0), vannituba: 24.1, co2Ppm: 520 },
+      { ts: sec(2026, 11, 11, 8, 10), vannituba: 24.2, co2Ppm: 680 },
+      // Out-of-range values ignored (0 ppm warm-up / >10000 ppm)
+      { ts: sec(2026, 11, 11, 8, 20), co2Ppm: 0 },
+      { ts: sec(2026, 11, 11, 8, 30), co2Ppm: 15000 },
+      // Gap > 20 min -> Run 2: 09:00 (460 ppm)
+      { ts: sec(2026, 11, 11, 9, 0), vannituba: 24.0, co2Ppm: 460 },
+      // Yesterday (Thursday) -> excluded from Friday
+      { ts: sec(2026, 11, 10, 12, 0), co2Ppm: 890 }
+    ];
+
+    const friCo2 = buildCo2Series(log, "fri", nowMs);
+    assert.equal(friCo2.points.length, 3);
+    assert.equal(friCo2.runs.length, 2);
+    assert.deepEqual(friCo2.points.map((p) => [p.min, p.ppm]), [
+      [8 * 60, 520],
+      [8 * 60 + 10, 680],
+      [9 * 60, 460]
+    ]);
+
+    const path = polylinePathFromPoints(friCo2.runs[0], (m) => m, (ppm) => 1000 - ppm, "ppm");
+    assert.equal(path, "M 480.0 480.0 L 490.0 320.0");
+    assert.equal(loggedCo2AtMinute(friCo2.points, 8 * 60 + 8).ppm, 680);
+    assert.equal(loggedCo2AtMinute(friCo2.points, 8 * 60 + 35), null);
+
+    const thuCo2 = buildCo2Series(log, "thu", nowMs);
+    assert.equal(thuCo2.points.length, 1);
+    assert.equal(thuCo2.points[0].ppm, 890);
+  });
+
+  it("computes dynamic CO2 Y-axis domain with clean steps and maps ppm to Y coordinates", () => {
+    // Empty -> default 400..1000 step 200
+    assert.deepEqual(computeCo2Domain([]), { co2Min: 400, co2Max: 1000, co2Step: 200 });
+    // Single constant reading 450 ppm -> padded with min 200 span -> 350..550 step 50
+    assert.deepEqual(computeCo2Domain([{ ppm: 450 }]), { co2Min: 350, co2Max: 550, co2Step: 50 });
+    // Normal day 430..840 ppm -> 300..900 step 100
+    assert.deepEqual(computeCo2Domain([{ ppm: 430 }, { ppm: 840 }]), { co2Min: 300, co2Max: 900, co2Step: 100 });
+    // Busy evening 450..1180 ppm -> 200..1400 step 200
+    assert.deepEqual(computeCo2Domain([{ ppm: 450 }, { ppm: 1180 }]), { co2Min: 200, co2Max: 1400, co2Step: 200 });
+    // High spike 450..2100 ppm -> 0..2500 step 500
+    assert.deepEqual(computeCo2Domain([{ ppm: 450 }, { ppm: 2100 }]), { co2Min: 0, co2Max: 2500, co2Step: 500 });
+
+    // Dynamic co2PpmToY mapping for 400..1000
+    assert.equal(co2PpmToY(1000, 20, 150, 400, 1000), 20);
+    assert.equal(co2PpmToY(400, 20, 150, 400, 1000), 170);
+    assert.equal(co2PpmToY(700, 20, 150, 400, 1000), 95);
+    assert.equal(co2PpmToY(200, 20, 150, 400, 1000), 170); // clamps to co2Min
   });
 });

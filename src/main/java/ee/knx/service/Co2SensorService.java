@@ -1,0 +1,107 @@
+package ee.knx.service;
+
+import ee.knx.co2.Co2SensorClient;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Serialized single-flight poller for the local SCD30 CO₂ sensor.
+ */
+public final class Co2SensorService implements AutoCloseable {
+
+    private static final Logger LOG = Logger.getLogger(Co2SensorService.class.getName());
+
+    private final Co2SensorClient client;
+    private final BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading;
+    private final Runnable onStateChanged;
+    private final ReentrantLock pollLock = new ReentrantLock();
+
+    private volatile Co2SensorClient.Co2Reading latestReading;
+    private volatile Instant lastReadingAt;
+    private volatile Boolean connected;
+    private volatile String lastError;
+
+    public Co2SensorService(
+            Co2SensorClient client,
+            BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
+            Runnable onStateChanged
+    ) {
+        this.client = Objects.requireNonNull(client, "client must not be null");
+        this.onReading = onReading;
+        this.onStateChanged = onStateChanged;
+    }
+
+    public Co2SensorClient client() {
+        return client;
+    }
+
+    public Co2SensorClient.Co2Reading latestReading() {
+        return latestReading;
+    }
+
+    public Instant lastReadingAt() {
+        return lastReadingAt;
+    }
+
+    public boolean isConnected() {
+        return Boolean.TRUE.equals(connected);
+    }
+
+    public String lastError() {
+        return lastError;
+    }
+
+    /**
+     * Poll the CO₂ sensor once (single-flight). Suppresses repeated identical error logs
+     * while offline and logs once when connectivity changes.
+     */
+    public boolean pollQuietly() {
+        if (!pollLock.tryLock()) {
+            return false;
+        }
+        try {
+            Co2SensorClient.Co2Reading reading = client.readMeasurement();
+            Instant now = Instant.now();
+            boolean recovered = !Boolean.TRUE.equals(connected);
+            this.latestReading = reading;
+            this.lastReadingAt = now;
+            this.connected = Boolean.TRUE;
+            this.lastError = null;
+            if (recovered) {
+                LOG.info("CO2 sensor connected (" + client.sourceDescription() + "): "
+                        + reading.roundedPpm() + " ppm");
+            }
+            if (onReading != null) {
+                onReading.accept(reading, now);
+            }
+            if (onStateChanged != null) {
+                onStateChanged.run();
+            }
+            return true;
+        } catch (Exception ex) {
+            String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            boolean errorChanged = !Objects.equals(Boolean.FALSE, connected) || !Objects.equals(err, lastError);
+            this.connected = Boolean.FALSE;
+            this.lastError = err;
+            if (errorChanged) {
+                LOG.log(Level.WARNING, "CO2 sensor poll failed (" + client.sourceDescription() + "): " + err);
+                if (onStateChanged != null) {
+                    onStateChanged.run();
+                }
+            }
+            return false;
+        } finally {
+            pollLock.unlock();
+        }
+    }
+
+    @Override
+    public void close() {
+        client.close();
+    }
+}

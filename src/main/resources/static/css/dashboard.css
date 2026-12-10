@@ -400,6 +400,13 @@
   flex-shrink: 0;
 }
 
+.legend-swatch-co2 {
+  width: 14px;
+  height: 0;
+  border-top: 2.5px solid var(--co2-chart);
+  flex-shrink: 0;
+}
+
 .schedule-days {
   display: inline-flex;
   gap: 4px;
@@ -476,6 +483,23 @@
 
 .chart-axis-line-pct {
   stroke: #3b82f6;
+  stroke-width: 1;
+  opacity: 0.35;
+}
+
+.chart-axis-text-co2 {
+  fill: var(--co2-chart);
+  opacity: 0.9;
+}
+
+.chart-axis-unit-co2 {
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.chart-axis-line-co2 {
+  stroke: var(--co2-chart);
   stroke-width: 1;
   opacity: 0.35;
 }

@@ -1,5 +1,6 @@
 package ee.knx.service;
 
+import ee.knx.co2.DemoCo2SensorClient;
 import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
@@ -63,14 +64,15 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             Double magamistuba,
             Boolean cellBypass,
             Boolean valloxHeating,
-            Integer fanPct
+            Integer fanPct,
+            Integer co2Ppm
     ) {
         public TempSample(long bucketEpochSec, Double vannituba, Double elutuba, Double magamistuba) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, null, null, null);
+            this(bucketEpochSec, vannituba, elutuba, magamistuba, null, null, null, null);
         }
 
         public TempSample(long bucketEpochSec, Double vannituba, Double elutuba, Double magamistuba, Boolean cellBypass) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, null, null);
+            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, null, null, null);
         }
 
         public TempSample(
@@ -81,12 +83,24 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 Boolean cellBypass,
                 Boolean valloxHeating
         ) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null);
+            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null);
+        }
+
+        public TempSample(
+                long bucketEpochSec,
+                Double vannituba,
+                Double elutuba,
+                Double magamistuba,
+                Boolean cellBypass,
+                Boolean valloxHeating,
+                Integer fanPct
+        ) {
+            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null);
         }
 
         public boolean hasAnyReading() {
             return vannituba != null || elutuba != null || magamistuba != null
-                    || cellBypass != null || valloxHeating != null || fanPct != null;
+                    || cellBypass != null || valloxHeating != null || fanPct != null || co2Ppm != null;
         }
     }
 
@@ -196,7 +210,8 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 Boolean cellBypass = parseOptionalBoolean(m.get("cellBypass"));
                 Boolean valloxHeating = parseOptionalBoolean(m.get("valloxHeating"));
                 Integer fanPct = cleanFanPct(parseOptionalNumber(m.get("fanPct")));
-                TempSample sample = new TempSample(bucket, van, elu, mag, cellBypass, valloxHeating, fanPct);
+                Integer co2Ppm = cleanCo2Ppm(parseOptionalNumber(m.get("co2Ppm")));
+                TempSample sample = new TempSample(bucket, van, elu, mag, cellBypass, valloxHeating, fanPct, co2Ppm);
                 if (sample.hasAnyReading()) {
                     loaded.put(bucket, sample);
                 }
@@ -266,6 +281,18 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             Instant now,
             boolean flushNewBucketSync
     ) {
+        return recordFromStates(states, cellBypass, valloxHeating, fanPct, null, now, flushNewBucketSync);
+    }
+
+    public RecordResult recordFromStates(
+            Map<String, GaValueState> states,
+            Boolean cellBypass,
+            Boolean valloxHeating,
+            Integer fanPct,
+            Integer co2Ppm,
+            Instant now,
+            boolean flushNewBucketSync
+    ) {
         GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
         GroupAddressRegistry.RoomDescriptor living = GroupAddressRegistry.room(ee.knx.model.RoomId.ELUTUBA);
         GroupAddressRegistry.RoomDescriptor bed = GroupAddressRegistry.room(ee.knx.model.RoomId.MAGAMISTUBA);
@@ -275,17 +302,21 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         Double elutuba = cleanTemp(GaValueState.doubleVal(states, living.airTempGa()));
         Double magamistuba = cleanTemp(GaValueState.doubleVal(states, bed.airTempGa()));
         return recordSampleInternal(
-                now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, flushNewBucketSync);
+                now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm, flushNewBucketSync);
+    }
+
+    public RecordResult recordCo2(Instant now, Integer co2Ppm, boolean flushNewBucketSync) {
+        return recordSampleInternal(now, null, null, null, null, null, null, co2Ppm, flushNewBucketSync);
     }
 
     public boolean recordSample(Instant now, Double vannituba, Double elutuba, Double magamistuba) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, null, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, null, null, null, true).changed();
     }
 
     public boolean recordSample(
             Instant now, Double vannituba, Double elutuba, Double magamistuba, Boolean cellBypass
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, null, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, null, null, null, true).changed();
     }
 
     public boolean recordSample(
@@ -296,7 +327,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             Boolean cellBypass,
             Boolean valloxHeating
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null, true).changed();
     }
 
     public boolean recordSample(
@@ -308,7 +339,20 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             Boolean valloxHeating,
             Integer fanPct
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null, true).changed();
+    }
+
+    public boolean recordSample(
+            Instant now,
+            Double vannituba,
+            Double elutuba,
+            Double magamistuba,
+            Boolean cellBypass,
+            Boolean valloxHeating,
+            Integer fanPct,
+            Integer co2Ppm
+    ) {
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm, true).changed();
     }
 
     RecordResult recordSampleInternal(
@@ -321,6 +365,20 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             Integer fanPct,
             boolean flushNewBucketSync
     ) {
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null, flushNewBucketSync);
+    }
+
+    RecordResult recordSampleInternal(
+            Instant now,
+            Double vannituba,
+            Double elutuba,
+            Double magamistuba,
+            Boolean cellBypass,
+            Boolean valloxHeating,
+            Integer fanPct,
+            Integer co2Ppm,
+            boolean flushNewBucketSync
+    ) {
         long bucket = alignToBucket(now.getEpochSecond());
         TempSample incoming = new TempSample(
                 bucket,
@@ -329,7 +387,8 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 cleanTemp(magamistuba),
                 cellBypass,
                 valloxHeating,
-                cleanFanPct(fanPct)
+                cleanFanPct(fanPct),
+                cleanCo2Ppm(co2Ppm)
         );
 
         boolean changed;
@@ -468,8 +527,12 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 } else {
                     fanPct = 48;
                 }
+                int co2Ppm = DemoCo2SensorClient.simulatedCo2Ppm(dow, minuteOfDay);
+                if (bypass) {
+                    co2Ppm = Math.max(410, co2Ppm - 55);
+                }
                 samples.put(ts, new StoredSample(
-                        new TempSample(ts, van, elu, mag, bypass, valloxHeating, fanPct), initRev));
+                        new TempSample(ts, van, elu, mag, bypass, valloxHeating, fanPct, co2Ppm), initRev));
             }
             dirty = false;
             cachedRecentSamples = null;
@@ -569,7 +632,8 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         Boolean bypass = mergeStickyBoolean(existing.cellBypass(), incoming.cellBypass());
         Boolean heating = mergeStickyBoolean(existing.valloxHeating(), incoming.valloxHeating());
         Integer fanPct = incoming.fanPct() != null ? incoming.fanPct() : existing.fanPct();
-        return new TempSample(incoming.bucketEpochSec(), van, elu, mag, bypass, heating, fanPct);
+        Integer co2Ppm = incoming.co2Ppm() != null ? incoming.co2Ppm() : existing.co2Ppm();
+        return new TempSample(incoming.bucketEpochSec(), van, elu, mag, bypass, heating, fanPct, co2Ppm);
     }
 
     private static Boolean mergeStickyBoolean(Boolean existing, Boolean incoming) {
@@ -629,6 +693,13 @@ public final class RoomTemperatureLogService implements AutoCloseable {
             return null;
         }
         return pct;
+    }
+
+    private static Integer cleanCo2Ppm(Integer ppm) {
+        if (ppm == null || ppm < 250 || ppm > 10_000) {
+            return null;
+        }
+        return ppm;
     }
 
     private static Double cleanTemp(Double v) {

@@ -30,6 +30,7 @@
   --vent-fireplace-tint: #c99d81;
   --cost-knx: #d49b5a;
   --cost-vallox: #6a9bc9;
+  --co2-chart: #84cc16;
   --room-slot-0: #f59e0b;
   --room-slot-0-soft: rgba(245, 158, 11, 0.13);
   --room-slot-0-tint: rgba(245, 158, 11, 0.045);
@@ -96,6 +97,7 @@
   --vent-fireplace-tint: #9c6544;
   --cost-knx: #c88842;
   --cost-vallox: #4d82b8;
+  --co2-chart: #65a30d;
   --room-slot-0: #b45309;
   --room-slot-0-soft: rgba(217, 119, 6, 0.11);
   --room-slot-0-tint: rgba(217, 119, 6, 0.04);

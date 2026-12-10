@@ -31,6 +31,7 @@ public final class Main {
                 + ", baos=" + config.baosBaseUrl()
                 + ", vallox=" + config.valloxHost() + ":" + config.valloxPort()
                 + ", shelly=" + config.shellyPlugUrl()
+                + ", co2=i2c-" + config.co2I2cBus() + " (" + config.co2PollSeconds() + "s)"
                 + ", secret=" + config.secretFile()
                 + ", http=" + config.httpBind() + ":" + config.httpPort() + ")");
 

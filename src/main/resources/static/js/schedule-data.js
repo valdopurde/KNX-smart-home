@@ -2,12 +2,19 @@ import { ALL_DAYS, DAY_LABELS } from "./ui.js";
 
 export const VALLOX_TARGET_ID = "vallox-target";
 export const FAN_PCT_ID = "fan-pct";
+export const CO2_PPM_ID = "co2-ppm";
 export const CELL_LOG_BUCKET_MIN = 10;
 
 export function fanPctToY(pct, padT, plotH, pctMin = 0, pctMax = 100) {
   const span = Math.max(1, pctMax - pctMin);
   const clamped = Math.max(pctMin, Math.min(pctMax, pct));
   return padT + ((pctMax - clamped) / span) * plotH;
+}
+
+export function co2PpmToY(ppm, padT, plotH, co2Min = 400, co2Max = 1000) {
+  const span = Math.max(1, co2Max - co2Min);
+  const clamped = Math.max(co2Min, Math.min(co2Max, ppm));
+  return padT + ((co2Max - clamped) / span) * plotH;
 }
 export const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve/band if samples are > 20 min apart
 export const TEMP_LOG_RETENTION_MS = 7 * 24 * 3600 * 1000;
@@ -495,6 +502,60 @@ export function computeFanPctDomain(points) {
   return { pctMin, pctMax, pctStep };
 }
 
+export function buildCo2Series(roomTempLog, dayKey, nowMs = Date.now()) {
+  const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
+    const val = entry.co2Ppm;
+    if (typeof val !== "number" || Number.isNaN(val) || val < 250 || val > 10000) return null;
+    return { ts: entry.ts, min, ppm: val };
+  });
+  if (!points.length) {
+    return { points: [], runs: [] };
+  }
+  return { points, runs: splitContiguousRuns(points) };
+}
+
+const CO2_AXIS_STEPS = [50, 100, 200, 250, 500, 1000, 2000];
+
+export function computeCo2Domain(points) {
+  let minC = Infinity;
+  let maxC = -Infinity;
+  if (Array.isArray(points)) {
+    for (const pt of points) {
+      if (pt && typeof pt.ppm === "number" && !Number.isNaN(pt.ppm)) {
+        if (pt.ppm < minC) minC = pt.ppm;
+        if (pt.ppm > maxC) maxC = pt.ppm;
+      }
+    }
+  }
+  if (!Number.isFinite(minC) || !Number.isFinite(maxC)) {
+    return { co2Min: 400, co2Max: 1000, co2Step: 200 };
+  }
+  const rawSpan = maxC - minC;
+  const pad = Math.max(50, rawSpan * 0.12);
+  let rawMin = Math.max(0, minC - pad);
+  let rawMax = maxC + pad;
+  if (rawMax - rawMin < 200) {
+    const extra = (200 - (rawMax - rawMin)) / 2;
+    rawMin = Math.max(0, rawMin - extra);
+    rawMax = Math.max(rawMin + 200, rawMax + extra);
+  }
+
+  for (const step of CO2_AXIS_STEPS) {
+    let co2Min = Math.max(0, Math.floor(rawMin / step) * step);
+    let co2Max = Math.ceil(rawMax / step) * step;
+    if (co2Max - co2Min < step * 2) {
+      co2Max = co2Min + step * 2;
+    }
+    if ((co2Max - co2Min) / step <= 6) {
+      return { co2Min, co2Max, co2Step: step };
+    }
+  }
+  const step = CO2_AXIS_STEPS[CO2_AXIS_STEPS.length - 1];
+  const co2Min = Math.max(0, Math.floor(rawMin / step) * step);
+  const co2Max = Math.max(co2Min + step * 2, Math.ceil(rawMax / step) * step);
+  return { co2Min, co2Max, co2Step: step };
+}
+
 export function polylinePathFromPoints(points, xOf, yOf, valueKey = "temp") {
   if (!Array.isArray(points) || points.length < 2) return "";
   let d = `M ${xOf(points[0].min).toFixed(1)} ${yOf(points[0][valueKey]).toFixed(1)}`;
@@ -519,6 +580,10 @@ export function loggedTempAtMinute(points, min, maxDistMin = 9) {
 }
 
 export function loggedFanPctAtMinute(points, min, maxDistMin = 9) {
+  return loggedTempAtMinute(points, min, maxDistMin);
+}
+
+export function loggedCo2AtMinute(points, min, maxDistMin = 9) {
   return loggedTempAtMinute(points, min, maxDistMin);
 }
 
