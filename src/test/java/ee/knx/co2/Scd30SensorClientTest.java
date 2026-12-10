@@ -50,17 +50,17 @@ class Scd30SensorClientTest {
                 print(json.dumps({"co2Ppm": co2, "tempC": 21.5, "rhPct": 43.0}))
                 """;
         try (Scd30SensorClient client = new Scd30SensorClient(
-                1, 120, null, List.of("python3", "-"),
+                1, 300, null, List.of("python3", "-"),
                 stubScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
             Co2SensorClient.Co2Reading first = client.readMeasurement();
-            assertEquals(731.0, first.co2Ppm(), 0.01, "First call must include --init");
+            assertEquals(911.0, first.co2Ppm(), 0.01, "First call must include --init");
 
             Co2SensorClient.Co2Reading second = client.readMeasurement();
-            assertEquals(732.0, second.co2Ppm(), 0.01, "Subsequent call must omit --init");
+            assertEquals(912.0, second.co2Ppm(), 0.01, "Subsequent call must omit --init");
         }
-        assertEquals(120, Scd30SensorClient.DEFAULT_MEASUREMENT_INTERVAL_SECONDS);
-        assertEquals(280L, Scd30SensorClient.defaultInitTimeoutSeconds(120));
-        assertEquals(270L, Scd30SensorClient.defaultSteadyTimeoutSeconds(120));
+        assertEquals(300, Scd30SensorClient.DEFAULT_MEASUREMENT_INTERVAL_SECONDS);
+        assertEquals(640L, Scd30SensorClient.defaultInitTimeoutSeconds(300));
+        assertEquals(630L, Scd30SensorClient.defaultSteadyTimeoutSeconds(300));
 
         // Fails cleanly when configured /dev/i2c device is absent
         try (Scd30SensorClient missingDev = new Scd30SensorClient(

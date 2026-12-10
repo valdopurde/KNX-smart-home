@@ -151,7 +151,8 @@ def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
             retry_i2c(lambda: dev.start_periodic_measurement(0))
             restarted = True
 
-        restart_after = time.monotonic() + max(interval + 10, 15)
+        restart_after = time.monotonic() + max(interval + 15, 20)
+        poll_sleep = 1.0 if interval >= 60 else 0.5
 
         while time.monotonic() < deadline:
             try:
@@ -179,7 +180,7 @@ def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            time.sleep(min(0.5, remaining))
+            time.sleep(min(poll_sleep, remaining))
 
     detail = f" ({last_error})" if last_error else ""
     raise TimeoutError(f"Timed out waiting for valid SCD30 measurement on /dev/i2c-{bus}{detail}")
@@ -188,7 +189,7 @@ def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
 def main():
     parser = argparse.ArgumentParser(description="Read a single CO2 measurement from Sensirion SCD30 over I2C")
     parser.add_argument("--bus", type=int, default=1, help="Linux I2C bus number (default: 1)")
-    parser.add_argument("--interval", type=int, default=120, help="SCD30 measurement interval in seconds (default: 120)")
+    parser.add_argument("--interval", type=int, default=300, help="SCD30 measurement interval in seconds (default: 300)")
     parser.add_argument("--init", action="store_true", help="Configure measurement interval and start periodic measurement")
     parser.add_argument("--timeout", type=float, default=None, help="Maximum seconds to wait for a valid reading")
     args = parser.parse_args()

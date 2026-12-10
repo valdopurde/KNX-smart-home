@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Scd30SensorClient implements Co2SensorClient {
 
     public static final int DEFAULT_I2C_BUS = 1;
-    public static final int DEFAULT_MEASUREMENT_INTERVAL_SECONDS = 120;
+    public static final int DEFAULT_MEASUREMENT_INTERVAL_SECONDS = 300;
     public static final double MIN_VALID_CO2_PPM = 250.0;
     public static final double MAX_VALID_CO2_PPM = 10_000.0;
 
