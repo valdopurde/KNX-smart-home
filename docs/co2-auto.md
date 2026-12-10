@@ -6,10 +6,30 @@ Planned automatic ventilation mode control (**`Away ↔ Home ↔ Boost`**) drive
 
 ## Sensor & Transport
 
-- **Placement:** Living room wall opposite the supply vents (~2–4 min natural room mixing lag).
-- **Raspberry Pi 3 B I²C:** Use software bit-banged I²C (`dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=2,i2c_gpio_scl=3,i2c_gpio_delay_us=5`) to avoid the Pi 3 B hardware I²C clock-stretching bug.
-- **Sampling & Calibration:** **20-second** measurement interval on SCD30 (reduces IR lamp self-heating and extends sensor life); verify whether Automatic Self-Calibration (ASC) gets regular ~400 ppm baseline exposure or use manual Forced Recalibration (FRC).
-- **Bridge:** Java app **polls** a lightweight local Python I²C bridge script (or Linux `scd30_i2c` IIO sysfs if enabled on Pi OS) to keep the Java app zero-dependency and portable.
+- **Hardware & Placement:** Bare **Sensirion SCD30** 7-pin module (`2886672` / `U-1416976`), placed on the living room wall opposite the supply vents (~2–4 min natural room mixing lag), spaced away from Pi CPU heat with the top white membrane unobstructed.
+- **Wiring (SCD30 → Raspberry Pi 3 B 40-pin header):**
+  - `1: VIN` → **Pin 1 (`3.3V`)** *(verified working on 3.3 V; `5V` Pin 2 is also safe on the bare module if `SEL` is `GND`/floating and `RDY`/`PWM` are unconnected, since SCD30 I²C pins pull up internally to 3 V)*
+  - `2: GND` → **Pin 6 (`GND`)**
+  - `3: TX/SCL` → **Pin 5 (`GPIO 3 / SCL1`)**
+  - `4: RX/SDA` → **Pin 3 (`GPIO 2 / SDA1`)** *(note the `SCL`/`SDA` order flips between SCD30 pins 3–4 and Pi pins 3/5)*
+  - `5: RDY`, `6: PWM` → unconnected
+  - `7: SEL` → **Pin 9 (`GND`)** (or floating) for I²C mode
+  - **Pull-ups & Soldering:** No external pull-ups needed on `GPIO 2/3` (Pi 3 B has onboard 1.8 kΩ pull-ups to 3.3 V; SCD30 has internal 45 kΩ pull-ups to 3 V). Solder joints must wet both the pin and copper ring—because SCD30 pulls `SCL`/`SDA` to ~3 V internally, a cold joint can pass idle voltage checks while failing I²C; verify `< 2 Ω` continuity (power off) from Pi pins 3/5/6 to the SCD30 PCB pads.
+- **Raspberry Pi 3 B I²C Configuration:**
+  - **Primary (verified):** Broadcom hardware I²C (`/dev/i2c-1`) slowed to **10 kHz** in `/boot/firmware/config.txt` (or `/boot/config.txt` on older OS) to accommodate SCD30 clock stretching (up to ~30 ms normal, ~150 ms during calibration):
+    ```ini
+    dtparam=i2c_arm=on,i2c_arm_baudrate=10000
+    ```
+  - **Fallback (if transient clock-stretch `OSError`s occur):** Comment out `dtparam=i2c_arm=...` and switch to software bit-banged I²C (`dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=2,i2c_gpio_scl=3,i2c_gpio_delay_us=10`), which moves the sensor to `/dev/i2c-3`.
+- **Verification Commands:**
+  - `pinctrl get 2,3` (confirm `GPIO2 = SDA1`, `GPIO3 = SCL1`, both `hi`)
+  - `i2cdetect -y -r 1` (**`-r` is required**: default quick-write probing misses SCD30 at `0x61`, whereas `-r` shows `61`)
+  - `i2ctransfer -y 1 w2@0x61 0xd1 0x00 && i2ctransfer -y 1 r3@0x61` (reads firmware version + CRC)
+- **Python Driver & Bridge Notes:**
+  - Tested with `scd30-i2c` (install via `pip3 install --user --break-system-packages scd30-i2c` if `python3 -m venv` stalls in `ensurepip` on the Pi 3 B).
+  - Discard the initial `0.0 ppm` sample right after `start_periodic_measurement()` and wrap `get_data_ready()` / `read_measurement()` in `try/except OSError` to ride out rare clock-stretch glitches.
+  - **Sampling & Calibration:** **20-second** measurement interval on SCD30 (reduces IR lamp self-heating and extends sensor life); verify whether Automatic Self-Calibration (ASC) gets regular ~400 ppm baseline exposure or use manual Forced Recalibration (FRC).
+  - **Bridge:** Java app **polls** a lightweight local Python I²C bridge script (or Linux `scd30_i2c` IIO sysfs if enabled on Pi OS) to keep the Java app zero-dependency and portable.
 
 ## Vallox Mode Switching (RAM-Only, Zero Flash Wear)
 
