@@ -1,4 +1,4 @@
-import { $, ALL_DAYS, DAY_LABELS, escapeHtml, isRecentTouchScroll } from "./ui.js";
+import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, isRecentTouchScroll, resolveRoomColor } from "./ui.js";
 import {
   areaPathFromSegments,
   booleanWindowAtMinute,
@@ -31,11 +31,6 @@ import {
   valueAtMinute
 } from "./schedule-data.js";
 
-const ROOM_COLORS = {
-  vannituba: "#f59e0b",
-  elutuba: "#a78bfa",
-  magamistuba: "#ec4899"
-};
 const ACTUAL_TEMPS_ID = "actual-temps";
 const ACTUAL_COOLING_ID = "actual-cooling";
 const VALLOX_HEATING_ID = "vallox-heating";
@@ -45,7 +40,6 @@ const ACTUAL_COOLING_COLOR = "#38bdf8";
 const VALLOX_HEATING_COLOR = "#ef4444";
 const FAN_PCT_COLOR = "#3b82f6";
 const HEAT_RECOVERY_COLOR = "#94a3b8";
-const FALLBACK_COLORS = ["#f59e0b", "#a78bfa", "#ec4899", "#10b981"];
 
 let lastObservedTodayKey = JS_DAY_TO_KEY[new Date().getDay()];
 let selectedScheduleDay = lastObservedTodayKey;
@@ -299,8 +293,8 @@ function renderGridSvg(scale, series) {
   for (const s of series) {
     parts.push(`
       <linearGradient id="grad-${escapeHtml(s.room.id)}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${s.color}" stop-opacity="0.16"/>
-        <stop offset="100%" stop-color="${s.color}" stop-opacity="0.01"/>
+        <stop offset="0%" style="stop-color:${s.color}" stop-opacity="0.16"/>
+        <stop offset="100%" style="stop-color:${s.color}" stop-opacity="0.01"/>
       </linearGradient>
     `);
   }
@@ -531,8 +525,9 @@ export function renderScheduleChart(
 
   renderDayPills(today);
 
+  const roomColorMap = buildRoomColorMap(rooms);
   const series = (rooms || []).map((room, idx) => {
-    const color = ROOM_COLORS[room.id] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length];
+    const color = resolveRoomColor(room.id, roomColorMap, idx).color;
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
     const tempSeries = buildRoomTempSeries(roomTempLog, room.id, selectedScheduleDay, nowMs);
     return { ...built, tempSeries, color, hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides) };

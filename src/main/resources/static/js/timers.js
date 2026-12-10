@@ -1,6 +1,6 @@
 import { apiPost } from "./api.js";
-import { $, ALL_DAYS, DAY_LABELS, escapeHtml, refreshActiveTooltip, toast } from "./ui.js";
-import { TIMER_KINDS } from "./timer-kinds.js";
+import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, refreshActiveTooltip, toast } from "./ui.js";
+import { groupTimersByRoom, TIMER_KINDS } from "./timer-kinds.js";
 import { initTimerModals, openDeleteTimerModal, openEditTimerModal } from "./timer-modal.js";
 
 let lastTimersJson = null;
@@ -20,14 +20,24 @@ function renderDayChips(days) {
     .join("")}</div>`;
 }
 
-export function renderTimers(baosTimers, coolingTimers = [], valloxTempTimers = []) {
+export function renderTimers(
+  baosTimers,
+  coolingTimers = [],
+  valloxTempTimers = [],
+  rooms = [],
+  timerTargets = []
+) {
   const combined = [
     ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" })),
     ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" })),
     ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" }))
   ];
+  const roomColorMap = buildRoomColorMap(rooms, timerTargets);
 
-  const serialized = JSON.stringify(combined);
+  const serialized = JSON.stringify({
+    combined,
+    roomOrder: [...roomColorMap.keys()]
+  });
   if (serialized === lastTimersJson) return;
   lastTimersJson = serialized;
 
@@ -38,63 +48,87 @@ export function renderTimers(baosTimers, coolingTimers = [], valloxTempTimers = 
     return;
   }
 
-  for (const t of combined) {
-    const kindCfg = TIMER_KINDS[t.kind] || TIMER_KINDS.baos;
-    const tr = document.createElement("tr");
-    if (!t.enabled) tr.classList.add("timer-row-disabled");
-
-    const targetText = kindCfg.formatTarget(t);
-    const badgeHtml = kindCfg.badgeHtml(t);
-    const timeText = t.timeFormatted || "—";
-    let fullTimeTitle;
-    if (kindCfg.isAppTimer) {
-      fullTimeTitle = t.lastTriggerMessage
-        ? `${timeText} · Last run: ${t.lastTriggerMessage}`
-        : `${timeText} · App-triggered`;
-    } else {
-      fullTimeTitle = (t.timeFormatted && typeof t.second === "number")
-        ? `${t.timeFormatted}:${String(t.second).padStart(2, "0")}`
-        : timeText;
-    }
-
-    tr.innerHTML = `
-      <td>
-        <label class="switch" title="${t.enabled ? "Disable timer" : "Enable timer"}">
-          <input type="checkbox" ${t.enabled ? "checked" : ""} aria-label="Toggle timer ${escapeHtml(t.description || t.id)}">
-          <span class="switch-track"></span>
-        </label>
-      </td>
-      <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
-      <td>${escapeHtml(targetText)}${badgeHtml}</td>
-      <td class="mono"><strong>${escapeHtml(t.formattedValue || String(t.targetValue ?? "—"))}</strong></td>
-      <td class="mono"><span class="time-hover" tabindex="0" data-tooltip="${escapeHtml(fullTimeTitle)}" aria-label="${escapeHtml(fullTimeTitle)}">${escapeHtml(timeText)}</span></td>
-      <td>${renderDayChips(t.daysOfWeek || [])}</td>
-      <td>
-        <div class="ga-actions">
-          <button type="button" class="small-btn" data-action="edit">Edit</button>
-          <button type="button" class="small-btn btn-danger" data-action="delete">Delete</button>
+  const groups = groupTimersByRoom(combined, roomColorMap);
+  for (const group of groups) {
+    const groupRow = document.createElement("tr");
+    groupRow.className = `timer-group-row ${group.colorClass}`;
+    groupRow.dataset.roomKey = group.key;
+    const countLabel = group.timers.length === 1 ? "1 timer" : `${group.timers.length} timers`;
+    groupRow.innerHTML = `
+      <td colspan="7">
+        <div class="timer-group-head">
+          <span class="timer-room-dot" aria-hidden="true"></span>
+          <span class="timer-group-name">${escapeHtml(group.displayName)}</span>
+          <span class="timer-group-count">${countLabel}</span>
         </div>
       </td>
     `;
+    tbody.appendChild(groupRow);
 
-    const toggle = tr.querySelector('input[type="checkbox"]');
-    toggle.addEventListener("change", async () => {
-      const nextEnabled = toggle.checked;
-      toggle.disabled = true;
-      try {
-        await apiPost(kindCfg.enabledEndpoint(t.id), { enabled: nextEnabled });
-        toast(`Timer "${t.description || t.id}" ${nextEnabled ? "enabled" : "disabled"}`);
-      } catch (e) {
-        if (toggle.isConnected) toggle.checked = !nextEnabled;
-        toast(e.message, "err");
-      } finally {
-        if (toggle.isConnected) toggle.disabled = false;
+    group.timers.forEach((t, idx) => {
+      const kindCfg = TIMER_KINDS[t.kind] || TIMER_KINDS.baos;
+      const tr = document.createElement("tr");
+      tr.className = `timer-row ${group.colorClass}`;
+      tr.dataset.roomKey = group.key;
+      if (idx === group.timers.length - 1) tr.classList.add("timer-row-group-end");
+      if (!t.enabled) tr.classList.add("timer-row-disabled");
+
+      const targetLabel = kindCfg.formatTargetLabel(t);
+      const badgeHtml = kindCfg.badgeHtml(t);
+      const roomTagHtml = group.roomName
+        ? `<span class="timer-room-tag"><span class="timer-room-dot" aria-hidden="true"></span>${escapeHtml(group.roomName)}</span>`
+        : "";
+      const timeText = t.timeFormatted || "—";
+      let fullTimeTitle;
+      if (kindCfg.isAppTimer) {
+        fullTimeTitle = t.lastTriggerMessage
+          ? `${timeText} · Last run: ${t.lastTriggerMessage}`
+          : `${timeText} · App-triggered`;
+      } else {
+        fullTimeTitle = (t.timeFormatted && typeof t.second === "number")
+          ? `${t.timeFormatted}:${String(t.second).padStart(2, "0")}`
+          : timeText;
       }
-    });
 
-    tr.querySelector('[data-action="edit"]').addEventListener("click", () => openEditTimerModal(t));
-    tr.querySelector('[data-action="delete"]').addEventListener("click", () => openDeleteTimerModal(t));
-    tbody.appendChild(tr);
+      tr.innerHTML = `
+        <td>
+          <label class="switch" title="${t.enabled ? "Disable timer" : "Enable timer"}">
+            <input type="checkbox" ${t.enabled ? "checked" : ""} aria-label="Toggle timer ${escapeHtml(t.description || t.id)}">
+            <span class="switch-track"></span>
+          </label>
+        </td>
+        <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
+        <td>${roomTagHtml}<span class="timer-target-label">${escapeHtml(targetLabel)}</span>${badgeHtml}</td>
+        <td class="mono"><strong>${escapeHtml(t.formattedValue || String(t.targetValue ?? "—"))}</strong></td>
+        <td class="mono"><span class="time-hover" tabindex="0" data-tooltip="${escapeHtml(fullTimeTitle)}" aria-label="${escapeHtml(fullTimeTitle)}">${escapeHtml(timeText)}</span></td>
+        <td>${renderDayChips(t.daysOfWeek || [])}</td>
+        <td>
+          <div class="ga-actions">
+            <button type="button" class="small-btn" data-action="edit">Edit</button>
+            <button type="button" class="small-btn btn-danger" data-action="delete">Delete</button>
+          </div>
+        </td>
+      `;
+
+      const toggle = tr.querySelector('input[type="checkbox"]');
+      toggle.addEventListener("change", async () => {
+        const nextEnabled = toggle.checked;
+        toggle.disabled = true;
+        try {
+          await apiPost(kindCfg.enabledEndpoint(t.id), { enabled: nextEnabled });
+          toast(`Timer "${t.description || t.id}" ${nextEnabled ? "enabled" : "disabled"}`);
+        } catch (e) {
+          if (toggle.isConnected) toggle.checked = !nextEnabled;
+          toast(e.message, "err");
+        } finally {
+          if (toggle.isConnected) toggle.disabled = false;
+        }
+      });
+
+      tr.querySelector('[data-action="edit"]').addEventListener("click", () => openEditTimerModal(t));
+      tr.querySelector('[data-action="delete"]').addEventListener("click", () => openDeleteTimerModal(t));
+      tbody.appendChild(tr);
+    });
   }
   refreshActiveTooltip();
 }

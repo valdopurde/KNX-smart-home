@@ -94,7 +94,13 @@ function renderState(nextState) {
   renderApartment(mergedState.apartment || {});
   renderRooms(mergedState.rooms || []);
   renderScheduleChartFromState(mergedState);
-  renderTimers(mergedState.timers || [], mergedState.coolingTimers || [], mergedState.valloxTempTimers || []);
+  renderTimers(
+    mergedState.timers || [],
+    mergedState.coolingTimers || [],
+    mergedState.valloxTempTimers || [],
+    mergedState.rooms || [],
+    mergedState.timerTargets || []
+  );
   renderSettings(vallox);
   renderGatewayInfo(baos, tunnel, vallox, shelly, server);
 }

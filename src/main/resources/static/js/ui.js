@@ -11,6 +11,48 @@ export const DAY_LABELS = {
   sun: "Sun"
 };
 
+export const ROOM_SLOT_COUNT = 6;
+
+export const OTHER_ROOM_COLOR = {
+  slot: null,
+  color: "var(--room-other)",
+  colorClass: "timer-room-other"
+};
+
+export function roomColorForSlot(index) {
+  const slot = ((index % ROOM_SLOT_COUNT) + ROOM_SLOT_COUNT) % ROOM_SLOT_COUNT;
+  return {
+    slot,
+    color: `var(--room-slot-${slot})`,
+    colorClass: `timer-room-slot-${slot}`
+  };
+}
+
+export function buildRoomColorMap(rooms = [], timerTargets = []) {
+  const map = new Map();
+  let nextIdx = 0;
+  const register = (rawId) => {
+    if (rawId == null) return;
+    const id = String(rawId).trim().toLowerCase();
+    if (!id || map.has(id)) return;
+    map.set(id, roomColorForSlot(nextIdx++));
+  };
+  for (const r of rooms || []) register(r?.id ?? r?.roomId);
+  for (const t of timerTargets || []) register(t?.roomId ?? t?.id);
+  return map;
+}
+
+export function resolveRoomColor(roomId, roomColorMap, fallbackIdx = null) {
+  const id = roomId != null ? String(roomId).trim().toLowerCase() : "";
+  if (id && roomColorMap instanceof Map && roomColorMap.has(id)) {
+    return roomColorMap.get(id);
+  }
+  if (typeof fallbackIdx === "number" && fallbackIdx >= 0) {
+    return roomColorForSlot(fallbackIdx);
+  }
+  return OTHER_ROOM_COLOR;
+}
+
 export const $ = (id) => document.getElementById(id);
 
 export function escapeHtml(str) {

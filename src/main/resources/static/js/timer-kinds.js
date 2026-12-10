@@ -1,4 +1,4 @@
-import { escapeHtml } from "./ui.js";
+import { escapeHtml, resolveRoomColor } from "./ui.js";
 
 export const COOLING_MIN_MINUTES = 1;
 export const COOLING_MAX_MINUTES = 59;
@@ -21,6 +21,7 @@ export const TIMER_KINDS = {
     deleteLocation: "KNX IP BAOS 777",
     isAppTimer: false,
     formatTarget: (t) => (t.roomName ? `${t.roomName} · ${t.targetLabel}` : (t.targetLabel || "—")),
+    formatTargetLabel: (t) => t.targetLabel || "—",
     badgeHtml: (t) => (t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "")
   },
   cooling: {
@@ -32,6 +33,7 @@ export const TIMER_KINDS = {
     deleteLocation: "the local app schedule (knx-state.json)",
     isAppTimer: true,
     formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Cooling"}`,
+    formatTargetLabel: (t) => t.targetLabel || "Cooling",
     badgeHtml: () => ` <span class="pill pill-cool" style="padding:1px 7px;font-size:0.7rem">App</span>`
   },
   valloxTemp: {
@@ -43,6 +45,48 @@ export const TIMER_KINDS = {
     deleteLocation: "the local app schedule (knx-state.json)",
     isAppTimer: true,
     formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Vallox Target Temp"}`,
+    formatTargetLabel: (t) => t.targetLabel || "Vallox Target Temp",
     badgeHtml: () => ` <span class="pill pill-demo" style="padding:1px 7px;font-size:0.7rem">App</span>`
   }
 };
+
+export function getTimerRoomInfo(timer, roomColorMap = null, fallbackIdx = null) {
+  const rawRoomId = timer?.roomId != null ? String(timer.roomId).trim().toLowerCase() : "";
+  const rawRoomName = timer?.roomName != null ? String(timer.roomName).trim() : "";
+  const key = rawRoomId || (rawRoomName ? rawRoomName.toLowerCase() : "other");
+  const displayName = rawRoomName || "Other";
+  const resolved = key === "other"
+    ? resolveRoomColor(null, null, null)
+    : resolveRoomColor(rawRoomId || key, roomColorMap, fallbackIdx);
+  return {
+    key,
+    roomId: rawRoomId || null,
+    roomName: rawRoomName || null,
+    displayName,
+    color: resolved.color,
+    colorClass: resolved.colorClass
+  };
+}
+
+export function groupTimersByRoom(timers, roomColorMap = null) {
+  const groups = [];
+  const byKey = new Map();
+  let nextDynamicSlot = roomColorMap instanceof Map ? roomColorMap.size : 0;
+  for (const t of timers || []) {
+    const rawRoomId = t?.roomId != null ? String(t.roomId).trim().toLowerCase() : "";
+    const rawRoomName = t?.roomName != null ? String(t.roomName).trim() : "";
+    const key = rawRoomId || (rawRoomName ? rawRoomName.toLowerCase() : "other");
+    let group = byKey.get(key);
+    if (!group) {
+      const hasKnownSlot = roomColorMap instanceof Map
+        && ((rawRoomId && roomColorMap.has(rawRoomId)) || roomColorMap.has(key));
+      const fallbackIdx = key !== "other" && !hasKnownSlot ? nextDynamicSlot++ : null;
+      const room = getTimerRoomInfo(t, roomColorMap, fallbackIdx);
+      group = { ...room, timers: [] };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.timers.push(t);
+  }
+  return groups;
+}
