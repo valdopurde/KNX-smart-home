@@ -6,7 +6,6 @@ import ee.knx.knx.CemiFrame;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.GroupAddressRegistry;
-import ee.knx.model.RoomId;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
@@ -902,7 +901,7 @@ class CoolingServiceTest {
         java.util.concurrent.atomic.AtomicInteger stateChanges = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicReference<CoolingService> svcRef = new java.util.concurrent.atomic.AtomicReference<>();
         try (CoolingService svc = new CoolingService(
-                vallox, null, states, Map.of(), new ValloxEventLog(), null,
+                vallox, null, states, Map.of(), new ValloxEventLog(),
                 () -> {
                     stateChanges.incrementAndGet();
                     CoolingService s = svcRef.get();

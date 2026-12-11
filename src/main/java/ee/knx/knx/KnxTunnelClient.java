@@ -552,7 +552,7 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     private void disconnectQuietly(Long expectedGeneration, String forcedReason) {
-        boolean shouldNotify = false;
+        boolean shouldNotify;
         synchronized (lifecycleLock) {
             if (expectedGeneration != null && this.sessionGeneration != expectedGeneration) {
                 return;

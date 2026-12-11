@@ -106,8 +106,8 @@ final class BaosPoller implements AutoCloseable {
         }
         boolean stateChanged = false;
         boolean connChanged;
-        boolean tempLogged = false;
-        boolean newBucket = false;
+        boolean tempLogged;
+        boolean newBucket;
         pollLock.lock();
         try {
             if (!baosDiscovered) {

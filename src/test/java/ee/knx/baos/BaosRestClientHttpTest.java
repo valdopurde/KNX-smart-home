@@ -225,15 +225,16 @@ class BaosRestClientHttpTest {
         server.start();
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        try (BaosRestClient client = new BaosRestClient(base, secret)) {
-            IOException forbidden = assertThrows(IOException.class, () -> client.getJson("/rest/forbidden"));
-            assertTrue(forbidden.getMessage().contains("HTTP 403"));
-            assertEquals(1, loginCalls.get(), "HTTP 403 must not drop token and re-login");
+        try {
+            BaosRestClient client = new BaosRestClient(base, secret);
+            try (client) {
+                IOException forbidden = assertThrows(IOException.class, () -> client.getJson("/rest/forbidden"));
+                assertTrue(forbidden.getMessage().contains("HTTP 403"));
+                assertEquals(1, loginCalls.get(), "HTTP 403 must not drop token and re-login");
 
-            IOException huge = assertThrows(IOException.class, () -> client.getJson("/rest/huge"));
-            assertTrue(huge.getMessage().contains("exceeded"), huge.getMessage());
-
-            client.close();
+                IOException huge = assertThrows(IOException.class, () -> client.getJson("/rest/huge"));
+                assertTrue(huge.getMessage().contains("exceeded"), huge.getMessage());
+            }
             assertThrows(IOException.class, () -> client.getJson("/rest/device"));
         } finally {
             server.stop(0);

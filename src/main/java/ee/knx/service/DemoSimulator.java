@@ -1,11 +1,9 @@
 package ee.knx.service;
 
 import ee.knx.baos.BaosRestClient;
-import ee.knx.json.Json;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.web.SseHub;
 
 import java.time.Instant;
 import java.util.Map;
@@ -17,18 +15,14 @@ public final class DemoSimulator {
 
     private final Map<String, GaValueState> states;
     private final TelegramLog telegramLog;
-    private final SseHub sseHub;
     private final Runnable onStateChanged;
 
     public DemoSimulator(
             Map<String, GaValueState> states,
             TelegramLog telegramLog,
-            SseHub sseHub,
-            Runnable onStateChanged
-    ) {
+            Runnable onStateChanged) {
         this.states = states;
         this.telegramLog = telegramLog;
-        this.sseHub = sseHub;
         this.onStateChanged = onStateChanged;
     }
 
@@ -67,8 +61,7 @@ public final class DemoSimulator {
                 "Europe/Tallinn",
                 true,
                 10,
-                1200
-        );
+                1200);
     }
 
     public void applyWrite(GroupAddressSpec spec, Object val) {

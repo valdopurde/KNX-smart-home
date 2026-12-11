@@ -123,7 +123,8 @@ class SseHubTest {
         ByteArrayOutputStream delivered = new ByteArrayOutputStream();
         java.util.concurrent.atomic.AtomicReference<Thread> closeCallerThread = new java.util.concurrent.atomic.AtomicReference<>();
 
-        try (SseHub hub = new SseHub(2, 2)) {
+        SseHub hub = new SseHub(2, 2);
+        try (hub) {
             SseHub.Client slow = hub.tryRegister(new OutputStream() {
                 private int writes = 0;
 
@@ -177,13 +178,11 @@ class SseHubTest {
             hub.unregister(slow);
             awaitCondition(() -> closeCallerThread.get() != null, 2000);
             assertNotSame(caller, closeCallerThread.get(), "OutputStream.close() must run on sse-writer thread");
-
-            hub.close();
-            assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":11}"),
-                    "Closed SseHub must reject new registrations");
         } finally {
             releaseSlowWrite.countDown();
         }
+        assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":11}"),
+                "Closed SseHub must reject new registrations");
     }
 
     @Test

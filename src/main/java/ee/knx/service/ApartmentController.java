@@ -185,12 +185,12 @@ public final class ApartmentController implements AutoCloseable {
 
         this.stateStore = new StateStore(config.stateFile(), !config.demoMode());
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastStateImmediate);
-        this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::markStateDirty);
+        this.demoSimulator = new DemoSimulator(states, telegramLog, this::markStateDirty);
         this.valloxClient = valloxClient;
         this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
         this.co2SensorService = new Co2SensorService(co2Client, co2EventLog, this::onCo2Reading, this::markStateDirty);
         this.coolingService = new CoolingService(valloxClient, smartPlugClient, states, discoveredRoomNames,
-                valloxEventLog, sseHub, this::onValloxStateChanged);
+                valloxEventLog, this::onValloxStateChanged);
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastStateImmediate);
         this.valloxTempTimerService = new ValloxTempTimerService(stateStore, coolingService, this::broadcastStateImmediate);
         this.baosPoller = new BaosPoller(
@@ -271,7 +271,7 @@ public final class ApartmentController implements AutoCloseable {
                 config.knxHost(),
                 config.knxPort(),
                 this::onKnxFrameFromTunnel,
-                this::onTunnelStatusChanged
+                status -> onTunnelStatusChanged()
         );
         this.knxTunnel.start();
 
@@ -462,7 +462,7 @@ public final class ApartmentController implements AutoCloseable {
         }
     }
 
-    private void onTunnelStatusChanged(KnxTunnelClient.TunnelStatus status) {
+    private void onTunnelStatusChanged() {
         // Strictly passive on connect/reconnect: never send automatic GroupValueRead frames.
         markStateDirty();
     }

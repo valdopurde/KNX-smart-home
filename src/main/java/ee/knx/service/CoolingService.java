@@ -5,7 +5,6 @@ import ee.knx.json.JsonProperty;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
-import ee.knx.web.SseHub;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -101,7 +100,7 @@ public final class CoolingService implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
     ) {
-        this(valloxClient, null, states, discoveredRoomNames, new ValloxEventLog(), null, onStateChanged);
+        this(valloxClient, null, states, discoveredRoomNames, new ValloxEventLog(), onStateChanged);
     }
 
     public CoolingService(
@@ -111,7 +110,7 @@ public final class CoolingService implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
     ) {
-        this(valloxClient, smartPlugClient, states, discoveredRoomNames, new ValloxEventLog(), null, onStateChanged);
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, new ValloxEventLog(), onStateChanged);
     }
 
     public CoolingService(
@@ -120,10 +119,9 @@ public final class CoolingService implements AutoCloseable {
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
             ValloxEventLog eventLog,
-            SseHub sseHub,
             Runnable onStateChanged
     ) {
-        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog, sseHub, onStateChanged, Clock.systemUTC());
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog, onStateChanged, Clock.systemUTC());
     }
 
     CoolingService(
@@ -132,13 +130,12 @@ public final class CoolingService implements AutoCloseable {
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
             ValloxEventLog eventLog,
-            SseHub sseHub,
             Runnable onStateChanged,
             Clock clock
     ) {
         this.states = states;
         this.onStateChanged = onStateChanged;
-        this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, sseHub, clock);
+        this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, clock);
         this.fireplaceMonitor = new FireplaceMonitorService(gateway, smartPlugClient, onStateChanged);
         this.coolingControl = new CoolingControlService(gateway, fireplaceMonitor, states, discoveredRoomNames, onStateChanged);
     }

@@ -19,7 +19,10 @@ A lightweight, zero-runtime-dependency Java 21 web application designed for a **
 Requires JDK 21+ and Maven (plus Node.js 20+ for frontend unit tests):
 
 ```bash
-# Build executable JAR and run all Java unit & integration tests
+# Run pre-build Java lint checks (Checkstyle + PMD) on main & test sources
+mvn validate
+
+# Lint, compile (with -Xlint warnings as errors), run all Java tests, and build executable JAR
 mvn clean package
 
 # Run frontend JavaScript unit tests

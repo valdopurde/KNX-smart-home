@@ -1,10 +1,8 @@
 package ee.knx.service;
 
-import ee.knx.json.Json;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
-import ee.knx.web.SseHub;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -40,7 +38,6 @@ final class ValloxGatewayService {
     private final ValloxClient valloxClient;
     private final Map<String, GaValueState> states;
     private final ValloxEventLog eventLog;
-    private final SseHub sseHub;
     private final Clock clock;
     private final ReentrantLock lock = new ReentrantLock();
 
@@ -50,23 +47,20 @@ final class ValloxGatewayService {
     ValloxGatewayService(
             ValloxClient valloxClient,
             Map<String, GaValueState> states,
-            ValloxEventLog eventLog,
-            SseHub sseHub
+            ValloxEventLog eventLog
     ) {
-        this(valloxClient, states, eventLog, sseHub, Clock.systemUTC());
+        this(valloxClient, states, eventLog, Clock.systemUTC());
     }
 
     ValloxGatewayService(
             ValloxClient valloxClient,
             Map<String, GaValueState> states,
             ValloxEventLog eventLog,
-            SseHub sseHub,
             Clock clock
     ) {
         this.valloxClient = valloxClient;
         this.states = states;
         this.eventLog = eventLog;
-        this.sseHub = sseHub;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 

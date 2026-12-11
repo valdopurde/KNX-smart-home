@@ -120,16 +120,15 @@ class ValloxWebSocketClientTest {
                 }
             });
 
-            try (ValloxWebSocketClient client = new ValloxWebSocketClient("127.0.0.1", port)) {
+            ValloxWebSocketClient client = new ValloxWebSocketClient("127.0.0.1", port);
+            try (client) {
                 Exception ex1 = assertThrows(java.io.IOException.class, client::readTables);
                 assertTrue(ex1.getMessage().contains("Unexpected WebSocket opcode"), ex1.getMessage());
 
                 Exception ex2 = assertThrows(java.io.IOException.class, client::readTables);
                 assertTrue(ex2.getMessage().contains("masked"), ex2.getMessage());
-
-                client.close();
-                assertThrows(java.io.IOException.class, client::readTables);
             }
+            assertThrows(java.io.IOException.class, client::readTables);
             serverThread.join(3000);
         }
     }
