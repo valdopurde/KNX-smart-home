@@ -43,11 +43,15 @@
 .seg-btn.active-home {
   background: var(--home);
   color: #ffffff;
+  cursor: default;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .seg-btn.active-away {
   background: var(--away);
   color: #ffffff;
+  cursor: default;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .seg-btn.active-cooling {

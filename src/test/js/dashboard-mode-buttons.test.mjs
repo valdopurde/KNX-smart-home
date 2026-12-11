@@ -1,0 +1,289 @@
+import { describe, it, beforeEach, after } from "node:test";
+import assert from "node:assert/strict";
+
+function createClassList() {
+  const set = new Set();
+  return {
+    add(...cls) { cls.forEach((c) => set.add(c)); },
+    remove(...cls) { cls.forEach((c) => set.delete(c)); },
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return Boolean(force);
+    },
+    contains(c) { return set.has(c); }
+  };
+}
+
+function createFakeEl(tagName = "div") {
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  const subEls = new Map();
+  let _className = "";
+  let _innerHTML = "";
+  const el = {
+    tagName: tagName.toUpperCase(),
+    dataset: {},
+    style: {},
+    value: "",
+    textContent: "",
+    classList: createClassList(),
+    get className() { return _className; },
+    set className(v) { _className = String(v); },
+    get innerHTML() { return _innerHTML; },
+    set innerHTML(html) {
+      _innerHTML = String(html);
+      // Provision the sub-elements queried by createRoomCard / updateRoomCard
+      if (el.tagName === "ARTICLE") {
+        subEls.set('[data-field="roomName"]', createFakeEl("h3"));
+        subEls.set('[data-field="heatingPill"]', createFakeEl("span"));
+        subEls.set('[data-action="home"]', createFakeEl("button"));
+        subEls.set('[data-action="away"]', createFakeEl("button"));
+        subEls.set('[data-action="step-down"]', createFakeEl("button"));
+        subEls.set('[data-action="step-up"]', createFakeEl("button"));
+        subEls.set('[data-field="slider"]', createFakeEl("input"));
+        subEls.set('[data-field="airTemp"]', createFakeEl("span"));
+        subEls.set('[data-field="floorTemp"]', createFakeEl("span"));
+        subEls.set('[data-field="setpoint"]', createFakeEl("span"));
+        subEls.set(".setpoint-num", createFakeEl("div"));
+        subEls.set(".temps-row", createFakeEl("div"));
+        subEls.set(".room-climate", createFakeEl("div"));
+      }
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    addEventListener(type, fn) {
+      const list = listeners.get(type) || [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type) || [];
+      listeners.set(type, list.filter((f) => f !== fn));
+    },
+    async click() {
+      const list = listeners.get("click") || [];
+      for (const fn of list) {
+        await fn({ target: el });
+      }
+    },
+    appendChild(child) {
+      children.push(child);
+      return child;
+    },
+    remove() {},
+    querySelector(selector) {
+      if (subEls.has(selector)) return subEls.get(selector);
+      const roomMatch = selector.match(/^\[data-room="(.+)"\]$/);
+      if (roomMatch) {
+        return children.find((c) => c.dataset.room === roomMatch[1]) || null;
+      }
+      return null;
+    }
+  };
+  return el;
+}
+
+const byId = new Map([
+  ["app-title", createFakeEl("h1")],
+  ["vent-card", createFakeEl("div")],
+  ["vent-heating-pill", createFakeEl("span")],
+  ["btn-vent-home", createFakeEl("button")],
+  ["btn-vent-away", createFakeEl("button")],
+  ["btn-vent-boost", createFakeEl("button")],
+  ["btn-vent-cooling", createFakeEl("button")],
+  ["btn-vent-fireplace", createFakeEl("button")],
+  ["rooms-grid", createFakeEl("div")],
+  ["toast-container", createFakeEl("div")]
+]);
+
+globalThis.document = {
+  title: "",
+  getElementById(id) { return byId.get(id) || null; },
+  createElement(tag) { return createFakeEl(tag); },
+  querySelector(selector) {
+    const roomMatch = selector.match(/^\.room-card\[data-room="(.+)"\]$/);
+    if (roomMatch) {
+      return byId.get("rooms-grid").querySelector(`[data-room="${roomMatch[1]}"]`);
+    }
+    return null;
+  }
+};
+globalThis.window = {
+  addEventListener() {},
+  removeEventListener() {}
+};
+
+const realFetch = globalThis.fetch;
+let fetchCalls = [];
+globalThis.fetch = async (url, opts = {}) => {
+  fetchCalls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : undefined });
+  return {
+    ok: true,
+    status: 200,
+    async json() { return { ok: true }; }
+  };
+};
+
+let currentState = null;
+const { initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+initDashboard(() => currentState);
+
+describe("Home view Home and Away buttons", () => {
+  beforeEach(() => {
+    fetchCalls = [];
+    currentState = {
+      apartment: {
+        ventilationHome: true,
+        cooling: { state: "ENABLED", buttonLabel: "Cooling 25min" },
+        boost: { state: "ENABLED", buttonLabel: "Boost 25min" },
+        fireplace: { state: "ENABLED", buttonLabel: "Fireplace" }
+      },
+      rooms: [
+        { id: "elutuba", name: "Elutuba", home: true, heating: false, airTemp: 22.0, setpoint: 22.0 }
+      ]
+    };
+    renderApartment(currentState.apartment);
+    renderRooms(currentState.rooms);
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("ignores clicks on Ventilation Home when Home is already active, but allows Away", async () => {
+    const homeBtn = byId.get("btn-vent-home");
+    const awayBtn = byId.get("btn-vent-away");
+
+    assert.equal(homeBtn.className, "seg-btn active-home");
+    assert.equal(homeBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(homeBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(awayBtn.className, "seg-btn");
+    assert.equal(awayBtn.getAttribute("aria-disabled"), "false");
+    assert.equal(awayBtn.getAttribute("aria-pressed"), "false");
+
+    await homeBtn.click();
+    assert.equal(fetchCalls.length, 0);
+
+    await awayBtn.click();
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(fetchCalls[0], {
+      url: "/api/apartment/ventilation",
+      method: "POST",
+      body: { home: false }
+    });
+  });
+
+  it("ignores clicks on Ventilation Away when Away is already active, but allows Home", async () => {
+    currentState.apartment.ventilationHome = false;
+    renderApartment(currentState.apartment);
+
+    const homeBtn = byId.get("btn-vent-home");
+    const awayBtn = byId.get("btn-vent-away");
+
+    assert.equal(homeBtn.className, "seg-btn");
+    assert.equal(homeBtn.getAttribute("aria-disabled"), "false");
+    assert.equal(homeBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(awayBtn.className, "seg-btn active-away");
+    assert.equal(awayBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(awayBtn.getAttribute("aria-pressed"), "true");
+
+    await awayBtn.click();
+    assert.equal(fetchCalls.length, 0);
+
+    await homeBtn.click();
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(fetchCalls[0], {
+      url: "/api/apartment/ventilation",
+      method: "POST",
+      body: { home: true }
+    });
+  });
+
+  it("keeps Ventilation Home pressable while an override mode (Boost/Cooling/Fireplace) is running", async () => {
+    for (const override of ["cooling", "boost", "fireplace"]) {
+      fetchCalls = [];
+      currentState.apartment = {
+        ventilationHome: true,
+        cooling: { state: override === "cooling" ? "RUNNING" : "ENABLED", buttonLabel: "Cooling 25min" },
+        boost: { state: override === "boost" ? "RUNNING" : "ENABLED", buttonLabel: "Boost 25min" },
+        fireplace: { state: override === "fireplace" ? "RUNNING" : "ENABLED", buttonLabel: "Fireplace" }
+      };
+      renderApartment(currentState.apartment);
+
+      const homeBtn = byId.get("btn-vent-home");
+      assert.equal(homeBtn.className, "seg-btn");
+      assert.equal(homeBtn.getAttribute("aria-disabled"), "false");
+      assert.equal(homeBtn.getAttribute("aria-pressed"), "false");
+
+      await homeBtn.click();
+      assert.equal(fetchCalls.length, 1, `Home should stop ${override} override`);
+      assert.deepEqual(fetchCalls[0].body, { home: true });
+    }
+  });
+
+  it("ignores clicks on room Home when Home is active and room Away when Away is active", async () => {
+    const card = byId.get("rooms-grid").querySelector('[data-room="elutuba"]');
+    const homeBtn = card.querySelector('[data-action="home"]');
+    const awayBtn = card.querySelector('[data-action="away"]');
+
+    assert.equal(homeBtn.className, "seg-btn active-home");
+    assert.equal(homeBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(homeBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(awayBtn.getAttribute("aria-disabled"), "false");
+    assert.equal(awayBtn.getAttribute("aria-pressed"), "false");
+
+    await homeBtn.click();
+    assert.equal(fetchCalls.length, 0);
+
+    await awayBtn.click();
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(fetchCalls[0], {
+      url: "/api/rooms/elutuba/mode",
+      method: "POST",
+      body: { home: false }
+    });
+
+    fetchCalls = [];
+    currentState.rooms[0].home = false;
+    renderRooms(currentState.rooms);
+
+    assert.equal(awayBtn.className, "seg-btn active-away");
+    assert.equal(awayBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(awayBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(homeBtn.getAttribute("aria-disabled"), "false");
+    assert.equal(homeBtn.getAttribute("aria-pressed"), "false");
+
+    await awayBtn.click();
+    assert.equal(fetchCalls.length, 0);
+
+    await homeBtn.click();
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(fetchCalls[0], {
+      url: "/api/rooms/elutuba/mode",
+      method: "POST",
+      body: { home: true }
+    });
+  });
+
+  it("allows pressing both Home and Away when state is unknown", async () => {
+    currentState.apartment.ventilationHome = null;
+    currentState.rooms[0].home = null;
+    renderApartment(currentState.apartment);
+    renderRooms(currentState.rooms);
+
+    await byId.get("btn-vent-home").click();
+    await byId.get("btn-vent-away").click();
+
+    const card = byId.get("rooms-grid").querySelector('[data-room="elutuba"]');
+    await card.querySelector('[data-action="home"]').click();
+    await card.querySelector('[data-action="away"]').click();
+
+    assert.equal(fetchCalls.length, 4);
+  });
+});

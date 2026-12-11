@@ -21,13 +21,30 @@ function findRoomCard(roomId) {
   return document.querySelector(`.room-card[data-room="${escapeSelectorVal(roomId)}"]`);
 }
 
+function isVentilationModeActive(apt, home) {
+  if (!apt) return false;
+  const hasOverride = apt.cooling?.state === "RUNNING"
+    || apt.boost?.state === "RUNNING"
+    || apt.fireplace?.state === "RUNNING";
+  return !hasOverride && apt.ventilationHome === home;
+}
+
+function renderModeBtn(btn, isActive, activeClass) {
+  if (!btn) return;
+  btn.className = isActive ? `seg-btn ${activeClass}` : "seg-btn";
+  btn.setAttribute("aria-disabled", isActive ? "true" : "false");
+  btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+}
+
 async function setVentilationMode(home) {
   if (ventActionInFlight) return;
+  const apt = getStateRef()?.apartment;
+  if (isVentilationModeActive(apt, home)) return;
   ventActionInFlight = true;
   const modeLabel = home ? "Home" : "Away";
-  const wasCooling = getStateRef()?.apartment?.cooling?.state === "RUNNING";
-  const wasBoost = getStateRef()?.apartment?.boost?.state === "RUNNING";
-  const wasFireplace = getStateRef()?.apartment?.fireplace?.state === "RUNNING";
+  const wasCooling = apt?.cooling?.state === "RUNNING";
+  const wasBoost = apt?.boost?.state === "RUNNING";
+  const wasFireplace = apt?.fireplace?.state === "RUNNING";
   try {
     await apiPost("/api/apartment/ventilation", { home });
     if (wasCooling) toast(`Stopped Cooling & set Ventilation to ${modeLabel}`);
@@ -207,9 +224,8 @@ export function renderApartment(apt) {
     }
   }
 
-  const hasOverride = isCoolingRunning || isBoostRunning || isFireplaceRunning;
-  $("btn-vent-home").className = "seg-btn" + (!hasOverride && apt.ventilationHome === true ? " active-home" : "");
-  $("btn-vent-away").className = "seg-btn" + (!hasOverride && apt.ventilationHome === false ? " active-away" : "");
+  renderModeBtn($("btn-vent-home"), isVentilationModeActive(apt, true), "active-home");
+  renderModeBtn($("btn-vent-away"), isVentilationModeActive(apt, false), "active-away");
 
   renderVentActionBtn($("btn-vent-boost"), {
     isRunning: isBoostRunning,
@@ -277,8 +293,8 @@ function createRoomCard(room) {
     </div>
 
     <div class="segmented" role="group" aria-label="${escapeHtml(room.name)} Away or Home">
-      <button class="seg-btn" data-action="home">Home</button>
-      <button class="seg-btn" data-action="away">Away</button>
+      <button class="seg-btn" data-action="home" type="button">Home</button>
+      <button class="seg-btn" data-action="away" type="button">Away</button>
     </div>
 
     <div class="room-climate">
@@ -406,8 +422,8 @@ function updateRoomCard(card, room) {
 
   const homeBtn = card.querySelector('[data-action="home"]');
   const awayBtn = card.querySelector('[data-action="away"]');
-  homeBtn.className = "seg-btn" + (room.home === true ? " active-home" : "");
-  awayBtn.className = "seg-btn" + (room.home === false ? " active-away" : "");
+  renderModeBtn(homeBtn, room.home === true, "active-home");
+  renderModeBtn(awayBtn, room.home === false, "active-away");
 
   card.querySelector('[data-field="airTemp"]').textContent = fmtTemp(room.airTemp);
   if (room.hasFloorSensor) {
@@ -436,6 +452,8 @@ function updateRoomCard(card, room) {
 
 async function sendRoomMode(roomId, home) {
   if (roomModeInFlight.has(roomId)) return;
+  const room = (getStateRef()?.rooms || []).find((r) => r.id === roomId);
+  if (room?.home === home) return;
   roomModeInFlight.add(roomId);
   try {
     await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/mode`, { home });
