@@ -306,8 +306,7 @@ body {
 
 .pill-auto {
   color: var(--auto-text);
-  padding: 3.5px 10px;
-  border: 1.5px solid transparent;
+  border: 1px solid transparent;
   background-image:
     var(--auto-wave-svg),
     linear-gradient(var(--auto-soft-a), var(--auto-soft-a)),
@@ -330,7 +329,7 @@ body {
 }
 
 .pill-auto-paused {
-  border: 1.5px dashed var(--auto-border);
+  border: 1px dashed var(--auto-border);
   background-image:
     var(--auto-wave-svg),
     linear-gradient(var(--auto-soft-a), var(--auto-soft-a)),
