@@ -104,8 +104,9 @@ public final class WebServer implements AutoCloseable {
             if ("GET".equals(method) && "/api/logs".equals(path)) {
                 long tgSeq = parseLongQueryParam(ex, "tgSeq", 0L);
                 long vxSeq = parseLongQueryParam(ex, "vxSeq", 0L);
+                long co2Seq = parseLongQueryParam(ex, "co2Seq", 0L);
                 long appSeq = parseLongQueryParam(ex, "appSeq", 0L);
-                sendJson(ex, 200, controller.logsSnapshot(tgSeq, vxSeq, appSeq));
+                sendJson(ex, 200, controller.logsSnapshot(tgSeq, vxSeq, co2Seq, appSeq));
                 return;
             }
             if ("GET".equals(method) && "/api/events".equals(path)) {

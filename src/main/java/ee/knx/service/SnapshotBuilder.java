@@ -60,6 +60,7 @@ public final class SnapshotBuilder {
     private final RoomTemperatureLogService roomTempLogService;
     private final StateStore stateStore;
     private final TelegramLog telegramLog;
+    private final Co2EventLog co2EventLog;
     private final AppLog appLog;
     private final IntSupplier activeClientCountSupplier;
     private final Supplier<String> uiHashSupplier;
@@ -78,6 +79,7 @@ public final class SnapshotBuilder {
             RoomTemperatureLogService roomTempLogService,
             StateStore stateStore,
             TelegramLog telegramLog,
+            Co2EventLog co2EventLog,
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
             Supplier<String> uiHashSupplier
@@ -95,6 +97,7 @@ public final class SnapshotBuilder {
         this.roomTempLogService = roomTempLogService;
         this.stateStore = stateStore;
         this.telegramLog = telegramLog;
+        this.co2EventLog = co2EventLog;
         this.appLog = appLog;
         this.activeClientCountSupplier = activeClientCountSupplier;
         this.uiHashSupplier = uiHashSupplier;
@@ -140,6 +143,7 @@ public final class SnapshotBuilder {
         if (includeLogsAndGroupAddresses) {
             root.put("telegrams", telegramLog.recent());
             root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recent() : List.of());
+            root.put("co2Events", co2EventLog != null ? co2EventLog.recent() : List.of());
             root.put("appLogs", appLog != null ? appLog.recent() : List.of());
         }
         return root;

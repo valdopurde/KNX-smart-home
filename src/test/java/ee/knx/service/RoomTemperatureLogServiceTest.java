@@ -577,6 +577,17 @@ class RoomTemperatureLogServiceTest {
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
                 assertEquals(813, Json.asInt(Json.asObject(logged.get(0)).get("co2Ppm")));
+
+                Map<String, Object> logs = ctrl.logsSnapshot(0L, 0L, 0L, 0L);
+                assertEquals(1L, ((Number) logs.get("co2Seq")).longValue());
+                List<Object> co2Events = Json.asList(logs.get("co2Events"));
+                assertEquals(1, co2Events.size());
+                @SuppressWarnings("unchecked")
+                var firstEv = (Co2EventLog.Co2EventRecord) co2Events.get(0);
+                assertEquals("RX", firstEv.kind());
+                assertEquals(812.6, firstEv.co2Ppm(), 0.01);
+                assertEquals(22.1, firstEv.tempC(), 0.01);
+                assertEquals(45.0, firstEv.rhPct(), 0.01);
             }
         } finally {
             Files.deleteIfExists(stateFile);

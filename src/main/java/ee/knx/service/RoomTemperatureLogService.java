@@ -527,7 +527,7 @@ public final class RoomTemperatureLogService implements AutoCloseable {
                 } else {
                     fanPct = 48;
                 }
-                int co2Ppm = DemoCo2SensorClient.simulatedCo2Ppm(dow, minuteOfDay);
+                int co2Ppm = (int) Math.round(DemoCo2SensorClient.simulatedCo2Ppm(dow, minuteOfDay));
                 if (bypass) {
                     co2Ppm = Math.max(410, co2Ppm - 55);
                 }

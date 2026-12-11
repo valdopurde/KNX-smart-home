@@ -27,7 +27,7 @@ public final class DemoCo2SensorClient implements Co2SensorClient {
         return new Co2Reading(co2, 21.8, 44.0);
     }
 
-    public static int simulatedCo2Ppm(int dayOfWeek, int minuteOfDay) {
+    public static double simulatedCo2Ppm(int dayOfWeek, int minuteOfDay) {
         double phase = (minuteOfDay / 1440.0) * Math.PI * 2.0;
         double base;
         if (dayOfWeek <= 5 && minuteOfDay >= 9 * 60 + 30 && minuteOfDay < 16 * 60) {
@@ -43,7 +43,7 @@ public final class DemoCo2SensorClient implements Co2SensorClient {
         } else {
             base = 540.0 + 70.0 * Math.sin(phase - 0.6);
         }
-        return (int) Math.round(Math.max(410.0, Math.min(1200.0, base)));
+        return Math.round(Math.max(410.0, Math.min(1200.0, base)) * 10.0) / 10.0;
     }
 
     public void setReading(double co2Ppm, Double tempC, Double rhPct) {

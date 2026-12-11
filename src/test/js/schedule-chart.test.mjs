@@ -544,35 +544,35 @@ describe("schedule-chart pure scheduling logic", () => {
     const log = [
       // Legacy sample without co2Ppm -> ignored
       { ts: sec(2026, 11, 11, 7, 0), vannituba: 24.0 },
-      // Run 1: 08:00 (520 ppm), 08:10 (680 ppm)
-      { ts: sec(2026, 11, 11, 8, 0), vannituba: 24.1, co2Ppm: 520 },
-      { ts: sec(2026, 11, 11, 8, 10), vannituba: 24.2, co2Ppm: 680 },
+      // Run 1: 08:00 (520.4 ppm), 08:10 (680.8 ppm)
+      { ts: sec(2026, 11, 11, 8, 0), vannituba: 24.1, co2Ppm: 520.4 },
+      { ts: sec(2026, 11, 11, 8, 10), vannituba: 24.2, co2Ppm: 680.8 },
       // Out-of-range values ignored (0 ppm warm-up / >10000 ppm)
       { ts: sec(2026, 11, 11, 8, 20), co2Ppm: 0 },
       { ts: sec(2026, 11, 11, 8, 30), co2Ppm: 15000 },
-      // Gap > 20 min -> Run 2: 09:00 (460 ppm)
-      { ts: sec(2026, 11, 11, 9, 0), vannituba: 24.0, co2Ppm: 460 },
+      // Gap > 20 min -> Run 2: 09:00 (460.2 ppm)
+      { ts: sec(2026, 11, 11, 9, 0), vannituba: 24.0, co2Ppm: 460.2 },
       // Yesterday (Thursday) -> excluded from Friday
-      { ts: sec(2026, 11, 10, 12, 0), co2Ppm: 890 }
+      { ts: sec(2026, 11, 10, 12, 0), co2Ppm: 890.5 }
     ];
 
     const friCo2 = buildCo2Series(log, "fri", nowMs);
     assert.equal(friCo2.points.length, 3);
     assert.equal(friCo2.runs.length, 2);
     assert.deepEqual(friCo2.points.map((p) => [p.min, p.ppm]), [
-      [8 * 60, 520],
-      [8 * 60 + 10, 680],
-      [9 * 60, 460]
+      [8 * 60, 520.4],
+      [8 * 60 + 10, 680.8],
+      [9 * 60, 460.2]
     ]);
 
     const path = polylinePathFromPoints(friCo2.runs[0], (m) => m, (ppm) => 1000 - ppm, "ppm");
-    assert.equal(path, "M 480.0 480.0 L 490.0 320.0");
-    assert.equal(loggedCo2AtMinute(friCo2.points, 8 * 60 + 8).ppm, 680);
+    assert.equal(path, "M 480.0 479.6 L 490.0 319.2");
+    assert.equal(loggedCo2AtMinute(friCo2.points, 8 * 60 + 8).ppm, 680.8);
     assert.equal(loggedCo2AtMinute(friCo2.points, 8 * 60 + 35), null);
 
     const thuCo2 = buildCo2Series(log, "thu", nowMs);
     assert.equal(thuCo2.points.length, 1);
-    assert.equal(thuCo2.points[0].ppm, 890);
+    assert.equal(thuCo2.points[0].ppm, 890.5);
   });
 
   it("computes dynamic CO2 Y-axis domain with clean steps and maps ppm to Y coordinates", () => {

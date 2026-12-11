@@ -67,6 +67,7 @@ public final class ApartmentController implements AutoCloseable {
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
     private final TelegramLog telegramLog = new TelegramLog();
     private final ValloxEventLog valloxEventLog = new ValloxEventLog();
+    private final Co2EventLog co2EventLog = new Co2EventLog();
     private final StateStore stateStore;
     private final TimerService timerService;
     private final DemoSimulator demoSimulator;
@@ -187,7 +188,7 @@ public final class ApartmentController implements AutoCloseable {
         this.demoSimulator = new DemoSimulator(states, telegramLog, sseHub, this::markStateDirty);
         this.valloxClient = valloxClient;
         this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), !config.demoMode());
-        this.co2SensorService = new Co2SensorService(co2Client, this::onCo2Reading, this::markStateDirty);
+        this.co2SensorService = new Co2SensorService(co2Client, co2EventLog, this::onCo2Reading, this::markStateDirty);
         this.coolingService = new CoolingService(valloxClient, smartPlugClient, states, discoveredRoomNames,
                 valloxEventLog, sseHub, this::onValloxStateChanged);
         this.coolingTimerService = new CoolingTimerService(stateStore, coolingService, this::broadcastStateImmediate);
@@ -203,7 +204,7 @@ public final class ApartmentController implements AutoCloseable {
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, coolingService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
-                stateStore, telegramLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
+                stateStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
     }
 
@@ -903,25 +904,35 @@ public final class ApartmentController implements AutoCloseable {
      * Incremental Logs-tab snapshot: returns only entries newer than the provided cursors.
      */
     public Map<String, Object> logsSnapshot(long sinceTgSeq, long sinceVxSeq, long sinceAppSeq) {
+        return logsSnapshot(sinceTgSeq, sinceVxSeq, 0L, sinceAppSeq);
+    }
+
+    public Map<String, Object> logsSnapshot(long sinceTgSeq, long sinceVxSeq, long sinceCo2Seq, long sinceAppSeq) {
         long tgSeq = telegramLog.latestSeq();
         long vxSeq = coolingService != null ? coolingService.eventLog().latestSeq() : 0L;
+        long co2Seq = co2EventLog.latestSeq();
         long appSeq = AppLog.global().latestSeq();
 
         List<TelegramLog.TelegramRecord> tg = telegramLog.recentSince(sinceTgSeq);
         List<ValloxEventLog.ValloxEventRecord> vx = coolingService != null
                 ? coolingService.eventLog().recentSince(sinceVxSeq)
                 : List.of();
+        List<Co2EventLog.Co2EventRecord> co2 = co2EventLog.recentSince(sinceCo2Seq);
         List<AppLog.AppLogRecord> app = AppLog.global().recentSince(sinceAppSeq);
 
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("tgSeq", tgSeq);
         out.put("vxSeq", vxSeq);
+        out.put("co2Seq", co2Seq);
         out.put("appSeq", appSeq);
         if (sinceTgSeq <= 0L || !tg.isEmpty()) {
             out.put("telegrams", tg);
         }
         if (sinceVxSeq <= 0L || !vx.isEmpty()) {
             out.put("valloxEvents", vx);
+        }
+        if (sinceCo2Seq <= 0L || !co2.isEmpty()) {
+            out.put("co2Events", co2);
         }
         if (sinceAppSeq <= 0L || !app.isEmpty()) {
             out.put("appLogs", app);

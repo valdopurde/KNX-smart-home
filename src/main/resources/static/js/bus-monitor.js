@@ -93,6 +93,37 @@ const valloxStream = createLogStream({
     </div>`
 });
 
+const co2Stream = createLogStream({
+  elId: "co2-log",
+  pauseBtnId: "btn-pause-co2-log",
+  clearBtnId: "btn-clear-co2-log",
+  maxItems: 100,
+  emptyText: "No CO₂ sensor readings captured yet…",
+  renderRowHtml: (e) => {
+    if (typeof e.co2Ppm === "number") {
+      const co2Text = `${e.co2Ppm.toFixed(1)} ppm`;
+      const tempText = typeof e.tempC === "number" ? `${e.tempC.toFixed(2)} °C` : "—";
+      const rhText = typeof e.rhPct === "number" ? `${e.rhPct.toFixed(1)} %` : "—";
+      return `
+        <div class="co2-line">
+          <span>${escapeHtml(e.time)}</span>
+          <span class="co2-kind-${safeClassToken(e.kind)}">${escapeHtml(e.kind || "RX")}</span>
+          <span><strong>CO₂ ${escapeHtml(co2Text)}</strong></span>
+          <span>Temp ${escapeHtml(tempText)}</span>
+          <span>RH ${escapeHtml(rhText)}</span>
+          <span class="co2-details log-muted">${escapeHtml(e.details || "")}</span>
+        </div>`;
+    }
+    return `
+      <div class="co2-line">
+        <span>${escapeHtml(e.time)}</span>
+        <span class="co2-kind-${safeClassToken(e.kind)}">${escapeHtml(e.kind || "ERR")}</span>
+        <span class="co2-err-msg">${escapeHtml(e.summary || "")}</span>
+        <span class="co2-details log-muted">${escapeHtml(e.details || "")}</span>
+      </div>`;
+  }
+});
+
 const appLogStream = createLogStream({
   elId: "app-log",
   pauseBtnId: "btn-pause-app-log",
@@ -114,7 +145,7 @@ let pageVisible = typeof document === "undefined" || document.visibilityState !=
 let logsLoadedOnce = false;
 let logsPollTimer = null;
 let logsFetchInFlight = false;
-let cursors = { tgSeq: 0, vxSeq: 0, appSeq: 0 };
+let cursors = { tgSeq: 0, vxSeq: 0, co2Seq: 0, appSeq: 0 };
 
 function syncLogsPolling() {
   if (logsPollTimer) {
@@ -133,20 +164,22 @@ async function pollLogsOnce() {
   logsFetchInFlight = true;
   try {
     const url = logsLoadedOnce
-      ? `/api/logs?tgSeq=${cursors.tgSeq}&vxSeq=${cursors.vxSeq}&appSeq=${cursors.appSeq}`
+      ? `/api/logs?tgSeq=${cursors.tgSeq}&vxSeq=${cursors.vxSeq}&co2Seq=${cursors.co2Seq}&appSeq=${cursors.appSeq}`
       : "/api/logs";
     const data = await apiGet(url);
     if (!data) return;
 
     const nextTgSeq = typeof data.tgSeq === "number" ? data.tgSeq : cursors.tgSeq;
     const nextVxSeq = typeof data.vxSeq === "number" ? data.vxSeq : cursors.vxSeq;
+    const nextCo2Seq = typeof data.co2Seq === "number" ? data.co2Seq : cursors.co2Seq;
     const nextAppSeq = typeof data.appSeq === "number" ? data.appSeq : cursors.appSeq;
     const restarted = logsLoadedOnce
-      && (nextTgSeq < cursors.tgSeq || nextVxSeq < cursors.vxSeq || nextAppSeq < cursors.appSeq);
+      && (nextTgSeq < cursors.tgSeq || nextVxSeq < cursors.vxSeq || nextCo2Seq < cursors.co2Seq || nextAppSeq < cursors.appSeq);
 
     if (!logsLoadedOnce || restarted) {
       telegramStream.set(data.telegrams || []);
       valloxStream.set(data.valloxEvents || []);
+      co2Stream.set(data.co2Events || []);
       appLogStream.set(data.appLogs || []);
       logsLoadedOnce = true;
     } else {
@@ -156,11 +189,14 @@ async function pollLogsOnce() {
       if (Array.isArray(data.valloxEvents) && data.valloxEvents.length) {
         valloxStream.prependBatch(data.valloxEvents);
       }
+      if (Array.isArray(data.co2Events) && data.co2Events.length) {
+        co2Stream.prependBatch(data.co2Events);
+      }
       if (Array.isArray(data.appLogs) && data.appLogs.length) {
         appLogStream.prependBatch(data.appLogs);
       }
     }
-    cursors = { tgSeq: nextTgSeq, vxSeq: nextVxSeq, appSeq: nextAppSeq };
+    cursors = { tgSeq: nextTgSeq, vxSeq: nextVxSeq, co2Seq: nextCo2Seq, appSeq: nextAppSeq };
   } catch {
     // Transient network error: next 5s poll will retry cleanly
   } finally {
@@ -195,6 +231,7 @@ export function refreshLogsIfActive() {
 export function initBusMonitor() {
   telegramStream.bindControls();
   valloxStream.bindControls();
+  co2Stream.bindControls();
   appLogStream.bindControls();
 
   $("btn-filter-app-log")?.addEventListener("click", () => {

@@ -178,6 +178,26 @@ class Scd30SensorClientTest {
             assertEquals(655, svc.latestReading().roundedPpm());
             assertEquals(2, readingCalls.get());
             assertEquals(3, stateChanges.get());
+
+            // Event log records every poll (readings with CO2/temp/RH and errors) newest-first
+            assertEquals(4L, svc.eventLog().latestSeq());
+            var events = svc.eventLog().recent();
+            assertEquals(4, events.size());
+            assertEquals("RX", events.get(0).kind());
+            assertEquals(655.0, events.get(0).co2Ppm(), 0.01);
+            assertEquals(22.0, events.get(0).tempC(), 0.01);
+            assertEquals(44.0, events.get(0).rhPct(), 0.01);
+            assertEquals("ERR", events.get(1).kind());
+            assertEquals("I2C read failed", events.get(1).summary());
+            assertEquals("RX", events.get(3).kind());
+            assertEquals(712.4, events.get(3).co2Ppm(), 0.01);
+            assertEquals(21.9, events.get(3).tempC(), 0.01);
+            assertEquals(42.5, events.get(3).rhPct(), 0.01);
+
+            // Incremental cursor returns only newer events
+            var delta = svc.eventLog().recentSince(3L);
+            assertEquals(1, delta.size());
+            assertEquals(655.0, delta.get(0).co2Ppm(), 0.01);
         }
     }
 }

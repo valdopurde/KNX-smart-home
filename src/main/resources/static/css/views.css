@@ -72,6 +72,23 @@
 .vx-kind-TX  { color: #f59e0b; }
 .vx-kind-ERR { color: #f87171; }
 
+.co2-line {
+  display: grid;
+  grid-template-columns: 72px 44px 136px 128px 104px 1fr;
+  gap: 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+}
+
+.co2-kind-RX  { color: #84cc16; }
+.co2-kind-ERR { color: #f87171; }
+
+.co2-err-msg {
+  grid-column: span 3;
+  color: #fca5a5;
+  word-break: break-word;
+}
+
 .app-log-line {
   display: grid;
   grid-template-columns: 72px 68px 156px 1fr;
@@ -840,6 +857,12 @@
   }
   .vx-line .vx-cmd,
   .vx-line .vx-details {
+    display: none;
+  }
+  .co2-line {
+    grid-template-columns: 60px 34px 1fr auto auto;
+  }
+  .co2-line .co2-details {
     display: none;
   }
   .app-log-line {

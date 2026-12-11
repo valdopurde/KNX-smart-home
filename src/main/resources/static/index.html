@@ -174,6 +174,20 @@
         <div class="card mt-16">
           <div class="card-head">
             <div>
+              <div class="card-label">Live CO₂ Sensor Readings</div>
+              <div class="card-sub">SCD30 I²C polling every 5 minutes (CO₂, temperature &amp; humidity)</div>
+            </div>
+            <div class="btn-group-sm">
+              <button id="btn-pause-co2-log" class="small-btn">Pause</button>
+              <button id="btn-clear-co2-log" class="small-btn">Clear</button>
+            </div>
+          </div>
+          <div id="co2-log" class="telegram-log"></div>
+        </div>
+
+        <div class="card mt-16">
+          <div class="card-head">
+            <div>
               <div class="card-label">Application Server Logs</div>
               <div class="card-sub">Live Java backend logs (INFO / WARNING / SEVERE)</div>
             </div>
