@@ -1,0 +1,289 @@
+package ee.knx.service;
+
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxClient;
+import ee.knx.vallox.ValloxProtocol;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ValloxServiceTest {
+
+    @Test
+    void updatesValloxModeSettingsPreservingCustomCoolingProfileOnStart() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        try (ValloxService svc = new ValloxService(vallox, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            ValloxTestSupport.setAllRoomsEligibleForCooling(states);
+
+            // Home & Away modes
+            ValloxProtocol.ValloxData afterHome = svc.updateModeSettings("home", 55, null, null, 17.0);
+            assertEquals(55, afterHome.homeSpeedPct());
+            assertEquals(17.0, afterHome.homeTargetTempC(), 0.05);
+
+            ValloxProtocol.ValloxData afterAway = svc.updateModeSettings("away", 20, null, null, 16.0);
+            assertEquals(20, afterAway.awaySpeedPct());
+            assertEquals(16.0, afterAway.awayTargetTempC(), 0.05);
+
+            // Cooling profile (merged fan speed updates both extract 20494 and supply 20495)
+            ValloxProtocol.ValloxData afterCool = svc.updateModeSettings("cooling", 60, null, null, 8.0);
+            assertEquals(60, afterCool.extraExtractFanPct());
+            assertEquals(60, afterCool.extraSupplyFanPct());
+            assertEquals(8.0, afterCool.extraTargetTempC(), 0.05);
+
+            // Starting Cooling preserves the user's edited Cooling profile instead of overwriting it
+            svc.startCooling();
+            ValloxProtocol.ValloxData running = vallox.readTables();
+            assertEquals(25, running.extraTimerMinutes());
+            assertEquals(60, running.extraExtractFanPct());
+            assertEquals(60, running.extraSupplyFanPct());
+            assertEquals(8.0, running.extraTargetTempC(), 0.05);
+
+            // Fireplace mode (allows 0..100% fans)
+            ValloxProtocol.ValloxData afterFp = svc.updateModeSettings("fireplace", null, 0, 80, null);
+            assertEquals(0, afterFp.fireplaceExtractFanPct());
+            assertEquals(80, afterFp.fireplaceSupplyFanPct());
+
+            // Validation errors
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("bogus", 50, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("home", 5, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("cooling", 101, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("away", null, null, null, 19.0));
+        }
+    }
+
+    @Test
+    void serializesPollWithStartCoolingAndBroadcastsExternalProfileSpeedChanges() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        ValloxTestSupport.setAllRoomsEligibleForCooling(states);
+
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        CountDownLatch pollStarted = new CountDownLatch(1);
+        CountDownLatch allowPollFinish = new CountDownLatch(1);
+        AtomicBoolean delayNextRead = new AtomicBoolean(false);
+        AtomicInteger stateChangeCount = new AtomicInteger(0);
+
+        ValloxClient slowVallox = new ValloxClient() {
+            @Override
+            public String host() { return delegate.host(); }
+            @Override
+            public int port() { return delegate.port(); }
+            @Override
+            public boolean isConnected() { return delegate.isConnected(); }
+            @Override
+            public String lastError() { return delegate.lastError(); }
+            @Override
+            public ValloxProtocol.ValloxData readTables() {
+                if (delayNextRead.compareAndSet(true, false)) {
+                    pollStarted.countDown();
+                    try {
+                        allowPollFinish.await(3, TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return delegate.readTables();
+            }
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) {
+                delegate.writeRegisters(registerValues);
+            }
+        };
+
+        try (ValloxService svc = new ValloxService(slowVallox, states, Map.of(), stateChangeCount::incrementAndGet)) {
+            svc.pollQuietly();
+            int beforeExtChange = stateChangeCount.get();
+
+            // External change to Home speed (20507) must be detected by hasMeaningfulChange() and broadcast
+            delegate.writeRegisters(Map.of(ValloxProtocol.A_CYC_HOME_SPEED_SETTING, 52));
+            svc.pollQuietly();
+            assertEquals(52, svc.latestData().homeSpeedPct());
+            assertTrue(stateChangeCount.get() > beforeExtChange, "External homeSpeedPct change must trigger onStateChanged");
+
+            // Slow poll running concurrently with startCooling must serialize cleanly so latestData ends up RUNNING
+            delayNextRead.set(true);
+            Thread pollThread = new Thread(svc::pollQuietly);
+            pollThread.start();
+            assertTrue(pollStarted.await(2, TimeUnit.SECONDS));
+
+            AtomicReference<Throwable> startErr = new AtomicReference<>();
+            Thread startThread = new Thread(() -> {
+                try {
+                    svc.startCooling();
+                } catch (Throwable t) {
+                    startErr.set(t);
+                }
+            });
+            startThread.start();
+            Thread.sleep(30);
+            allowPollFinish.countDown();
+
+            pollThread.join(3000);
+            startThread.join(3000);
+            assertNull(startErr.get());
+            assertTrue(svc.isCoolingActive(), "Slow poll must never overwrite post-write RUNNING cooling state");
+            assertEquals(25, svc.latestData().extraTimerMinutes());
+        }
+    }
+
+    @Test
+    void pollQuietlyBroadcastsStateChangeEvenWhenHeatingSafetyStopWriteFails() {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        ValloxTestSupport.setAllRoomsEligibleForCooling(states);
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        delegate.writeRegisters(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 15));
+        // Room enters heating mode while Vallox extra timer is active, and writeRegisters throws IOException
+        states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+
+        ValloxClient failingWriteVallox = new ValloxClient() {
+            @Override public String host() { return delegate.host(); }
+            @Override public int port() { return delegate.port(); }
+            @Override public boolean isConnected() { return true; }
+            @Override public String lastError() { return null; }
+            @Override public ValloxProtocol.ValloxData readTables() { return delegate.readTables(); }
+            @Override public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                throw new IOException("Vallox write timeout");
+            }
+        };
+
+        AtomicInteger stateChanges = new AtomicInteger();
+        try (ValloxService svc = new ValloxService(failingWriteVallox, states, Map.of(), stateChanges::incrementAndGet)) {
+            svc.pollQuietly();
+            assertEquals(1, stateChanges.get(),
+                    "pollQuietly must notify state listeners even if safety-stop write fails");
+        }
+    }
+
+    @Test
+    void suppressesValloxHeatingLogFor45SecondsAfterExitingCoolingMode() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        ValloxTestSupport.setAllRoomsEligibleForCooling(states);
+
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        AtomicReference<Instant> nowRef =
+                new AtomicReference<>(Instant.parse("2026-12-04T14:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return nowRef.get(); }
+        };
+
+        RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
+        AtomicInteger stateChanges = new AtomicInteger();
+        AtomicReference<ValloxService> svcRef = new AtomicReference<>();
+        try (ValloxService svc = new ValloxService(
+                vallox, null, states, Map.of(), new ValloxEventLog(),
+                () -> {
+                    stateChanges.incrementAndGet();
+                    ValloxService s = svcRef.get();
+                    if (s != null && s.latestData() != null) {
+                        tempLog.recordFromStates(states, s.latestData().isBypass(), s.valloxHeatingForLog(), nowRef.get(), false);
+                    }
+                }, mutableClock)) {
+            svcRef.set(svc);
+
+            // 1. Normal Home mode: heating is logged immediately when not coming out of Cooling
+            vallox.setIoHeater(100);
+            svc.pollQuietly();
+            assertEquals(Boolean.TRUE, svc.valloxHeatingForLog());
+            assertEquals(Boolean.TRUE, tempLog.recentMaps(nowRef.get()).get(0).get("valloxHeating"));
+
+            // Advance into a clean 10-minute bucket (14:10:00Z) with heater off and start Cooling
+            nowRef.set(Instant.parse("2026-12-04T14:10:00Z"));
+            vallox.setIoHeater(0);
+            svc.pollQuietly();
+            svc.startCooling();
+            assertTrue(svc.isCoolingActive());
+            assertEquals(Boolean.FALSE, svc.valloxHeatingForLog());
+
+            // 2. Cooling timer expires naturally at 14:11:00Z AND electric heater spikes immediately
+            nowRef.set(Instant.parse("2026-12-04T14:11:00Z"));
+            for (int i = 0; i < ValloxService.COOLING_DURATION_MINUTES; i++) {
+                vallox.tickMinute();
+            }
+            vallox.setIoHeater(100);
+            svc.pollQuietly();
+            assertFalse(svc.isCoolingActive(), "Cooling should have exited");
+            assertTrue(svc.latestData().isHeaterOn(), "Live telemetry must still report real heater=ON");
+            assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed right on cooling exit (t=0s)");
+            assertEquals(0, svc.valloxHeaterWattsForLog(),
+                    "Heater watts for monthly accumulation must be 0 during post-cooling suppression");
+
+            // At t=+10s and t=+44s with heater still ON -> still suppressed
+            nowRef.set(Instant.parse("2026-12-04T14:11:10Z"));
+            svc.pollQuietly();
+            assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed at t=+10s");
+
+            nowRef.set(Instant.parse("2026-12-04T14:11:44Z"));
+            svc.pollQuietly();
+            assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed at t=+44s");
+
+            // At t=+46s BEFORE a fresh Vallox poll runs: cached reading from t=+44s must STILL be suppressed
+            nowRef.set(Instant.parse("2026-12-04T14:11:46Z"));
+            assertNull(svc.valloxHeatingForLog(),
+                    "Stale heater=ON reading captured during the 45s window must not leak after 45s without a fresh poll");
+
+            // Simulate the 10-minute bucket check: still FALSE (never flipped to TRUE by the brief spike)
+            Map<String, Object> bucket1410 = tempLog.recentMaps(nowRef.get()).stream()
+                    .filter(m -> ((Number) m.get("ts")).longValue()
+                            == Instant.parse("2026-12-04T14:10:00Z").getEpochSecond())
+                    .findFirst().orElseThrow();
+            assertEquals(Boolean.FALSE, bucket1410.get("valloxHeating"),
+                    "10-min log bucket must not record brief post-cooling heating spike");
+
+            // 3. Fresh poll at t=+46s while heater is STILL ON (sustained real heating, identical registers) -> logs TRUE!
+            int changesBefore = stateChanges.get();
+            svc.pollQuietly();
+            assertEquals(Boolean.TRUE, svc.valloxHeatingForLog(),
+                    "Fresh poll at/after 45s with heater still ON must record heating");
+            assertTrue(svc.valloxHeaterWattsForLog() > 0,
+                    "Fresh poll at/after 45s with heater still ON must report positive estimated watts");
+            assertTrue(stateChanges.get() > changesBefore,
+                    "Poll transitioning out of suppression while heater is ON must notify state listeners");
+            Map<String, Object> bucket1410After = tempLog.recentMaps(nowRef.get()).stream()
+                    .filter(m -> ((Number) m.get("ts")).longValue()
+                            == Instant.parse("2026-12-04T14:10:00Z").getEpochSecond())
+                    .findFirst().orElseThrow();
+            assertEquals(Boolean.TRUE, bucket1410After.get("valloxHeating"));
+
+            // 4. Manual exit via Home/Away selection in a fresh bucket (14:20:00Z) also starts a 45s suppression window
+            nowRef.set(Instant.parse("2026-12-04T14:20:00Z"));
+            vallox.setIoHeater(0);
+            svc.pollQuietly();
+            svc.startCooling();
+            nowRef.set(Instant.parse("2026-12-04T14:21:00Z"));
+            assertTrue(svc.onVentilationProfileSelected(true));
+
+            // 10s later heater spikes briefly then turns off before 45s
+            nowRef.set(Instant.parse("2026-12-04T14:21:10Z"));
+            vallox.setIoHeater(100);
+            svc.pollQuietly();
+            assertNull(svc.valloxHeatingForLog(), "Heating spike 10s after manual stop must be suppressed");
+
+            nowRef.set(Instant.parse("2026-12-04T14:21:45Z"));
+            vallox.setIoHeater(0);
+            svc.pollQuietly();
+            assertEquals(Boolean.FALSE, svc.valloxHeatingForLog());
+            Map<String, Object> bucket1420 = tempLog.recentMaps(nowRef.get()).stream()
+                    .filter(m -> ((Number) m.get("ts")).longValue()
+                            == Instant.parse("2026-12-04T14:20:00Z").getEpochSecond())
+                    .findFirst().orElseThrow();
+            assertEquals(Boolean.FALSE, bucket1420.get("valloxHeating"),
+                    "Brief 10s post-cooling spike after manual stop must not appear in 10-min log");
+        }
+    }
+}

@@ -9,7 +9,7 @@ import java.util.logging.Logger;
 
 /**
  * Manages application-scheduled weekly Cooling timers (1..59 min), persisted in knx-state.json
- * and executed directly against Vallox via CoolingService without relying on KNX/BAOS timers.
+ * and executed directly against Vallox via ValloxService without relying on KNX/BAOS timers.
  */
 public final class CoolingTimerService {
 
@@ -17,15 +17,15 @@ public final class CoolingTimerService {
 
     public record TriggerResult(Instant triggeredAt, boolean started, String message) {}
 
-    private final CoolingService coolingService;
+    private final ValloxService valloxService;
     private final LocalWeeklyTimerService<CoolingTimer> delegate;
 
     public CoolingTimerService(
             StateStore stateStore,
-            CoolingService coolingService,
+            ValloxService valloxService,
             Runnable onStateChanged
     ) {
-        this.coolingService = coolingService;
+        this.valloxService = valloxService;
         this.delegate = new LocalWeeklyTimerService<>(
                 "Cooling timer",
                 LOG,
@@ -91,8 +91,8 @@ public final class CoolingTimerService {
 
     public void checkAndTriggerDueTimers(ZonedDateTime now) {
         delegate.checkAndTriggerDueTimers(now, timer -> {
-            CoolingService.TimerTriggerOutcome outcome =
-                    coolingService.startCoolingFromTimer(timer.name(), timer.durationMinutes(), false);
+            ValloxService.TimerTriggerOutcome outcome =
+                    valloxService.startCoolingFromTimer(timer.name(), timer.durationMinutes(), false);
             if (outcome.started()) {
                 LOG.info("Cooling timer '" + timer.name() + "' started Vallox cooling for "
                         + timer.durationMinutes() + " min");

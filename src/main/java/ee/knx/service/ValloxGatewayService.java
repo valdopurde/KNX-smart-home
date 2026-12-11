@@ -130,7 +130,7 @@ final class ValloxGatewayService {
 
     /**
      * Returns the Vallox post-heater state suitable for recording into the 10-minute log.
-     * For {@link CoolingService#COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS} after exiting Cooling mode,
+     * For {@link ValloxService#COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS} after exiting Cooling mode,
      * heating events (including cached readings captured during that window) are suppressed
      * (returns {@code null}) so brief mode-switch heater spikes are not recorded.
      */
@@ -189,7 +189,7 @@ final class ValloxGatewayService {
             suppressedUntil = null;
         } else if (prev != null && prev.extraTimerMinutes() > 0
                 && next != null && next.extraTimerMinutes() == 0) {
-            suppressedUntil = now.plusSeconds(CoolingService.COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS);
+            suppressedUntil = now.plusSeconds(ValloxService.COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS);
         }
         this.observed = new ObservedData(next, now, suppressedUntil);
         return next;
@@ -239,7 +239,7 @@ final class ValloxGatewayService {
         String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
         return inLock(() -> {
             ValloxProtocol.ValloxData data = ensureDataLocked();
-            Map<Integer, Integer> writes = CoolingEvaluator.buildModeSettingsWrites(
+            Map<Integer, Integer> writes = ValloxEvaluator.buildModeSettingsWrites(
                     data, normalizedMode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
             if (writes.isEmpty()) {
                 recordEvent("RX", "NO_OP", "Mode=" + normalizedMode,
@@ -315,7 +315,7 @@ final class ValloxGatewayService {
     }
 
     void recordReadEvent(ValloxProtocol.ValloxData d) {
-        String summary = CoolingEvaluator.formatProfileLabel(d)
+        String summary = ValloxEvaluator.formatProfileLabel(d)
                 + " · " + d.cellStateLabel()
                 + " · Extra=" + (d.isExtraIndefinite() ? "∞" : d.extraTimerMinutes() + "m")
                 + (d.isBoostActive()

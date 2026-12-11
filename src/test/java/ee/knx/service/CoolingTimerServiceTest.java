@@ -50,7 +50,7 @@ class CoolingTimerServiceTest {
         StateStore store1 = new StateStore(stateFile, true);
         store1.save(states);
 
-        try (CoolingService cooling = new CoolingService(vallox, states, Map.of(), () -> {})) {
+        try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
             CoolingTimerService svc1 = new CoolingTimerService(store1, cooling, () -> {});
             int id1 = svc1.createTimer("Evening Cool", 35, List.of("mon", "wed", "fri"), 21, 30);
             int id2 = svc1.createTimer("Short Burst", 1, List.of("sun"), 14, 5);
@@ -92,7 +92,7 @@ class CoolingTimerServiceTest {
     void enforcesDurationBoundsAndTriggersOncePerScheduledMinute(@TempDir Path dir) {
         Map<String, GaValueState> states = eligibleStates();
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
-        try (CoolingService cooling = new CoolingService(vallox, states, Map.of(), () -> {})) {
+        try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
             cooling.pollQuietly();
 
             StateStore store = new StateStore(dir.resolve("knx-state.json"), true);
@@ -157,7 +157,7 @@ class CoolingTimerServiceTest {
             vallox.writeRegisters(Map.of(ee.knx.vallox.ValloxProtocol.A_CYC_EXTRA_TIMER,
                     ee.knx.vallox.ValloxProtocol.TIMER_INDEFINITE));
             cooling.pollQuietly();
-            CoolingService.CoolingStatus indefStatus = cooling.evaluate();
+            ValloxService.CoolingStatus indefStatus = cooling.evaluateCooling();
             assertTrue(indefStatus.indefinite());
             assertEquals("Cooling", indefStatus.buttonLabel());
             assertEquals(Boolean.TRUE, ee.knx.json.Json.toMap(indefStatus).get("indefinite"));

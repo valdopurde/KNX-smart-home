@@ -52,7 +52,7 @@ public final class Co2AutoControlService {
     ) {}
 
     private final StateStore stateStore;
-    private final CoolingService coolingService;
+    private final ValloxService valloxService;
     private final Runnable onStateChanged;
     private final Clock clock;
     private final Object stateLock = new Object();
@@ -63,20 +63,20 @@ public final class Co2AutoControlService {
 
     public Co2AutoControlService(
             StateStore stateStore,
-            CoolingService coolingService,
+            ValloxService valloxService,
             Runnable onStateChanged
     ) {
-        this(stateStore, coolingService, onStateChanged, Clock.systemUTC());
+        this(stateStore, valloxService, onStateChanged, Clock.systemUTC());
     }
 
     Co2AutoControlService(
             StateStore stateStore,
-            CoolingService coolingService,
+            ValloxService valloxService,
             Runnable onStateChanged,
             Clock clock
     ) {
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore must not be null");
-        this.coolingService = Objects.requireNonNull(coolingService, "coolingService must not be null");
+        this.valloxService = Objects.requireNonNull(valloxService, "valloxService must not be null");
         this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
@@ -169,7 +169,7 @@ public final class Co2AutoControlService {
         }
 
         Instant now = clock.instant();
-        ValloxProtocol.ValloxData data = coolingService.latestData();
+        ValloxProtocol.ValloxData data = valloxService.latestData();
         boolean fireplaceActive = data != null && data.isFireplaceActive();
         boolean coolingActive = data != null && data.extraTimerMinutes() > 0;
         boolean manualActive = pauseUntil != null && now.isBefore(pauseUntil);
@@ -217,7 +217,7 @@ public final class Co2AutoControlService {
         }
 
         try {
-            CoolingService.AutoCo2Outcome outcome = coolingService.applyAutoCo2Decision(
+            ValloxService.AutoCo2Outcome outcome = valloxService.applyAutoCo2Decision(
                     reading.co2Ppm(), this::canRunAutomaticControl);
             if (outcome.changed()) {
                 if (outcome.logMessage() != null && !outcome.logMessage().isBlank()) {

@@ -38,19 +38,19 @@ final class CoolingControlService {
         this.onStateChanged = onStateChanged;
     }
 
-    CoolingService.CoolingStatus evaluate() {
-        return CoolingEvaluator.evaluateCooling(
+    ValloxService.CoolingStatus evaluate() {
+        return ValloxEvaluator.evaluateCooling(
                 gateway.latestData(), gateway.client().isConnected(), states, discoveredRoomNames);
     }
 
-    CoolingService.CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
+    ValloxService.CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
         validateDuration(durationMinutes);
         boolean started = gateway.inLock(() -> {
-            CoolingService.CoolingStatus current = evaluate();
-            if (CoolingService.STATE_RUNNING.equals(current.state())) {
+            ValloxService.CoolingStatus current = evaluate();
+            if (ValloxService.STATE_RUNNING.equals(current.state())) {
                 return false;
             }
-            if (!CoolingService.STATE_ENABLED.equals(current.state())) {
+            if (!ValloxService.STATE_ENABLED.equals(current.state())) {
                 throw new IllegalArgumentException(String.join(" · ", current.disabledReasons()));
             }
             executeStartCoolingLocked(durationMinutes, sourceLabel);
@@ -62,18 +62,18 @@ final class CoolingControlService {
         return evaluate();
     }
 
-    CoolingService.CoolingStatus extendCooling(String sourceLabel) throws IOException {
+    ValloxService.CoolingStatus extendCooling(String sourceLabel) throws IOException {
         boolean extended = gateway.inLock(() -> {
-            CoolingService.CoolingStatus current = evaluate();
-            if (!CoolingService.STATE_RUNNING.equals(current.state())) {
+            ValloxService.CoolingStatus current = evaluate();
+            if (!ValloxService.STATE_RUNNING.equals(current.state())) {
                 throw new IllegalArgumentException("Cooling is not currently running");
             }
             if (!current.canExtend() || current.extendMinutes() <= 0) {
-                if (current.indefinite() || current.remainingMinutes() >= CoolingService.COOLING_MAX_MINUTES) {
+                if (current.indefinite() || current.remainingMinutes() >= ValloxService.COOLING_MAX_MINUTES) {
                     throw new IllegalArgumentException(
-                            "Cooling timer is already at maximum (" + CoolingService.COOLING_MAX_MINUTES + " min)");
+                            "Cooling timer is already at maximum (" + ValloxService.COOLING_MAX_MINUTES + " min)");
                 }
-                java.util.List<String> blockers = CoolingEvaluator.collectEligibilityReasons(
+                java.util.List<String> blockers = ValloxEvaluator.collectEligibilityReasons(
                         gateway.latestData(), gateway.client().isConnected(), false, states, discoveredRoomNames);
                 throw new IllegalArgumentException(blockers.isEmpty()
                         ? "Cooling cannot be extended right now"
@@ -81,9 +81,9 @@ final class CoolingControlService {
             }
             int prevMinutes = current.remainingMinutes();
             int addedMinutes = current.extendMinutes();
-            int targetMinutes = Math.min(CoolingService.COOLING_MAX_MINUTES, prevMinutes + addedMinutes);
+            int targetMinutes = Math.min(ValloxService.COOLING_MAX_MINUTES, prevMinutes + addedMinutes);
             ValloxProtocol.ValloxData data = gateway.latestData();
-            Map<Integer, Integer> writes = CoolingEvaluator.buildStartCoolingWrites(data, targetMinutes);
+            Map<Integer, Integer> writes = ValloxEvaluator.buildStartCoolingWrites(data, targetMinutes);
             ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,
@@ -98,24 +98,24 @@ final class CoolingControlService {
         return evaluate();
     }
 
-    CoolingService.TimerTriggerOutcome startCoolingFromTimer(
+    ValloxService.TimerTriggerOutcome startCoolingFromTimer(
             String timerName, int durationMinutes, boolean notifyOnChange
     ) throws IOException {
         validateDuration(durationMinutes);
-        CoolingService.TimerTriggerOutcome outcome = gateway.inLock(() -> {
-            CoolingService.CoolingStatus current = evaluate();
-            if (CoolingService.STATE_RUNNING.equals(current.state())) {
+        ValloxService.TimerTriggerOutcome outcome = gateway.inLock(() -> {
+            ValloxService.CoolingStatus current = evaluate();
+            if (ValloxService.STATE_RUNNING.equals(current.state())) {
                 String msg = "Already running (" + current.remainingMinutes() + " min left)";
                 gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
-                return new CoolingService.TimerTriggerOutcome(false, msg);
+                return new ValloxService.TimerTriggerOutcome(false, msg);
             }
-            if (!CoolingService.STATE_ENABLED.equals(current.state())) {
+            if (!ValloxService.STATE_ENABLED.equals(current.state())) {
                 String msg = String.join(" · ", current.disabledReasons());
                 gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
-                return new CoolingService.TimerTriggerOutcome(false, msg);
+                return new ValloxService.TimerTriggerOutcome(false, msg);
             }
             executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
-            return new CoolingService.TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
+            return new ValloxService.TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
         });
         if (notifyOnChange && outcome.started()) {
             onStateChanged.run();
@@ -124,7 +124,7 @@ final class CoolingControlService {
     }
 
     boolean enforceSafetyStopIfHeating() {
-        if (!gateway.isCoolingRunning() || !CoolingEvaluator.anyRoomHeating(states)) {
+        if (!gateway.isCoolingRunning() || !ValloxEvaluator.anyRoomHeating(states)) {
             return false;
         }
         return stopCoolingAndRestorePreviousProfile("a room entered heating mode");
@@ -133,7 +133,7 @@ final class CoolingControlService {
     boolean stopCoolingAndRestorePreviousProfile(String reason) {
         boolean stopped = gateway.inLockUnchecked(() -> {
             ValloxProtocol.ValloxData data = gateway.latestData();
-            if (data == null || data.extraTimerMinutes() <= 0 || !CoolingEvaluator.anyRoomHeating(states)) {
+            if (data == null || data.extraTimerMinutes() <= 0 || !ValloxEvaluator.anyRoomHeating(states)) {
                 return false;
             }
             boolean restoreHome = gateway.resolvePreviousProfileHome(data);
@@ -161,7 +161,7 @@ final class CoolingControlService {
         ValloxProtocol.ValloxData data = gateway.latestData();
         gateway.capturePreviousProfileIfIdleLocked(data);
 
-        Map<Integer, Integer> writes = CoolingEvaluator.buildStartCoolingWrites(data, durationMinutes);
+        Map<Integer, Integer> writes = ValloxEvaluator.buildStartCoolingWrites(data, durationMinutes);
         ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
         fireplaceMonitor.stopPlugPollingAndResetFailures();
         gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),

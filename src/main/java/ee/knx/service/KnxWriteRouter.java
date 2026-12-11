@@ -34,7 +34,7 @@ final class KnxWriteRouter {
     private final StateStore stateStore;
     private final DemoSimulator demoSimulator;
     private final ValloxClient valloxClient;
-    private final CoolingService coolingService;
+    private final ValloxService valloxService;
     private final BaosPoller baosPoller;
     private final Supplier<KnxTunnelClient> tunnelSupplier;
     private final Consumer<TelegramLog.TelegramRecord> onTelegram;
@@ -49,7 +49,7 @@ final class KnxWriteRouter {
             StateStore stateStore,
             DemoSimulator demoSimulator,
             ValloxClient valloxClient,
-            CoolingService coolingService,
+            ValloxService valloxService,
             BaosPoller baosPoller,
             Supplier<KnxTunnelClient> tunnelSupplier,
             Consumer<TelegramLog.TelegramRecord> onTelegram,
@@ -63,7 +63,7 @@ final class KnxWriteRouter {
         this.stateStore = stateStore;
         this.demoSimulator = demoSimulator;
         this.valloxClient = valloxClient;
-        this.coolingService = coolingService;
+        this.valloxService = valloxService;
         this.baosPoller = baosPoller;
         this.tunnelSupplier = tunnelSupplier;
         this.onTelegram = onTelegram;
@@ -181,13 +181,13 @@ final class KnxWriteRouter {
                 if (valloxClient instanceof DemoValloxClient demoVallox) {
                     demoVallox.setBaseProfileHome(ventHome);
                 }
-                coolingService.onVentilationProfileSelected(ventHome);
+                valloxService.onVentilationProfileSelected(ventHome);
                 if (onManualVentilationSelected != null) {
                     onManualVentilationSelected.accept(ventHome);
                 }
             }
             demoSimulator.applyWrite(spec, normalized);
-            coolingService.enforceSafetyStopIfHeating();
+            valloxService.enforceSafetyStopIfHeating();
             onStateChanged.run();
             return;
         }
@@ -238,7 +238,7 @@ final class KnxWriteRouter {
 
         if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
             try {
-                coolingService.onVentilationProfileSelected(ventHome);
+                valloxService.onVentilationProfileSelected(ventHome);
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "KNX 5/0/3 write succeeded, but Vallox profile sync failed: " + ex.getMessage());
             }

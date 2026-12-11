@@ -361,7 +361,7 @@ class RoomTemperatureLogServiceTest {
             tempLogFile = liveCfg.tempLogFile();
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
                 assertEquals(Boolean.TRUE, Json.asObject(logged.get(0)).get("cellBypass"));
@@ -428,17 +428,17 @@ class RoomTemperatureLogServiceTest {
 
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
-                // Put Vallox in Cooling mode and poll so CoolingService observes extraTimerMinutes > 0
+                // Put Vallox in Cooling mode and poll so ValloxService observes extraTimerMinutes > 0
                 vallox.writeRegisters(Map.of(ee.knx.vallox.ValloxProtocol.A_CYC_EXTRA_TIMER, 1));
-                ctrl.coolingService().pollQuietly();
-                assertTrue(ctrl.coolingService().isRunning());
+                ctrl.valloxService().pollQuietly();
+                assertTrue(ctrl.valloxService().isCoolingActive());
 
                 // Cooling ends and electric heater briefly turns on
                 vallox.tickMinute();
                 vallox.setIoHeater(100);
-                ctrl.coolingService().pollQuietly();
-                assertFalse(ctrl.coolingService().isRunning());
-                assertTrue(ctrl.coolingService().latestData().isHeaterOn());
+                ctrl.valloxService().pollQuietly();
+                assertFalse(ctrl.valloxService().isCoolingActive());
+                assertTrue(ctrl.valloxService().latestData().isHeaterOn());
 
                 // KNX room temperature broadcast also arrives during the 45s post-cooling window
                 ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
@@ -508,7 +508,7 @@ class RoomTemperatureLogServiceTest {
             tempLogFile = liveCfg.tempLogFile();
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
                 assertEquals(78, Json.asInt(Json.asObject(logged.get(0)).get("fanPct")));

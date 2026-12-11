@@ -33,7 +33,7 @@ class AppLogTest {
         handler.publish(info);
 
         LogRecord warn = new LogRecord(Level.WARNING, "Poll failed");
-        warn.setLoggerName("ee.knx.service.CoolingService");
+        warn.setLoggerName("ee.knx.service.ValloxService");
         warn.setThrown(new IOException("connection refused"));
         handler.publish(warn);
 
@@ -43,7 +43,7 @@ class AppLogTest {
 
         // Newest first
         assertEquals("WARNING", recent.get(0).get("level"));
-        assertEquals("CoolingService", recent.get(0).get("logger"));
+        assertEquals("ValloxService", recent.get(0).get("logger"));
         assertEquals("Poll failed (IOException: connection refused)", recent.get(0).get("message"));
 
         assertEquals("INFO", recent.get(1).get("level"));

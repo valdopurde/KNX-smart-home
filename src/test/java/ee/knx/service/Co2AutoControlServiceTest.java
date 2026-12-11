@@ -122,7 +122,7 @@ class Co2AutoControlServiceTest {
                 for (int i = 0; i < 22; i++) {
                     vallox.tickMinute();
                 }
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 assertEquals(5, vallox.readTables().boostTimerMinutes());
                 co2.setReading(780.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
@@ -131,7 +131,7 @@ class Co2AutoControlServiceTest {
                 // Tick down 1 more minute -> 4 min left (< 5) and CO2 == 760.0 (>= 760) -> extend +25 min (4 -> 29)
                 long appSeqBeforeExtend = AppLog.global().latestSeq();
                 vallox.tickMinute();
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 assertEquals(4, vallox.readTables().boostTimerMinutes());
                 co2.setReading(760.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
@@ -290,7 +290,7 @@ class Co2AutoControlServiceTest {
                     ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(entry.getKey()),
                             CemiFrame.APCI_GROUP_WRITE, 0, ee.knx.knx.DptCodec.encodeDpt9(entry.getValue())));
                 }
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 ctrl.setCo2AutoEnabled(true);
 
                 // 1. Fireplace ON via API -> pauses Auto completely
@@ -340,7 +340,7 @@ class Co2AutoControlServiceTest {
                 for (int i = 0; i < 25; i++) {
                     vallox.tickMinute();
                 }
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 assertEquals(0, vallox.readTables().extraTimerMinutes());
                 Co2AutoControlService.AutoStatus afterCool = ctrl.co2AutoControlService().evaluate();
                 assertFalse(afterCool.paused());

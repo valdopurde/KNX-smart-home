@@ -7,7 +7,7 @@ import ee.knx.json.Json;
 import ee.knx.model.RoomId;
 import ee.knx.service.ApartmentController;
 import ee.knx.service.Co2AutoControlService;
-import ee.knx.service.CoolingService;
+import ee.knx.service.ValloxService;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -194,27 +194,27 @@ public final class WebServer implements AutoCloseable {
                 return true;
             }
             case "/api/apartment/cooling" -> {
-                CoolingService.CoolingStatus status = controller.startVentilationCooling();
+                ValloxService.CoolingStatus status = controller.startVentilationCooling();
                 sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/cooling/extend" -> {
-                CoolingService.CoolingStatus status = controller.extendVentilationCooling();
+                ValloxService.CoolingStatus status = controller.extendVentilationCooling();
                 sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/boost" -> {
-                CoolingService.BoostStatus status = controller.startVentilationBoost();
+                ValloxService.BoostStatus status = controller.startVentilationBoost();
                 sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/boost/extend" -> {
-                CoolingService.BoostStatus status = controller.extendVentilationBoost();
+                ValloxService.BoostStatus status = controller.extendVentilationBoost();
                 sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/fireplace" -> {
-                CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
+                ValloxService.FireplaceStatus status = controller.startVentilationFireplace();
                 sendOk(ex, 200, status);
                 return true;
             }
@@ -271,19 +271,19 @@ public final class WebServer implements AutoCloseable {
 
     private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
         if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            CoolingService.FireplaceStatus status = controller.enableFireplaceFromApi();
+            ValloxService.FireplaceStatus status = controller.enableFireplaceFromApi();
             Map<String, Object> resp = Json.toMap(status);
-            resp.put("durationMinutes", CoolingService.API_FIREPLACE_DURATION_MINUTES);
+            resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
             sendOk(ex, 200, resp);
             return true;
         }
         if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            CoolingService.FireplaceStatus status = controller.disableFireplaceFromApi();
+            ValloxService.FireplaceStatus status = controller.disableFireplaceFromApi();
             sendOk(ex, 200, status);
             return true;
         }
         if ("/api/fireplace".equals(path) && "GET".equals(method)) {
-            sendOk(ex, 200, controller.coolingService().evaluateFireplace());
+            sendOk(ex, 200, controller.valloxService().evaluateFireplace());
             return true;
         }
         if ("/api/fireplace".equals(path) && "POST".equals(method)) {
@@ -295,7 +295,7 @@ public final class WebServer implements AutoCloseable {
                 sendError(ex, 400, "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
                 return true;
             }
-            CoolingService.FireplaceStatus status = enabled
+            ValloxService.FireplaceStatus status = enabled
                     ? controller.enableFireplaceFromApi()
                     : controller.disableFireplaceFromApi();
             sendOk(ex, 200, status);

@@ -11,14 +11,14 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Pure stateless rules for Vallox Cooling eligibility, Fireplace status evaluation,
+ * Pure stateless rules for Vallox Cooling, Boost, and Fireplace status evaluation,
  * profile register diffing, and change detection.
  */
-final class CoolingEvaluator {
+final class ValloxEvaluator {
 
     private static final double EPSILON = 1e-6;
 
-    private CoolingEvaluator() {}
+    private ValloxEvaluator() {}
 
     static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
@@ -149,7 +149,7 @@ final class CoolingEvaluator {
         return writes;
     }
 
-    static CoolingService.CoolingStatus evaluateCooling(
+    static ValloxService.CoolingStatus evaluateCooling(
             ValloxProtocol.ValloxData vallox,
             boolean valloxConnected,
             Map<String, GaValueState> states,
@@ -159,13 +159,13 @@ final class CoolingEvaluator {
             boolean indefinite = vallox.isExtraIndefinite();
             int mins = vallox.extraTimerMinutes();
             int extendMinutes = 0;
-            if (!indefinite && mins < CoolingService.COOLING_MAX_MINUTES) {
+            if (!indefinite && mins < ValloxService.COOLING_MAX_MINUTES) {
                 List<String> blockers = collectEligibilityReasons(
                         vallox, valloxConnected, false, states, discoveredRoomNames);
                 if (blockers.isEmpty()) {
                     extendMinutes = Math.min(
-                            CoolingService.COOLING_EXTEND_INCREMENT_MINUTES,
-                            CoolingService.COOLING_MAX_MINUTES - mins);
+                            ValloxService.COOLING_EXTEND_INCREMENT_MINUTES,
+                            ValloxService.COOLING_MAX_MINUTES - mins);
                 }
             }
             boolean canExtend = extendMinutes > 0;
@@ -177,20 +177,20 @@ final class CoolingEvaluator {
             } else {
                 label = "Cooling " + mins + "min";
             }
-            return new CoolingService.CoolingStatus(
-                    CoolingService.STATE_RUNNING, mins, indefinite, label, List.of(), canExtend, extendMinutes);
+            return new ValloxService.CoolingStatus(
+                    ValloxService.STATE_RUNNING, mins, indefinite, label, List.of(), canExtend, extendMinutes);
         }
 
         List<String> reasons = collectEligibilityReasons(
                 vallox, valloxConnected, true, states, discoveredRoomNames);
 
-        String defaultLabel = "Cooling " + CoolingService.COOLING_DURATION_MINUTES + "min";
+        String defaultLabel = "Cooling " + ValloxService.COOLING_DURATION_MINUTES + "min";
         if (reasons.isEmpty()) {
-            return new CoolingService.CoolingStatus(
-                    CoolingService.STATE_ENABLED, 0, false, defaultLabel, List.of(), false, 0);
+            return new ValloxService.CoolingStatus(
+                    ValloxService.STATE_ENABLED, 0, false, defaultLabel, List.of(), false, 0);
         }
-        return new CoolingService.CoolingStatus(
-                CoolingService.STATE_DISABLED, 0, false, defaultLabel, List.copyOf(reasons), false, 0);
+        return new ValloxService.CoolingStatus(
+                ValloxService.STATE_DISABLED, 0, false, defaultLabel, List.copyOf(reasons), false, 0);
     }
 
     static List<String> collectEligibilityReasons(
@@ -207,10 +207,10 @@ final class CoolingEvaluator {
             if (checkCellBypass && vallox.isBypass()) {
                 reasons.add("Vallox is already in bypass (cooling) mode");
             }
-            if (vallox.outdoorAirTempC() + EPSILON < CoolingService.MIN_OUTDOOR_TEMP_C) {
+            if (vallox.outdoorAirTempC() + EPSILON < ValloxService.MIN_OUTDOOR_TEMP_C) {
                 reasons.add(String.format(Locale.ROOT,
                         "Outdoor temp (%.1f °C) must be ≥ %.1f °C",
-                        vallox.outdoorAirTempC(), CoolingService.MIN_OUTDOOR_TEMP_C));
+                        vallox.outdoorAirTempC(), ValloxService.MIN_OUTDOOR_TEMP_C));
             }
         }
 
@@ -220,24 +220,24 @@ final class CoolingEvaluator {
         return reasons;
     }
 
-    static CoolingService.BoostStatus evaluateBoost(
+    static ValloxService.BoostStatus evaluateBoost(
             ValloxProtocol.ValloxData vallox,
             boolean valloxConnected
     ) {
-        String defaultLabel = "Boost " + CoolingService.BOOST_DURATION_MINUTES + "min";
+        String defaultLabel = "Boost " + ValloxService.BOOST_DURATION_MINUTES + "min";
         if (!valloxConnected || vallox == null) {
-            return new CoolingService.BoostStatus(
-                    CoolingService.STATE_DISABLED, 0, false, defaultLabel,
+            return new ValloxService.BoostStatus(
+                    ValloxService.STATE_DISABLED, 0, false, defaultLabel,
                     "Vallox ventilation data is missing", false, 0);
         }
         if (vallox.isBoostActive()) {
             boolean indefinite = vallox.isBoostIndefinite();
             int mins = vallox.boostTimerMinutes();
             int extendMinutes = 0;
-            if (!indefinite && mins < CoolingService.BOOST_MAX_MINUTES) {
+            if (!indefinite && mins < ValloxService.BOOST_MAX_MINUTES) {
                 extendMinutes = Math.min(
-                        CoolingService.BOOST_EXTEND_INCREMENT_MINUTES,
-                        CoolingService.BOOST_MAX_MINUTES - mins);
+                        ValloxService.BOOST_EXTEND_INCREMENT_MINUTES,
+                        ValloxService.BOOST_MAX_MINUTES - mins);
             }
             boolean canExtend = extendMinutes > 0;
             String label;
@@ -248,14 +248,14 @@ final class CoolingEvaluator {
             } else {
                 label = "Boost " + mins + "min";
             }
-            return new CoolingService.BoostStatus(
-                    CoolingService.STATE_RUNNING, mins, indefinite, label, null, canExtend, extendMinutes);
+            return new ValloxService.BoostStatus(
+                    ValloxService.STATE_RUNNING, mins, indefinite, label, null, canExtend, extendMinutes);
         }
-        return new CoolingService.BoostStatus(
-                CoolingService.STATE_ENABLED, 0, false, defaultLabel, null, false, 0);
+        return new ValloxService.BoostStatus(
+                ValloxService.STATE_ENABLED, 0, false, defaultLabel, null, false, 0);
     }
 
-    static CoolingService.FireplaceStatus evaluateFireplace(
+    static ValloxService.FireplaceStatus evaluateFireplace(
             ValloxProtocol.ValloxData vallox,
             boolean valloxConnected,
             Double lastPlugWatts,
@@ -264,7 +264,7 @@ final class CoolingEvaluator {
     ) {
         int configured = resolveFireplaceDuration(vallox);
         if (!valloxConnected || vallox == null) {
-            return new CoolingService.FireplaceStatus(CoolingService.STATE_DISABLED, 0, false, configured,
+            return new ValloxService.FireplaceStatus(ValloxService.STATE_DISABLED, 0, false, configured,
                     "Fireplace", "Vallox ventilation data is missing",
                     lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
@@ -272,10 +272,10 @@ final class CoolingEvaluator {
             boolean indefinite = vallox.isFireplaceIndefinite();
             int mins = vallox.fireplaceTimerMinutes();
             String label = indefinite ? "Fireplace" : ("Fireplace " + mins + "min");
-            return new CoolingService.FireplaceStatus(CoolingService.STATE_RUNNING, mins, indefinite, configured,
+            return new ValloxService.FireplaceStatus(ValloxService.STATE_RUNNING, mins, indefinite, configured,
                     label, null, lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
-        return new CoolingService.FireplaceStatus(CoolingService.STATE_ENABLED, 0, false, configured,
+        return new ValloxService.FireplaceStatus(ValloxService.STATE_ENABLED, 0, false, configured,
                 "Fireplace", null, lastPlugWatts, lastPlugPollAt, lastPlugError);
     }
 
@@ -283,7 +283,7 @@ final class CoolingEvaluator {
         if (data != null && data.fireplaceTimeMinutes() > 0 && data.fireplaceTimeMinutes() <= 480) {
             return data.fireplaceTimeMinutes();
         }
-        return CoolingService.DEFAULT_FIREPLACE_DURATION_MINUTES;
+        return ValloxService.DEFAULT_FIREPLACE_DURATION_MINUTES;
     }
 
     static boolean anyRoomHeating(Map<String, GaValueState> states) {
@@ -393,7 +393,7 @@ final class CoolingEvaluator {
         }
 
         double checkTemp = hasFloor ? Math.min(air, floor) : air;
-        double minRequired = sp + CoolingService.MIN_TEMP_ABOVE_SETPOINT_C;
+        double minRequired = sp + ValloxService.MIN_TEMP_ABOVE_SETPOINT_C;
         if (checkTemp + EPSILON < minRequired) {
             String sensorLabel = hasFloor ? "lower temp" : "temp";
             reasons.add(String.format(Locale.ROOT,

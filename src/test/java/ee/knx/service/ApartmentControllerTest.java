@@ -562,7 +562,7 @@ class ApartmentControllerTest {
                 vallox.setIoHeater(0);
                 vallox.setSupplyCellAirTempC(19.0);
                 vallox.setSupplyAirTempC(18.5);
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 ctrl.sampleMinute(t0, false);
                 Map<String, Object> vx0 = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
                 assertTrue(Json.asObject(vx0.get("heatingWattMinutesByMonth")).isEmpty());
@@ -572,12 +572,12 @@ class ApartmentControllerTest {
                 vallox.setIoHeater(1);
                 vallox.setSupplyCellAirTempC(14.0);
                 vallox.setSupplyAirTempC(18.0);
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 ctrl.sampleMinute(t0.plusSeconds(60), false);
 
                 // Minute 2: Cell cooled further to 10.0 °C, supply stays 18.0 °C (ΔT=8.0 °C -> 553 W; Nov=830)
                 vallox.setSupplyCellAirTempC(10.0);
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 ctrl.sampleMinute(t0.plusSeconds(120), false);
 
                 // Still inside 23:50..23:59 bucket: must not flush to disk yet
@@ -586,7 +586,7 @@ class ApartmentControllerTest {
 
                 // Roll into next 10-minute bucket AND next month (2026-12-01 00:00): cell at 2.0 °C -> clamped 900 W
                 vallox.setSupplyCellAirTempC(2.0);
-                ctrl.coolingService().pollQuietly();
+                ctrl.valloxService().pollQuietly();
                 java.time.Instant tNextBucket = java.time.ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, zone).toInstant();
                 ctrl.sampleMinute(tNextBucket, false);
 

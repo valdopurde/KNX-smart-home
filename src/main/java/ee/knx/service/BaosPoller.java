@@ -27,7 +27,7 @@ final class BaosPoller implements AutoCloseable {
     private final Map<String, String> discoveredRoomNames;
     private final TimerService timerService;
     private final RoomTemperatureLogService roomTempLogService;
-    private final CoolingService coolingService;
+    private final ValloxService valloxService;
     private final Runnable onStateChanged;
     private final ReentrantLock pollLock = new ReentrantLock();
 
@@ -45,7 +45,7 @@ final class BaosPoller implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             TimerService timerService,
             RoomTemperatureLogService roomTempLogService,
-            CoolingService coolingService,
+            ValloxService valloxService,
             Runnable onStateChanged
     ) {
         this.states = states;
@@ -53,7 +53,7 @@ final class BaosPoller implements AutoCloseable {
         this.discoveredRoomNames = discoveredRoomNames;
         this.timerService = timerService;
         this.roomTempLogService = roomTempLogService;
-        this.coolingService = coolingService;
+        this.valloxService = valloxService;
         this.onStateChanged = onStateChanged;
     }
 
@@ -155,13 +155,13 @@ final class BaosPoller implements AutoCloseable {
             Boolean cellBypass = null;
             Boolean valloxHeating = null;
             Integer fanPct = null;
-            if (coolingService != null && coolingService.client().isConnected()) {
-                var vd = coolingService.latestData();
+            if (valloxService != null && valloxService.client().isConnected()) {
+                var vd = valloxService.latestData();
                 if (vd != null) {
                     cellBypass = vd.isBypass();
                     fanPct = vd.averageFanPct();
                 }
-                valloxHeating = coolingService.valloxHeatingForLog();
+                valloxHeating = valloxService.valloxHeatingForLog();
             }
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                     states, cellBypass, valloxHeating, fanPct, Instant.now(), false);
@@ -173,7 +173,7 @@ final class BaosPoller implements AutoCloseable {
         if (newBucket) {
             roomTempLogService.flushIfDirty();
         }
-        boolean stoppedCooling = coolingService.enforceSafetyStopIfHeating();
+        boolean stoppedCooling = valloxService.enforceSafetyStopIfHeating();
         if (!stoppedCooling && (stateChanged || connChanged || tempLogged)) {
             onStateChanged.run();
         }

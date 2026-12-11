@@ -36,7 +36,7 @@ class ValloxTempTimerServiceTest {
         StateStore store1 = new StateStore(stateFile, true);
         store1.save(states);
 
-        CoolingService cooling = new CoolingService(vallox, states, Map.of(), () -> {});
+        ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {});
         CoolingTimerService coolSvc1 = new CoolingTimerService(store1, cooling, () -> {});
         coolSvc1.createTimer("Evening Cool", 25, List.of("mon"), 21, 30);
 
@@ -79,7 +79,7 @@ class ValloxTempTimerServiceTest {
     void enforcesTempBoundsAndTriggersHomeAwayTargetTempOncePerMinute(@TempDir Path dir) {
         Map<String, GaValueState> states = emptyStates();
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
-        try (CoolingService cooling = new CoolingService(vallox, states, Map.of(), () -> {})) {
+        try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
             cooling.pollQuietly();
 
             StateStore store = new StateStore(dir.resolve("knx-state.json"), true);

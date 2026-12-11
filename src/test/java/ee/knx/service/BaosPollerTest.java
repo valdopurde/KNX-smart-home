@@ -113,7 +113,7 @@ class BaosPollerTest {
             RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
 
-            try (CoolingService cooling = new CoolingService(vallox, states, discoveredRoomNames, () -> {});
+            try (ValloxService cooling = new ValloxService(vallox, states, discoveredRoomNames, () -> {});
                  BaosRestClient client = new BaosRestClient("http://127.0.0.1", secret, stubHttp);
                  BaosPoller poller = new BaosPoller(states, discoveredWriteDp, discoveredRoomNames,
                          timerService, tempLog, cooling, () -> {})) {

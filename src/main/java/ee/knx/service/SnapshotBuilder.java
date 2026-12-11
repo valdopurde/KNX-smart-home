@@ -51,7 +51,7 @@ public final class SnapshotBuilder {
     private final Map<String, String> discoveredRoomNames;
     private final BaosPoller baosPoller;
     private final Supplier<KnxTunnelClient> tunnelSupplier;
-    private final CoolingService coolingService;
+    private final ValloxService valloxService;
     private final Co2AutoControlService co2AutoControlService;
     private final TimerService timerService;
     private final CoolingTimerService coolingTimerService;
@@ -71,7 +71,7 @@ public final class SnapshotBuilder {
             Map<String, String> discoveredRoomNames,
             BaosPoller baosPoller,
             Supplier<KnxTunnelClient> tunnelSupplier,
-            CoolingService coolingService,
+            ValloxService valloxService,
             Co2AutoControlService co2AutoControlService,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
@@ -90,7 +90,7 @@ public final class SnapshotBuilder {
         this.discoveredRoomNames = discoveredRoomNames;
         this.baosPoller = baosPoller;
         this.tunnelSupplier = tunnelSupplier;
-        this.coolingService = coolingService;
+        this.valloxService = valloxService;
         this.co2AutoControlService = co2AutoControlService;
         this.timerService = timerService;
         this.coolingTimerService = coolingTimerService;
@@ -143,7 +143,7 @@ public final class SnapshotBuilder {
         root.put("timerTargets", buildTimerTargets());
         if (includeLogsAndGroupAddresses) {
             root.put("telegrams", telegramLog.recent());
-            root.put("valloxEvents", coolingService != null ? coolingService.eventLog().recent() : List.of());
+            root.put("valloxEvents", valloxService != null ? valloxService.eventLog().recent() : List.of());
             root.put("co2Events", co2EventLog != null ? co2EventLog.recent() : List.of());
             root.put("appLogs", appLog != null ? appLog.recent() : List.of());
         }
@@ -204,21 +204,21 @@ public final class SnapshotBuilder {
         tunnel.put("heatingMinutesByMonth", heatingByMonth);
 
         Map<String, Object> vallox = new LinkedHashMap<>();
-        if (coolingService != null) {
-            ValloxClient vc = coolingService.client();
-            ValloxProtocol.ValloxData vd = coolingService.latestData();
+        if (valloxService != null) {
+            ValloxClient vc = valloxService.client();
+            ValloxProtocol.ValloxData vd = valloxService.latestData();
             vallox.put("connected", vc.isConnected());
             vallox.put("host", config.demoMode() ? vc.host() + " (simulated)" : vc.host());
             vallox.put("port", vc.port());
             vallox.put("error", vc.lastError());
-            if (coolingService.smartPlugClient() != null) {
-                vallox.put("smartPlugUrl", coolingService.smartPlugClient().baseUrl());
+            if (valloxService.smartPlugClient() != null) {
+                vallox.put("smartPlugUrl", valloxService.smartPlugClient().baseUrl());
             }
-            vallox.put("smartPlugWatts", coolingService.lastPlugWatts());
-            vallox.put("smartPlugError", coolingService.lastPlugError());
+            vallox.put("smartPlugWatts", valloxService.lastPlugWatts());
+            vallox.put("smartPlugError", valloxService.lastPlugError());
             if (vd != null) {
                 vallox.put("state", vd.state());
-                vallox.put("profile", CoolingEvaluator.formatProfileLabel(vd));
+                vallox.put("profile", ValloxEvaluator.formatProfileLabel(vd));
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
                 vallox.put("extraIndefinite", vd.isExtraIndefinite());
                 vallox.put("boostTimerMinutes", vd.boostTimerMinutes());
@@ -267,21 +267,21 @@ public final class SnapshotBuilder {
         vallox.put("heatingWattMinutesByMonth", valloxHeatingByMonth);
 
         Map<String, Object> shelly = new LinkedHashMap<>();
-        if (coolingService != null && coolingService.smartPlugClient() != null) {
-            CoolingService.FireplaceStatus fp = coolingService.evaluateFireplace();
-            shelly.put("connected", coolingService.isPlugConnected());
-            shelly.put("url", coolingService.smartPlugClient().baseUrl());
-            shelly.put("polling", coolingService.isPlugPollingActive());
-            shelly.put("watts", coolingService.lastPlugWatts());
-            shelly.put("thresholdWatts", CoolingService.SMART_PLUG_POWER_THRESHOLD_W);
+        if (valloxService != null && valloxService.smartPlugClient() != null) {
+            ValloxService.FireplaceStatus fp = valloxService.evaluateFireplace();
+            shelly.put("connected", valloxService.isPlugConnected());
+            shelly.put("url", valloxService.smartPlugClient().baseUrl());
+            shelly.put("polling", valloxService.isPlugPollingActive());
+            shelly.put("watts", valloxService.lastPlugWatts());
+            shelly.put("thresholdWatts", ValloxService.SMART_PLUG_POWER_THRESHOLD_W);
             shelly.put("lastPollAt", fp.lastPlugPollAt());
-            shelly.put("error", coolingService.lastPlugError());
+            shelly.put("error", valloxService.lastPlugError());
         } else {
             shelly.put("connected", false);
             shelly.put("url", config.shellyPlugUrl());
             shelly.put("polling", false);
             shelly.put("watts", null);
-            shelly.put("thresholdWatts", CoolingService.SMART_PLUG_POWER_THRESHOLD_W);
+            shelly.put("thresholdWatts", ValloxService.SMART_PLUG_POWER_THRESHOLD_W);
             shelly.put("lastPollAt", null);
             shelly.put("error", null);
         }
@@ -326,16 +326,16 @@ public final class SnapshotBuilder {
         m.put("roomsKnownCount", knownRooms);
         m.put("allRoomsHome", knownRooms == totalRooms && homeCount == totalRooms);
         m.put("allRoomsAway", knownRooms == totalRooms && homeCount == 0);
-        m.put("anyHeating", CoolingEvaluator.anyRoomHeating(states));
+        m.put("anyHeating", ValloxEvaluator.anyRoomHeating(states));
         Boolean ventHeating = null;
-        if (coolingService != null) {
-            ValloxProtocol.ValloxData vd = coolingService.latestData();
+        if (valloxService != null) {
+            ValloxProtocol.ValloxData vd = valloxService.latestData();
             if (vd != null) {
                 ventHeating = vd.isHeaterOn();
             }
-            m.put("cooling", coolingService.evaluate());
-            m.put("boost", coolingService.evaluateBoost());
-            m.put("fireplace", coolingService.evaluateFireplace());
+            m.put("cooling", valloxService.evaluateCooling());
+            m.put("boost", valloxService.evaluateBoost());
+            m.put("fireplace", valloxService.evaluateFireplace());
         }
         if (co2AutoControlService != null) {
             m.put("co2Auto", co2AutoControlService.evaluate());
@@ -583,8 +583,8 @@ public final class SnapshotBuilder {
     private Boolean resolveVentilationHome() {
         GaValueState st = states.get(GroupAddressRegistry.GA_VENTILATION);
         Boolean knxVentHome = (st != null && st.value() instanceof Boolean b) ? b : null;
-        if (coolingService != null && coolingService.client().isConnected()) {
-            ValloxProtocol.ValloxData vd = coolingService.latestData();
+        if (valloxService != null && valloxService.client().isConnected()) {
+            ValloxProtocol.ValloxData vd = valloxService.latestData();
             if (vd != null && vd.updatedAt() != null
                     && (st == null || st.updatedAt() == null || vd.updatedAt().isAfter(st.updatedAt()))) {
                 return vd.state() == ValloxProtocol.STATE_HOME;

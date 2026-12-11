@@ -11,7 +11,7 @@ import java.util.logging.Logger;
 
 /**
  * Manages application-scheduled weekly Vallox Home/Away target temperature timers (5.0..18.0 °C),
- * persisted in knx-state.json and executed directly against Vallox via CoolingService.
+ * persisted in knx-state.json and executed directly against Vallox via ValloxService.
  */
 public final class ValloxTempTimerService {
 
@@ -21,15 +21,15 @@ public final class ValloxTempTimerService {
 
     public record TriggerResult(Instant triggeredAt, boolean applied, String message) {}
 
-    private final CoolingService coolingService;
+    private final ValloxService valloxService;
     private final LocalWeeklyTimerService<ValloxTempTimer> delegate;
 
     public ValloxTempTimerService(
             StateStore stateStore,
-            CoolingService coolingService,
+            ValloxService valloxService,
             Runnable onStateChanged
     ) {
-        this.coolingService = coolingService;
+        this.valloxService = valloxService;
         this.delegate = new LocalWeeklyTimerService<>(
                 "Vallox target temperature timer",
                 LOG,
@@ -98,7 +98,7 @@ public final class ValloxTempTimerService {
 
     public void checkAndTriggerDueTimers(ZonedDateTime now) {
         delegate.checkAndTriggerDueTimers(now, timer -> {
-            coolingService.setHomeAwayTargetTemp(timer.targetTempC(), "Timer '" + timer.name() + "'", false);
+            valloxService.setHomeAwayTargetTemp(timer.targetTempC(), "Timer '" + timer.name() + "'", false);
             String msg = String.format(Locale.ROOT, "Set %.1f °C", timer.targetTempC());
             LOG.info("Vallox target temp timer '" + timer.name() + "' applied " + msg);
             return new LocalWeeklyTimerService.TriggerOutcome(true, msg);

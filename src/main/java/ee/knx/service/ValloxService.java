@@ -8,23 +8,25 @@ import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
  * Facade coordinating Vallox 096 MV L gateway operations ({@link ValloxGatewayService}),
- * Cooling control ({@link CoolingControlService}), and Fireplace + Shelly Plug monitoring
+ * Cooling control ({@link CoolingControlService}), Boost &amp; Auto-CO₂ control
+ * ({@link BoostControlService}), and Fireplace + Shelly Plug monitoring
  * ({@link FireplaceMonitorService}).
  */
-public final class CoolingService implements AutoCloseable {
+public final class ValloxService implements AutoCloseable {
 
-    private static final Logger LOG = Logger.getLogger(CoolingService.class.getName());
+    private static final Logger LOG = Logger.getLogger(ValloxService.class.getName());
 
     public static final int COOLING_DURATION_MINUTES = 25;
     public static final int COOLING_EXTEND_INCREMENT_MINUTES = 15;
@@ -95,12 +97,13 @@ public final class CoolingService implements AutoCloseable {
 
     private final ValloxGatewayService gateway;
     private final CoolingControlService coolingControl;
+    private final BoostControlService boostControl;
     private final FireplaceMonitorService fireplaceMonitor;
     private final Map<String, GaValueState> states;
     private final Runnable onStateChanged;
     private volatile String lastPollError = null;
 
-    public CoolingService(
+    public ValloxService(
             ValloxClient valloxClient,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
@@ -109,7 +112,7 @@ public final class CoolingService implements AutoCloseable {
         this(valloxClient, null, states, discoveredRoomNames, new ValloxEventLog(), onStateChanged);
     }
 
-    public CoolingService(
+    public ValloxService(
             ValloxClient valloxClient,
             SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
@@ -119,7 +122,7 @@ public final class CoolingService implements AutoCloseable {
         this(valloxClient, smartPlugClient, states, discoveredRoomNames, new ValloxEventLog(), onStateChanged);
     }
 
-    public CoolingService(
+    public ValloxService(
             ValloxClient valloxClient,
             SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
@@ -130,7 +133,7 @@ public final class CoolingService implements AutoCloseable {
         this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog, onStateChanged, Clock.systemUTC());
     }
 
-    CoolingService(
+    ValloxService(
             ValloxClient valloxClient,
             SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
@@ -144,6 +147,7 @@ public final class CoolingService implements AutoCloseable {
         this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, clock);
         this.fireplaceMonitor = new FireplaceMonitorService(gateway, smartPlugClient, onStateChanged);
         this.coolingControl = new CoolingControlService(gateway, fireplaceMonitor, states, discoveredRoomNames, onStateChanged);
+        this.boostControl = new BoostControlService(gateway, fireplaceMonitor, onStateChanged);
     }
 
     public SmartPlugClient smartPlugClient() { return fireplaceMonitor.smartPlugClient(); }
@@ -157,10 +161,10 @@ public final class CoolingService implements AutoCloseable {
     public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
     public boolean isFireplaceActive() { return gateway.isFireplaceActive(); }
     public boolean isBoostActive() { return gateway.isBoostActive(); }
-    public boolean isRunning() { return gateway.isCoolingRunning(); }
+    public boolean isCoolingActive() { return gateway.isCoolingRunning(); }
     public boolean isPlugPollingActive() { return fireplaceMonitor.isPlugPollingActive(); }
 
-    public void startSmartPlugPingSchedule(long initialDelay, long period, java.util.concurrent.TimeUnit unit) {
+    public void startSmartPlugPingSchedule(long initialDelay, long period, TimeUnit unit) {
         fireplaceMonitor.startPeriodicPing(initialDelay, period, unit);
     }
 
@@ -205,7 +209,7 @@ public final class CoolingService implements AutoCloseable {
                 }
             }
             if (snap.hadPollError() || snap.startedMonitoringExternally() || snap.heatingLogChanged()
-                    || CoolingEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {
+                    || ValloxEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {
                 onStateChanged.run();
             }
         } catch (Exception ex) {
@@ -228,66 +232,6 @@ public final class CoolingService implements AutoCloseable {
         return coolingControl.extendCooling("UI");
     }
 
-    public BoostStatus startBoost() throws IOException {
-        boolean started = gateway.inLock(() -> {
-            BoostStatus current = evaluateBoost();
-            if (STATE_RUNNING.equals(current.state())) {
-                return false;
-            }
-            if (!STATE_ENABLED.equals(current.state())) {
-                throw new IllegalArgumentException(current.disabledReason() != null
-                        ? current.disabledReason()
-                        : "Vallox ventilation data is missing");
-            }
-            ValloxProtocol.ValloxData data = gateway.latestData();
-            gateway.capturePreviousProfileIfIdleLocked(data);
-            Map<Integer, Integer> writes = CoolingEvaluator.buildStartBoostWrites(data, BOOST_DURATION_MINUTES);
-            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
-            fireplaceMonitor.stopPlugPollingAndResetFailures();
-            gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
-                    String.format(java.util.Locale.ROOT,
-                            "UI: Start Boost %dmin (fan=%d%%, target=%.1f°C)",
-                            BOOST_DURATION_MINUTES,
-                            updated.boostSpeedPct(),
-                            updated.boostTargetTempC()));
-            gateway.recordReadEvent(updated);
-            return true;
-        });
-        if (started) {
-            onStateChanged.run();
-        }
-        return evaluateBoost();
-    }
-
-    public BoostStatus extendBoost() throws IOException {
-        boolean extended = gateway.inLock(() -> {
-            BoostStatus current = evaluateBoost();
-            if (!STATE_RUNNING.equals(current.state())) {
-                throw new IllegalArgumentException("Boost is not currently running");
-            }
-            if (!current.canExtend() || current.extendMinutes() <= 0) {
-                throw new IllegalArgumentException(
-                        "Boost timer is already at maximum (" + BOOST_MAX_MINUTES + " min)");
-            }
-            int prevMinutes = current.remainingMinutes();
-            int addedMinutes = current.extendMinutes();
-            int targetMinutes = Math.min(BOOST_MAX_MINUTES, prevMinutes + addedMinutes);
-            ValloxProtocol.ValloxData data = gateway.latestData();
-            Map<Integer, Integer> writes = CoolingEvaluator.buildStartBoostWrites(data, targetMinutes);
-            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
-            gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
-                    String.format(java.util.Locale.ROOT,
-                            "UI: Extend Boost +%dmin (%dmin -> %dmin)",
-                            addedMinutes, prevMinutes, targetMinutes));
-            gateway.recordReadEvent(updated);
-            return true;
-        });
-        if (extended) {
-            onStateChanged.run();
-        }
-        return evaluateBoost();
-    }
-
     CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
         return coolingControl.startCooling(durationMinutes, sourceLabel);
     }
@@ -296,6 +240,18 @@ public final class CoolingService implements AutoCloseable {
             String timerName, int durationMinutes, boolean notifyOnChange
     ) throws IOException {
         return coolingControl.startCoolingFromTimer(timerName, durationMinutes, notifyOnChange);
+    }
+
+    public BoostStatus startBoost() throws IOException {
+        return boostControl.startBoost();
+    }
+
+    public BoostStatus extendBoost() throws IOException {
+        return boostControl.extendBoost();
+    }
+
+    AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
+        return boostControl.applyAutoCo2Decision(co2Ppm, shouldProceed);
     }
 
     public ValloxProtocol.ValloxData updateModeSettings(
@@ -351,7 +307,7 @@ public final class CoolingService implements AutoCloseable {
             if (stopExtra || stopBoost || stopFireplace || stateMismatch) {
                 String profileName = home ? "Home" : "Away";
                 Map<Integer, Integer> writes = new LinkedHashMap<>();
-                java.util.List<String> stopped = new java.util.ArrayList<>(3);
+                List<String> stopped = new ArrayList<>(3);
                 if (stopExtra) {
                     writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
                     stopped.add("Cooling");
@@ -377,96 +333,20 @@ public final class CoolingService implements AutoCloseable {
         });
     }
 
-    AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
-        AutoCo2Outcome outcome = gateway.inLock(() -> {
-            if (shouldProceed != null && !shouldProceed.getAsBoolean()) {
-                return AutoCo2Outcome.NO_CHANGE;
-            }
-            if (!gateway.client().isConnected()) {
-                return AutoCo2Outcome.NO_CHANGE;
-            }
-            ValloxProtocol.ValloxData data = gateway.latestData();
-            if (data == null) {
-                return AutoCo2Outcome.NO_CHANGE;
-            }
-            if (data.isFireplaceActive() || data.extraTimerMinutes() > 0) {
-                return AutoCo2Outcome.NO_CHANGE;
-            }
-
-            if (data.isBoostActive()) {
-                if (co2Ppm < Co2AutoControlService.EXIT_CO2_PPM) {
-                    Map<Integer, Integer> writes = new LinkedHashMap<>();
-                    writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
-                    writes.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_HOME);
-                    gateway.setPreviousProfileHomeLocked(true);
-                    gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
-                            "Auto CO2: Boost -> Home (CO2 %.0f ppm < %.0f)",
-                            co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
-                    return new AutoCo2Outcome(true, String.format(Locale.ROOT,
-                            "Auto CO2: Switched Boost -> Home (CO2 %.1f ppm < %.0f ppm)",
-                            co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
-                }
-                if (!data.isBoostIndefinite()
-                        && data.boostTimerMinutes() < Co2AutoControlService.EXTEND_THRESHOLD_MINUTES) {
-                    int prevMin = data.boostTimerMinutes();
-                    int targetMin = Math.min(BOOST_MAX_MINUTES, prevMin + Co2AutoControlService.EXTEND_ADD_MINUTES);
-                    Map<Integer, Integer> writes = new LinkedHashMap<>();
-                    if (data.state() != ValloxProtocol.STATE_HOME) {
-                        writes.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_HOME);
-                    }
-                    writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, targetMin);
-                    gateway.setPreviousProfileHomeLocked(true);
-                    gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
-                            "Auto CO2: Extend Boost +%dmin (%dmin -> %dmin, CO2 %.0f ppm >= %.0f)",
-                            Co2AutoControlService.EXTEND_ADD_MINUTES, prevMin, targetMin,
-                            co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
-                    return new AutoCo2Outcome(true, String.format(Locale.ROOT,
-                            "Auto CO2: Extended Boost +%d min (%d -> %d min, CO2 %.1f ppm >= %.0f ppm)",
-                            Co2AutoControlService.EXTEND_ADD_MINUTES, prevMin, targetMin,
-                            co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
-                }
-                return AutoCo2Outcome.NO_CHANGE;
-            }
-
-            if (co2Ppm > Co2AutoControlService.ENTRY_CO2_PPM) {
-                String fromProfile = data.state() == ValloxProtocol.STATE_AWAY ? "Away" : "Home";
-                Map<Integer, Integer> writes = new LinkedHashMap<>();
-                if (data.state() != ValloxProtocol.STATE_HOME) {
-                    writes.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_HOME);
-                }
-                writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, Co2AutoControlService.INITIAL_BOOST_MINUTES);
-                gateway.setPreviousProfileHomeLocked(true);
-                gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
-                        "Auto CO2: %s -> Boost %dmin (CO2 %.0f ppm > %.0f)",
-                        fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
-                        co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));
-                return new AutoCo2Outcome(true, String.format(Locale.ROOT,
-                        "Auto CO2: Switched %s -> Boost (%d min, CO2 %.1f ppm > %.0f ppm)",
-                        fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
-                        co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));
-            }
-            return AutoCo2Outcome.NO_CHANGE;
-        });
-        if (outcome.changed()) {
-            onStateChanged.run();
-        }
-        return outcome;
-    }
-
     public boolean enforceSafetyStopIfHeating() {
         return coolingControl.enforceSafetyStopIfHeating();
     }
 
     static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data) {
-        return CoolingEvaluator.buildStartCoolingWrites(data, COOLING_DURATION_MINUTES);
+        return ValloxEvaluator.buildStartCoolingWrites(data, COOLING_DURATION_MINUTES);
     }
 
-    public CoolingStatus evaluate() {
+    public CoolingStatus evaluateCooling() {
         return coolingControl.evaluate();
     }
 
     public BoostStatus evaluateBoost() {
-        return CoolingEvaluator.evaluateBoost(gateway.latestData(), gateway.client().isConnected());
+        return boostControl.evaluate();
     }
 
     public FireplaceStatus evaluateFireplace() {
@@ -474,7 +354,7 @@ public final class CoolingService implements AutoCloseable {
     }
 
     public static boolean anyRoomHeating(Map<String, GaValueState> states) {
-        return CoolingEvaluator.anyRoomHeating(states);
+        return ValloxEvaluator.anyRoomHeating(states);
     }
 
     @Override
