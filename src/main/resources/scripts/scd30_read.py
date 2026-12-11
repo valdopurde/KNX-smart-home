@@ -129,15 +129,14 @@ class Scd30I2c:
 
 
 def retry_i2c(fn, attempts: int = 4, delay_sec: float = 0.15):
-    last_err = None
-    for attempt in range(attempts):
+    total = max(1, attempts)
+    for attempt in range(total):
         try:
             return fn()
-        except OSError as err:
-            last_err = err
-            if attempt + 1 < attempts:
-                time.sleep(delay_sec)
-    raise last_err
+        except OSError:
+            if attempt + 1 >= total:
+                raise
+            time.sleep(delay_sec)
 
 
 def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
