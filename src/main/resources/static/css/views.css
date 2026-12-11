@@ -118,6 +118,26 @@
   gap: 12px;
 }
 
+.settings-mode-card[data-mode="home"] .card-label {
+  color: var(--home);
+}
+
+.settings-mode-card[data-mode="away"] .card-label {
+  color: var(--text-muted);
+}
+
+.settings-mode-card[data-mode="boost"] .card-label {
+  color: var(--boost);
+}
+
+.settings-mode-card[data-mode="cooling"] .card-label {
+  color: var(--cool);
+}
+
+.settings-mode-card[data-mode="fireplace"] .card-label {
+  color: var(--fireplace);
+}
+
 .settings-field-list {
   display: flex;
   flex-direction: column;
