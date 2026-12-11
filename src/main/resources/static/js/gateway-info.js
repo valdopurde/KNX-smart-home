@@ -327,8 +327,54 @@ function renderMonthlyCostChart(tunnel, vallox) {
   }
 }
 
-export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server = {}) {
-  const sig = JSON.stringify([baos, tunnel, vallox, shelly, server]);
+export function formatCo2SensorDisplay(co2 = {}) {
+  const hasError = Boolean(co2.error);
+  const connected = Boolean(co2.connected);
+  let badgeClass;
+  let badgeText;
+  if (hasError) {
+    badgeClass = "pill-err";
+    badgeText = "Offline";
+  } else if (connected) {
+    badgeClass = "pill-ok";
+    badgeText = "Connected";
+  } else {
+    badgeClass = "pill-muted";
+    badgeText = "Waiting";
+  }
+
+  const co2Text = typeof co2.co2Ppm === "number" && Number.isFinite(co2.co2Ppm)
+    ? `${co2.co2Ppm.toFixed(1)} ppm`
+    : "—";
+  const tempText = typeof co2.tempC === "number" && Number.isFinite(co2.tempC)
+    ? `${co2.tempC.toFixed(2)} °C`
+    : "—";
+  const rhText = typeof co2.rhPct === "number" && Number.isFinite(co2.rhPct)
+    ? `${co2.rhPct.toFixed(1)} %`
+    : "—";
+
+  let lastReadText = "—";
+  if (co2.lastReadAt) {
+    const d = new Date(co2.lastReadAt);
+    lastReadText = Number.isNaN(d.getTime())
+      ? String(co2.lastReadAt)
+      : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  const rows = [
+    ["Sensor", co2.source || "—"],
+    ["CO₂", co2Text],
+    ["Temperature", tempText],
+    ["Humidity", rhText],
+    ["Last Read", lastReadText],
+    ["Last Error", co2.error || "None"]
+  ];
+
+  return { badgeClass, badgeText, rows };
+}
+
+export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server = {}, co2 = {}) {
+  const sig = JSON.stringify([baos, tunnel, vallox, shelly, server, co2]);
   if (sig === lastGatewayInfoSig) return;
   lastGatewayInfoSig = sig;
 
@@ -434,6 +480,17 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
       ["Last Error", shellyError || "None"]
     ];
     $("shelly-info-dl").innerHTML = shellyRows
+      .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+      .join("");
+  }
+
+  // CO₂ Sensor box
+  const co2Display = formatCo2SensorDisplay(co2);
+  if ($("info-co2-badge")) {
+    setPill($("info-co2-badge"), co2Display.badgeClass, co2Display.badgeText);
+  }
+  if ($("co2-info-dl")) {
+    $("co2-info-dl").innerHTML = co2Display.rows
       .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
       .join("");
   }

@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.co2.Co2SensorClient;
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
 import ee.knx.knx.KnxTunnelClient;
@@ -52,6 +53,7 @@ public final class SnapshotBuilder {
     private final BaosPoller baosPoller;
     private final Supplier<KnxTunnelClient> tunnelSupplier;
     private final ValloxService valloxService;
+    private final Co2SensorService co2SensorService;
     private final Co2AutoControlService co2AutoControlService;
     private final TimerService timerService;
     private final CoolingTimerService coolingTimerService;
@@ -72,6 +74,7 @@ public final class SnapshotBuilder {
             BaosPoller baosPoller,
             Supplier<KnxTunnelClient> tunnelSupplier,
             ValloxService valloxService,
+            Co2SensorService co2SensorService,
             Co2AutoControlService co2AutoControlService,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
@@ -91,6 +94,7 @@ public final class SnapshotBuilder {
         this.baosPoller = baosPoller;
         this.tunnelSupplier = tunnelSupplier;
         this.valloxService = valloxService;
+        this.co2SensorService = co2SensorService;
         this.co2AutoControlService = co2AutoControlService;
         this.timerService = timerService;
         this.coolingTimerService = coolingTimerService;
@@ -286,11 +290,35 @@ public final class SnapshotBuilder {
             shelly.put("error", null);
         }
 
+        Map<String, Object> co2 = new LinkedHashMap<>();
+        if (co2SensorService != null) {
+            Co2SensorClient.Co2Reading reading = co2SensorService.latestReading();
+            Instant lastReadingAt = co2SensorService.lastReadingAt();
+            co2.put("connected", co2SensorService.isConnected());
+            co2.put("source", co2SensorService.client().sourceDescription());
+            co2.put("co2Ppm", reading != null ? Math.round(reading.co2Ppm() * 10.0) / 10.0 : null);
+            co2.put("tempC", reading != null && reading.tempC() != null
+                    ? Math.round(reading.tempC() * 100.0) / 100.0 : null);
+            co2.put("rhPct", reading != null && reading.rhPct() != null
+                    ? Math.round(reading.rhPct() * 10.0) / 10.0 : null);
+            co2.put("lastReadAt", lastReadingAt != null ? lastReadingAt.toString() : null);
+            co2.put("error", co2SensorService.lastError());
+        } else {
+            co2.put("connected", false);
+            co2.put("source", "SCD30 /dev/i2c-" + config.co2I2cBus());
+            co2.put("co2Ppm", null);
+            co2.put("tempC", null);
+            co2.put("rhPct", null);
+            co2.put("lastReadAt", null);
+            co2.put("error", null);
+        }
+
         Map<String, Object> connections = new LinkedHashMap<>();
         connections.put("baosRest", baos);
         connections.put("knxTunnel", tunnel);
         connections.put("vallox", vallox);
         connections.put("shelly", shelly);
+        connections.put("co2", co2);
         return connections;
     }
 

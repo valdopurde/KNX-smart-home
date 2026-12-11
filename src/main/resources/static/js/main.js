@@ -85,6 +85,7 @@ function renderState(nextState) {
   const tunnel = mergedState.connections?.knxTunnel || {};
   const vallox = mergedState.connections?.vallox || {};
   const shelly = mergedState.connections?.shelly || {};
+  const co2 = mergedState.connections?.co2 || {};
   const server = mergedState.server || {};
 
   uiUpdate.checkServerUiHash(server.uiHash);
@@ -102,7 +103,7 @@ function renderState(nextState) {
     mergedState.timerTargets || []
   );
   renderSettings(vallox, mergedState.apartment?.co2Auto || {});
-  renderGatewayInfo(baos, tunnel, vallox, shelly, server);
+  renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
 }
 
 async function loadInitial() {
@@ -151,7 +152,8 @@ initSettings(getState, (updatedValloxFields) => {
     state.connections.knxTunnel || {},
     mergedVallox,
     state.connections.shelly || {},
-    state.server || {}
+    state.server || {},
+    state.connections.co2 || {}
   );
 }, (updatedCo2Auto) => {
   if (!state) return;

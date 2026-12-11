@@ -5,6 +5,7 @@ import {
   VALLOX_HEATING_EUR_PER_KWH,
   buildMonthlyCostSeries,
   formatAxisEur,
+  formatCo2SensorDisplay,
   formatHeatingMinutesDisplay,
   formatValloxHeatingDisplay
 } from "../../main/resources/static/js/gateway-info.js";
@@ -182,5 +183,70 @@ describe("Info tab monthly estimated heating cost chart", () => {
     assert.deepEqual(ticks, ["0.0 €", "2.5 €", "5.0 €", "7.5 €", "10.0 €"]);
     assert.equal(formatAxisEur(0.5, 0.25), "0.50 €");
     assert.equal(formatAxisEur(4, 2), "4 €");
+  });
+});
+
+describe("Info tab CO2 sensor card display", () => {
+  it("formats connected SCD30 sensor latest reading (CO2, temperature, humidity)", () => {
+    const res = formatCo2SensorDisplay({
+      connected: true,
+      source: "SCD30 /dev/i2c-1",
+      co2Ppm: 612.4,
+      tempC: 22.15,
+      rhPct: 44.3,
+      lastReadAt: "2026-12-12T08:15:30Z",
+      error: null
+    });
+
+    assert.equal(res.badgeClass, "pill-ok");
+    assert.equal(res.badgeText, "Connected");
+    const byKey = Object.fromEntries(res.rows);
+    assert.equal(byKey["Sensor"], "SCD30 /dev/i2c-1");
+    assert.equal(byKey["CO₂"], "612.4 ppm");
+    assert.equal(byKey["Temperature"], "22.15 °C");
+    assert.equal(byKey["Humidity"], "44.3 %");
+    assert.notEqual(byKey["Last Read"], "—");
+    assert.equal(byKey["Last Error"], "None");
+  });
+
+  it("shows Waiting state with dashes before the first sensor read completes", () => {
+    const res = formatCo2SensorDisplay({
+      connected: false,
+      source: "SCD30 /dev/i2c-1",
+      co2Ppm: null,
+      tempC: null,
+      rhPct: null,
+      lastReadAt: null,
+      error: null
+    });
+
+    assert.equal(res.badgeClass, "pill-muted");
+    assert.equal(res.badgeText, "Waiting");
+    const byKey = Object.fromEntries(res.rows);
+    assert.equal(byKey["CO₂"], "—");
+    assert.equal(byKey["Temperature"], "—");
+    assert.equal(byKey["Humidity"], "—");
+    assert.equal(byKey["Last Read"], "—");
+    assert.equal(byKey["Last Error"], "None");
+  });
+
+  it("shows Offline badge and error while retaining the last successful reading", () => {
+    const res = formatCo2SensorDisplay({
+      connected: false,
+      source: "SCD30 /dev/i2c-1",
+      co2Ppm: 740.0,
+      tempC: 21.8,
+      rhPct: 45.0,
+      lastReadAt: "2026-12-12T08:10:00Z",
+      error: "I2C read timeout"
+    });
+
+    assert.equal(res.badgeClass, "pill-err");
+    assert.equal(res.badgeText, "Offline");
+    const byKey = Object.fromEntries(res.rows);
+    assert.equal(byKey["CO₂"], "740.0 ppm");
+    assert.equal(byKey["Temperature"], "21.80 °C");
+    assert.equal(byKey["Humidity"], "45.0 %");
+    assert.equal(byKey["Last Error"], "I2C read timeout");
   });
 });

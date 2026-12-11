@@ -510,6 +510,13 @@ class WebServerIntegrationTest {
                 Map<String, Object> shelly = Json.asObject(sseConns.get("shelly"));
                 assertNotNull(shelly, "Connections must include shelly smart plug info");
                 assertEquals(Boolean.TRUE, shelly.get("connected"), "Demo Shelly ping on startup must mark connected");
+                Map<String, Object> co2 = Json.asObject(sseConns.get("co2"));
+                assertNotNull(co2, "Connections must include CO2 sensor info");
+                assertEquals(Boolean.TRUE, co2.get("connected"), "Demo CO2 poll on startup must mark connected");
+                assertNotNull(Json.asDouble(co2.get("co2Ppm")), "CO2 info must include latest co2Ppm reading");
+                assertNotNull(Json.asDouble(co2.get("tempC")), "CO2 info must include latest tempC reading");
+                assertNotNull(Json.asDouble(co2.get("rhPct")), "CO2 info must include latest rhPct reading");
+                assertNotNull(Json.asString(co2.get("lastReadAt")), "CO2 info must include lastReadAt timestamp");
 
                 // Explicit disconnect (used when browser tab leaves foreground) releases SSE client immediately
                 HttpResponse<String> closeResp = postJson(http, base + "/api/events/close?cid=tab-test-1", "");

@@ -234,7 +234,7 @@ public final class ApartmentController implements AutoCloseable {
                 this::broadcastStateImmediate);
         this.snapshotBuilder = new SnapshotBuilder(
                 config, states, discoveredWriteDp, discoveredRoomNames,
-                baosPoller, () -> this.knxTunnel, valloxService, co2AutoControlService, timerService,
+                baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
                 stateStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
