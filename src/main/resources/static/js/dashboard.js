@@ -182,6 +182,24 @@ export function initDashboard(getState) {
   });
 }
 
+function formatAutoCo2Tooltip(co2Auto) {
+  if (!co2Auto?.enabled) return null;
+  if (co2Auto.paused) {
+    if (co2Auto.pauseReason === "fireplace") {
+      return "Auto CO₂ paused: Fireplace mode is active";
+    }
+    if (co2Auto.pauseReason === "cooling") {
+      return "Auto CO₂ paused: Cooling mode is active";
+    }
+    if (co2Auto.pauseReason === "manual") {
+      const mins = co2Auto.manualPauseRemainingMinutes || 1;
+      return `Auto CO₂ paused: Manual override (${mins} min left)`;
+    }
+    return "Auto CO₂ paused";
+  }
+  return "Auto CO₂ active: Boost > 800 ppm (27 min), extend +25 min below 5 min if ≥ 760 ppm, Home < 760 ppm";
+}
+
 export function renderApartment(apt) {
   if (apt.title) {
     $("app-title").textContent = apt.title;
@@ -222,6 +240,32 @@ export function renderApartment(apt) {
     } else {
       setPill(ventHeatPill, "pill-muted", "Heater —");
     }
+  }
+
+  const co2Auto = apt.co2Auto || { enabled: false, paused: false };
+  const autoEnabled = Boolean(co2Auto.enabled);
+  const autoPaused = autoEnabled && Boolean(co2Auto.paused);
+  const ventAutoPill = $("vent-auto-pill");
+  if (ventAutoPill) {
+    if (autoEnabled) {
+      const pillLabel = co2Auto.pillLabel || (autoPaused ? "Auto (Paused)" : "Auto");
+      setPill(ventAutoPill, autoPaused ? "pill-auto pill-auto-paused" : "pill-auto", pillLabel);
+      const tip = formatAutoCo2Tooltip(co2Auto);
+      if (tip) {
+        ventAutoPill.setAttribute("data-tooltip", tip);
+      } else {
+        ventAutoPill.removeAttribute("data-tooltip");
+      }
+    } else {
+      ventAutoPill.className = "pill pill-auto hidden";
+      ventAutoPill.textContent = "Auto";
+      ventAutoPill.removeAttribute("data-tooltip");
+    }
+  }
+  const ventSegmented = $("vent-mode-segmented");
+  if (ventSegmented) {
+    ventSegmented.classList.toggle("auto-controlled", autoEnabled);
+    ventSegmented.classList.toggle("auto-paused", autoPaused);
   }
 
   renderModeBtn($("btn-vent-home"), isVentilationModeActive(apt, true), "active-home");

@@ -52,6 +52,7 @@ public final class SnapshotBuilder {
     private final BaosPoller baosPoller;
     private final Supplier<KnxTunnelClient> tunnelSupplier;
     private final CoolingService coolingService;
+    private final Co2AutoControlService co2AutoControlService;
     private final TimerService timerService;
     private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
@@ -71,6 +72,7 @@ public final class SnapshotBuilder {
             BaosPoller baosPoller,
             Supplier<KnxTunnelClient> tunnelSupplier,
             CoolingService coolingService,
+            Co2AutoControlService co2AutoControlService,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
@@ -89,6 +91,7 @@ public final class SnapshotBuilder {
         this.baosPoller = baosPoller;
         this.tunnelSupplier = tunnelSupplier;
         this.coolingService = coolingService;
+        this.co2AutoControlService = co2AutoControlService;
         this.timerService = timerService;
         this.coolingTimerService = coolingTimerService;
         this.valloxTempTimerService = valloxTempTimerService;
@@ -317,7 +320,7 @@ public final class SnapshotBuilder {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("title", baosPoller.apartmentTitle());
         m.put("comfortMode", boolVal(GroupAddressRegistry.GA_COMFORT_MODE));
-        m.put("ventilationHome", boolVal(GroupAddressRegistry.GA_VENTILATION));
+        m.put("ventilationHome", resolveVentilationHome());
         m.put("statusFlag", boolVal(GroupAddressRegistry.GA_APARTMENT_STATUS));
         m.put("roomsHomeCount", homeCount);
         m.put("roomsKnownCount", knownRooms);
@@ -333,6 +336,9 @@ public final class SnapshotBuilder {
             m.put("cooling", coolingService.evaluate());
             m.put("boost", coolingService.evaluateBoost());
             m.put("fireplace", coolingService.evaluateFireplace());
+        }
+        if (co2AutoControlService != null) {
+            m.put("co2Auto", co2AutoControlService.evaluate());
         }
         m.put("ventilationHeating", ventHeating);
         return m;
@@ -572,6 +578,19 @@ public final class SnapshotBuilder {
             }
         }
         return String.valueOf(value);
+    }
+
+    private Boolean resolveVentilationHome() {
+        GaValueState st = states.get(GroupAddressRegistry.GA_VENTILATION);
+        Boolean knxVentHome = (st != null && st.value() instanceof Boolean b) ? b : null;
+        if (coolingService != null && coolingService.client().isConnected()) {
+            ValloxProtocol.ValloxData vd = coolingService.latestData();
+            if (vd != null && vd.updatedAt() != null
+                    && (st == null || st.updatedAt() == null || vd.updatedAt().isAfter(st.updatedAt()))) {
+                return vd.state() == ValloxProtocol.STATE_HOME;
+            }
+        }
+        return knxVentHome;
     }
 
     private Boolean boolVal(String ga) {

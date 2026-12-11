@@ -92,7 +92,9 @@ function createFakeEl(tagName = "div") {
 const byId = new Map([
   ["app-title", createFakeEl("h1")],
   ["vent-card", createFakeEl("div")],
+  ["vent-auto-pill", createFakeEl("span")],
   ["vent-heating-pill", createFakeEl("span")],
+  ["vent-mode-segmented", createFakeEl("div")],
   ["btn-vent-home", createFakeEl("button")],
   ["btn-vent-away", createFakeEl("button")],
   ["btn-vent-boost", createFakeEl("button")],
@@ -285,5 +287,74 @@ describe("Home view Home and Away buttons", () => {
     await card.querySelector('[data-action="away"]').click();
 
     assert.equal(fetchCalls.length, 4);
+  });
+
+  it("renders Auto pill and modes outline when Auto CO2 is enabled, paused, or disabled", () => {
+    const autoPill = byId.get("vent-auto-pill");
+    const segmented = byId.get("vent-mode-segmented");
+
+    // Disabled by default
+    assert.equal(autoPill.className, "pill pill-auto hidden");
+    assert.equal(segmented.classList.contains("auto-controlled"), false);
+    assert.equal(segmented.classList.contains("auto-paused"), false);
+
+    // Enabled and active
+    currentState.apartment.co2Auto = {
+      enabled: true,
+      paused: false,
+      pauseReason: null,
+      pillLabel: "Auto"
+    };
+    renderApartment(currentState.apartment);
+    assert.equal(autoPill.className, "pill pill-auto");
+    assert.equal(autoPill.textContent, "Auto");
+    assert.equal(segmented.classList.contains("auto-controlled"), true);
+    assert.equal(segmented.classList.contains("auto-paused"), false);
+    assert.ok(autoPill.getAttribute("data-tooltip").includes("800 ppm"));
+
+    // Paused by manual override
+    currentState.apartment.co2Auto = {
+      enabled: true,
+      paused: true,
+      pauseReason: "manual",
+      manualPauseRemainingMinutes: 24,
+      pillLabel: "Auto (Paused)"
+    };
+    renderApartment(currentState.apartment);
+    assert.equal(autoPill.className, "pill pill-auto pill-auto-paused");
+    assert.equal(autoPill.textContent, "Auto (Paused)");
+    assert.equal(segmented.classList.contains("auto-controlled"), true);
+    assert.equal(segmented.classList.contains("auto-paused"), true);
+    assert.ok(autoPill.getAttribute("data-tooltip").includes("24 min"));
+
+    // Paused by Fireplace
+    currentState.apartment.co2Auto = {
+      enabled: true,
+      paused: true,
+      pauseReason: "fireplace",
+      pillLabel: "Auto (Paused)"
+    };
+    renderApartment(currentState.apartment);
+    assert.equal(autoPill.textContent, "Auto (Paused)");
+    assert.ok(autoPill.getAttribute("data-tooltip").includes("Fireplace"));
+
+    // Paused by Cooling
+    currentState.apartment.co2Auto = {
+      enabled: true,
+      paused: true,
+      pauseReason: "cooling",
+      pillLabel: "Auto (Paused)"
+    };
+    renderApartment(currentState.apartment);
+    assert.equal(autoPill.textContent, "Auto (Paused)");
+    assert.ok(autoPill.getAttribute("data-tooltip").includes("Cooling"));
+
+    // Disabled again
+    currentState.apartment.co2Auto = { enabled: false, paused: false };
+    renderApartment(currentState.apartment);
+    assert.equal(autoPill.className, "pill pill-auto hidden");
+    assert.equal(autoPill.getAttribute("data-tooltip"), null);
+    assert.equal(segmented.classList.contains("auto-controlled"), false);
+    assert.equal(segmented.classList.contains("auto-paused"), false);
   });
 });

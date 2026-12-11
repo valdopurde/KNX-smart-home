@@ -38,6 +38,7 @@ final class KnxWriteRouter {
     private final BaosPoller baosPoller;
     private final Supplier<KnxTunnelClient> tunnelSupplier;
     private final Consumer<TelegramLog.TelegramRecord> onTelegram;
+    private final Consumer<Boolean> onManualVentilationSelected;
     private final Runnable onStateChanged;
 
     KnxWriteRouter(
@@ -52,6 +53,7 @@ final class KnxWriteRouter {
             BaosPoller baosPoller,
             Supplier<KnxTunnelClient> tunnelSupplier,
             Consumer<TelegramLog.TelegramRecord> onTelegram,
+            Consumer<Boolean> onManualVentilationSelected,
             Runnable onStateChanged
     ) {
         this.config = config;
@@ -65,6 +67,7 @@ final class KnxWriteRouter {
         this.baosPoller = baosPoller;
         this.tunnelSupplier = tunnelSupplier;
         this.onTelegram = onTelegram;
+        this.onManualVentilationSelected = onManualVentilationSelected;
         this.onStateChanged = onStateChanged;
     }
 
@@ -179,6 +182,9 @@ final class KnxWriteRouter {
                     demoVallox.setBaseProfileHome(ventHome);
                 }
                 coolingService.onVentilationProfileSelected(ventHome);
+                if (onManualVentilationSelected != null) {
+                    onManualVentilationSelected.accept(ventHome);
+                }
             }
             demoSimulator.applyWrite(spec, normalized);
             coolingService.enforceSafetyStopIfHeating();
@@ -235,6 +241,9 @@ final class KnxWriteRouter {
                 coolingService.onVentilationProfileSelected(ventHome);
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "KNX 5/0/3 write succeeded, but Vallox profile sync failed: " + ex.getMessage());
+            }
+            if (onManualVentilationSelected != null) {
+                onManualVentilationSelected.accept(ventHome);
             }
         }
 

@@ -62,6 +62,7 @@ public final class StateStore implements AutoCloseable {
     private Map<String, Object> cachedBusOnlyStates = new LinkedHashMap<>();
     private List<CoolingTimer> cachedCoolingTimers = List.of();
     private List<ValloxTempTimer> cachedValloxTempTimers = List.of();
+    private boolean cachedCo2AutoEnabled = false;
     private final NavigableMap<String, Integer> heatingMinutesByMonth = new TreeMap<>();
     private final NavigableMap<String, Integer> valloxHeatingWattMinutesByMonth = new TreeMap<>();
     private long heatingMinutesRevision = 0L;
@@ -94,6 +95,7 @@ public final class StateStore implements AutoCloseable {
             if (root == null) return;
             this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
             this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
+            this.cachedCo2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
             Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
             Map<String, Integer> loadedValloxHeating = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (heatingLock) {
@@ -148,6 +150,51 @@ public final class StateStore implements AutoCloseable {
 
     public List<ValloxTempTimer> loadValloxTempTimers() {
         return loadTimersSection("Vallox target temp", () -> this.cachedValloxTempTimers);
+    }
+
+    public boolean loadCo2AutoEnabled() {
+        if (!enabled || !Files.exists(file)) {
+            return false;
+        }
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                return false;
+            }
+            return this.cachedCo2AutoEnabled;
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not load CO2 auto setting from " + file + ": " + ex.getMessage());
+            return false;
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
+    public void saveCo2AutoEnabled(boolean co2AutoEnabled) {
+        if (!enabled) return;
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                throw new UncheckedIOException(new IOException(
+                        "Cannot persist CO2 auto setting because existing state file " + file + " could not be read"));
+            }
+            boolean prevEnabled = this.cachedCo2AutoEnabled;
+            Map<String, Object> prevBus = this.cachedBusOnlyStates;
+            boolean foldedBus = foldPendingBusStatesLocked();
+            this.cachedCo2AutoEnabled = co2AutoEnabled;
+            try {
+                writeAtomically(true);
+            } catch (RuntimeException ex) {
+                this.cachedCo2AutoEnabled = prevEnabled;
+                this.cachedBusOnlyStates = prevBus;
+                if (foldedBus) {
+                    busOnlyDirty.set(true);
+                }
+                throw ex;
+            }
+        } finally {
+            fileLock.unlock();
+        }
     }
 
     private <T extends WeeklyTimer<T>> List<T> loadTimersSection(String label, Supplier<List<T>> getter) {
@@ -483,6 +530,9 @@ public final class StateStore implements AutoCloseable {
                 if (cachedValloxTempTimers.isEmpty()) {
                     cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
                 }
+                if (!cachedCo2AutoEnabled) {
+                    cachedCo2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
+                }
                 Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
                 Map<String, Integer> diskValloxHeating = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
                 if (!diskHeating.isEmpty() || !diskValloxHeating.isEmpty()) {
@@ -540,6 +590,9 @@ public final class StateStore implements AutoCloseable {
         }
         if (!cachedValloxTempTimers.isEmpty()) {
             root.put("valloxTempTimers", cachedValloxTempTimers);
+        }
+        if (cachedCo2AutoEnabled) {
+            root.put("co2AutoEnabled", true);
         }
         if (!heatingSnapshot.isEmpty()) {
             root.put("heatingMinutesByMonth", heatingSnapshot);

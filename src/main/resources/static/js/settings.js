@@ -71,6 +71,9 @@ export const MODE_DEFS = [
 
 let getStateRef = () => null;
 let onAppliedRef = null;
+let onCo2AutoChangedRef = null;
+let co2AutoSaving = false;
+let co2AutoBound = false;
 const modeState = new Map();
 
 for (const def of MODE_DEFS) {
@@ -348,16 +351,65 @@ async function applyMode(def) {
   }
 }
 
-export function renderSettings(vallox = {}) {
+function bindCo2AutoToggle() {
+  if (co2AutoBound) return;
+  const toggle = $("toggle-co2-auto");
+  if (!toggle) return;
+  co2AutoBound = true;
+  toggle.addEventListener("change", async () => {
+    if (co2AutoSaving) return;
+    const nextEnabled = Boolean(toggle.checked);
+    co2AutoSaving = true;
+    toggle.disabled = true;
+    try {
+      const res = await apiPost("/api/apartment/co2-auto", { enabled: nextEnabled });
+      onCo2AutoChangedRef?.(res);
+      toast(`Automatic CO₂ mode control ${nextEnabled ? "enabled" : "disabled"}`);
+    } catch (e) {
+      toggle.checked = !nextEnabled;
+      toast(e.message, "err");
+    } finally {
+      co2AutoSaving = false;
+      toggle.disabled = false;
+      renderCo2AutoCard(getStateRef()?.apartment?.co2Auto || {});
+    }
+  });
+}
+
+function renderCo2AutoCard(co2Auto = {}) {
+  const enabled = Boolean(co2Auto.enabled);
+  const paused = enabled && Boolean(co2Auto.paused);
+  const toggle = $("toggle-co2-auto");
+  if (toggle && !co2AutoSaving) {
+    toggle.checked = enabled;
+    toggle.disabled = false;
+  }
+  const pill = $("settings-co2-auto-pill");
+  if (pill) {
+    if (!enabled) {
+      setPill(pill, "pill-muted", "Off");
+    } else if (paused) {
+      setPill(pill, "pill-auto pill-auto-paused", co2Auto.pillLabel || "Auto (Paused)");
+    } else {
+      setPill(pill, "pill-auto", co2Auto.pillLabel || "Auto");
+    }
+  }
+}
+
+export function renderSettings(vallox = {}, co2Auto = {}) {
   buildCards();
+  bindCo2AutoToggle();
+  renderCo2AutoCard(co2Auto);
   for (const def of MODE_DEFS) {
     syncDraftFromLive(def, vallox, false);
     updateModeCard(def, vallox);
   }
 }
 
-export function initSettings(getState, onApplied = null) {
+export function initSettings(getState, onApplied = null, onCo2AutoChanged = null) {
   getStateRef = getState;
   onAppliedRef = onApplied;
+  onCo2AutoChangedRef = onCo2AutoChanged;
   buildCards();
+  bindCo2AutoToggle();
 }

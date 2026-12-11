@@ -31,6 +31,19 @@
   --cost-knx: #d49b5a;
   --cost-vallox: #6a9bc9;
   --co2-chart: #84cc16;
+  --auto-violet: #8a7db8;
+  --auto-yellow: #bfab6b;
+  --auto: #9689c2;
+  --auto-text: #d8d0b8;
+  --auto-soft-a: rgba(138, 125, 184, 0.13);
+  --auto-soft-b: rgba(191, 171, 107, 0.1);
+  --auto-border-a: rgba(138, 125, 184, 0.6);
+  --auto-border-b: rgba(191, 171, 107, 0.52);
+  --auto-border: rgba(138, 125, 184, 0.46);
+  --auto-glow-a: rgba(138, 125, 184, 0.15);
+  --auto-glow-b: rgba(191, 171, 107, 0.11);
+  --auto-wave-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='22' viewBox='0 0 120 22'%3E%3Cpath d='M0 11 Q30 3 60 11 T120 11' fill='none' stroke='%238a7db8' stroke-opacity='0.26' stroke-width='2'/%3E%3Cpath d='M0 11 Q30 19 60 11 T120 11' fill='none' stroke='%23bfab6b' stroke-opacity='0.24' stroke-width='2'/%3E%3C/svg%3E");
+  --auto-border-pattern: linear-gradient(135deg, var(--auto-border-a) 0%, var(--auto-border-b) 25%, var(--auto-border-a) 50%, var(--auto-border-b) 75%, var(--auto-border-a) 100%);
   --room-slot-0: #f59e0b;
   --room-slot-0-soft: rgba(245, 158, 11, 0.13);
   --room-slot-0-tint: rgba(245, 158, 11, 0.045);
@@ -98,6 +111,19 @@
   --cost-knx: #c88842;
   --cost-vallox: #4d82b8;
   --co2-chart: #65a30d;
+  --auto-violet: #7568a3;
+  --auto-yellow: #a38f52;
+  --auto: #6c5f99;
+  --auto-text: #524773;
+  --auto-soft-a: rgba(117, 104, 163, 0.09);
+  --auto-soft-b: rgba(163, 143, 82, 0.11);
+  --auto-border-a: rgba(117, 104, 163, 0.54);
+  --auto-border-b: rgba(163, 143, 82, 0.52);
+  --auto-border: rgba(117, 104, 163, 0.42);
+  --auto-glow-a: rgba(117, 104, 163, 0.11);
+  --auto-glow-b: rgba(163, 143, 82, 0.1);
+  --auto-wave-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='22' viewBox='0 0 120 22'%3E%3Cpath d='M0 11 Q30 3 60 11 T120 11' fill='none' stroke='%237568a3' stroke-opacity='0.22' stroke-width='2'/%3E%3Cpath d='M0 11 Q30 19 60 11 T120 11' fill='none' stroke='%23a38f52' stroke-opacity='0.24' stroke-width='2'/%3E%3C/svg%3E");
+  --auto-border-pattern: linear-gradient(135deg, var(--auto-border-a) 0%, var(--auto-border-b) 25%, var(--auto-border-a) 50%, var(--auto-border-b) 75%, var(--auto-border-a) 100%);
   --room-slot-0: #b45309;
   --room-slot-0-soft: rgba(217, 119, 6, 0.11);
   --room-slot-0-tint: rgba(217, 119, 6, 0.04);
@@ -276,6 +302,54 @@ body {
   color: var(--fireplace);
   background: var(--fireplace-soft);
   border-color: var(--fireplace-border);
+}
+
+.pill-auto {
+  color: var(--auto-text);
+  padding: 3.5px 9.5px;
+  border: 1.5px solid transparent;
+  background-image:
+    var(--auto-wave-svg),
+    linear-gradient(110deg, var(--auto-soft-a), var(--auto-soft-b), var(--auto-soft-a)),
+    var(--auto-border-pattern);
+  background-origin: padding-box, padding-box, border-box;
+  background-clip: padding-box, padding-box, border-box;
+  background-size: 120px 100%, 100% 100%, 120px 120px;
+  background-position: 0 50%, 0 0, 0 0;
+  background-repeat: repeat-x, no-repeat, repeat;
+  text-shadow: 0 1px 2px rgba(11, 17, 32, 0.45);
+  animation: autoWaveFlow 12s linear infinite;
+}
+
+[data-theme="light"] .pill-auto {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.pill-auto-paused {
+  border: 1.5px dashed var(--auto-border);
+  background-image:
+    var(--auto-wave-svg),
+    linear-gradient(110deg, var(--auto-soft-a), var(--auto-soft-b));
+  background-origin: padding-box, padding-box;
+  background-clip: padding-box, padding-box;
+  background-size: 120px 100%, 100% 100%;
+  opacity: 0.85;
+  animation: none;
+}
+
+@keyframes autoWaveFlow {
+  0% {
+    background-position: 0 50%, 0 0, 0 0;
+  }
+  100% {
+    background-position: 120px 50%, 0 0, 120px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-auto {
+    animation: none;
+  }
 }
 
 .pill-idle,

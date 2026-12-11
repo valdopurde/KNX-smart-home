@@ -78,9 +78,12 @@
               <div>
                 <div class="card-label">Ventilatsioon</div>
               </div>
-              <span id="vent-heating-pill" class="pill pill-idle">—</span>
+              <div class="vent-head-pills">
+                <span id="vent-auto-pill" class="pill pill-auto hidden">Auto</span>
+                <span id="vent-heating-pill" class="pill pill-idle">—</span>
+              </div>
             </div>
-            <div class="segmented segmented-5" role="group" aria-label="Ventilation mode">
+            <div id="vent-mode-segmented" class="segmented segmented-5" role="group" aria-label="Ventilation mode">
               <button id="btn-vent-home" class="seg-btn" type="button">Home</button>
               <button id="btn-vent-away" class="seg-btn" type="button">Away</button>
               <button id="btn-vent-boost" class="seg-btn" type="button">Boost 25min</button>
@@ -138,7 +141,22 @@
 
       <!-- SETTINGS TAB -->
       <section id="tab-settings" class="tab-panel">
-        <div id="settings-modes-grid" class="settings-grid"></div>
+        <article id="settings-co2-auto-card" class="card settings-auto-card">
+          <div class="card-head" style="margin-bottom:0">
+            <div>
+              <div class="card-label">Automatic CO₂ Mode Control</div>
+              <div class="card-sub">Automatically switches between Home and Boost on 5-minute CO₂ readings</div>
+            </div>
+            <div class="settings-auto-controls">
+              <span id="settings-co2-auto-pill" class="pill pill-muted">Off</span>
+              <label class="switch switch-auto" aria-label="Toggle automatic CO₂ mode control">
+                <input id="toggle-co2-auto" type="checkbox">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+        </article>
+        <div id="settings-modes-grid" class="settings-grid mt-16"></div>
       </section>
 
       <!-- LOGS TAB -->

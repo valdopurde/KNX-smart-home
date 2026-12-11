@@ -129,6 +129,33 @@
   gap: 16px;
 }
 
+.settings-auto-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-auto-card .card-label {
+  display: inline-block;
+  color: var(--auto-violet);
+  background: linear-gradient(95deg, var(--auto-violet) 0%, var(--auto-yellow) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.settings-auto-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.switch-auto input:checked + .switch-track {
+  background: linear-gradient(110deg, var(--auto-violet), var(--auto-yellow));
+  border-color: var(--auto-violet);
+}
+
 .settings-mode-card {
   display: flex;
   flex-direction: column;

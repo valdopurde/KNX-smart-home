@@ -517,6 +517,28 @@ class WebServerIntegrationTest {
                 assertEquals(Boolean.TRUE, Json.parseObject(closeResp.body()).get("closed"));
                 assertEquals(0, sse.clientCount());
             }
+
+            // 12. Automatic CO2 mode control toggle API
+            HttpResponse<String> badAutoResp = postJson(http, base + "/api/apartment/co2-auto", "{}");
+            assertEquals(400, badAutoResp.statusCode());
+
+            HttpResponse<String> enableAutoResp = postJson(http, base + "/api/apartment/co2-auto", "{\"enabled\":true}");
+            assertEquals(200, enableAutoResp.statusCode());
+            Map<String, Object> enabledBody = Json.parseObject(enableAutoResp.body());
+            assertEquals(Boolean.TRUE, enabledBody.get("ok"));
+            assertEquals(Boolean.TRUE, enabledBody.get("enabled"));
+            assertEquals(Boolean.FALSE, enabledBody.get("paused"));
+            assertEquals("Auto", enabledBody.get("pillLabel"));
+
+            Map<String, Object> stateWithAuto = getJson(http, base + "/api/state?slim=1");
+            Map<String, Object> autoInState = Json.asObject(
+                    Json.asObject(stateWithAuto.get("apartment")).get("co2Auto"));
+            assertEquals(Boolean.TRUE, autoInState.get("enabled"));
+            assertEquals("Auto", autoInState.get("pillLabel"));
+
+            HttpResponse<String> disableAutoResp = postJson(http, base + "/api/apartment/co2-auto", "{\"enabled\":false}");
+            assertEquals(200, disableAutoResp.statusCode());
+            assertEquals(Boolean.FALSE, Json.parseObject(disableAutoResp.body()).get("enabled"));
         }
     }
 

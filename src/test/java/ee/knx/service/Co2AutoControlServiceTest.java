@@ -1,0 +1,396 @@
+package ee.knx.service;
+
+import ee.knx.co2.DemoCo2SensorClient;
+import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
+import ee.knx.knx.CemiFrame;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.PhysicalAddress;
+import ee.knx.shelly.DemoSmartPlugClient;
+import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxProtocol;
+import ee.knx.web.SseHub;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.Logger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class Co2AutoControlServiceTest {
+
+    private static final class MutableClock extends Clock {
+        private Instant current;
+
+        MutableClock(Instant initial) {
+            this.current = initial;
+        }
+
+        void advanceSeconds(long seconds) {
+            this.current = this.current.plusSeconds(seconds);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current;
+        }
+    }
+
+    private static AppConfig demoConfig(Path stateFile) {
+        return new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                "127.0.0.1", 0, 300, "127.0.0.1", 80, 60,
+                "http://127.0.0.1", 1, 300, true
+        );
+    }
+
+    private static AppConfig liveConfig(Path stateFile) {
+        return new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                "127.0.0.1", 0, 300, "127.0.0.1", 80, 60,
+                "http://127.0.0.1", 1, 300, false
+        );
+    }
+
+    @Test
+    void entryExtendAndEarlyExitWorkAcrossHomeAndAwayAndLogToServerLog() throws Exception {
+        Logger root = Logger.getLogger("");
+        var handler = AppLog.global().createHandler();
+        root.addHandler(handler);
+        Path stateFile = Files.createTempFile("co2-auto-core-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            MutableClock clock = new MutableClock(Instant.parse("2026-12-11T18:00:00Z"));
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+            DemoSmartPlugClient plug = new DemoSmartPlugClient("http://127.0.0.1");
+            DemoCo2SensorClient co2 = new DemoCo2SensorClient();
+            co2.setReading(600.0, 22.0, 45.0);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(demoConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                ctrl.start();
+
+                // Disabled by default -> > 800 ppm does nothing
+                assertFalse(ctrl.co2AutoControlService().isEnabled());
+                Co2AutoControlService.AutoStatus offStatus = ctrl.co2AutoControlService().evaluate();
+                assertFalse(offStatus.enabled());
+                assertFalse(offStatus.paused());
+                assertNull(offStatus.pillLabel());
+
+                co2.setReading(850.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+
+                // Enable Auto CO2
+                Co2AutoControlService.AutoStatus onStatus = ctrl.setCo2AutoEnabled(true);
+                assertTrue(onStatus.enabled());
+                assertFalse(onStatus.paused());
+                assertEquals("Auto", onStatus.pillLabel());
+
+                // Boundary 800.0 ppm does NOT enter Boost (must be > 800)
+                co2.setReading(800.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+
+                // > 800 ppm enters Boost for 27 minutes
+                long appSeqBeforeEntry = AppLog.global().latestSeq();
+                co2.setReading(815.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+                assertTrue(AppLog.global().recentSince(appSeqBeforeEntry).stream()
+                        .anyMatch(r -> r.message().contains("Home -> Boost") && r.message().contains("27 min")));
+
+                // Tick down to 5 minutes left: 5 is NOT < 5, so do not extend yet
+                for (int i = 0; i < 22; i++) {
+                    vallox.tickMinute();
+                }
+                ctrl.coolingService().pollQuietly();
+                assertEquals(5, vallox.readTables().boostTimerMinutes());
+                co2.setReading(780.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(5, vallox.readTables().boostTimerMinutes());
+
+                // Tick down 1 more minute -> 4 min left (< 5) and CO2 == 760.0 (>= 760) -> extend +25 min (4 -> 29)
+                long appSeqBeforeExtend = AppLog.global().latestSeq();
+                vallox.tickMinute();
+                ctrl.coolingService().pollQuietly();
+                assertEquals(4, vallox.readTables().boostTimerMinutes());
+                co2.setReading(760.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(29, vallox.readTables().boostTimerMinutes());
+                assertTrue(AppLog.global().recentSince(appSeqBeforeExtend).stream()
+                        .anyMatch(r -> r.message().contains("Extended Boost +25 min (4 -> 29 min")));
+
+                // Still at 760.0 ppm with 29 min left -> stays in Boost
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(29, vallox.readTables().boostTimerMinutes());
+
+                // CO2 drops < 760 ppm -> early exit back to Home mode
+                long appSeqBeforeExit = AppLog.global().latestSeq();
+                co2.setReading(759.4, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+                assertTrue(AppLog.global().recentSince(appSeqBeforeExit).stream()
+                        .anyMatch(r -> r.message().contains("Boost -> Home")));
+
+                // Works from Away mode too (and stays Away when CO2 < 760)
+                ctrl.setCo2AutoEnabled(false);
+                ctrl.setVentilation(false);
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+                ctrl.setCo2AutoEnabled(true);
+
+                // Low CO2 while in Away does not exit Away
+                co2.setReading(520.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+
+                // CO2 > 800 while in Away enters Boost for 27 min and switches base profile to Home
+                co2.setReading(840.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+                // CO2 < 760 returns to Home and snapshot reports ventilationHome == true
+                Thread.sleep(5);
+                co2.setReading(710.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+                Map<String, Object> apt = Json.asObject(ctrl.snapshot().get("apartment"));
+                assertEquals(Boolean.TRUE, apt.get("ventilationHome"));
+
+                // User manually selects Away afterwards -> Vallox syncs back to Away & pauses Auto
+                ctrl.setVentilation(false);
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+                Map<String, Object> aptAfterAway = Json.asObject(ctrl.snapshot().get("apartment"));
+                assertEquals(Boolean.FALSE, aptAfterAway.get("ventilationHome"));
+                Map<String, Object> autoAfterAway = Json.asObject(aptAfterAway.get("co2Auto"));
+                assertEquals(Boolean.TRUE, autoAfterAway.get("paused"));
+                assertEquals("Auto (Paused)", autoAfterAway.get("pillLabel"));
+            }
+        } finally {
+            root.removeHandler(handler);
+            Files.deleteIfExists(stateFile);
+        }
+    }
+
+    @Test
+    void manualOverridePausesAutoFor30MinutesThenResumes() throws Exception {
+        Path stateFile = Files.createTempFile("co2-auto-manual-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            MutableClock clock = new MutableClock(Instant.parse("2026-12-11T19:00:00Z"));
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+            DemoSmartPlugClient plug = new DemoSmartPlugClient("http://127.0.0.1");
+            DemoCo2SensorClient co2 = new DemoCo2SensorClient();
+            co2.setReading(600.0, 22.0, 45.0);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(demoConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                ctrl.start();
+                ctrl.setCo2AutoEnabled(true);
+
+                // Auto switches to Boost when CO2 > 800
+                co2.setReading(860.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+
+                // User manually clicks Home -> stops Boost and pauses Auto for 30 min
+                ctrl.setVentilation(true);
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                Co2AutoControlService.AutoStatus paused = ctrl.co2AutoControlService().evaluate();
+                assertTrue(paused.enabled());
+                assertTrue(paused.paused());
+                assertEquals(Co2AutoControlService.PAUSE_REASON_MANUAL, paused.pauseReason());
+                assertEquals("Auto (Paused)", paused.pillLabel());
+                assertEquals(30, paused.manualPauseRemainingMinutes());
+
+                // At 29 min 59 s, high CO2 still must NOT trigger Boost
+                clock.advanceSeconds(29 * 60L + 59L);
+                assertFalse(ctrl.co2AutoControlService().clearExpiredManualPause());
+                co2.setReading(920.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+
+                // At exactly 30 min, pause expires -> pill flips back to Auto and next CO2 reading switches to Boost
+                clock.advanceSeconds(1L);
+                assertTrue(ctrl.co2AutoControlService().clearExpiredManualPause());
+                Co2AutoControlService.AutoStatus resumed = ctrl.co2AutoControlService().evaluate();
+                assertFalse(resumed.paused());
+                assertEquals("Auto", resumed.pillLabel());
+
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+
+                // Manual Boost extend also pauses Auto for 30 min so low CO2 keeps manual Boost running
+                ctrl.extendVentilationBoost();
+                assertEquals(42, vallox.readTables().boostTimerMinutes());
+                assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+                co2.setReading(500.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(42, vallox.readTables().boostTimerMinutes());
+
+                // After 30 min pass, low CO2 returns Boost -> Home
+                clock.advanceSeconds(30 * 60L);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertFalse(ctrl.co2AutoControlService().evaluate().paused());
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+        }
+    }
+
+    @Test
+    void fireplaceAndCoolingOverridesPauseAutoCompletelyAndResumeImmediatelyWhenEnded() throws Exception {
+        Path stateFile = Files.createTempFile("co2-auto-override-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            MutableClock clock = new MutableClock(Instant.parse("2026-12-11T20:00:00Z"));
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+            DemoSmartPlugClient plug = new DemoSmartPlugClient("http://127.0.0.1");
+            DemoCo2SensorClient co2 = new DemoCo2SensorClient();
+            co2.setReading(600.0, 22.0, 45.0);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+                // Populate room temps/setpoints so Cooling is eligible
+                ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/0/3"),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                for (String hGa : List.of("5/1/8", "5/2/0", "5/3/0")) {
+                    ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(hGa),
+                            CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
+                }
+                for (var entry : Map.of(
+                        "5/1/7", 21.0, "5/1/9", 23.0, "5/1/6", 22.5,
+                        "5/2/2", 20.0, "5/2/1", 21.5,
+                        "5/3/2", 19.0, "5/3/1", 20.5).entrySet()) {
+                    ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(entry.getKey()),
+                            CemiFrame.APCI_GROUP_WRITE, 0, ee.knx.knx.DptCodec.encodeDpt9(entry.getValue())));
+                }
+                ctrl.coolingService().pollQuietly();
+                ctrl.setCo2AutoEnabled(true);
+
+                // 1. Fireplace ON via API -> pauses Auto completely
+                ctrl.enableFireplaceFromApi();
+                Co2AutoControlService.AutoStatus fpStatus = ctrl.co2AutoControlService().evaluate();
+                assertTrue(fpStatus.paused());
+                assertEquals(Co2AutoControlService.PAUSE_REASON_FIREPLACE, fpStatus.pauseReason());
+                assertEquals("Auto (Paused)", fpStatus.pillLabel());
+
+                // High CO2 must NOT interrupt Fireplace
+                co2.setReading(980.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertTrue(vallox.readTables().isFireplaceActive());
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+
+                // Fireplace OFF via API -> back to Home and Auto resumes immediately (no 30 min pause)
+                ctrl.disableFireplaceFromApi();
+                assertFalse(vallox.readTables().isFireplaceActive());
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+                Co2AutoControlService.AutoStatus afterFp = ctrl.co2AutoControlService().evaluate();
+                assertFalse(afterFp.paused());
+                assertEquals("Auto", afterFp.pillLabel());
+
+                // Next CO2 tick switches to Boost
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+
+                // Return to Home first
+                co2.setReading(650.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+
+                // 2. Cooling ON -> pauses Auto completely until Cooling timer ends
+                ctrl.startVentilationCooling();
+                Co2AutoControlService.AutoStatus coolStatus = ctrl.co2AutoControlService().evaluate();
+                assertTrue(coolStatus.paused());
+                assertEquals(Co2AutoControlService.PAUSE_REASON_COOLING, coolStatus.pauseReason());
+                assertEquals("Auto (Paused)", coolStatus.pillLabel());
+
+                // High CO2 must NOT interrupt Cooling
+                co2.setReading(950.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(25, vallox.readTables().extraTimerMinutes());
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+
+                // Cooling timer counts down to 0 -> Auto resumes immediately
+                for (int i = 0; i < 25; i++) {
+                    vallox.tickMinute();
+                }
+                ctrl.coolingService().pollQuietly();
+                assertEquals(0, vallox.readTables().extraTimerMinutes());
+                Co2AutoControlService.AutoStatus afterCool = ctrl.co2AutoControlService().evaluate();
+                assertFalse(afterCool.paused());
+                assertEquals("Auto", afterCool.pillLabel());
+
+                // Next CO2 tick switches to Boost
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void persistsAndRestoresCo2AutoEnabledSettingInStateStore() throws Exception {
+        Path stateFile = Files.createTempFile("co2-auto-persist-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            DemoValloxClient vallox1 = new DemoValloxClient("127.0.0.1", 80);
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl1 = new ApartmentController(liveConfig(stateFile), sse, vallox1)) {
+                ctrl1.loadPersistedState();
+                assertFalse(ctrl1.co2AutoControlService().isEnabled());
+
+                ctrl1.setCo2AutoEnabled(true);
+                assertTrue(ctrl1.co2AutoControlService().isEnabled());
+            }
+
+            // Reload in a fresh controller instance
+            DemoValloxClient vallox2 = new DemoValloxClient("127.0.0.1", 80);
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl2 = new ApartmentController(liveConfig(stateFile), sse, vallox2)) {
+                ctrl2.loadPersistedState();
+                assertTrue(ctrl2.co2AutoControlService().isEnabled());
+                assertEquals("Auto", ctrl2.co2AutoControlService().evaluate().pillLabel());
+
+                ctrl2.setCo2AutoEnabled(false);
+            }
+
+            DemoValloxClient vallox3 = new DemoValloxClient("127.0.0.1", 80);
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl3 = new ApartmentController(liveConfig(stateFile), sse, vallox3)) {
+                ctrl3.loadPersistedState();
+                assertFalse(ctrl3.co2AutoControlService().isEnabled());
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
+}

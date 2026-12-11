@@ -1,0 +1,248 @@
+package ee.knx.service;
+
+import ee.knx.co2.Co2SensorClient;
+import ee.knx.json.JsonObject;
+import ee.knx.vallox.ValloxProtocol;
+
+import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Automatic Vallox Home/Boost mode control driven by 5-minute SCD30 CO₂ readings.
+ *
+ * <ul>
+ *   <li>Entry: CO₂ &gt; 800 ppm (in Home or Away) switches Vallox to Boost for 27 min.</li>
+ *   <li>Extend: While Boost is active with &lt; 5 min remaining and CO₂ &ge; 760 ppm, adds +25 min.</li>
+ *   <li>Exit: While Boost is active and CO₂ &lt; 760 ppm, returns Vallox to Home mode.</li>
+ *   <li>Manual override: Manual mode changes pause Auto for 30 min.</li>
+ *   <li>Fireplace / Cooling override: Pauses Auto completely until Fireplace / Cooling ends.</li>
+ * </ul>
+ */
+public final class Co2AutoControlService {
+
+    private static final Logger LOG = Logger.getLogger(Co2AutoControlService.class.getName());
+
+    public static final double ENTRY_CO2_PPM = 800.0;
+    public static final double EXIT_CO2_PPM = 760.0;
+    public static final int INITIAL_BOOST_MINUTES = 27;
+    public static final int EXTEND_THRESHOLD_MINUTES = 5;
+    public static final int EXTEND_ADD_MINUTES = 25;
+    public static final int MANUAL_OVERRIDE_PAUSE_MINUTES = 30;
+
+    public static final String PAUSE_REASON_FIREPLACE = "fireplace";
+    public static final String PAUSE_REASON_COOLING = "cooling";
+    public static final String PAUSE_REASON_MANUAL = "manual";
+
+    public static final String PILL_ACTIVE = "Auto";
+    public static final String PILL_PAUSED = "Auto (Paused)";
+
+    @JsonObject
+    public record AutoStatus(
+            boolean enabled,
+            boolean paused,
+            String pauseReason,
+            int manualPauseRemainingMinutes,
+            String manualPauseUntil,
+            String pillLabel
+    ) {}
+
+    private final StateStore stateStore;
+    private final CoolingService coolingService;
+    private final Runnable onStateChanged;
+    private final Clock clock;
+    private final Object stateLock = new Object();
+
+    private volatile boolean enabled = false;
+    private volatile Instant manualPauseUntil = null;
+    private boolean manualPauseLogPending = false;
+
+    public Co2AutoControlService(
+            StateStore stateStore,
+            CoolingService coolingService,
+            Runnable onStateChanged
+    ) {
+        this(stateStore, coolingService, onStateChanged, Clock.systemUTC());
+    }
+
+    Co2AutoControlService(
+            StateStore stateStore,
+            CoolingService coolingService,
+            Runnable onStateChanged,
+            Clock clock
+    ) {
+        this.stateStore = Objects.requireNonNull(stateStore, "stateStore must not be null");
+        this.coolingService = Objects.requireNonNull(coolingService, "coolingService must not be null");
+        this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    }
+
+    public void loadFromStore() {
+        boolean restored = stateStore.loadCo2AutoEnabled();
+        synchronized (stateLock) {
+            this.enabled = restored;
+            this.manualPauseUntil = null;
+            this.manualPauseLogPending = false;
+        }
+        if (restored) {
+            LOG.info("Restored Auto CO2 mode control state: enabled");
+        }
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public AutoStatus setEnabled(boolean nextEnabled) {
+        boolean changed;
+        synchronized (stateLock) {
+            changed = this.enabled != nextEnabled || this.manualPauseUntil != null;
+            this.enabled = nextEnabled;
+            this.manualPauseUntil = null;
+            this.manualPauseLogPending = false;
+        }
+        stateStore.saveCo2AutoEnabled(nextEnabled);
+        if (changed) {
+            LOG.info("Auto CO2 mode control " + (nextEnabled ? "enabled" : "disabled"));
+            onStateChanged.run();
+        }
+        return evaluate();
+    }
+
+    /**
+     * Pauses automatic control for {@link #MANUAL_OVERRIDE_PAUSE_MINUTES} minutes after a
+     * manual mode change while Auto mode is enabled.
+     */
+    public boolean pauseForManualOverride(String reason) {
+        Instant until;
+        synchronized (stateLock) {
+            if (!enabled) {
+                return false;
+            }
+            until = clock.instant().plusSeconds(MANUAL_OVERRIDE_PAUSE_MINUTES * 60L);
+            this.manualPauseUntil = until;
+            this.manualPauseLogPending = true;
+        }
+        String suffix = (reason != null && !reason.isBlank()) ? (" (" + reason + ")") : "";
+        LOG.info("Auto CO2 paused for " + MANUAL_OVERRIDE_PAUSE_MINUTES
+                + " min due to manual mode change" + suffix);
+        return true;
+    }
+
+    /**
+     * Clears an expired manual override pause so the UI pill transitions back from
+     * {@code Auto (Paused)} to {@code Auto} promptly.
+     */
+    public boolean clearExpiredManualPause() {
+        boolean expired = false;
+        synchronized (stateLock) {
+            if (manualPauseUntil != null && !clock.instant().isBefore(manualPauseUntil)) {
+                manualPauseUntil = null;
+                if (manualPauseLogPending) {
+                    manualPauseLogPending = false;
+                    expired = true;
+                }
+            }
+        }
+        if (expired) {
+            LOG.info("Auto CO2 manual override pause expired; resuming automatic control");
+        }
+        return expired;
+    }
+
+    /**
+     * Evaluates the current Auto CO₂ state for UI/API snapshots.
+     */
+    public AutoStatus evaluate() {
+        boolean isEnabled;
+        Instant pauseUntil;
+        synchronized (stateLock) {
+            isEnabled = this.enabled;
+            pauseUntil = this.manualPauseUntil;
+        }
+        if (!isEnabled) {
+            return new AutoStatus(false, false, null, 0, null, null);
+        }
+
+        Instant now = clock.instant();
+        ValloxProtocol.ValloxData data = coolingService.latestData();
+        boolean fireplaceActive = data != null && data.isFireplaceActive();
+        boolean coolingActive = data != null && data.extraTimerMinutes() > 0;
+        boolean manualActive = pauseUntil != null && now.isBefore(pauseUntil);
+        int manualRemainingMin = 0;
+        if (manualActive) {
+            long remSec = Duration.between(now, pauseUntil).getSeconds();
+            manualRemainingMin = (int) Math.max(1L, (remSec + 59L) / 60L);
+        }
+
+        String pauseReason = null;
+        if (fireplaceActive) {
+            pauseReason = PAUSE_REASON_FIREPLACE;
+        } else if (coolingActive) {
+            pauseReason = PAUSE_REASON_COOLING;
+        } else if (manualActive) {
+            pauseReason = PAUSE_REASON_MANUAL;
+        }
+        boolean paused = pauseReason != null;
+        String pillLabel = paused ? PILL_PAUSED : PILL_ACTIVE;
+        return new AutoStatus(
+                true,
+                paused,
+                pauseReason,
+                manualActive ? manualRemainingMin : 0,
+                manualActive ? pauseUntil.toString() : null,
+                pillLabel
+        );
+    }
+
+    /**
+     * Runs automatic Home/Boost evaluation on each 5-minute CO₂ sensor reading.
+     *
+     * @return {@code true} if Vallox mode/timer or Auto pause state changed
+     */
+    public boolean onCo2Reading(Co2SensorClient.Co2Reading reading) {
+        if (reading == null) {
+            return false;
+        }
+        boolean pauseExpired = clearExpiredManualPause();
+        if (!canRunAutomaticControl()) {
+            if (pauseExpired) {
+                onStateChanged.run();
+            }
+            return pauseExpired;
+        }
+
+        try {
+            CoolingService.AutoCo2Outcome outcome = coolingService.applyAutoCo2Decision(
+                    reading.co2Ppm(), this::canRunAutomaticControl);
+            if (outcome.changed()) {
+                if (outcome.logMessage() != null && !outcome.logMessage().isBlank()) {
+                    LOG.info(outcome.logMessage());
+                }
+                onStateChanged.run();
+                return true;
+            }
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Auto CO2 mode switch failed: " + ex.getMessage());
+        }
+
+        if (pauseExpired) {
+            onStateChanged.run();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean canRunAutomaticControl() {
+        synchronized (stateLock) {
+            if (!enabled) {
+                return false;
+            }
+            return manualPauseUntil == null || !clock.instant().isBefore(manualPauseUntil);
+        }
+    }
+}

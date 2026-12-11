@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import ee.knx.json.Json;
 import ee.knx.model.RoomId;
 import ee.knx.service.ApartmentController;
+import ee.knx.service.Co2AutoControlService;
 import ee.knx.service.CoolingService;
 
 import java.io.IOException;
@@ -214,6 +215,17 @@ public final class WebServer implements AutoCloseable {
             }
             case "/api/apartment/fireplace" -> {
                 CoolingService.FireplaceStatus status = controller.startVentilationFireplace();
+                sendOk(ex, 200, status);
+                return true;
+            }
+            case "/api/apartment/co2-auto" -> {
+                Map<String, Object> body = readJsonBody(ex);
+                Boolean enabled = Json.asBoolean(body.get("enabled"));
+                if (enabled == null) {
+                    sendError(ex, 400, "Missing boolean field 'enabled'");
+                    return true;
+                }
+                Co2AutoControlService.AutoStatus status = controller.setCo2AutoEnabled(enabled);
                 sendOk(ex, 200, status);
                 return true;
             }
