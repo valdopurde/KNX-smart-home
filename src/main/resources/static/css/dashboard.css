@@ -30,37 +30,37 @@
 }
 
 .segmented.auto-controlled {
-  padding: 3.5px;
-  border: 1.5px solid transparent;
+  padding: 4.5px;
+  border: 0.5px solid transparent;
   background-image:
     linear-gradient(var(--bg-subtle), var(--bg-subtle)),
     var(--auto-border-pattern);
   background-origin: padding-box, border-box;
   background-clip: padding-box, border-box;
-  background-size: 100% 100%, 120px 120px;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat, repeat;
+  background-size: 100% 100%, 260% 100%;
+  background-position: 0 0, 0% 50%;
+  background-repeat: no-repeat, no-repeat;
   box-shadow:
-    0 0 0 1px var(--auto-glow-a),
-    0 0 10px -4px var(--auto-glow-a),
-    0 0 10px -4px var(--auto-glow-b);
-  animation: autoOutlineWave 12s linear infinite;
+    0 0 16px -4px var(--auto-glow-a),
+    0 0 14px -5px var(--auto-glow-b),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  animation: autoOutlineWave 10s ease-in-out infinite alternate;
 }
 
 .segmented.auto-controlled.auto-paused {
-  padding: 3.5px;
-  border: 1.5px dashed var(--auto-border);
+  padding: 4.5px;
+  border: 0.5px dashed var(--auto-border);
   background: var(--bg-subtle);
-  box-shadow: 0 0 0 1px var(--auto-glow-b);
+  box-shadow: none;
   animation: none;
 }
 
 @keyframes autoOutlineWave {
   0% {
-    background-position: 0 0, 0 0;
+    background-position: 0 0, 0% 50%;
   }
   100% {
-    background-position: 0 0, 120px 0;
+    background-position: 0 0, 100% 50%;
   }
 }
 
