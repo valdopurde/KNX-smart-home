@@ -13,12 +13,14 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Automatic Vallox Home/Boost mode control driven by 1-minute SCD30 CO₂ readings.
+ * Automatic Vallox Away/Home/Boost mode control driven by 1-minute SCD30 CO₂ readings.
  *
  * <ul>
- *   <li>Entry: CO₂ &gt; 800 ppm (in Home or Away) switches Vallox to Boost for 27 min.</li>
- *   <li>Extend: While Boost is active with &lt; 5 min remaining and CO₂ &ge; 760 ppm, adds +25 min.</li>
- *   <li>Exit: While Boost is active and CO₂ &lt; 760 ppm, returns Vallox to Home mode.</li>
+ *   <li>Away entry: CO₂ &lt; 450 ppm switches Vallox to Away mode.</li>
+ *   <li>Away exit: While in Away mode and CO₂ &ge; 480 ppm (up to 800 ppm), switches Vallox to Home mode.</li>
+ *   <li>Boost entry: CO₂ &gt; 800 ppm (in Home or Away) switches Vallox to Boost for 27 min.</li>
+ *   <li>Boost extend: While Boost is active with &lt; 5 min remaining and CO₂ &ge; 760 ppm, adds +25 min.</li>
+ *   <li>Boost exit: While Boost is active and CO₂ &lt; 760 ppm, returns Vallox to Home mode (or Away if CO₂ &lt; 450 ppm).</li>
  *   <li>Manual override: Manual mode changes pause Auto for 30 min.</li>
  *   <li>Fireplace / Cooling override: Pauses Auto completely until Fireplace / Cooling ends.</li>
  * </ul>
@@ -27,6 +29,8 @@ public final class Co2AutoControlService {
 
     private static final Logger LOG = Logger.getLogger(Co2AutoControlService.class.getName());
 
+    public static final double AWAY_ENTRY_CO2_PPM = 450.0;
+    public static final double AWAY_EXIT_CO2_PPM = 480.0;
     public static final double ENTRY_CO2_PPM = 800.0;
     public static final double EXIT_CO2_PPM = 760.0;
     public static final int INITIAL_BOOST_MINUTES = 27;
@@ -204,7 +208,7 @@ public final class Co2AutoControlService {
     }
 
     /**
-     * Runs automatic Home/Boost evaluation on each 1-minute CO₂ sensor reading.
+     * Runs automatic Away/Home/Boost evaluation on each 1-minute CO₂ sensor reading.
      *
      * @return {@code true} if Vallox mode/timer or Auto pause state changed
      */

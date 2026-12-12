@@ -230,7 +230,12 @@ function formatAutoCo2Tooltip(co2Auto) {
     }
     return "Auto CO₂ paused";
   }
-  return "Auto CO₂ active: Boost > 800 ppm (27 min), extend +25 min below 5 min if ≥ 760 ppm, Home < 760 ppm";
+  return [
+    "Auto CO₂ active:",
+    "• Away < 450 ppm",
+    "• Home ≥ 480 ppm (from Away) or < 760 ppm (from Boost)",
+    "• Boost > 800 ppm (27 min, +25 min below 5 min if ≥ 760 ppm)"
+  ].join("\n");
 }
 
 export function formatValloxBanners(vallox = {}, mode = "live", valloxOnline = true) {

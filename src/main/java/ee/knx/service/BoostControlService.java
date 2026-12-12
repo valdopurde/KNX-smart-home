@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 /**
- * Manages Vallox Boost (BOOST timer) manual starts/extensions and Auto-CO₂ Boost transitions.
+ * Manages Vallox Boost (BOOST timer) manual starts/extensions and Auto-CO₂ Away/Home/Boost transitions.
  */
 final class BoostControlService {
 
@@ -109,6 +109,18 @@ final class BoostControlService {
             }
 
             if (data.isBoostActive()) {
+                if (co2Ppm < Co2AutoControlService.AWAY_ENTRY_CO2_PPM) {
+                    Map<Integer, Integer> writes = new LinkedHashMap<>();
+                    writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
+                    writes.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_AWAY);
+                    gateway.setPreviousProfileHomeLocked(false);
+                    gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
+                            "Auto CO2: Boost -> Away (CO2 %.0f ppm < %.0f)",
+                            co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
+                    return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                            "Auto CO2: Switched Boost -> Away (CO2 %.1f ppm < %.0f ppm)",
+                            co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
+                }
                 if (co2Ppm < Co2AutoControlService.EXIT_CO2_PPM) {
                     Map<Integer, Integer> writes = new LinkedHashMap<>();
                     writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
@@ -160,6 +172,33 @@ final class BoostControlService {
                         "Auto CO2: Switched %s -> Boost (%d min, CO2 %.1f ppm > %.0f ppm)",
                         fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
                         co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));
+            }
+
+            if (data.state() == ValloxProtocol.STATE_AWAY) {
+                if (co2Ppm >= Co2AutoControlService.AWAY_EXIT_CO2_PPM) {
+                    Map<Integer, Integer> writes = new LinkedHashMap<>();
+                    writes.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_HOME);
+                    gateway.setPreviousProfileHomeLocked(true);
+                    gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
+                            "Auto CO2: Away -> Home (CO2 %.0f ppm >= %.0f)",
+                            co2Ppm, Co2AutoControlService.AWAY_EXIT_CO2_PPM));
+                    return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                            "Auto CO2: Switched Away -> Home (CO2 %.1f ppm >= %.0f ppm)",
+                            co2Ppm, Co2AutoControlService.AWAY_EXIT_CO2_PPM));
+                }
+                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+            }
+
+            if (co2Ppm < Co2AutoControlService.AWAY_ENTRY_CO2_PPM) {
+                Map<Integer, Integer> writes = new LinkedHashMap<>();
+                writes.put(ValloxProtocol.A_CYC_STATE, ValloxProtocol.STATE_AWAY);
+                gateway.setPreviousProfileHomeLocked(false);
+                gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
+                        "Auto CO2: Home -> Away (CO2 %.0f ppm < %.0f)",
+                        co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
+                return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                        "Auto CO2: Switched Home -> Away (CO2 %.1f ppm < %.0f ppm)",
+                        co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
             }
             return ValloxService.AutoCo2Outcome.NO_CHANGE;
         });

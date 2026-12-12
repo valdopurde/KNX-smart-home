@@ -152,14 +152,14 @@ class Co2AutoControlServiceTest {
                 assertTrue(AppLog.global().recentSince(appSeqBeforeExit).stream()
                         .anyMatch(r -> r.message().contains("Boost -> Home")));
 
-                // Works from Away mode too (and stays Away when CO2 < 760)
+                // Works from Away mode too (stays Away while CO2 < 480)
                 ctrl.setCo2AutoEnabled(false);
                 ctrl.setVentilation(false);
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
                 ctrl.setCo2AutoEnabled(true);
 
-                // Low CO2 while in Away does not exit Away
-                co2.setReading(520.0, 22.0, 45.0);
+                // CO2 below 480 ppm while in Away does not exit Away
+                co2.setReading(479.4, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
@@ -441,6 +441,105 @@ class Co2AutoControlServiceTest {
                 assertEquals("Auto", resumed.pillLabel());
             }
         } finally {
+            Files.deleteIfExists(stateFile);
+            Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void switchesBetweenHomeAndAwayAround450And480PpmAndHandlesBoostToAway() throws Exception {
+        Logger root = Logger.getLogger("");
+        var handler = AppLog.global().createHandler();
+        root.addHandler(handler);
+        Path stateFile = Files.createTempFile("co2-auto-away-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            MutableClock clock = new MutableClock(Instant.parse("2026-12-12T10:00:00Z"));
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+            DemoSmartPlugClient plug = new DemoSmartPlugClient("http://127.0.0.1");
+            DemoCo2SensorClient co2 = new DemoCo2SensorClient();
+            co2.setReading(600.0, 22.0, 45.0);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(demoConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                ctrl.start();
+
+                // Disabled by default -> < 450 ppm does nothing
+                co2.setReading(400.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+                ctrl.setCo2AutoEnabled(true);
+
+                // Boundary 450.0 ppm does NOT switch to Away (must be < 450)
+                co2.setReading(450.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+                // < 450 ppm switches Home -> Away and updates snapshot ventilationHome == false
+                Thread.sleep(5);
+                long seqBeforeAway = AppLog.global().latestSeq();
+                co2.setReading(449.4, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertTrue(AppLog.global().recentSince(seqBeforeAway).stream()
+                        .anyMatch(r -> r.message().contains("Home -> Away")));
+                Map<String, Object> aptAway = Json.asObject(ctrl.snapshot().get("apartment"));
+                assertEquals(Boolean.FALSE, aptAway.get("ventilationHome"));
+
+                // Inside hysteresis band (< 480 ppm) -> stays Away
+                for (double ppm : List.of(430.0, 450.0, 479.9)) {
+                    co2.setReading(ppm, 22.0, 45.0);
+                    ctrl.co2SensorService().pollQuietly();
+                    assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state(),
+                            "Expected Away to hold at " + ppm + " ppm");
+                }
+
+                // Reaching 480.0 ppm switches Away -> Home and updates snapshot ventilationHome == true
+                Thread.sleep(5);
+                long seqBeforeHome = AppLog.global().latestSeq();
+                co2.setReading(480.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertTrue(AppLog.global().recentSince(seqBeforeHome).stream()
+                        .anyMatch(r -> r.message().contains("Away -> Home")));
+                Map<String, Object> aptHome = Json.asObject(ctrl.snapshot().get("apartment"));
+                assertEquals(Boolean.TRUE, aptHome.get("ventilationHome"));
+
+                // Inside hysteresis band (450..480) while in Home -> stays Home
+                co2.setReading(465.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+                // Manual Home override pauses Auto for 30 min so < 450 ppm does not immediately revert to Away
+                ctrl.setVentilation(true);
+                assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+                co2.setReading(420.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
+
+                // After 30 min pause expires, < 450 ppm switches Home -> Away
+                clock.advanceSeconds(30 * 60L);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+
+                // Boost -> Away directly when CO2 drops below 450 ppm while Boost is active
+                co2.setReading(850.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(27, vallox.readTables().boostTimerMinutes());
+
+                long seqBeforeBoostAway = AppLog.global().latestSeq();
+                co2.setReading(440.0, 22.0, 45.0);
+                ctrl.co2SensorService().pollQuietly();
+                assertEquals(0, vallox.readTables().boostTimerMinutes());
+                assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
+                assertTrue(AppLog.global().recentSince(seqBeforeBoostAway).stream()
+                        .anyMatch(r -> r.message().contains("Boost -> Away")));
+            }
+        } finally {
+            root.removeHandler(handler);
             Files.deleteIfExists(stateFile);
             Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
         }

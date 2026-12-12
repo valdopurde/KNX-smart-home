@@ -332,7 +332,10 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(autoPill.textContent, "Auto");
     assert.equal(segmented.classList.contains("auto-controlled"), true);
     assert.equal(segmented.classList.contains("auto-paused"), false);
-    assert.ok(autoPill.getAttribute("data-tooltip").includes("800 ppm"));
+    const activeTip = autoPill.getAttribute("data-tooltip");
+    assert.ok(activeTip.includes("450 ppm"));
+    assert.ok(activeTip.includes("480 ppm"));
+    assert.ok(activeTip.includes("800 ppm"));
 
     // Paused by manual override
     currentState.apartment.co2Auto = {
