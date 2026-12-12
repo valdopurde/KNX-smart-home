@@ -64,7 +64,7 @@ java -jar target/knx-control.jar --demo --port 80
 | `--vallox-poll-seconds` | `VALLOX_POLL_SECONDS` | `60` | Vallox `READ_TABLES` poll interval (minimum 20s) |
 | `--shelly-url` | `SHELLY_PLUG_URL` | `http://192.168.0.190` | Shelly Plug S Gen3 base URL for Fireplace supervision |
 | `--co2-i2c-bus` | `CO2_I2C_BUS` | `1` | Sensirion SCD30 Linux I²C bus number (`/dev/i2c-<num>`) |
-| `--co2-poll-seconds` | `CO2_POLL_SECONDS` | `300` | SCD30 CO₂ poll interval in seconds (minimum 20s) |
+| `--co2-poll-seconds` | `CO2_POLL_SECONDS` | `60` | SCD30 CO₂ poll interval in seconds (minimum 20s) |
 | `--demo` | `KNX_DEMO` | `false` | Simulated KNX bus, BAOS gateway, Vallox, Shelly Plug, and SCD30 CO₂ |
 
 ## Deploy on Raspberry Pi 3 B

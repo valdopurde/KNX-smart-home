@@ -50,6 +50,7 @@ class AppConfigTest {
         assertEquals(Path.of("/opt/knx/my-secret.json"), cfg.secretFile());
         assertEquals(Path.of("/opt/knx/knx-state.json"), cfg.stateFile());
         assertEquals(80, cfg.httpPort());
+        assertEquals(60, cfg.co2PollSeconds());
 
         assertThrows(IllegalArgumentException.class,
                 () -> AppConfig.fromArgsAndEnv(new String[] { "--secret=" }));

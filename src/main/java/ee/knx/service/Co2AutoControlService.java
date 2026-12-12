@@ -13,7 +13,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Automatic Vallox Home/Boost mode control driven by 5-minute SCD30 CO₂ readings.
+ * Automatic Vallox Home/Boost mode control driven by 1-minute SCD30 CO₂ readings.
  *
  * <ul>
  *   <li>Entry: CO₂ &gt; 800 ppm (in Home or Away) switches Vallox to Boost for 27 min.</li>
@@ -204,7 +204,7 @@ public final class Co2AutoControlService {
     }
 
     /**
-     * Runs automatic Home/Boost evaluation on each 5-minute CO₂ sensor reading.
+     * Runs automatic Home/Boost evaluation on each 1-minute CO₂ sensor reading.
      *
      * @return {@code true} if Vallox mode/timer or Auto pause state changed
      */

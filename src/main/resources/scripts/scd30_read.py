@@ -188,7 +188,7 @@ def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
 def main():
     parser = argparse.ArgumentParser(description="Read a single CO2 measurement from Sensirion SCD30 over I2C")
     parser.add_argument("--bus", type=int, default=1, help="Linux I2C bus number (default: 1)")
-    parser.add_argument("--interval", type=int, default=300, help="SCD30 measurement interval in seconds (default: 300)")
+    parser.add_argument("--interval", type=int, default=60, help="SCD30 measurement interval in seconds (default: 60)")
     parser.add_argument("--init", action="store_true", help="Configure measurement interval and start periodic measurement")
     parser.add_argument("--timeout", type=float, default=None, help="Maximum seconds to wait for a valid reading")
     args = parser.parse_args()

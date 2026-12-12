@@ -213,7 +213,7 @@ public final class ApartmentController implements AutoCloseable {
                         ? new DemoCo2SensorClient()
                         : new Scd30SensorClient(
                                 config.co2I2cBus(),
-                                Scd30SensorClient.DEFAULT_MEASUREMENT_INTERVAL_SECONDS));
+                                config.co2PollSeconds()));
 
         this.stateStore = new StateStore(config.stateFile(), !config.demoMode());
         this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastStateImmediate);

@@ -27,7 +27,7 @@ public record AppConfig(
 ) {
     public static final String DEFAULT_SHELLY_PLUG_URL = "http://192.168.0.190";
     public static final int DEFAULT_CO2_I2C_BUS = Scd30SensorClient.DEFAULT_I2C_BUS;
-    public static final int DEFAULT_CO2_POLL_SECONDS = 300;
+    public static final int DEFAULT_CO2_POLL_SECONDS = 60;
 
     public AppConfig {
         knxHost = requireNonBlank(knxHost, "knxHost");
@@ -328,7 +328,7 @@ public record AppConfig(
                   --vallox-poll-seconds  Vallox poll interval, min 20s (default: 60, env: VALLOX_POLL_SECONDS)
                   --shelly-url <url>     Shelly Plug S Gen3 URL (default: http://192.168.0.190, env: SHELLY_PLUG_URL)
                   --co2-i2c-bus <num>    SCD30 Linux I2C bus number (default: 1, env: CO2_I2C_BUS)
-                  --co2-poll-seconds <s> SCD30 CO2 poll interval, min 20s (default: 300, env: CO2_POLL_SECONDS)
+                  --co2-poll-seconds <s> SCD30 CO2 poll interval, min 20s (default: 60, env: CO2_POLL_SECONDS)
                   --demo                 Run with simulated KNX bus & BAOS gateway (env: KNX_DEMO=true)
                   -h, --help             Show this help
                 """);
