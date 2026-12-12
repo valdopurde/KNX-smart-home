@@ -4,7 +4,7 @@ import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
 import { applyRoomTempLogUpdate } from "./schedule-data.js";
 import { initSettings, renderSettings } from "./settings.js";
-import { initTimers, renderTimers } from "./timers.js";
+import { initTimers, renderTimersFromState } from "./timers.js";
 import { renderGatewayInfo } from "./gateway-info.js";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./bus-monitor.js";
 
@@ -95,13 +95,7 @@ function renderState(nextState) {
   renderApartment(mergedState.apartment || {}, vallox, mergedState.mode);
   renderRooms(mergedState.rooms || []);
   renderScheduleChartFromState(mergedState);
-  renderTimers(
-    mergedState.timers || [],
-    mergedState.coolingTimers || [],
-    mergedState.valloxTempTimers || [],
-    mergedState.rooms || [],
-    mergedState.timerTargets || []
-  );
+  renderTimersFromState(mergedState);
   renderSettings(
     vallox,
     mergedState.apartment?.co2Auto || {},
@@ -135,6 +129,9 @@ const uiUpdate = initUiUpdateModal({
 initThemeAndTabs({
   onTabChange(tabName) {
     setLogsTabActive(tabName === "bus");
+    if (tabName === "timers" && state) {
+      renderTimersFromState(state);
+    }
   }
 });
 initFloatingTooltips();
@@ -216,6 +213,7 @@ refreshBtn.addEventListener("click", async () => {
 setInterval(() => {
   if (state && isTabVisible()) {
     renderScheduleChartFromState(state);
+    renderTimersFromState(state);
   }
 }, 60000);
 
@@ -332,6 +330,7 @@ async function refreshStateAfterWake() {
   invalidateScheduleChart();
   if (state) {
     renderScheduleChartFromState(state);
+    renderTimersFromState(state);
   }
   const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > SSE_WAKE_STALE_MS);
   const needsReconnect = !esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale;

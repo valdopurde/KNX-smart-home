@@ -1,4 +1,6 @@
-import { escapeHtml, resolveRoomColor } from "./ui.js";
+import { ALL_DAYS, DAY_LABELS, escapeHtml, resolveRoomColor } from "./ui.js";
+
+const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 export const COOLING_MIN_MINUTES = 1;
 export const COOLING_MAX_MINUTES = 59;
@@ -68,6 +70,77 @@ export function getTimerRoomInfo(timer, roomColorMap = null, fallbackIdx = null)
   };
 }
 
+export function timerTimeSeconds(timer) {
+  if (!timer || typeof timer.hour !== "number" || typeof timer.minute !== "number") {
+    return Number.POSITIVE_INFINITY;
+  }
+  const sec = typeof timer.second === "number" ? timer.second : 0;
+  return timer.hour * 3600 + timer.minute * 60 + sec;
+}
+
+function timerRunsOnDay(timer, dayKey) {
+  if (!Array.isArray(timer?.daysOfWeek) || timer.daysOfWeek.length === 0) {
+    return !timer?.kind || timer.kind === "baos";
+  }
+  return timer.daysOfWeek.some((d) => String(d).toLowerCase() === dayKey);
+}
+
+function formatHourMinute(hour, minute) {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+export function findNextTimerInGroup(timers, now = new Date()) {
+  if (!Array.isArray(timers) || !timers.length) return null;
+  const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const todayKey = JS_DAY_TO_KEY[safeNow.getDay()];
+  const todayAllIdx = ALL_DAYS.indexOf(todayKey);
+  if (todayAllIdx < 0) return null;
+
+  const nowMinutes = safeNow.getHours() * 60 + safeNow.getMinutes();
+  const nowFormatted = formatHourMinute(safeNow.getHours(), safeNow.getMinutes());
+
+  for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
+    const dayKey = ALL_DAYS[(todayAllIdx + dayOffset) % 7];
+    let bestMin = Number.POSITIVE_INFINITY;
+    let bestIndex = -1;
+    let matchingIndices = [];
+
+    for (let i = 0; i < timers.length; i++) {
+      const t = timers[i];
+      if (t?.enabled !== true) continue;
+      if (typeof t.hour !== "number" || typeof t.minute !== "number") continue;
+      if (!timerRunsOnDay(t, dayKey)) continue;
+
+      const timerMin = t.hour * 60 + t.minute;
+      if (dayOffset === 0 && timerMin <= nowMinutes) continue;
+      if (dayOffset === 7 && timerMin > nowMinutes) continue;
+
+      if (timerMin < bestMin) {
+        bestMin = timerMin;
+        bestIndex = i;
+        matchingIndices = [i];
+      } else if (timerMin === bestMin) {
+        matchingIndices.push(i);
+      }
+    }
+
+    if (bestIndex >= 0) {
+      const nextTimer = timers[bestIndex];
+      return {
+        insertBeforeIndex: bestIndex,
+        nextIndices: matchingIndices,
+        dayOffset,
+        dayKey,
+        nowMinutes,
+        nowFormatted,
+        nextTimeFormatted: nextTimer.timeFormatted || formatHourMinute(nextTimer.hour, nextTimer.minute),
+        nextDayLabel: dayOffset === 0 ? null : (dayOffset === 1 ? "Tomorrow" : DAY_LABELS[dayKey])
+      };
+    }
+  }
+  return null;
+}
+
 export function groupTimersByRoom(timers, roomColorMap = null) {
   const groups = [];
   const byKey = new Map();
@@ -87,6 +160,14 @@ export function groupTimersByRoom(timers, roomColorMap = null) {
       groups.push(group);
     }
     group.timers.push(t);
+  }
+  for (const group of groups) {
+    group.timers.sort((a, b) => {
+      const aSec = timerTimeSeconds(a);
+      const bSec = timerTimeSeconds(b);
+      if (aSec === bSec) return 0;
+      return aSec < bSec ? -1 : 1;
+    });
   }
   return groups;
 }

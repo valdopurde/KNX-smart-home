@@ -1,9 +1,13 @@
 import { apiPost } from "./api.js";
 import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, refreshActiveTooltip, toast } from "./ui.js";
-import { groupTimersByRoom, TIMER_KINDS } from "./timer-kinds.js";
+import { findNextTimerInGroup, groupTimersByRoom, TIMER_KINDS } from "./timer-kinds.js";
 import { initTimerModals, openDeleteTimerModal, openEditTimerModal } from "./timer-modal.js";
 
 let lastTimersJson = null;
+
+export function invalidateTimersView() {
+  lastTimersJson = null;
+}
 
 function renderDayChips(days) {
   const set = new Set(days.map((d) => String(d).toLowerCase()));
@@ -20,12 +24,36 @@ function renderDayChips(days) {
     .join("")}</div>`;
 }
 
+function buildNowIndicatorRow(group, nextInfo) {
+  const nowRow = document.createElement("tr");
+  nowRow.className = `timer-now-row ${group.colorClass}`;
+  nowRow.dataset.roomKey = group.key;
+  const nextLabel = nextInfo.nextDayLabel
+    ? `Next ${nextInfo.nextDayLabel}`
+    : "Next";
+  const ariaLabel = `Current time ${nextInfo.nowFormatted}, next timer ${nextLabel.toLowerCase()} at ${nextInfo.nextTimeFormatted}`;
+  nowRow.innerHTML = `
+    <td colspan="7">
+      <div class="timer-now-track" role="status" aria-label="${escapeHtml(ariaLabel)}">
+        <span class="timer-now-badge">
+          <span class="timer-now-dot" aria-hidden="true"></span>
+          <span class="timer-now-time mono">${escapeHtml(nextInfo.nowFormatted)}</span>
+          <span class="timer-now-sep" aria-hidden="true">·</span>
+          <span class="timer-now-next">${escapeHtml(nextLabel)} <span class="timer-now-arrow" aria-hidden="true">↓</span></span>
+        </span>
+      </div>
+    </td>
+  `;
+  return nowRow;
+}
+
 export function renderTimers(
   baosTimers,
   coolingTimers = [],
   valloxTempTimers = [],
   rooms = [],
-  timerTargets = []
+  timerTargets = [],
+  now = new Date()
 ) {
   const combined = [
     ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" })),
@@ -33,15 +61,19 @@ export function renderTimers(
     ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" }))
   ];
   const roomColorMap = buildRoomColorMap(rooms, timerTargets);
+  const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const nowSig = `${safeNow.getFullYear()}-${safeNow.getMonth()}-${safeNow.getDate()}-${safeNow.getHours()}:${safeNow.getMinutes()}`;
 
   const serialized = JSON.stringify({
     combined,
-    roomOrder: [...roomColorMap.keys()]
+    roomOrder: [...roomColorMap.keys()],
+    nowSig
   });
   if (serialized === lastTimersJson) return;
   lastTimersJson = serialized;
 
   const tbody = $("timers-table-body");
+  if (!tbody) return;
   tbody.innerHTML = "";
   if (!combined.length) {
     tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted)">No timers configured yet. Click "+ Add Timer" to create one.</td></tr>`;
@@ -65,13 +97,22 @@ export function renderTimers(
     `;
     tbody.appendChild(groupRow);
 
+    const nextInfo = findNextTimerInGroup(group.timers, safeNow);
+    const nextIndexSet = new Set(nextInfo ? nextInfo.nextIndices : []);
+
     group.timers.forEach((t, idx) => {
+      if (nextInfo && idx === nextInfo.insertBeforeIndex) {
+        tbody.appendChild(buildNowIndicatorRow(group, nextInfo));
+      }
+
       const kindCfg = TIMER_KINDS[t.kind] || TIMER_KINDS.baos;
       const tr = document.createElement("tr");
       tr.className = `timer-row ${group.colorClass}`;
       tr.dataset.roomKey = group.key;
       if (idx === group.timers.length - 1) tr.classList.add("timer-row-group-end");
       if (!t.enabled) tr.classList.add("timer-row-disabled");
+      if (nextInfo && idx === nextInfo.insertBeforeIndex - 1) tr.classList.add("timer-row-before-now");
+      if (nextIndexSet.has(idx)) tr.classList.add("timer-row-next");
 
       const targetLabel = kindCfg.formatTargetLabel(t);
       const badgeHtml = kindCfg.badgeHtml(t);
@@ -128,6 +169,18 @@ export function renderTimers(
     });
   }
   refreshActiveTooltip();
+}
+
+export function renderTimersFromState(st, now = new Date()) {
+  if (!st) return;
+  renderTimers(
+    st.timers || [],
+    st.coolingTimers || [],
+    st.valloxTempTimers || [],
+    st.rooms || [],
+    st.timerTargets || [],
+    now
+  );
 }
 
 export function initTimers(getState) {
