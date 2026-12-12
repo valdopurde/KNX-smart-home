@@ -1,5 +1,5 @@
 import { apiPost } from "./api.js";
-import { $, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+import { $, activateTab, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
 
 const STEPPER_DEBOUNCE_MS = 700;
 const COMMIT_GRACE_MS = 1200;
@@ -107,6 +107,10 @@ function renderVentActionBtn(btn, { isRunning, isPressableWhileRunning = false, 
 
 export function initDashboard(getState) {
   getStateRef = getState;
+
+  $("btn-banner-vallox-info")?.addEventListener("click", () => {
+    activateTab("baos");
+  });
 
   $("btn-vent-home").addEventListener("click", () => setVentilationMode(true));
   $("btn-vent-away").addEventListener("click", () => setVentilationMode(false));
@@ -229,13 +233,64 @@ function formatAutoCo2Tooltip(co2Auto) {
   return "Auto CO₂ active: Boost > 800 ppm (27 min), extend +25 min below 5 min if ≥ 760 ppm, Home < 760 ppm";
 }
 
-export function renderApartment(apt, vallox) {
+export function formatValloxBanners(vallox = {}, mode = "live", valloxOnline = true) {
+  const data = vallox && typeof vallox === "object" ? vallox : {};
+  const online = Boolean(valloxOnline);
+  const isDemo = mode === "demo";
+  const showFault = online && Boolean(data.hasActiveFault);
+  const showFilter = isDemo || (online && Boolean(data.filterChangeDue));
+  const nextDate = typeof data.filterNextChangeDate === "string" && data.filterNextChangeDate.trim()
+    ? data.filterNextChangeDate.trim()
+    : null;
+  const filterDescription = nextDate
+    ? `Filter change date (${nextDate}) has passed. Please replace the ventilation filters.`
+    : "The filter change date has passed. Please replace the ventilation filters.";
+  const faultDescription = "A ventilation unit fault is active. See Fault Diagnostics in the Info tab for details.";
+  return {
+    showFault,
+    showFilter,
+    showContainer: showFault || showFilter,
+    faultDescription,
+    filterDescription
+  };
+}
+
+function renderValloxBanners(vallox, mode, valloxOnline) {
+  const container = $("home-alert-banners");
+  const faultBanner = $("banner-vallox-fault");
+  const filterBanner = $("banner-vallox-filter");
+  if (!container && !faultBanner && !filterBanner) return;
+
+  const info = formatValloxBanners(vallox, mode, valloxOnline);
+  if (faultBanner) {
+    faultBanner.classList.toggle("hidden", !info.showFault);
+    const faultDesc = $("banner-vallox-fault-desc");
+    if (faultDesc) {
+      faultDesc.textContent = info.faultDescription;
+    }
+  }
+  if (filterBanner) {
+    filterBanner.classList.toggle("hidden", !info.showFilter);
+    const filterDesc = $("banner-vallox-filter-desc");
+    if (filterDesc) {
+      filterDesc.textContent = info.filterDescription;
+    }
+  }
+  if (container) {
+    container.classList.toggle("hidden", !info.showContainer);
+  }
+}
+
+export function renderApartment(apt, vallox, mode) {
   if (apt.title) {
     $("app-title").textContent = apt.title;
     document.title = apt.title;
   }
 
-  const valloxOnline = isValloxConnected(apt, vallox);
+  const resolvedVallox = vallox !== undefined ? vallox : getStateRef()?.connections?.vallox;
+  const resolvedMode = mode !== undefined ? mode : getStateRef()?.mode;
+  const valloxOnline = isValloxConnected(apt, resolvedVallox);
+  renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline);
 
   const cooling = apt.cooling || {
     state: "DISABLED",

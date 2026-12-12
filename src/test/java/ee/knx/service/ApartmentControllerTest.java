@@ -842,4 +842,51 @@ class ApartmentControllerTest {
             }
         }
     }
+
+    @Test
+    void snapshotIncludesValloxFilterReminderAndFaultDiagnostics() {
+        ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        vallox.setLimpMode(true);
+        vallox.setFaults(List.of(new ee.knx.vallox.ValloxProtocol.ValloxFault(
+                0, 2, ee.knx.vallox.ValloxProtocol.FAULT_SEVERITY_SEVERE,
+                java.time.LocalDate.of(2026, 12, 10),
+                java.time.LocalDate.of(2026, 12, 12),
+                4,
+                ee.knx.vallox.ValloxProtocol.FAULT_STATUS_ACTIVE
+        )));
+
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse, vallox)) {
+            ctrl.start();
+            Map<String, Object> snap = ctrl.snapshot();
+            assertEquals("demo", snap.get("mode"));
+            Map<String, Object> conn = Json.asObject(snap.get("connections"));
+            Map<String, Object> vx = Json.asObject(conn.get("vallox"));
+
+            assertEquals(Boolean.TRUE, vx.get("filterChangeDue"));
+            assertNotNull(vx.get("filterChangedDate"));
+            assertNotNull(vx.get("filterNextChangeDate"));
+            assertEquals(0, Json.asInt(vx.get("remainingFilterDays")));
+            assertEquals(Boolean.TRUE, vx.get("limpMode"));
+            assertEquals(Boolean.TRUE, vx.get("hasActiveFault"));
+            assertEquals(1, Json.asInt(vx.get("activeFaultCount")));
+            assertEquals(1, Json.asInt(vx.get("totalFaultCount")));
+
+            List<Object> faults = Json.asList(vx.get("faults"));
+            assertEquals(1, faults.size());
+            Map<String, Object> f0 = Json.asObject(faults.get(0));
+            assertEquals(2, Json.asInt(f0.get("code")));
+            assertEquals("Supply air fan", f0.get("message"));
+            assertEquals("Severe", f0.get("severityLabel"));
+            assertEquals("Active", f0.get("statusLabel"));
+            assertEquals(Boolean.TRUE, f0.get("active"));
+            assertEquals(4, Json.asInt(f0.get("count")));
+            assertEquals("2026-12-10", f0.get("firstDate"));
+            assertEquals("2026-12-12", f0.get("lastDate"));
+        }
+    }
 }

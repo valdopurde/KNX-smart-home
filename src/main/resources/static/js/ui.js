@@ -110,12 +110,33 @@ function writeStorage(key, val) {
 }
 
 let activeTabName = "dashboard";
+let tabChangeCallback = null;
 
 export function getActiveTab() {
   return activeTabName;
 }
 
+export function activateTab(nextTab) {
+  if (!nextTab) return;
+  const targetPanel = $("tab-" + nextTab);
+  const targetBtn = document.querySelector(`.tab[data-tab="${nextTab}"]`);
+  if (!targetPanel || !targetBtn) return;
+  document.querySelectorAll(".tab").forEach((b) => {
+    b.classList.remove("active");
+    b.setAttribute("aria-selected", "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  targetBtn.classList.add("active");
+  targetBtn.setAttribute("aria-selected", "true");
+  targetPanel.classList.add("active");
+  if (nextTab !== activeTabName) {
+    activeTabName = nextTab;
+    tabChangeCallback?.(nextTab);
+  }
+}
+
 export function initThemeAndTabs({ onTabChange } = {}) {
+  tabChangeCallback = onTabChange || null;
   const savedTheme = readStorage("knx-theme", "dark");
   document.documentElement.setAttribute("data-theme", savedTheme);
 
@@ -132,19 +153,7 @@ export function initThemeAndTabs({ onTabChange } = {}) {
 
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const nextTab = btn.dataset.tab;
-      document.querySelectorAll(".tab").forEach((b) => {
-        b.classList.remove("active");
-        b.setAttribute("aria-selected", "false");
-      });
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      btn.setAttribute("aria-selected", "true");
-      $("tab-" + nextTab).classList.add("active");
-      if (nextTab !== activeTabName) {
-        activeTabName = nextTab;
-        onTabChange?.(nextTab);
-      }
+      activateTab(btn.dataset.tab);
     });
   });
 }

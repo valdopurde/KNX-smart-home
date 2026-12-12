@@ -263,6 +263,19 @@ public final class SnapshotBuilder {
                 vallox.put("extraTargetTempC", vd.extraTargetTempC());
                 vallox.put("extraExtractFanPct", vd.extraExtractFanPct());
                 vallox.put("extraSupplyFanPct", vd.extraSupplyFanPct());
+                vallox.put("remainingFilterDays", vd.remainingFilterDays());
+                vallox.put("filterChangeIntervalDays", vd.filterChangeIntervalDays());
+                vallox.put("filterReminderEnabled", vd.isFilterReminderEnabled());
+                vallox.put("filterChangedDate",
+                        vd.filterChangedDate() != null ? vd.filterChangedDate().toString() : null);
+                vallox.put("filterNextChangeDate",
+                        vd.filterNextChangeDate() != null ? vd.filterNextChangeDate().toString() : null);
+                vallox.put("filterChangeDue", vd.isFilterChangeDue());
+                vallox.put("limpMode", vd.limpMode());
+                vallox.put("totalFaultCount", vd.totalFaultCount());
+                vallox.put("activeFaultCount", vd.activeFaultCount());
+                vallox.put("hasActiveFault", vd.hasActiveFault());
+                vallox.put("faults", buildValloxFaults(vd.faults()));
                 vallox.put("updatedAt", vd.updatedAt() != null ? vd.updatedAt().toString() : null);
             }
         } else {
@@ -327,6 +340,31 @@ public final class SnapshotBuilder {
         connections.put("shelly", shelly);
         connections.put("co2", co2);
         return connections;
+    }
+
+    private static List<Map<String, Object>> buildValloxFaults(List<ValloxProtocol.ValloxFault> faults) {
+        if (faults == null || faults.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> list = new ArrayList<>(faults.size());
+        for (ValloxProtocol.ValloxFault f : faults) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("slot", f.slot());
+            m.put("code", f.code());
+            m.put("message", f.message());
+            m.put("severity", f.severity());
+            m.put("severityLabel", f.severityLabel());
+            m.put("severe", f.isSevere());
+            m.put("status", f.status());
+            m.put("statusLabel", f.statusLabel());
+            m.put("active", f.isActive());
+            m.put("solved", f.isSolved());
+            m.put("count", f.count());
+            m.put("firstDate", f.firstDate() != null ? f.firstDate().toString() : null);
+            m.put("lastDate", f.lastDate() != null ? f.lastDate().toString() : null);
+            list.add(m);
+        }
+        return list;
     }
 
     private Map<String, Object> buildServer(int activeClients) {

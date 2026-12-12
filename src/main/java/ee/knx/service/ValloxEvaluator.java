@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Pure stateless rules for Vallox Cooling, Boost, and Fireplace status evaluation,
@@ -344,7 +345,15 @@ final class ValloxEvaluator {
                 || Double.compare(a.awayTargetTempC(), b.awayTargetTempC()) != 0
                 || Double.compare(a.boostTargetTempC(), b.boostTargetTempC()) != 0
                 || Double.compare(a.extraTargetTempC(), b.extraTargetTempC()) != 0
-                || a.rhPct() != b.rhPct();
+                || a.rhPct() != b.rhPct()
+                || a.remainingFilterDays() != b.remainingFilterDays()
+                || a.filterChangeIntervalDays() != b.filterChangeIntervalDays()
+                || a.filterReminderDisabled() != b.filterReminderDisabled()
+                || !Objects.equals(a.filterChangedDate(), b.filterChangedDate())
+                || a.isFilterChangeDue() != b.isFilterChangeDue()
+                || a.limpMode() != b.limpMode()
+                || a.totalFaultCount() != b.totalFaultCount()
+                || !Objects.equals(a.faults(), b.faults());
     }
 
     private static int validateFanPct(String label, int pct, int min, int max) {

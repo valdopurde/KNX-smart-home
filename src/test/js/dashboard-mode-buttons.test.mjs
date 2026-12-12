@@ -91,6 +91,14 @@ function createFakeEl(tagName = "div") {
 
 const byId = new Map([
   ["app-title", createFakeEl("h1")],
+  ["home-alert-banners", createFakeEl("div")],
+  ["banner-vallox-fault", createFakeEl("div")],
+  ["banner-vallox-fault-desc", createFakeEl("div")],
+  ["btn-banner-vallox-info", createFakeEl("button")],
+  ["banner-vallox-filter", createFakeEl("div")],
+  ["banner-vallox-filter-desc", createFakeEl("div")],
+  ["tab-dashboard", createFakeEl("section")],
+  ["tab-baos", createFakeEl("section")],
   ["vent-card", createFakeEl("div")],
   ["vent-auto-pill", createFakeEl("span")],
   ["vent-heating-pill", createFakeEl("span")],
@@ -104,14 +112,28 @@ const byId = new Map([
   ["toast-container", createFakeEl("div")]
 ]);
 
+const tabBtns = [
+  Object.assign(createFakeEl("button"), { dataset: { tab: "dashboard" } }),
+  Object.assign(createFakeEl("button"), { dataset: { tab: "baos" } })
+];
+
 globalThis.document = {
   title: "",
   getElementById(id) { return byId.get(id) || null; },
   createElement(tag) { return createFakeEl(tag); },
+  querySelectorAll(selector) {
+    if (selector === ".tab") return tabBtns;
+    if (selector === ".tab-panel") return [byId.get("tab-dashboard"), byId.get("tab-baos")];
+    return [];
+  },
   querySelector(selector) {
     const roomMatch = selector.match(/^\.room-card\[data-room="(.+)"\]$/);
     if (roomMatch) {
       return byId.get("rooms-grid").querySelector(`[data-room="${roomMatch[1]}"]`);
+    }
+    const tabMatch = selector.match(/^\.tab\[data-tab="(.+)"\]$/);
+    if (tabMatch) {
+      return tabBtns.find((b) => b.dataset.tab === tabMatch[1]) || null;
     }
     return null;
   }
@@ -133,7 +155,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { formatValloxBanners, initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
@@ -407,5 +429,67 @@ describe("Home view Home and Away buttons", () => {
     await byId.get("btn-vent-home").click();
     assert.equal(fetchCalls.length, 1);
     assert.deepEqual(fetchCalls[0].body, { home: true });
+  });
+
+  it("shows Filter Reminder banner when due or in demo mode, and generic Fault banner when Vallox has an active fault", async () => {
+    const container = byId.get("home-alert-banners");
+    const faultBanner = byId.get("banner-vallox-fault");
+    const faultDesc = byId.get("banner-vallox-fault-desc");
+    const filterBanner = byId.get("banner-vallox-filter");
+    const filterDesc = byId.get("banner-vallox-filter-desc");
+
+    // 1. Live mode, healthy Vallox, filter not due -> both banners hidden
+    renderApartment(
+      currentState.apartment,
+      { connected: true, filterChangeDue: false, filterNextChangeDate: "2027-02-07", hasActiveFault: false },
+      "live"
+    );
+    assert.equal(container.classList.contains("hidden"), true);
+    assert.equal(faultBanner.classList.contains("hidden"), true);
+    assert.equal(filterBanner.classList.contains("hidden"), true);
+
+    // 2. Demo mode -> Filter Reminder banner is ALWAYS shown even if filterChangeDue is false
+    renderApartment(
+      currentState.apartment,
+      { connected: true, filterChangeDue: false, filterNextChangeDate: "2026-11-27", hasActiveFault: false },
+      "demo"
+    );
+    assert.equal(container.classList.contains("hidden"), false);
+    assert.equal(filterBanner.classList.contains("hidden"), false);
+    assert.equal(faultBanner.classList.contains("hidden"), true);
+    assert.match(filterDesc.textContent, /2026-11-27/);
+
+    // 3. Live mode, filter due AND active fault -> both banners shown; fault banner stays generic
+    renderApartment(
+      currentState.apartment,
+      {
+        connected: true,
+        filterChangeDue: true,
+        filterNextChangeDate: "2026-11-01",
+        hasActiveFault: true,
+        faults: [{ code: 1, message: "Extract air fan", active: true }]
+      },
+      "live"
+    );
+    assert.equal(container.classList.contains("hidden"), false);
+    assert.equal(filterBanner.classList.contains("hidden"), false);
+    assert.equal(faultBanner.classList.contains("hidden"), false);
+    assert.match(faultDesc.textContent, /Info tab/);
+    assert.doesNotMatch(faultDesc.textContent, /Extract air fan/);
+
+    // Clicking View Info navigates to the Info (baos) tab
+    await byId.get("btn-banner-vallox-info").click();
+    assert.equal(byId.get("tab-baos").classList.contains("active"), true);
+    assert.equal(tabBtns[1].classList.contains("active"), true);
+
+    // 4. Live mode while Vallox is offline -> banners hidden
+    const offlineBanner = formatValloxBanners(
+      { connected: false, filterChangeDue: true, hasActiveFault: true },
+      "live",
+      false
+    );
+    assert.equal(offlineBanner.showFilter, false);
+    assert.equal(offlineBanner.showFault, false);
+    assert.equal(offlineBanner.showContainer, false);
   });
 });

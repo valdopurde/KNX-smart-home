@@ -334,11 +334,20 @@ final class ValloxGatewayService {
                         ? (" · Fp=" + (d.isFireplaceIndefinite() ? "∞" : d.fireplaceTimerMinutes() + "m"))
                         : "");
         String heaterStr = d.isHeaterOn() ? ("ON(" + d.estimatedHeaterWatts() + "W)") : "off";
-        String details = String.format(Locale.ROOT,
+        StringBuilder details = new StringBuilder(String.format(Locale.ROOT,
                 "fan=%d%% heater=%s out=%.1f°C cell=%.1f°C sup=%.1f°C ext=%.1f°C rh=%d%%",
                 d.fanSpeedPct(), heaterStr,
-                d.outdoorAirTempC(), d.supplyCellAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct());
-        recordEvent("RX", "READ_TABLES", summary, details);
+                d.outdoorAirTempC(), d.supplyCellAirTempC(), d.supplyAirTempC(), d.extractAirTempC(), d.rhPct()));
+        if (d.isFilterChangeDue()) {
+            details.append(" filter=DUE");
+        }
+        if (d.hasActiveFault()) {
+            details.append(" faults=").append(d.activeFaultCount());
+            if (d.limpMode()) {
+                details.append("(LIMP)");
+            }
+        }
+        recordEvent("RX", "READ_TABLES", summary, details.toString());
     }
 
     void recordEvent(String kind, String command, String summary, String details) {

@@ -9,8 +9,10 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -369,6 +371,43 @@ class ValloxServiceTest {
                     "Reconnecting while room is heating must stop Cooling immediately");
             assertEquals(ValloxProtocol.STATE_AWAY, delegate.readTables().state(),
                     "Safety stop after reconnect must restore the Home/Away profile selected while offline");
+        }
+    }
+
+    @Test
+    void pollQuietlyBroadcastsFilterReminderAndFaultDiagnosticsChanges() {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        vallox.setFilterState(LocalDate.of(2026, 11, 9), 90, 57, ValloxProtocol.FILTER_REMINDER_ENABLED);
+        vallox.setDeviceDate(LocalDate.of(2026, 12, 12));
+        AtomicInteger changes = new AtomicInteger(0);
+
+        try (ValloxService svc = new ValloxService(vallox, states, Map.of(), changes::incrementAndGet)) {
+            svc.pollQuietly();
+            int afterInitial = changes.get();
+            assertFalse(svc.latestData().isFilterChangeDue());
+            assertFalse(svc.latestData().hasActiveFault());
+
+            // Unchanged poll does not trigger state change
+            svc.pollQuietly();
+            assertEquals(afterInitial, changes.get());
+
+            // Filter becomes due -> triggers broadcast
+            vallox.setFilterState(LocalDate.of(2026, 6, 1), 90, 0, ValloxProtocol.FILTER_REMINDER_ENABLED);
+            svc.pollQuietly();
+            assertTrue(svc.latestData().isFilterChangeDue());
+            assertEquals(afterInitial + 1, changes.get());
+
+            // Active fault appears -> triggers broadcast
+            vallox.setFaults(List.of(new ValloxProtocol.ValloxFault(
+                    0, 1, ValloxProtocol.FAULT_SEVERITY_SEVERE,
+                    LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 12),
+                    1, ValloxProtocol.FAULT_STATUS_ACTIVE
+            )));
+            svc.pollQuietly();
+            assertTrue(svc.latestData().hasActiveFault());
+            assertEquals(1, svc.latestData().activeFaultCount());
+            assertEquals(afterInitial + 2, changes.get());
         }
     }
 }

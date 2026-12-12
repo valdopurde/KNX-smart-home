@@ -92,7 +92,7 @@ function renderState(nextState) {
   $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
 
-  renderApartment(mergedState.apartment || {}, vallox);
+  renderApartment(mergedState.apartment || {}, vallox, mergedState.mode);
   renderRooms(mergedState.rooms || []);
   renderScheduleChartFromState(mergedState);
   renderTimers(
@@ -173,7 +173,7 @@ initSettings(getState, (updatedValloxFields) => {
     ...state,
     apartment: nextApartment
   };
-  renderApartment(nextApartment, state.connections?.vallox);
+  renderApartment(nextApartment, state.connections?.vallox, state.mode);
   renderSettings(
     state.connections?.vallox || {},
     updatedCo2Auto,

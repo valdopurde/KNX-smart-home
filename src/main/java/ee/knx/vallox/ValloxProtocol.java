@@ -3,7 +3,11 @@ package ee.knx.vallox;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -34,6 +38,11 @@ public final class ValloxProtocol {
     public static final int A_CYC_FIREPLACE_TIMER = 4613;
     public static final int A_CYC_EXTRA_TIMER = 4614;
     public static final int A_CYC_CELL_STATE = 4616; // 0=Heat recovery, 1=Cool recovery, 2=Bypass, 3=Defrosting
+    public static final int A_CYC_REMAINING_TIME_FOR_FILTER = 4620; // Remaining days until filter change reminder
+    public static final int A_CYC_LIMP_MODE = 4621; // 0=normal, >0=critical fault / limp mode
+    public static final int A_CYC_DAY = 4851;
+    public static final int A_CYC_MONTH = 4852;
+    public static final int A_CYC_YEAR = 4853; // Two-digit year (years since 2000)
     public static final int A_CYC_IO_HEATER = 4868; // g_cyclone_output: live post-heater output state (0=off, >0=on)
 
     public static final int A_CYC_FIREPLACE_EXTR_FAN = 20487;
@@ -43,12 +52,32 @@ public final class ValloxProtocol {
     public static final int A_CYC_EXTRA_SUPP_FAN = 20495;
     public static final int A_CYC_AWAY_SPEED_SETTING = 20501;
     public static final int A_CYC_AWAY_AIR_TEMP_TARGET = 20502;
+    public static final int A_CYC_FILTER_REMINDER_DISABLED = 20503; // 0=on, 1=off, 2=auto reset
     public static final int A_CYC_HOME_SPEED_SETTING = 20507;
     public static final int A_CYC_HOME_AIR_TEMP_TARGET = 20508;
     public static final int A_CYC_BOOST_SPEED_SETTING = 20513;
     public static final int A_CYC_BOOST_AIR_TEMP_TARGET = 20514;
+    public static final int A_CYC_FILTER_CHANGE_INTERVAL = 20537; // Filter reminder interval in days (e.g. 90, 180)
     public static final int A_CYC_FIREPLACE_TIME = 20545;
+    public static final int A_CYC_FILTER_CHANGED_DAY = 20546;
+    public static final int A_CYC_FILTER_CHANGED_MONTH = 20547;
+    public static final int A_CYC_FILTER_CHANGED_YEAR = 20548; // Two-digit year (years since 2000)
     public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
+
+    public static final int A_CYC_TOTAL_FAULT_COUNT = 36865; // Number of stored fault entries (0..33)
+    public static final int A_CYC_FAULT_CODE = 36866; // Start of 33 fault slots x 6 registers (36866..37063)
+
+    public static final int MAX_FAULT_SLOTS = 33;
+    public static final int FAULT_SLOT_WORDS = 6;
+
+    public static final int FILTER_REMINDER_ENABLED = 0;
+    public static final int FILTER_REMINDER_DISABLED = 1;
+    public static final int FILTER_REMINDER_AUTO_RESET = 2;
+
+    public static final int FAULT_SEVERITY_SEVERE = 1;
+    public static final int FAULT_STATUS_INACTIVE = 0;
+    public static final int FAULT_STATUS_ACTIVE = 1;
+    public static final int FAULT_STATUS_SOLVED = 2;
 
     public static final int TIMER_INDEFINITE = 65535;
     public static final double MIN_TARGET_TEMP_C = 5.0;
@@ -84,6 +113,40 @@ public final class ValloxProtocol {
             {40960, 41128, 497}
     };
 
+    public record ValloxFault(
+            int slot,
+            int code,
+            int severity,
+            LocalDate firstDate,
+            LocalDate lastDate,
+            int count,
+            int status
+    ) {
+        public boolean isActive() {
+            return status == FAULT_STATUS_ACTIVE;
+        }
+
+        public boolean isSolved() {
+            return status == FAULT_STATUS_SOLVED;
+        }
+
+        public boolean isSevere() {
+            return severity == FAULT_SEVERITY_SEVERE;
+        }
+
+        public String message() {
+            return ValloxProtocol.faultCodeLabel(code);
+        }
+
+        public String severityLabel() {
+            return ValloxProtocol.faultSeverityLabel(severity);
+        }
+
+        public String statusLabel() {
+            return ValloxProtocol.faultStatusLabel(status);
+        }
+    }
+
     public record ValloxData(
             int state,
             int extraTimerMinutes,
@@ -111,8 +174,65 @@ public final class ValloxProtocol {
             int fireplaceSupplyFanPct,
             int fireplaceTimeMinutes,
             int ioHeater,
+            int remainingFilterDays,
+            int filterChangeIntervalDays,
+            int filterReminderDisabled,
+            LocalDate filterChangedDate,
+            LocalDate deviceDate,
+            boolean limpMode,
+            int totalFaultCount,
+            List<ValloxFault> faults,
             Instant updatedAt
     ) {
+        public ValloxData {
+            faults = faults != null ? List.copyOf(faults) : List.of();
+        }
+
+        public LocalDate filterNextChangeDate() {
+            if (filterChangedDate == null || filterChangeIntervalDays <= 0) {
+                return null;
+            }
+            return filterChangedDate.plusDays(filterChangeIntervalDays);
+        }
+
+        public boolean isFilterReminderEnabled() {
+            return filterReminderDisabled != FILTER_REMINDER_DISABLED;
+        }
+
+        public boolean isFilterChangeDue() {
+            LocalDate ref = (deviceDate != null && deviceDate.getYear() >= 2020)
+                    ? deviceDate
+                    : LocalDate.now();
+            return isFilterChangeDue(ref);
+        }
+
+        public boolean isFilterChangeDue(LocalDate referenceDate) {
+            if (!isFilterReminderEnabled()) {
+                return false;
+            }
+            LocalDate nextDate = filterNextChangeDate();
+            if (nextDate == null) {
+                return false;
+            }
+            if (remainingFilterDays <= 0) {
+                return true;
+            }
+            return referenceDate != null && !referenceDate.isBefore(nextDate);
+        }
+
+        public int activeFaultCount() {
+            int count = 0;
+            for (ValloxFault f : faults) {
+                if (f.isActive()) {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        public boolean hasActiveFault() {
+            return limpMode || activeFaultCount() > 0;
+        }
         public String cellStateLabel() {
             return ValloxProtocol.cellStateName(cellState);
         }
@@ -278,6 +398,32 @@ public final class ValloxProtocol {
         }
 
         int extraTimer = readReg(words, A_CYC_EXTRA_TIMER);
+        LocalDate filterChangedDate = decodeYmdDate(
+                readReg(words, A_CYC_FILTER_CHANGED_YEAR),
+                readReg(words, A_CYC_FILTER_CHANGED_MONTH),
+                readReg(words, A_CYC_FILTER_CHANGED_DAY)
+        );
+        LocalDate deviceDate = decodeYmdDate(
+                readReg(words, A_CYC_YEAR),
+                readReg(words, A_CYC_MONTH),
+                readReg(words, A_CYC_DAY)
+        );
+        int totalFaultCount = readReg(words, A_CYC_TOTAL_FAULT_COUNT);
+        int faultSlots = Math.min(totalFaultCount, MAX_FAULT_SLOTS);
+        List<ValloxFault> faults = new ArrayList<>(faultSlots);
+        for (int i = 0; i < faultSlots; i++) {
+            int base = A_CYC_FAULT_CODE + i * FAULT_SLOT_WORDS;
+            int code = readReg(words, base);
+            if (code <= 0 || code == 0xFFFF) {
+                continue;
+            }
+            int severity = readReg(words, base + 1);
+            LocalDate firstDate = decodeFaultDate(readReg(words, base + 2));
+            LocalDate lastDate = decodeFaultDate(readReg(words, base + 3));
+            int count = readReg(words, base + 4);
+            int status = readReg(words, base + 5);
+            faults.add(new ValloxFault(i, code, severity, firstDate, lastDate, count, status));
+        }
 
         return new ValloxData(
                 readReg(words, A_CYC_STATE),
@@ -306,6 +452,14 @@ public final class ValloxProtocol {
                 readReg(words, A_CYC_FIREPLACE_SUPP_FAN),
                 readReg(words, A_CYC_FIREPLACE_TIME),
                 readReg(words, A_CYC_IO_HEATER),
+                readReg(words, A_CYC_REMAINING_TIME_FOR_FILTER),
+                readReg(words, A_CYC_FILTER_CHANGE_INTERVAL),
+                readReg(words, A_CYC_FILTER_REMINDER_DISABLED),
+                filterChangedDate,
+                deviceDate,
+                readReg(words, A_CYC_LIMP_MODE) != 0,
+                totalFaultCount,
+                faults,
                 Instant.now()
         );
     }
@@ -387,6 +541,89 @@ public final class ValloxProtocol {
             case CELL_DEFROSTING -> "Defrosting";
             default -> "State " + cellState;
         };
+    }
+
+    public static String faultCodeLabel(int code) {
+        return switch (code) {
+            case 1 -> "Extract air fan";
+            case 2 -> "Supply air fan";
+            case 3 -> "HR cell frozen";
+            case 4 -> "Temp. sensor 1";
+            case 5 -> "Temp. sensor 2";
+            case 6 -> "Temp. sensor 3";
+            case 7 -> "Temp. sensor 4";
+            case 8 -> "Temp. sensor 5";
+            case 9 -> "Filters dirty";
+            case 10 -> "External sensor";
+            case 11 -> "Post-heater";
+            case 12 -> "Water radiator freeze protection";
+            case 13 -> "Duct temperature sensor module 1";
+            case 14 -> "STB 2 module 1";
+            case 15 -> "Duct temperature sensor module 2";
+            case 16 -> "STB 2 module 2";
+            case 17 -> "STB 1 module 1";
+            case 18 -> "STB 1 module 2";
+            case 19 -> "Water temperature sensor module 1";
+            case 20 -> "Water temperature sensor module 2";
+            case 21 -> "Water temperature module 1";
+            case 22 -> "Water temperature module 2";
+            case 23 -> "Low supply air temperature";
+            default -> "Fault code " + code;
+        };
+    }
+
+    public static String faultSeverityLabel(int severity) {
+        return switch (severity) {
+            case FAULT_SEVERITY_SEVERE -> "Severe";
+            case 2, 3 -> "Mild";
+            default -> "Severity " + severity;
+        };
+    }
+
+    public static String faultStatusLabel(int status) {
+        return switch (status) {
+            case FAULT_STATUS_INACTIVE -> "Not active";
+            case FAULT_STATUS_ACTIVE -> "Active";
+            case FAULT_STATUS_SOLVED -> "Solved";
+            default -> "Status " + status;
+        };
+    }
+
+    public static LocalDate decodeFaultDate(int raw) {
+        if (raw <= 0 || raw == 0xFFFF) {
+            return null;
+        }
+        int day = raw & 0x1F;
+        int month = (raw >> 5) & 0x0F;
+        int year = 2000 + ((raw >> 9) & 0x7F);
+        if (month < 1 || month > 12 || day < 1 || day > 31) {
+            return null;
+        }
+        try {
+            return LocalDate.of(year, month, day);
+        } catch (DateTimeException ignored) {
+            return null;
+        }
+    }
+
+    public static int encodeFaultDate(LocalDate date) {
+        if (date == null) {
+            return 0;
+        }
+        int yearOffset = Math.max(0, Math.min(127, date.getYear() - 2000));
+        return (yearOffset << 9) | (date.getMonthValue() << 5) | date.getDayOfMonth();
+    }
+
+    public static LocalDate decodeYmdDate(int yearRaw, int month, int day) {
+        if (month < 1 || month > 12 || day < 1 || day > 31) {
+            return null;
+        }
+        int year = yearRaw < 100 ? (2000 + yearRaw) : yearRaw;
+        try {
+            return LocalDate.of(year, month, day);
+        } catch (DateTimeException ignored) {
+            return null;
+        }
     }
 
     private static int readReg(int[] words, int addr) {

@@ -3,6 +3,7 @@ import { $, escapeHtml, refreshActiveTooltip, setPill } from "./ui.js";
 let lastGatewayInfoSig = null;
 let lastTunnelInfoHtml = null;
 let lastValloxGeneralHtml = null;
+let lastValloxFaultsHtml = null;
 let lastCostChartHtml = null;
 
 // Estimated floor heating cost coefficient (€ per active room-minute):
@@ -206,6 +207,162 @@ export function formatValloxHeatExchangerEfficiency(vallox = {}) {
     supplyEfficiencyPct,
     exhaustEfficiencyPct
   };
+}
+
+export function formatValloxFilterDisplay(vallox = {}) {
+  const data = vallox && typeof vallox === "object" ? vallox : {};
+  const changedDate = typeof data.filterChangedDate === "string" && data.filterChangedDate.trim()
+    ? data.filterChangedDate.trim()
+    : null;
+  const nextDate = typeof data.filterNextChangeDate === "string" && data.filterNextChangeDate.trim()
+    ? data.filterNextChangeDate.trim()
+    : null;
+  const intervalDays = typeof data.filterChangeIntervalDays === "number" && data.filterChangeIntervalDays > 0
+    ? data.filterChangeIntervalDays
+    : null;
+  const remainingDays = typeof data.remainingFilterDays === "number" && Number.isFinite(data.remainingFilterDays)
+    ? data.remainingFilterDays
+    : null;
+  const hasFilterData = Boolean(changedDate || nextDate || intervalDays != null);
+
+  if (!hasFilterData) {
+    return { label: "—", tooltip: "", cls: "" };
+  }
+
+  const tooltipLines = [];
+  if (changedDate) tooltipLines.push(`Last changed: ${changedDate}`);
+  if (nextDate) tooltipLines.push(`Next change: ${nextDate}`);
+  if (intervalDays != null) tooltipLines.push(`Interval: ${intervalDays} days`);
+  const tooltip = tooltipLines.join("\n");
+
+  if (data.filterReminderEnabled === false) {
+    return { label: "Reminder off", tooltip, cls: "" };
+  }
+  if (data.filterChangeDue === true) {
+    return { label: "Change due", tooltip, cls: "is-warn" };
+  }
+  if (remainingDays != null) {
+    return {
+      label: `${remainingDays} ${remainingDays === 1 ? "day" : "days"}`,
+      tooltip,
+      cls: ""
+    };
+  }
+  return { label: nextDate || "—", tooltip, cls: "" };
+}
+
+export function formatValloxFaultDiagnostics(vallox = {}) {
+  const data = vallox && typeof vallox === "object" ? vallox : {};
+  const connected = Boolean(data.connected);
+  const limpMode = Boolean(data.limpMode);
+  const rawFaults = Array.isArray(data.faults) ? data.faults : [];
+
+  const statusRank = (f) => {
+    if (f.active === true || f.status === 1) return 0;
+    if (f.status === 0) return 1;
+    return 2;
+  };
+
+  const items = rawFaults
+    .map((f, idx) => {
+      const code = typeof f?.code === "number" ? f.code : 0;
+      const active = f?.active === true || f?.status === 1;
+      const solved = f?.solved === true || f?.status === 2;
+      const severe = f?.severe === true || f?.severity === 1;
+      const statusLabel = typeof f?.statusLabel === "string" && f.statusLabel
+        ? f.statusLabel
+        : (active ? "Active" : (solved ? "Solved" : "Not active"));
+      const severityLabel = typeof f?.severityLabel === "string" && f.severityLabel
+        ? f.severityLabel
+        : (severe ? "Severe" : "Mild");
+      const message = typeof f?.message === "string" && f.message
+        ? f.message
+        : `Fault code ${code}`;
+      const statusClass = active ? "pill-err" : (solved ? "pill-muted" : "pill-heat");
+      const severityClass = severe ? "pill-err" : "pill-muted";
+      return {
+        slot: typeof f?.slot === "number" ? f.slot : idx,
+        code,
+        message,
+        severityLabel,
+        severityClass,
+        severe,
+        statusLabel,
+        statusClass,
+        active,
+        solved,
+        count: typeof f?.count === "number" && Number.isFinite(f.count) ? f.count : null,
+        firstDate: typeof f?.firstDate === "string" && f.firstDate ? f.firstDate : null,
+        lastDate: typeof f?.lastDate === "string" && f.lastDate ? f.lastDate : null,
+        _rank: statusRank(f || {})
+      };
+    })
+    .sort((a, b) => a._rank - b._rank || a.slot - b.slot)
+    .map(({ _rank, ...rest }) => rest);
+
+  const activeCount = items.filter((f) => f.active).length;
+  const hasActiveFault = Boolean(data.hasActiveFault) || limpMode || activeCount > 0;
+  return {
+    connected,
+    limpMode,
+    hasActiveFault,
+    activeCount,
+    items
+  };
+}
+
+function renderValloxFaultsSection(vallox) {
+  const el = $("vallox-faults-section");
+  if (!el) return;
+  const diag = formatValloxFaultDiagnostics(vallox);
+
+  let html = "";
+  if (!diag.connected && !diag.limpMode && diag.items.length === 0) {
+    html = '<div class="vallox-faults-empty">Unavailable while Vallox is offline.</div>';
+  } else if (!diag.limpMode && diag.items.length === 0) {
+    html = '<div class="vallox-faults-ok"><span class="pill pill-ok">OK</span><span>No active or recorded faults</span></div>';
+  } else {
+    if (diag.limpMode) {
+      html += `
+        <div class="vallox-faults-limp">
+          <span class="pill pill-err">Critical Fault</span>
+          <span>Unit is in limp mode (critical safety fault active).</span>
+        </div>
+      `;
+    }
+    if (diag.items.length > 0) {
+      const listHtml = diag.items.map((f) => {
+        const metaParts = [];
+        if (f.count != null) metaParts.push(`Occurrences: ${f.count}`);
+        if (f.firstDate) metaParts.push(`First: ${f.firstDate}`);
+        if (f.lastDate) metaParts.push(`Latest: ${f.lastDate}`);
+        const itemCls = f.active
+          ? "vallox-fault-item is-active"
+          : (f.solved ? "vallox-fault-item is-solved" : "vallox-fault-item");
+        return `
+          <div class="${itemCls}">
+            <div class="vallox-fault-head">
+              <div class="vallox-fault-title-wrap">
+                <span class="vallox-fault-title">${escapeHtml(f.message)}</span>
+                <span class="vallox-fault-code mono">#${escapeHtml(String(f.code))}</span>
+              </div>
+              <div class="vallox-fault-pills">
+                <span class="pill ${f.severityClass}">${escapeHtml(f.severityLabel)}</span>
+                <span class="pill ${f.statusClass}">${escapeHtml(f.statusLabel)}</span>
+              </div>
+            </div>
+            ${metaParts.length > 0 ? `<div class="vallox-fault-meta mono">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+      html += `<div class="vallox-fault-list">${listHtml}</div>`;
+    }
+  }
+
+  if (html !== lastValloxFaultsHtml) {
+    lastValloxFaultsHtml = html;
+    el.innerHTML = html;
+  }
 }
 
 export function buildMonthlyCostSeries(tunnel = {}, vallox = {}, maxMonths = 12) {
@@ -634,6 +791,11 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     label: valloxEffLabel,
     tooltip: valloxEffTooltip
   } = formatValloxHeatExchangerEfficiency(vallox);
+  const {
+    label: valloxFilterLabel,
+    tooltip: valloxFilterTooltip,
+    cls: valloxFilterCls
+  } = formatValloxFilterDisplay(vallox);
   const generalItems = [
     { label: "Active Profile", value: vallox.profile || "—" },
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
@@ -644,6 +806,7 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     { label: "Supply Air", value: fmtDeg(vallox.supplyAirTempC) },
     { label: "Extract Air", value: fmtDeg(vallox.extractAirTempC) },
     { label: "Humidity", value: vallox.rhPct != null ? `${vallox.rhPct} % RH` : "—" },
+    { label: "Filter", value: valloxFilterLabel, tooltip: valloxFilterTooltip, cls: valloxFilterCls },
     { label: "Heating Energy", value: valloxHeatingLabel, tooltip: valloxHeatingTooltip },
     { label: "Estimated Cost", value: valloxCostLabel, tooltip: valloxCostTooltip },
     ...(vallox.error ? [{ label: "Last Error", value: vallox.error, cls: "is-err" }] : [])
@@ -666,6 +829,8 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     valloxGeneralEl.innerHTML = valloxGeneralHtml;
     refreshActiveTooltip();
   }
+
+  renderValloxFaultsSection(vallox);
 
   const fpTargetBase = isAwayBase ? vallox.awayTargetTempC : vallox.homeTargetTempC;
   const fpTargetLabel = typeof fpTargetBase === "number"

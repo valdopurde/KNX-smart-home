@@ -1,6 +1,8 @@
 package ee.knx.vallox;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -36,6 +38,13 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile Double supplyCellAirTempOverrideC = null;
     private volatile Double supplyAirTempOverrideC = null;
     private volatile int ioHeater = 0;
+    private volatile int filterChangeIntervalDays = 180;
+    private volatile int filterReminderDisabled = ValloxProtocol.FILTER_REMINDER_ENABLED;
+    private volatile LocalDate filterChangedDate = LocalDate.now().minusDays(195);
+    private volatile int remainingFilterDays = 0;
+    private volatile LocalDate deviceDate = LocalDate.now();
+    private volatile boolean limpMode = false;
+    private volatile List<ValloxProtocol.ValloxFault> faults = List.of();
     private boolean fireplaceDemoHeaterActive = false;
     private volatile Consumer<Boolean> onFireplaceActiveChanged = null;
 
@@ -90,6 +99,14 @@ public final class DemoValloxClient implements ValloxClient {
                 fireplaceSupplyFanPct,
                 fireplaceTimeMinutes,
                 effectiveHeater,
+                remainingFilterDays,
+                filterChangeIntervalDays,
+                filterReminderDisabled,
+                filterChangedDate,
+                deviceDate,
+                limpMode,
+                faults.size(),
+                faults,
                 Instant.now()
         );
     }
@@ -235,6 +252,30 @@ public final class DemoValloxClient implements ValloxClient {
     public synchronized void setIoHeater(int ioHeater) {
         this.ioHeater = Math.max(0, ioHeater);
         this.fireplaceDemoHeaterActive = false;
+    }
+
+    public synchronized void setFilterState(
+            LocalDate changedDate,
+            int intervalDays,
+            int remainingDays,
+            int reminderDisabled
+    ) {
+        this.filterChangedDate = changedDate;
+        this.filterChangeIntervalDays = Math.max(0, intervalDays);
+        this.remainingFilterDays = Math.max(0, remainingDays);
+        this.filterReminderDisabled = Math.max(0, reminderDisabled);
+    }
+
+    public synchronized void setDeviceDate(LocalDate deviceDate) {
+        this.deviceDate = deviceDate;
+    }
+
+    public synchronized void setLimpMode(boolean limpMode) {
+        this.limpMode = limpMode;
+    }
+
+    public synchronized void setFaults(List<ValloxProtocol.ValloxFault> faults) {
+        this.faults = faults != null ? List.copyOf(faults) : List.of();
     }
 
     public synchronized void setConnected(boolean connected, String error) {

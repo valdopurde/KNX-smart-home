@@ -9,6 +9,8 @@ import {
   formatHeatingMinutesDisplay,
   formatServerDisplay,
   formatUptime,
+  formatValloxFaultDiagnostics,
+  formatValloxFilterDisplay,
   formatValloxHeatExchangerEfficiency,
   formatValloxHeatingDisplay,
   renderGatewayInfo
@@ -528,6 +530,185 @@ describe("Info tab Server card display", () => {
       assert.match(html, /<dt>CPU Temp<\/dt><dd>48\.5 °C<\/dd>/);
       assert.match(html, /<dt>Uptime<\/dt><dd>3d 4h 15m<\/dd>/);
       assert.match(html, /<dt>Free Memory<\/dt><dd>598 \/ 923 MB<\/dd>/);
+    } finally {
+      globalThis.document = prevDocument;
+    }
+  });
+});
+
+describe("Vallox card filter reminder and fault diagnostics display", () => {
+  it("formats remaining filter days, overdue state, reminder off, and missing filter metadata", () => {
+    const upcoming = formatValloxFilterDisplay({
+      filterChangedDate: "2026-11-09",
+      filterNextChangeDate: "2027-02-07",
+      filterChangeIntervalDays: 90,
+      remainingFilterDays: 57,
+      filterReminderEnabled: true,
+      filterChangeDue: false
+    });
+    assert.equal(upcoming.label, "57 days");
+    assert.equal(upcoming.cls, "");
+    assert.equal(upcoming.tooltip, "Last changed: 2026-11-09\nNext change: 2027-02-07\nInterval: 90 days");
+
+    const due = formatValloxFilterDisplay({
+      filterChangedDate: "2026-05-31",
+      filterNextChangeDate: "2026-11-27",
+      filterChangeIntervalDays: 180,
+      remainingFilterDays: 0,
+      filterReminderEnabled: true,
+      filterChangeDue: true
+    });
+    assert.equal(due.label, "Change due");
+    assert.equal(due.cls, "is-warn");
+    assert.match(due.tooltip, /Next change: 2026-11-27/);
+
+    const off = formatValloxFilterDisplay({
+      filterChangedDate: "2026-05-31",
+      filterNextChangeDate: "2026-11-27",
+      filterChangeIntervalDays: 180,
+      remainingFilterDays: 0,
+      filterReminderEnabled: false,
+      filterChangeDue: false
+    });
+    assert.equal(off.label, "Reminder off");
+    assert.equal(off.cls, "");
+
+    assert.equal(formatValloxFilterDisplay({}).label, "—");
+  });
+
+  it("sorts active faults before historical faults and renders detailed fault diagnostics in Vallox Info card", () => {
+    const diag = formatValloxFaultDiagnostics({
+      connected: true,
+      limpMode: true,
+      hasActiveFault: true,
+      faults: [
+        {
+          slot: 0,
+          code: 23,
+          message: "Low supply air temperature",
+          severity: 2,
+          severityLabel: "Mild",
+          severe: false,
+          status: 2,
+          statusLabel: "Solved",
+          active: false,
+          solved: true,
+          count: 1,
+          firstDate: "2026-11-15",
+          lastDate: "2026-11-15"
+        },
+        {
+          slot: 1,
+          code: 1,
+          message: "Extract air fan",
+          severity: 1,
+          severityLabel: "Severe",
+          severe: true,
+          status: 1,
+          statusLabel: "Active",
+          active: true,
+          solved: false,
+          count: 3,
+          firstDate: "2026-12-10",
+          lastDate: "2026-12-12"
+        }
+      ]
+    });
+
+    assert.equal(diag.hasActiveFault, true);
+    assert.equal(diag.activeCount, 1);
+    assert.equal(diag.items.length, 2);
+    assert.equal(diag.items[0].code, 1);
+    assert.equal(diag.items[0].statusClass, "pill-err");
+    assert.equal(diag.items[1].code, 23);
+    assert.equal(diag.items[1].statusClass, "pill-muted");
+
+    const prevDocument = globalThis.document;
+    const elements = new Map();
+    const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
+    for (const id of [
+      "info-baos-badge",
+      "info-tunnel-badge",
+      "info-vallox-badge",
+      "baos-info-dl",
+      "tunnel-info-dl",
+      "monthly-cost-chart",
+      "cost-chart-sub",
+      "info-shelly-badge",
+      "shelly-info-dl",
+      "info-co2-badge",
+      "co2-info-dl",
+      "server-info-dl",
+      "info-vallox-endpoint",
+      "vallox-general-grid",
+      "vallox-faults-section",
+      "vallox-modes-grid"
+    ]) {
+      elements.set(id, makeEl());
+    }
+    globalThis.document = { getElementById: (id) => elements.get(id) ?? null };
+    try {
+      // Healthy Vallox
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        {
+          connected: true,
+          filterChangedDate: "2026-11-09",
+          filterNextChangeDate: "2027-02-07",
+          filterChangeIntervalDays: 90,
+          remainingFilterDays: 57,
+          filterReminderEnabled: true,
+          filterChangeDue: false,
+          limpMode: false,
+          hasActiveFault: false,
+          faults: []
+        }
+      );
+      assert.match(elements.get("vallox-general-grid").innerHTML, />57 days<\/span>/);
+      assert.match(elements.get("vallox-faults-section").innerHTML, /No active or recorded faults/);
+
+      // Faulty Vallox with limp mode + active and solved faults
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        {
+          connected: true,
+          filterChangedDate: "2026-05-31",
+          filterNextChangeDate: "2026-11-27",
+          filterChangeIntervalDays: 180,
+          remainingFilterDays: 0,
+          filterReminderEnabled: true,
+          filterChangeDue: true,
+          limpMode: true,
+          hasActiveFault: true,
+          faults: [
+            {
+              slot: 0,
+              code: 1,
+              message: "Extract air fan",
+              severity: 1,
+              severityLabel: "Severe",
+              severe: true,
+              status: 1,
+              statusLabel: "Active",
+              active: true,
+              solved: false,
+              count: 3,
+              firstDate: "2026-12-10",
+              lastDate: "2026-12-12"
+            }
+          ]
+        }
+      );
+      assert.match(elements.get("vallox-general-grid").innerHTML, /Change due/);
+      const faultHtml = elements.get("vallox-faults-section").innerHTML;
+      assert.match(faultHtml, /Critical Fault/);
+      assert.match(faultHtml, /Extract air fan/);
+      assert.match(faultHtml, /#1/);
+      assert.match(faultHtml, /Severe/);
+      assert.match(faultHtml, /Active/);
+      assert.match(faultHtml, /Occurrences: 3 · First: 2026-12-10 · Latest: 2026-12-12/);
     } finally {
       globalThis.document = prevDocument;
     }

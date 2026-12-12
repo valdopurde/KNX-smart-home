@@ -1,3 +1,93 @@
+/* Home alert banners */
+.home-alert-banners {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.alert-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.alert-banner-warn {
+  border-color: var(--heat-border);
+  background: linear-gradient(90deg, var(--heat-soft), var(--bg-elev) 70%);
+}
+
+.alert-banner-danger {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: linear-gradient(90deg, var(--danger-soft), var(--bg-elev) 70%);
+}
+
+.alert-banner-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.alert-banner-warn .alert-banner-icon {
+  background: var(--heat-soft);
+  color: var(--heat);
+  border: 1px solid var(--heat-border);
+}
+
+.alert-banner-danger .alert-banner-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+}
+
+.alert-banner-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.alert-banner-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.alert-banner-warn .alert-banner-title {
+  color: var(--heat);
+}
+
+.alert-banner-danger .alert-banner-title {
+  color: var(--danger);
+}
+
+.alert-banner-sub {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.alert-banner-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.alert-banner-danger .alert-banner-btn {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: var(--danger);
+}
+
+.alert-banner-danger .alert-banner-btn:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
 /* Apartment master controls & room cards */
 .master-grid {
   display: grid;
@@ -631,6 +721,14 @@
 }
 
 @media (max-width: 640px) {
+  .alert-banner {
+    flex-wrap: wrap;
+    padding: 11px 13px;
+    gap: 10px;
+  }
+  .alert-banner-btn {
+    margin-left: auto;
+  }
   .segmented.segmented-5 {
     grid-template-columns: 1fr 1fr;
   }

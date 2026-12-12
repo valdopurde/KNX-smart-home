@@ -71,6 +71,36 @@
     <main>
       <!-- DASHBOARD TAB -->
       <section id="tab-dashboard" class="tab-panel active">
+        <div id="home-alert-banners" class="home-alert-banners hidden" aria-live="polite">
+          <div id="banner-vallox-fault" class="alert-banner alert-banner-danger hidden" role="alert">
+            <div class="alert-banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            </div>
+            <div class="alert-banner-body">
+              <div class="alert-banner-title">Vallox fault detected</div>
+              <div id="banner-vallox-fault-desc" class="alert-banner-sub">A ventilation unit fault is active. See Fault Diagnostics in the Info tab for details.</div>
+            </div>
+            <button id="btn-banner-vallox-info" class="small-btn alert-banner-btn" type="button">View Info</button>
+          </div>
+          <div id="banner-vallox-filter" class="alert-banner alert-banner-warn hidden" role="status">
+            <div class="alert-banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+              </svg>
+            </div>
+            <div class="alert-banner-body">
+              <div class="alert-banner-title">Vallox filter change due</div>
+              <div id="banner-vallox-filter-desc" class="alert-banner-sub">The filter change date has passed. Please replace the ventilation filters.</div>
+            </div>
+          </div>
+        </div>
+
         <div class="master-grid">
           <!-- Ventilation -->
           <div id="vent-card" class="card master-card">
@@ -250,6 +280,9 @@
 
           <div class="vallox-section-label">General</div>
           <div id="vallox-general-grid" class="vallox-general-grid"></div>
+
+          <div class="vallox-section-label mt-16">Fault Diagnostics</div>
+          <div id="vallox-faults-section" class="vallox-faults-section"></div>
 
           <div class="vallox-section-label mt-16">Modes</div>
           <div id="vallox-modes-grid" class="vallox-modes-grid"></div>
