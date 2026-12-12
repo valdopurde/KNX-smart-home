@@ -462,4 +462,82 @@ class FireplaceMonitorTest {
             }
         }
     }
+
+    @Test
+    void stopsPlugPollingWhenValloxGoesOfflineAndResumesIfStillActiveOnReconnect() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        AtomicBoolean offline = new AtomicBoolean(false);
+        AtomicInteger writeAttemptsWhileOffline = new AtomicInteger(0);
+
+        ValloxClient flakyVallox = new ValloxClient() {
+            private volatile boolean connected = false;
+            private volatile String lastError = null;
+
+            @Override public String host() { return delegate.host(); }
+            @Override public int port() { return delegate.port(); }
+            @Override public boolean isConnected() { return connected; }
+            @Override public String lastError() { return lastError; }
+
+            @Override
+            public ValloxProtocol.ValloxData readTables() throws IOException {
+                if (offline.get()) {
+                    connected = false;
+                    lastError = "Connect timed out";
+                    throw new IOException("Connect timed out");
+                }
+                ValloxProtocol.ValloxData d = delegate.readTables();
+                connected = true;
+                lastError = null;
+                return d;
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                if (offline.get()) {
+                    writeAttemptsWhileOffline.incrementAndGet();
+                    connected = false;
+                    lastError = "Connect timed out";
+                    throw new IOException("Connect timed out");
+                }
+                delegate.writeRegisters(registerValues);
+                connected = true;
+                lastError = null;
+            }
+        };
+
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(160.0);
+
+        try (ValloxService svc = new ValloxService(flakyVallox, plug, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            svc.startFireplaceFromApi();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            // Vallox goes offline -> pollQuietly() stops 1-minute Shelly polling immediately
+            offline.set(true);
+            svc.pollQuietly();
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
+
+            // Even if plug drops <= 100W and plug poller runs, must not loop or try writing to offline Vallox
+            plug.setPowerWatts(5.0);
+            svc.pollSmartPlugForFireplace();
+            assertEquals(0, writeAttemptsWhileOffline.get());
+            assertFalse(svc.isPlugPollingActive());
+
+            // Vallox comes back online while Fireplace is still active -> 1-minute plug polling resumes automatically
+            offline.set(false);
+            svc.pollQuietly();
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            // If Vallox drops right as Shelly tries to stop Fireplace, plug polling must stop instead of looping
+            offline.set(true);
+            svc.pollSmartPlugForFireplace();
+            assertFalse(svc.isPlugPollingActive());
+            assertFalse(svc.isFireplaceActive());
+        }
+    }
 }

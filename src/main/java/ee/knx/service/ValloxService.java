@@ -188,7 +188,13 @@ public final class ValloxService implements AutoCloseable {
             PollSnapshot snap = gateway.inLock(() -> {
                 ValloxProtocol.ValloxData prev = gateway.latestData();
                 Boolean prevHeatingForLog = gateway.valloxHeatingForLog();
-                ValloxProtocol.ValloxData next = gateway.readTablesLocked();
+                ValloxProtocol.ValloxData next;
+                try {
+                    next = gateway.readTablesLocked();
+                } catch (IOException ex) {
+                    fireplaceMonitor.stopPlugPollingAndResetFailures();
+                    throw ex;
+                }
                 Boolean nextHeatingForLog = gateway.valloxHeatingForLog();
                 gateway.updatePreviousProfileIfIdleLocked(next);
                 boolean startedMonitoring = fireplaceMonitor.syncAfterPollLocked(prev, next);
@@ -296,8 +302,17 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public boolean onVentilationProfileSelected(boolean home) throws IOException {
+        if (!gateway.client().isConnected()) {
+            gateway.setPreviousProfileHomeLocked(home);
+            fireplaceMonitor.stopPlugPollingAndResetFailures();
+            return false;
+        }
         return gateway.inLock(() -> {
             gateway.setPreviousProfileHomeLocked(home);
+            if (!gateway.client().isConnected()) {
+                fireplaceMonitor.stopPlugPollingAndResetFailures();
+                return false;
+            }
             ValloxProtocol.ValloxData data = gateway.latestData();
             int targetState = home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
             boolean stopExtra = data != null && data.extraTimerMinutes() > 0;
@@ -324,7 +339,14 @@ public final class ValloxService implements AutoCloseable {
                 String details = stopped.isEmpty()
                         ? ("Sync Vallox profile -> " + profileName)
                         : ("Stop " + String.join(" & ", stopped) + " -> " + profileName);
-                gateway.writeAndRefreshLocked(writes, details);
+                try {
+                    gateway.writeAndRefreshLocked(writes, details);
+                } catch (IOException ex) {
+                    if (!gateway.client().isConnected()) {
+                        fireplaceMonitor.stopPlugPollingAndResetFailures();
+                    }
+                    throw ex;
+                }
                 fireplaceMonitor.stopPlugPollingAndResetFailures();
                 return true;
             }

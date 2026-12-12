@@ -21,8 +21,16 @@ function findRoomCard(roomId) {
   return document.querySelector(`.room-card[data-room="${escapeSelectorVal(roomId)}"]`);
 }
 
-function isVentilationModeActive(apt, home) {
-  if (!apt) return false;
+function isValloxConnected(apt, vallox) {
+  if (typeof vallox?.connected === "boolean") return vallox.connected;
+  if (typeof apt?.valloxConnected === "boolean") return apt.valloxConnected;
+  const connVallox = getStateRef()?.connections?.vallox;
+  if (typeof connVallox?.connected === "boolean") return connVallox.connected;
+  return true;
+}
+
+function isVentilationModeActive(apt, home, valloxOnline = true) {
+  if (!apt || !valloxOnline) return false;
   const hasOverride = apt.cooling?.state === "RUNNING"
     || apt.boost?.state === "RUNNING"
     || apt.fireplace?.state === "RUNNING";
@@ -34,14 +42,32 @@ function renderModeBtn(btn, isActive, activeClass) {
   btn.className = isActive ? `seg-btn ${activeClass}` : "seg-btn";
   btn.setAttribute("aria-disabled", isActive ? "true" : "false");
   btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+  btn.removeAttribute("data-tooltip");
+}
+
+function renderVentModeBtn(btn, isActive, activeClass, valloxOnline, modeLabel) {
+  if (!btn) return;
+  if (!valloxOnline) {
+    btn.className = "seg-btn seg-btn-disabled";
+    btn.setAttribute("aria-disabled", "true");
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("data-tooltip", `${modeLabel} disabled:\n• Vallox is offline`);
+    return;
+  }
+  renderModeBtn(btn, isActive, activeClass);
 }
 
 async function setVentilationMode(home) {
   if (ventActionInFlight) return;
-  const apt = getStateRef()?.apartment;
-  if (isVentilationModeActive(apt, home)) return;
-  ventActionInFlight = true;
+  const state = getStateRef();
+  const apt = state?.apartment;
   const modeLabel = home ? "Home" : "Away";
+  if (!isValloxConnected(apt, state?.connections?.vallox)) {
+    toast(`${modeLabel} disabled: Vallox is offline`, "err");
+    return;
+  }
+  if (isVentilationModeActive(apt, home, true)) return;
+  ventActionInFlight = true;
   const wasCooling = apt?.cooling?.state === "RUNNING";
   const wasBoost = apt?.boost?.state === "RUNNING";
   const wasFireplace = apt?.fireplace?.state === "RUNNING";
@@ -185,6 +211,9 @@ export function initDashboard(getState) {
 function formatAutoCo2Tooltip(co2Auto) {
   if (!co2Auto?.enabled) return null;
   if (co2Auto.paused) {
+    if (co2Auto.pauseReason === "offline") {
+      return "Auto CO₂ paused: Vallox is offline";
+    }
     if (co2Auto.pauseReason === "fireplace") {
       return "Auto CO₂ paused: Fireplace mode is active";
     }
@@ -200,11 +229,13 @@ function formatAutoCo2Tooltip(co2Auto) {
   return "Auto CO₂ active: Boost > 800 ppm (27 min), extend +25 min below 5 min if ≥ 760 ppm, Home < 760 ppm";
 }
 
-export function renderApartment(apt) {
+export function renderApartment(apt, vallox) {
   if (apt.title) {
     $("app-title").textContent = apt.title;
     document.title = apt.title;
   }
+
+  const valloxOnline = isValloxConnected(apt, vallox);
 
   const cooling = apt.cooling || {
     state: "DISABLED",
@@ -223,9 +254,9 @@ export function renderApartment(apt) {
     buttonLabel: "Fireplace",
     disabledReason: "Vallox ventilation data is missing"
   };
-  const isCoolingRunning = cooling.state === "RUNNING";
-  const isBoostRunning = !isCoolingRunning && boost.state === "RUNNING";
-  const isFireplaceRunning = !isCoolingRunning && !isBoostRunning && fireplace.state === "RUNNING";
+  const isCoolingRunning = valloxOnline && cooling.state === "RUNNING";
+  const isBoostRunning = valloxOnline && !isCoolingRunning && boost.state === "RUNNING";
+  const isFireplaceRunning = valloxOnline && !isCoolingRunning && !isBoostRunning && fireplace.state === "RUNNING";
 
   const ventCard = $("vent-card");
   if (ventCard) {
@@ -268,13 +299,13 @@ export function renderApartment(apt) {
     ventSegmented.classList.toggle("auto-paused", autoPaused);
   }
 
-  renderModeBtn($("btn-vent-home"), isVentilationModeActive(apt, true), "active-home");
-  renderModeBtn($("btn-vent-away"), isVentilationModeActive(apt, false), "active-away");
+  renderVentModeBtn($("btn-vent-home"), isVentilationModeActive(apt, true, valloxOnline), "active-home", valloxOnline, "Home");
+  renderVentModeBtn($("btn-vent-away"), isVentilationModeActive(apt, false, valloxOnline), "active-away", valloxOnline, "Away");
 
   renderVentActionBtn($("btn-vent-boost"), {
     isRunning: isBoostRunning,
     isPressableWhileRunning: isBoostRunning && Boolean(boost.canExtend) && (boost.extendMinutes || 0) > 0,
-    isEnabled: boost.state === "ENABLED",
+    isEnabled: valloxOnline && boost.state === "ENABLED",
     label: boost.buttonLabel || "Boost 25min",
     activeClass: "active-boost",
     tooltipText: `Boost disabled:\n• ${boost.disabledReason || "Vallox ventilation data is missing"}`
@@ -286,7 +317,7 @@ export function renderApartment(apt) {
   renderVentActionBtn($("btn-vent-cooling"), {
     isRunning: isCoolingRunning,
     isPressableWhileRunning: isCoolingRunning && Boolean(cooling.canExtend) && (cooling.extendMinutes || 0) > 0,
-    isEnabled: cooling.state === "ENABLED",
+    isEnabled: valloxOnline && cooling.state === "ENABLED",
     label: cooling.buttonLabel || "Cooling 25min",
     activeClass: "active-cooling",
     tooltipText: `Cooling disabled:\n${coolingReasons}`
@@ -294,7 +325,7 @@ export function renderApartment(apt) {
 
   renderVentActionBtn($("btn-vent-fireplace"), {
     isRunning: isFireplaceRunning,
-    isEnabled: fireplace.state === "ENABLED",
+    isEnabled: valloxOnline && fireplace.state === "ENABLED",
     label: fireplace.buttonLabel || "Fireplace",
     activeClass: "active-fireplace",
     tooltipText: `Fireplace disabled:\n• ${fireplace.disabledReason || "Vallox ventilation data is missing"}`

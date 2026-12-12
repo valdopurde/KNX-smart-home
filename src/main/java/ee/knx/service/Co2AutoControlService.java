@@ -34,6 +34,7 @@ public final class Co2AutoControlService {
     public static final int EXTEND_ADD_MINUTES = 25;
     public static final int MANUAL_OVERRIDE_PAUSE_MINUTES = 30;
 
+    public static final String PAUSE_REASON_OFFLINE = "offline";
     public static final String PAUSE_REASON_FIREPLACE = "fireplace";
     public static final String PAUSE_REASON_COOLING = "cooling";
     public static final String PAUSE_REASON_MANUAL = "manual";
@@ -169,7 +170,8 @@ public final class Co2AutoControlService {
         }
 
         Instant now = clock.instant();
-        ValloxProtocol.ValloxData data = valloxService.latestData();
+        boolean valloxConnected = valloxService.client().isConnected();
+        ValloxProtocol.ValloxData data = valloxConnected ? valloxService.latestData() : null;
         boolean fireplaceActive = data != null && data.isFireplaceActive();
         boolean coolingActive = data != null && data.extraTimerMinutes() > 0;
         boolean manualActive = pauseUntil != null && now.isBefore(pauseUntil);
@@ -180,7 +182,9 @@ public final class Co2AutoControlService {
         }
 
         String pauseReason = null;
-        if (fireplaceActive) {
+        if (!valloxConnected) {
+            pauseReason = PAUSE_REASON_OFFLINE;
+        } else if (fireplaceActive) {
             pauseReason = PAUSE_REASON_FIREPLACE;
         } else if (coolingActive) {
             pauseReason = PAUSE_REASON_COOLING;

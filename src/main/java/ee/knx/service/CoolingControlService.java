@@ -133,7 +133,8 @@ final class CoolingControlService {
     boolean stopCoolingAndRestorePreviousProfile(String reason) {
         boolean stopped = gateway.inLockUnchecked(() -> {
             ValloxProtocol.ValloxData data = gateway.latestData();
-            if (data == null || data.extraTimerMinutes() <= 0 || !ValloxEvaluator.anyRoomHeating(states)) {
+            if (!gateway.client().isConnected() || data == null || data.extraTimerMinutes() <= 0
+                    || !ValloxEvaluator.anyRoomHeating(states)) {
                 return false;
             }
             boolean restoreHome = gateway.resolvePreviousProfileHome(data);

@@ -286,4 +286,89 @@ class ValloxServiceTest {
                     "Brief 10s post-cooling spike after manual stop must not appear in 10-min log");
         }
     }
+
+    @Test
+    void skipsOfflineSafetyStopAndProfileSyncAndRefusesStaleNoOpWrites() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        ValloxTestSupport.setAllRoomsEligibleForCooling(states);
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        AtomicBoolean offline = new AtomicBoolean(false);
+        AtomicInteger offlineReadCalls = new AtomicInteger(0);
+        AtomicInteger offlineWriteCalls = new AtomicInteger(0);
+
+        ValloxClient flakyVallox = new ValloxClient() {
+            private volatile boolean connected = false;
+            private volatile String lastError = null;
+
+            @Override public String host() { return delegate.host(); }
+            @Override public int port() { return delegate.port(); }
+            @Override public boolean isConnected() { return connected; }
+            @Override public String lastError() { return lastError; }
+
+            @Override
+            public ValloxProtocol.ValloxData readTables() throws IOException {
+                if (offline.get()) {
+                    offlineReadCalls.incrementAndGet();
+                    connected = false;
+                    lastError = "Connect timed out";
+                    throw new IOException("Connect timed out");
+                }
+                ValloxProtocol.ValloxData d = delegate.readTables();
+                connected = true;
+                lastError = null;
+                return d;
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                if (offline.get()) {
+                    offlineWriteCalls.incrementAndGet();
+                    connected = false;
+                    lastError = "Connect timed out";
+                    throw new IOException("Connect timed out");
+                }
+                delegate.writeRegisters(registerValues);
+                connected = true;
+                lastError = null;
+            }
+        };
+
+        try (ValloxService svc = new ValloxService(flakyVallox, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            svc.startCooling();
+            assertTrue(svc.isCoolingActive());
+
+            // Take Vallox offline while Cooling is running
+            offline.set(true);
+            svc.pollQuietly();
+            assertFalse(svc.isCoolingActive());
+            offlineReadCalls.set(0);
+            offlineWriteCalls.set(0);
+
+            // 1. Heating turns on while Vallox is offline: enforceSafetyStopIfHeating must skip without blocking/writing
+            states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+            assertFalse(svc.enforceSafetyStopIfHeating());
+            assertEquals(0, offlineWriteCalls.get(), "Must not attempt Vallox write during offline safety-stop check");
+
+            // 2. KNX 5/0/3 profile sync while offline must skip Vallox write immediately and remember target profile (Away)
+            assertFalse(svc.onVentilationProfileSelected(false));
+            assertEquals(0, offlineWriteCalls.get(), "Must not block writing profile sync while Vallox is offline");
+
+            // 3. setHomeAwayTargetTemp & updateModeSettings must NOT return stale NO_OP while offline
+            assertThrows(IOException.class,
+                    () -> svc.setHomeAwayTargetTemp(18.0, "Timer 'Vallox_Day'", false));
+            assertThrows(IOException.class,
+                    () -> svc.updateModeSettings("home", 49, null, null, 18.0));
+            assertTrue(offlineReadCalls.get() >= 2,
+                    "ensureDataLocked must attempt live refresh when disconnected instead of trusting stale cache");
+
+            // 4. When Vallox comes back online, pollQuietly() enforces heating safety-stop and restores remembered Away profile
+            offline.set(false);
+            svc.pollQuietly();
+            assertEquals(0, delegate.readTables().extraTimerMinutes(),
+                    "Reconnecting while room is heating must stop Cooling immediately");
+            assertEquals(ValloxProtocol.STATE_AWAY, delegate.readTables().state(),
+                    "Safety stop after reconnect must restore the Home/Away profile selected while offline");
+        }
+    }
 }

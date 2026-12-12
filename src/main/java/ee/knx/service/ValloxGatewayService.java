@@ -114,16 +114,25 @@ final class ValloxGatewayService {
     }
 
     boolean isFireplaceActive() {
+        if (!valloxClient.isConnected()) {
+            return false;
+        }
         ValloxProtocol.ValloxData data = latestData();
         return data != null && data.isFireplaceActive();
     }
 
     boolean isBoostActive() {
+        if (!valloxClient.isConnected()) {
+            return false;
+        }
         ValloxProtocol.ValloxData data = latestData();
         return data != null && data.isBoostActive();
     }
 
     boolean isCoolingRunning() {
+        if (!valloxClient.isConnected()) {
+            return false;
+        }
         ValloxProtocol.ValloxData data = latestData();
         return data != null && data.extraTimerMinutes() > 0;
     }
@@ -197,7 +206,7 @@ final class ValloxGatewayService {
 
     ValloxProtocol.ValloxData ensureDataLocked() throws IOException {
         ValloxProtocol.ValloxData data = latestData();
-        if (data == null) {
+        if (data == null || !valloxClient.isConnected()) {
             data = readTablesLocked();
             recordReadEvent(data);
         }

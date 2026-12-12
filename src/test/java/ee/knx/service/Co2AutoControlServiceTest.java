@@ -393,4 +393,56 @@ class Co2AutoControlServiceTest {
             Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
         }
     }
+
+    @Test
+    void pausesAutoCo2AndClearsStaleApartmentHeaterWhenValloxIsOffline() throws Exception {
+        Path stateFile = Files.createTempFile("co2-auto-offline-", ".json");
+        try {
+            Files.deleteIfExists(stateFile);
+            MutableClock clock = new MutableClock(Instant.parse("2026-12-11T21:00:00Z"));
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+            vallox.setIoHeater(100);
+            DemoSmartPlugClient plug = new DemoSmartPlugClient("http://127.0.0.1");
+            DemoCo2SensorClient co2 = new DemoCo2SensorClient();
+            co2.setReading(600.0, 22.0, 45.0);
+
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                ctrl.valloxService().pollQuietly();
+                ctrl.setCo2AutoEnabled(true);
+
+                Co2AutoControlService.AutoStatus online = ctrl.co2AutoControlService().evaluate();
+                assertTrue(online.enabled());
+                assertFalse(online.paused());
+                assertEquals("Auto", online.pillLabel());
+
+                Map<String, Object> aptOnline = Json.asObject(ctrl.snapshot().get("apartment"));
+                assertEquals(Boolean.TRUE, aptOnline.get("valloxConnected"));
+                assertEquals(Boolean.TRUE, aptOnline.get("ventilationHeating"));
+
+                // Vallox goes offline -> Auto CO2 transitions to Auto (Paused) with reason "offline"
+                vallox.setConnected(false, "Connect timed out");
+                Co2AutoControlService.AutoStatus offline = ctrl.co2AutoControlService().evaluate();
+                assertTrue(offline.enabled());
+                assertTrue(offline.paused());
+                assertEquals(Co2AutoControlService.PAUSE_REASON_OFFLINE, offline.pauseReason());
+                assertEquals("Auto (Paused)", offline.pillLabel());
+
+                Map<String, Object> aptOffline = Json.asObject(ctrl.snapshot().get("apartment"));
+                assertEquals(Boolean.FALSE, aptOffline.get("valloxConnected"));
+                assertNull(aptOffline.get("ventilationHeating"),
+                        "Stale Vallox heater status must not stay ON while Vallox is offline");
+
+                // Reconnect -> Auto CO2 immediately resumes active "Auto"
+                vallox.setConnected(true, null);
+                Co2AutoControlService.AutoStatus resumed = ctrl.co2AutoControlService().evaluate();
+                assertFalse(resumed.paused());
+                assertNull(resumed.pauseReason());
+                assertEquals("Auto", resumed.pillLabel());
+            }
+        } finally {
+            Files.deleteIfExists(stateFile);
+            Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
 }

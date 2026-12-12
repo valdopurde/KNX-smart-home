@@ -349,6 +349,20 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(autoPill.textContent, "Auto (Paused)");
     assert.ok(autoPill.getAttribute("data-tooltip").includes("Cooling"));
 
+    // Paused by Vallox offline
+    currentState.apartment.co2Auto = {
+      enabled: true,
+      paused: true,
+      pauseReason: "offline",
+      pillLabel: "Auto (Paused)"
+    };
+    renderApartment(currentState.apartment);
+    assert.equal(autoPill.className, "pill pill-auto pill-auto-paused");
+    assert.equal(autoPill.textContent, "Auto (Paused)");
+    assert.equal(segmented.classList.contains("auto-controlled"), true);
+    assert.equal(segmented.classList.contains("auto-paused"), true);
+    assert.ok(autoPill.getAttribute("data-tooltip").includes("Vallox is offline"));
+
     // Disabled again
     currentState.apartment.co2Auto = { enabled: false, paused: false };
     renderApartment(currentState.apartment);
@@ -356,5 +370,42 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(autoPill.getAttribute("data-tooltip"), null);
     assert.equal(segmented.classList.contains("auto-controlled"), false);
     assert.equal(segmented.classList.contains("auto-paused"), false);
+  });
+
+  it("disables all five Ventilation mode buttons (including active Away/Home) when Vallox is offline", async () => {
+    currentState.apartment = {
+      valloxConnected: false,
+      ventilationHome: false,
+      cooling: { state: "DISABLED", buttonLabel: "Cooling 25min", disabledReasons: ["Vallox ventilation data is missing"] },
+      boost: { state: "DISABLED", buttonLabel: "Boost 25min", disabledReason: "Vallox ventilation data is missing" },
+      fireplace: { state: "DISABLED", buttonLabel: "Fireplace", disabledReason: "Vallox ventilation data is missing" }
+    };
+    currentState.connections = { vallox: { connected: false } };
+    renderApartment(currentState.apartment, currentState.connections.vallox);
+
+    for (const id of ["btn-vent-home", "btn-vent-away", "btn-vent-boost", "btn-vent-cooling", "btn-vent-fireplace"]) {
+      const btn = byId.get(id);
+      assert.equal(btn.className, "seg-btn seg-btn-disabled", `${id} should be disabled when Vallox is offline`);
+      assert.equal(btn.getAttribute("aria-disabled"), "true");
+      assert.equal(btn.getAttribute("aria-pressed"), "false");
+      assert.ok(btn.getAttribute("data-tooltip"), `${id} should have a disabled tooltip`);
+    }
+
+    await byId.get("btn-vent-home").click();
+    await byId.get("btn-vent-away").click();
+    assert.equal(fetchCalls.length, 0, "Clicking disabled Home/Away while Vallox is offline must not call API");
+
+    // Reconnect Vallox -> Away becomes active again and Home becomes clickable
+    currentState.apartment.valloxConnected = true;
+    currentState.connections.vallox.connected = true;
+    renderApartment(currentState.apartment, currentState.connections.vallox);
+
+    assert.equal(byId.get("btn-vent-away").className, "seg-btn active-away");
+    assert.equal(byId.get("btn-vent-home").className, "seg-btn");
+    assert.equal(byId.get("btn-vent-home").getAttribute("data-tooltip"), null);
+
+    await byId.get("btn-vent-home").click();
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(fetchCalls[0].body, { home: true });
   });
 });

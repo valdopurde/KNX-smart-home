@@ -355,9 +355,11 @@ public final class SnapshotBuilder {
         m.put("allRoomsHome", knownRooms == totalRooms && homeCount == totalRooms);
         m.put("allRoomsAway", knownRooms == totalRooms && homeCount == 0);
         m.put("anyHeating", ValloxEvaluator.anyRoomHeating(states));
+        boolean valloxConnected = valloxService != null && valloxService.client().isConnected();
+        m.put("valloxConnected", valloxConnected);
         Boolean ventHeating = null;
         if (valloxService != null) {
-            ValloxProtocol.ValloxData vd = valloxService.latestData();
+            ValloxProtocol.ValloxData vd = valloxConnected ? valloxService.latestData() : null;
             if (vd != null) {
                 ventHeating = vd.isHeaterOn();
             }

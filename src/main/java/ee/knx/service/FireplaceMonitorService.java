@@ -399,6 +399,9 @@ final class FireplaceMonitorService {
                 }
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "Vallox check/renew during smart plug poll failed: " + ex.getMessage());
+                if (!gateway.client().isConnected()) {
+                    stopPlugPollingAndResetFailures();
+                }
             }
         });
         onStateChanged.run();
@@ -442,9 +445,16 @@ final class FireplaceMonitorService {
                 writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
                 writes.put(ValloxProtocol.A_CYC_STATE, targetState);
                 LOG.info("Stopping Vallox Fireplace (" + reason + "), restoring profile=" + profileName);
-                gateway.writeAndRefreshLocked(writes, "Stop Fireplace (" + reason + ") -> " + profileName);
+                try {
+                    gateway.writeAndRefreshLocked(writes, "Stop Fireplace (" + reason + ") -> " + profileName);
+                } catch (IOException ex) {
+                    if (!gateway.client().isConnected()) {
+                        stopPlugPollingAndResetFailures();
+                    }
+                    throw ex;
+                }
             }
-            // Cancel plug polling only after the Vallox write succeeded (or Fireplace is confirmed inactive).
+            // Cancel plug polling after the Vallox write succeeded (or Fireplace is confirmed inactive).
             stopPlugPollingAndResetFailures();
             return true;
         });
