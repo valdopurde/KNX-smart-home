@@ -141,21 +141,38 @@
 
       <!-- SETTINGS TAB -->
       <section id="tab-settings" class="tab-panel">
-        <article id="settings-co2-auto-card" class="card settings-auto-card">
-          <div class="card-head" style="margin-bottom:0">
-            <div>
-              <div class="card-label">Automatic CO₂ Mode Control</div>
-              <div class="card-sub">Automatically switches between Home and Boost on 5-minute CO₂ readings</div>
+        <div class="settings-auto-grid">
+          <article id="settings-co2-auto-card" class="card settings-auto-card">
+            <div class="card-head" style="margin-bottom:0">
+              <div>
+                <div class="card-label">Automatic CO₂ Mode Control</div>
+                <div class="card-sub">Automatically switches between Home and Boost on 5-minute CO₂ readings</div>
+              </div>
+              <div class="settings-auto-controls">
+                <span id="settings-co2-auto-pill" class="pill pill-muted">Off</span>
+                <label class="switch switch-auto" aria-label="Toggle automatic CO₂ mode control">
+                  <input id="toggle-co2-auto" type="checkbox">
+                  <span class="switch-track"></span>
+                </label>
+              </div>
             </div>
-            <div class="settings-auto-controls">
-              <span id="settings-co2-auto-pill" class="pill pill-muted">Off</span>
-              <label class="switch switch-auto" aria-label="Toggle automatic CO₂ mode control">
-                <input id="toggle-co2-auto" type="checkbox">
-                <span class="switch-track"></span>
-              </label>
+          </article>
+          <article id="settings-fireplace-auto-card" class="card settings-fireplace-auto-card">
+            <div class="card-head" style="margin-bottom:0">
+              <div>
+                <div class="card-label">Automatic Fireplace mode</div>
+                <div class="card-sub">Accepts or ignores Fireplace mode on/off commands via API</div>
+              </div>
+              <div class="settings-auto-controls">
+                <span id="settings-fireplace-auto-pill" class="pill pill-fireplace">On</span>
+                <label class="switch switch-fireplace" aria-label="Toggle automatic Fireplace mode">
+                  <input id="toggle-fireplace-auto" type="checkbox" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
             </div>
-          </div>
-        </article>
+          </article>
+        </div>
         <div id="settings-modes-grid" class="settings-grid mt-16"></div>
       </section>
 

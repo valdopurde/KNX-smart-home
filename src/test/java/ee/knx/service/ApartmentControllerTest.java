@@ -681,4 +681,73 @@ class ApartmentControllerTest {
         exec.execute(new ApartmentController.SideEffectTask("post-shutdown", () -> {}, afterShutdownFlag));
         assertFalse(afterShutdownFlag.get(), "Task rejected after shutdown must reset its pending flag");
     }
+
+    @Test
+    void automaticFireplaceSettingGatesApiCommandsAndPersistsAcrossRestarts() throws Exception {
+        Path stateFile = java.nio.file.Files.createTempFile("knx-fp-auto-", ".json");
+        try {
+            java.nio.file.Files.deleteIfExists(stateFile);
+            AppConfig demoCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, true
+            );
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(demoCfg, sse)) {
+                ctrl.start();
+                assertTrue(ctrl.isFireplaceAutoEnabled(), "Automatic Fireplace mode defaults to enabled");
+
+                // Disable Automatic Fireplace mode
+                assertFalse(ctrl.setFireplaceAutoEnabled(false));
+                assertFalse(ctrl.isFireplaceAutoEnabled());
+
+                // API ON command is ignored while disabled
+                ApartmentController.FireplaceApiOutcome ignoredOn = ctrl.handleFireplaceApiCommand(true);
+                assertFalse(ignoredOn.accepted());
+                assertFalse(ignoredOn.status().isActive());
+                assertFalse(ctrl.valloxService().isFireplaceActive());
+
+                // Manual UI Fireplace start still works
+                ValloxService.FireplaceStatus manualStarted = ctrl.startVentilationFireplace();
+                assertTrue(manualStarted.isActive());
+                assertTrue(ctrl.valloxService().isFireplaceActive());
+
+                // API OFF command is ignored while disabled, leaving manual Fireplace running
+                ApartmentController.FireplaceApiOutcome ignoredOff = ctrl.handleFireplaceApiCommand(false);
+                assertFalse(ignoredOff.accepted());
+                assertTrue(ignoredOff.status().isActive());
+                assertTrue(ctrl.valloxService().isFireplaceActive());
+
+                // Re-enabling allows API OFF and API ON commands again
+                assertTrue(ctrl.setFireplaceAutoEnabled(true));
+                ApartmentController.FireplaceApiOutcome acceptedOff = ctrl.handleFireplaceApiCommand(false);
+                assertTrue(acceptedOff.accepted());
+                assertFalse(acceptedOff.status().isActive());
+
+                ApartmentController.FireplaceApiOutcome acceptedOn = ctrl.handleFireplaceApiCommand(true);
+                assertTrue(acceptedOn.accepted());
+                assertTrue(acceptedOn.status().isActive());
+                assertEquals(59, acceptedOn.status().remainingMinutes());
+            }
+
+            // Live mode persists disabled state across restarts
+            AppConfig liveCfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                    "127.0.0.1", 0, 30, false
+            );
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+                ctrl.setFireplaceAutoEnabled(false);
+            }
+            try (SseHub sse = new SseHub();
+                 ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+                ctrl.loadPersistedState();
+                assertFalse(ctrl.isFireplaceAutoEnabled());
+                Map<String, Object> apt = Json.asObject(ctrl.snapshot().get("apartment"));
+                Map<String, Object> fpAuto = Json.asObject(apt.get("fireplaceAuto"));
+                assertEquals(Boolean.FALSE, fpAuto.get("enabled"));
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(stateFile);
+        }
+    }
 }

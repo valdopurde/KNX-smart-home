@@ -60,6 +60,8 @@ public final class ApartmentController implements AutoCloseable {
     public static final long STATE_BROADCAST_INTERVAL_SECONDS = 20L;
     public static final long DEMO_FIREPLACE_HEATING_DELAY_SECONDS = 10L;
 
+    public record FireplaceApiOutcome(ValloxService.FireplaceStatus status, boolean accepted) {}
+
     private final AppConfig config;
     private final SseHub sseHub;
     private final HttpClient sharedHttpClient;
@@ -119,6 +121,8 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean stateDirty = new AtomicBoolean(false);
     private final Object tempLogBroadcastLock = new Object();
     private final Object demoFireplaceHeatingLock = new Object();
+    private final Object fireplaceAutoLock = new Object();
+    private volatile boolean fireplaceAutoEnabled = true;
     private ScheduledFuture<?> demoFireplaceHeatingFuture;
     private long demoFireplaceHeatingGeneration = 0L;
     private volatile long demoFireplaceHeatingDelayMs = TimeUnit.SECONDS.toMillis(DEMO_FIREPLACE_HEATING_DELAY_SECONDS);
@@ -234,7 +238,8 @@ public final class ApartmentController implements AutoCloseable {
                 this::broadcastStateImmediate);
         this.snapshotBuilder = new SnapshotBuilder(
                 config, states, discoveredWriteDp, discoveredRoomNames,
-                baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService, timerService,
+                baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
+                this::isFireplaceAutoEnabled, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
                 stateStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
@@ -725,6 +730,13 @@ public final class ApartmentController implements AutoCloseable {
         coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
         co2AutoControlService.loadFromStore();
+        boolean restoredFireplaceAuto = stateStore.loadFireplaceAutoEnabled();
+        synchronized (fireplaceAutoLock) {
+            this.fireplaceAutoEnabled = restoredFireplaceAuto;
+        }
+        if (!restoredFireplaceAuto) {
+            LOG.info("Restored Automatic Fireplace mode state: disabled");
+        }
     }
 
     public void refreshAll() {
@@ -807,16 +819,45 @@ public final class ApartmentController implements AutoCloseable {
         return st;
     }
 
-    public ValloxService.FireplaceStatus enableFireplaceFromApi() throws IOException {
-        ValloxService.FireplaceStatus st = valloxService.startFireplaceFromApi();
+    public boolean isFireplaceAutoEnabled() {
+        return fireplaceAutoEnabled;
+    }
+
+    public boolean setFireplaceAutoEnabled(boolean nextEnabled) {
+        boolean changed;
+        synchronized (fireplaceAutoLock) {
+            changed = this.fireplaceAutoEnabled != nextEnabled;
+            this.fireplaceAutoEnabled = nextEnabled;
+        }
+        stateStore.saveFireplaceAutoEnabled(nextEnabled);
+        if (changed) {
+            LOG.info("Automatic Fireplace mode " + (nextEnabled ? "enabled" : "disabled"));
+            broadcastStateImmediate();
+        }
+        return nextEnabled;
+    }
+
+    public FireplaceApiOutcome handleFireplaceApiCommand(boolean enable) throws IOException {
+        if (!isFireplaceAutoEnabled()) {
+            String cmd = enable ? "ON" : "OFF";
+            LOG.info("Ignored API Fireplace " + cmd + " command because Automatic Fireplace mode is disabled");
+            valloxEventLog.record("RX", "API_IGNORED", "Fireplace " + cmd,
+                    "Automatic Fireplace mode is disabled");
+            return new FireplaceApiOutcome(valloxService.evaluateFireplace(), false);
+        }
+        ValloxService.FireplaceStatus st = enable
+                ? valloxService.startFireplaceFromApi()
+                : valloxService.stopFireplaceFromApi();
         broadcastStateImmediate();
-        return st;
+        return new FireplaceApiOutcome(st, true);
+    }
+
+    public ValloxService.FireplaceStatus enableFireplaceFromApi() throws IOException {
+        return handleFireplaceApiCommand(true).status();
     }
 
     public ValloxService.FireplaceStatus disableFireplaceFromApi() throws IOException {
-        ValloxService.FireplaceStatus st = valloxService.stopFireplaceFromApi();
-        broadcastStateImmediate();
-        return st;
+        return handleFireplaceApiCommand(false).status();
     }
 
     public ValloxService valloxService() {

@@ -202,4 +202,26 @@ class StateStoreTest {
             assertFalse(reader.isHeatingMinutesDirty());
         }
     }
+
+    @Test
+    void persistsAndRestoresFireplaceAutoEnabledWithDefaultTrue(@TempDir Path dir) throws Exception {
+        Path stateFile = dir.resolve("fireplace-auto-state.json");
+        try (StateStore store = new StateStore(stateFile, true)) {
+            assertTrue(store.loadFireplaceAutoEnabled(), "Should default to true when state file does not exist");
+
+            store.saveFireplaceAutoEnabled(false);
+            assertTrue(Files.exists(stateFile));
+            assertTrue(Files.readString(stateFile).contains("\"fireplaceAutoEnabled\":false"));
+        }
+
+        try (StateStore reader = new StateStore(stateFile, true)) {
+            assertFalse(reader.loadFireplaceAutoEnabled(), "Disabled Automatic Fireplace mode must survive reload");
+            reader.saveFireplaceAutoEnabled(true);
+            assertFalse(Files.readString(stateFile).contains("\"fireplaceAutoEnabled\":false"));
+        }
+
+        try (StateStore reader2 = new StateStore(stateFile, true)) {
+            assertTrue(reader2.loadFireplaceAutoEnabled(), "Re-enabled Automatic Fireplace mode must survive reload");
+        }
+    }
 }

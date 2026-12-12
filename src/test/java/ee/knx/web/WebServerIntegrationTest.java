@@ -546,6 +546,73 @@ class WebServerIntegrationTest {
             HttpResponse<String> disableAutoResp = postJson(http, base + "/api/apartment/co2-auto", "{\"enabled\":false}");
             assertEquals(200, disableAutoResp.statusCode());
             assertEquals(Boolean.FALSE, Json.parseObject(disableAutoResp.body()).get("enabled"));
+
+            // 13. Automatic Fireplace mode toggle API and gating of /api/fireplace/* commands
+            assertEquals(400, postJson(http, base + "/api/apartment/fireplace-auto", "{}").statusCode());
+
+            // Defaults to enabled in state snapshot
+            Map<String, Object> stateDefaultFpAuto = getJson(http, base + "/api/state?slim=1");
+            Map<String, Object> fpAutoDefault = Json.asObject(
+                    Json.asObject(stateDefaultFpAuto.get("apartment")).get("fireplaceAuto"));
+            assertEquals(Boolean.TRUE, fpAutoDefault.get("enabled"));
+
+            // Disable Automatic Fireplace mode
+            HttpResponse<String> disableFpAutoResp = postJson(
+                    http, base + "/api/apartment/fireplace-auto", "{\"enabled\":false}");
+            assertEquals(200, disableFpAutoResp.statusCode());
+            assertEquals(Boolean.FALSE, Json.parseObject(disableFpAutoResp.body()).get("enabled"));
+            assertEquals(Boolean.FALSE, getJson(http, base + "/api/fireplace").get("automaticEnabled"));
+
+            // GET /api/fireplace/on and POST /api/fireplace {"enabled":true} are ignored when disabled
+            Map<String, Object> ignoredOnGet = getJson(http, base + "/api/fireplace/on");
+            assertEquals(Boolean.TRUE, ignoredOnGet.get("ok"));
+            assertEquals(Boolean.FALSE, ignoredOnGet.get("accepted"));
+            assertEquals(Boolean.TRUE, ignoredOnGet.get("ignored"));
+            assertEquals(Boolean.FALSE, ignoredOnGet.get("fireplaceActive"));
+            assertFalse(ignoredOnGet.containsKey("durationMinutes"));
+
+            HttpResponse<String> ignoredOnPostResp = postJson(http, base + "/api/fireplace", "{\"enabled\":true}");
+            assertEquals(200, ignoredOnPostResp.statusCode());
+            Map<String, Object> ignoredOnPost = Json.parseObject(ignoredOnPostResp.body());
+            assertEquals(Boolean.FALSE, ignoredOnPost.get("accepted"));
+            assertEquals(Boolean.TRUE, ignoredOnPost.get("ignored"));
+            assertEquals(Boolean.FALSE, ignoredOnPost.get("fireplaceActive"));
+
+            // Manual UI Fireplace button still activates Fireplace while Automatic Fireplace mode is disabled
+            assertEquals(200, postJson(http, base + "/api/apartment/fireplace", "{}").statusCode());
+            assertEquals(Boolean.TRUE, getJson(http, base + "/api/fireplace").get("fireplaceActive"));
+
+            // GET /api/fireplace/off and POST /api/fireplace {"enabled":false} are ignored while disabled
+            Map<String, Object> ignoredOffGet = getJson(http, base + "/api/fireplace/off");
+            assertEquals(Boolean.FALSE, ignoredOffGet.get("accepted"));
+            assertEquals(Boolean.TRUE, ignoredOffGet.get("ignored"));
+            assertEquals(Boolean.TRUE, ignoredOffGet.get("fireplaceActive"));
+
+            HttpResponse<String> ignoredOffPostResp = postJson(http, base + "/api/fireplace", "{\"enabled\":false}");
+            assertEquals(200, ignoredOffPostResp.statusCode());
+            Map<String, Object> ignoredOffPost = Json.parseObject(ignoredOffPostResp.body());
+            assertEquals(Boolean.FALSE, ignoredOffPost.get("accepted"));
+            assertEquals(Boolean.TRUE, ignoredOffPost.get("ignored"));
+            assertEquals(Boolean.TRUE, ignoredOffPost.get("fireplaceActive"));
+
+            // Re-enable Automatic Fireplace mode -> API commands are accepted again
+            HttpResponse<String> enableFpAutoResp = postJson(
+                    http, base + "/api/apartment/fireplace-auto", "{\"enabled\":true}");
+            assertEquals(200, enableFpAutoResp.statusCode());
+            assertEquals(Boolean.TRUE, Json.parseObject(enableFpAutoResp.body()).get("enabled"));
+
+            Map<String, Object> acceptedOff = getJson(http, base + "/api/fireplace/off");
+            assertEquals(Boolean.TRUE, acceptedOff.get("accepted"));
+            assertEquals(Boolean.FALSE, acceptedOff.get("ignored"));
+            assertEquals(Boolean.FALSE, acceptedOff.get("fireplaceActive"));
+
+            Map<String, Object> acceptedOn = getJson(http, base + "/api/fireplace/on");
+            assertEquals(Boolean.TRUE, acceptedOn.get("accepted"));
+            assertEquals(Boolean.FALSE, acceptedOn.get("ignored"));
+            assertEquals(Boolean.TRUE, acceptedOn.get("fireplaceActive"));
+            assertEquals(59, Json.asInt(acceptedOn.get("durationMinutes")));
+
+            assertEquals(200, getStatus(http, base + "/api/fireplace/off"));
         }
     }
 

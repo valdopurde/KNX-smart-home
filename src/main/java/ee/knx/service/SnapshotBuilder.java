@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -55,6 +56,7 @@ public final class SnapshotBuilder {
     private final ValloxService valloxService;
     private final Co2SensorService co2SensorService;
     private final Co2AutoControlService co2AutoControlService;
+    private final BooleanSupplier fireplaceAutoEnabledSupplier;
     private final TimerService timerService;
     private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
@@ -76,6 +78,7 @@ public final class SnapshotBuilder {
             ValloxService valloxService,
             Co2SensorService co2SensorService,
             Co2AutoControlService co2AutoControlService,
+            BooleanSupplier fireplaceAutoEnabledSupplier,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
@@ -96,6 +99,7 @@ public final class SnapshotBuilder {
         this.valloxService = valloxService;
         this.co2SensorService = co2SensorService;
         this.co2AutoControlService = co2AutoControlService;
+        this.fireplaceAutoEnabledSupplier = fireplaceAutoEnabledSupplier;
         this.timerService = timerService;
         this.coolingTimerService = coolingTimerService;
         this.valloxTempTimerService = valloxTempTimerService;
@@ -370,6 +374,9 @@ public final class SnapshotBuilder {
         if (co2AutoControlService != null) {
             m.put("co2Auto", co2AutoControlService.evaluate());
         }
+        boolean fireplaceAutoEnabled = fireplaceAutoEnabledSupplier == null
+                || fireplaceAutoEnabledSupplier.getAsBoolean();
+        m.put("fireplaceAuto", Map.of("enabled", fireplaceAutoEnabled));
         m.put("ventilationHeating", ventHeating);
         return m;
     }

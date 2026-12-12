@@ -64,16 +64,18 @@ export const MODE_DEFS = [
     fields: [
       { key: "extractFanPct", liveKey: "fireplaceExtractFanPct", label: "Extract Fan", unit: "%", min: 0, max: 100, step: 1, ticks: ["0%", "50%", "100%"] },
       { key: "supplyFanPct", liveKey: "fireplaceSupplyFanPct", label: "Supply Fan", unit: "%", min: 0, max: 100, step: 1, ticks: ["0%", "50%", "100%"] }
-    ],
-    note: "Target Temperature: inherits the active Home / Away supply air target."
+    ]
   }
 ];
 
 let getStateRef = () => null;
 let onAppliedRef = null;
 let onCo2AutoChangedRef = null;
+let onFireplaceAutoChangedRef = null;
 let co2AutoSaving = false;
 let co2AutoBound = false;
+let fireplaceAutoSaving = false;
+let fireplaceAutoBound = false;
 const modeState = new Map();
 
 for (const def of MODE_DEFS) {
@@ -276,7 +278,7 @@ function modeCanReset(def, vallox) {
   return def.fields.some((f) =>
     st.touchedFields.has(f.key)
     && (fieldDiffersFromCanonical(f, st.draft[f.key], vallox)
-        || fieldDiffersFromLive(f, st.draft[f.key], vallox))
+      || fieldDiffersFromLive(f, st.draft[f.key], vallox))
   );
 }
 
@@ -396,20 +398,67 @@ function renderCo2AutoCard(co2Auto = {}) {
   }
 }
 
-export function renderSettings(vallox = {}, co2Auto = {}) {
+function bindFireplaceAutoToggle() {
+  if (fireplaceAutoBound) return;
+  const toggle = $("toggle-fireplace-auto");
+  if (!toggle) return;
+  fireplaceAutoBound = true;
+  toggle.addEventListener("change", async () => {
+    if (fireplaceAutoSaving) return;
+    const nextEnabled = Boolean(toggle.checked);
+    fireplaceAutoSaving = true;
+    toggle.disabled = true;
+    try {
+      const res = await apiPost("/api/apartment/fireplace-auto", { enabled: nextEnabled });
+      onFireplaceAutoChangedRef?.(res);
+      toast(`Automatic Fireplace mode ${nextEnabled ? "enabled" : "disabled"}`);
+    } catch (e) {
+      toggle.checked = !nextEnabled;
+      toast(e.message, "err");
+    } finally {
+      fireplaceAutoSaving = false;
+      toggle.disabled = false;
+      renderFireplaceAutoCard(getStateRef()?.apartment?.fireplaceAuto || {});
+    }
+  });
+}
+
+function renderFireplaceAutoCard(fireplaceAuto = {}) {
+  const enabled = fireplaceAuto.enabled !== false;
+  const toggle = $("toggle-fireplace-auto");
+  if (toggle && !fireplaceAutoSaving) {
+    toggle.checked = enabled;
+    toggle.disabled = false;
+  }
+  const pill = $("settings-fireplace-auto-pill");
+  if (pill) {
+    setPill(pill, enabled ? "pill-fireplace" : "pill-muted", enabled ? "On" : "Off");
+  }
+}
+
+export function renderSettings(vallox = {}, co2Auto = {}, fireplaceAuto = {}) {
   buildCards();
   bindCo2AutoToggle();
+  bindFireplaceAutoToggle();
   renderCo2AutoCard(co2Auto);
+  renderFireplaceAutoCard(fireplaceAuto);
   for (const def of MODE_DEFS) {
     syncDraftFromLive(def, vallox, false);
     updateModeCard(def, vallox);
   }
 }
 
-export function initSettings(getState, onApplied = null, onCo2AutoChanged = null) {
+export function initSettings(
+  getState,
+  onApplied = null,
+  onCo2AutoChanged = null,
+  onFireplaceAutoChanged = null
+) {
   getStateRef = getState;
   onAppliedRef = onApplied;
   onCo2AutoChangedRef = onCo2AutoChanged;
+  onFireplaceAutoChangedRef = onFireplaceAutoChanged;
   buildCards();
   bindCo2AutoToggle();
+  bindFireplaceAutoToggle();
 }

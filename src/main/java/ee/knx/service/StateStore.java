@@ -63,6 +63,7 @@ public final class StateStore implements AutoCloseable {
     private List<CoolingTimer> cachedCoolingTimers = List.of();
     private List<ValloxTempTimer> cachedValloxTempTimers = List.of();
     private boolean cachedCo2AutoEnabled = false;
+    private boolean cachedFireplaceAutoEnabled = true;
     private final NavigableMap<String, Integer> heatingMinutesByMonth = new TreeMap<>();
     private final NavigableMap<String, Integer> valloxHeatingWattMinutesByMonth = new TreeMap<>();
     private long heatingMinutesRevision = 0L;
@@ -96,6 +97,8 @@ public final class StateStore implements AutoCloseable {
             this.cachedCoolingTimers = parseCoolingTimers(root.get("coolingTimers"));
             this.cachedValloxTempTimers = parseValloxTempTimers(root.get("valloxTempTimers"));
             this.cachedCo2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
+            Boolean loadedFireplaceAuto = Json.asBoolean(root.get("fireplaceAutoEnabled"));
+            this.cachedFireplaceAutoEnabled = loadedFireplaceAuto != null ? loadedFireplaceAuto : true;
             Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
             Map<String, Integer> loadedValloxHeating = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (heatingLock) {
@@ -186,6 +189,52 @@ public final class StateStore implements AutoCloseable {
                 writeAtomically(true);
             } catch (RuntimeException ex) {
                 this.cachedCo2AutoEnabled = prevEnabled;
+                this.cachedBusOnlyStates = prevBus;
+                if (foldedBus) {
+                    busOnlyDirty.set(true);
+                }
+                throw ex;
+            }
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
+    public boolean loadFireplaceAutoEnabled() {
+        if (!enabled || !Files.exists(file)) {
+            return true;
+        }
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                return true;
+            }
+            return this.cachedFireplaceAutoEnabled;
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Could not load Automatic Fireplace mode setting from " + file + ": " + ex.getMessage());
+            return true;
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
+    public void saveFireplaceAutoEnabled(boolean fireplaceAutoEnabled) {
+        if (!enabled) return;
+        fileLock.lock();
+        try {
+            if (!ensureDiskSectionHydrated()) {
+                throw new UncheckedIOException(new IOException(
+                        "Cannot persist Automatic Fireplace mode setting because existing state file "
+                                + file + " could not be read"));
+            }
+            boolean prevEnabled = this.cachedFireplaceAutoEnabled;
+            Map<String, Object> prevBus = this.cachedBusOnlyStates;
+            boolean foldedBus = foldPendingBusStatesLocked();
+            this.cachedFireplaceAutoEnabled = fireplaceAutoEnabled;
+            try {
+                writeAtomically(true);
+            } catch (RuntimeException ex) {
+                this.cachedFireplaceAutoEnabled = prevEnabled;
                 this.cachedBusOnlyStates = prevBus;
                 if (foldedBus) {
                     busOnlyDirty.set(true);
@@ -533,6 +582,10 @@ public final class StateStore implements AutoCloseable {
                 if (!cachedCo2AutoEnabled) {
                     cachedCo2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
                 }
+                Boolean loadedFireplaceAuto = Json.asBoolean(root.get("fireplaceAutoEnabled"));
+                if (loadedFireplaceAuto != null) {
+                    cachedFireplaceAutoEnabled = loadedFireplaceAuto;
+                }
                 Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
                 Map<String, Integer> diskValloxHeating = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
                 if (!diskHeating.isEmpty() || !diskValloxHeating.isEmpty()) {
@@ -593,6 +646,9 @@ public final class StateStore implements AutoCloseable {
         }
         if (cachedCo2AutoEnabled) {
             root.put("co2AutoEnabled", true);
+        }
+        if (!cachedFireplaceAutoEnabled) {
+            root.put("fireplaceAutoEnabled", false);
         }
         if (!heatingSnapshot.isEmpty()) {
             root.put("heatingMinutesByMonth", heatingSnapshot);

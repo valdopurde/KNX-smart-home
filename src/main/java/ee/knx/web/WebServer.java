@@ -229,6 +229,17 @@ public final class WebServer implements AutoCloseable {
                 sendOk(ex, 200, status);
                 return true;
             }
+            case "/api/apartment/fireplace-auto" -> {
+                Map<String, Object> body = readJsonBody(ex);
+                Boolean enabled = Json.asBoolean(body.get("enabled"));
+                if (enabled == null) {
+                    sendError(ex, 400, "Missing boolean field 'enabled'");
+                    return true;
+                }
+                boolean nextEnabled = controller.setFireplaceAutoEnabled(enabled);
+                sendJson(ex, 200, Map.of("ok", true, "enabled", nextEnabled));
+                return true;
+            }
             case "/api/apartment/comfort" -> {
                 Map<String, Object> body = readJsonBody(ex);
                 Boolean on = Json.asBoolean(body.get("on"));
@@ -271,19 +282,28 @@ public final class WebServer implements AutoCloseable {
 
     private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
         if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            ValloxService.FireplaceStatus status = controller.enableFireplaceFromApi();
-            Map<String, Object> resp = Json.toMap(status);
-            resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
+            ApartmentController.FireplaceApiOutcome outcome = controller.handleFireplaceApiCommand(true);
+            Map<String, Object> resp = Json.toMap(outcome.status());
+            if (outcome.accepted()) {
+                resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
+            }
+            resp.put("accepted", outcome.accepted());
+            resp.put("ignored", !outcome.accepted());
             sendOk(ex, 200, resp);
             return true;
         }
         if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            ValloxService.FireplaceStatus status = controller.disableFireplaceFromApi();
-            sendOk(ex, 200, status);
+            ApartmentController.FireplaceApiOutcome outcome = controller.handleFireplaceApiCommand(false);
+            Map<String, Object> resp = Json.toMap(outcome.status());
+            resp.put("accepted", outcome.accepted());
+            resp.put("ignored", !outcome.accepted());
+            sendOk(ex, 200, resp);
             return true;
         }
         if ("/api/fireplace".equals(path) && "GET".equals(method)) {
-            sendOk(ex, 200, controller.valloxService().evaluateFireplace());
+            Map<String, Object> resp = Json.toMap(controller.valloxService().evaluateFireplace());
+            resp.put("automaticEnabled", controller.isFireplaceAutoEnabled());
+            sendOk(ex, 200, resp);
             return true;
         }
         if ("/api/fireplace".equals(path) && "POST".equals(method)) {
@@ -295,10 +315,14 @@ public final class WebServer implements AutoCloseable {
                 sendError(ex, 400, "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
                 return true;
             }
-            ValloxService.FireplaceStatus status = enabled
-                    ? controller.enableFireplaceFromApi()
-                    : controller.disableFireplaceFromApi();
-            sendOk(ex, 200, status);
+            ApartmentController.FireplaceApiOutcome outcome = controller.handleFireplaceApiCommand(enabled);
+            Map<String, Object> resp = Json.toMap(outcome.status());
+            if (enabled && outcome.accepted()) {
+                resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
+            }
+            resp.put("accepted", outcome.accepted());
+            resp.put("ignored", !outcome.accepted());
+            sendOk(ex, 200, resp);
             return true;
         }
         return false;

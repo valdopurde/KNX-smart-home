@@ -129,7 +129,14 @@
   gap: 16px;
 }
 
-.settings-auto-card {
+.settings-auto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 16px;
+}
+
+.settings-auto-card,
+.settings-fireplace-auto-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -144,6 +151,10 @@
   -webkit-text-fill-color: transparent;
 }
 
+.settings-fireplace-auto-card .card-label {
+  color: var(--fireplace);
+}
+
 .settings-auto-controls {
   display: inline-flex;
   align-items: center;
@@ -154,6 +165,11 @@
 .switch-auto input:checked + .switch-track {
   background: linear-gradient(110deg, var(--auto-violet), var(--auto-yellow));
   border-color: var(--auto-violet);
+}
+
+.switch-fireplace input:checked + .switch-track {
+  background: var(--fireplace);
+  border-color: var(--fireplace);
 }
 
 .settings-mode-card {
