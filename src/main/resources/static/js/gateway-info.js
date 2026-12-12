@@ -429,6 +429,52 @@ export function formatCo2SensorDisplay(co2 = {}) {
   return { badgeClass, badgeText, rows };
 }
 
+export function formatUptime(uptimeSeconds) {
+  if (typeof uptimeSeconds !== "number" || !Number.isFinite(uptimeSeconds) || uptimeSeconds < 0) {
+    return "—";
+  }
+  const totalSec = Math.floor(uptimeSeconds);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m`;
+  return `${seconds}s`;
+}
+
+export function formatServerDisplay(server = {}) {
+  const data = server && typeof server === "object" ? server : {};
+  const clientCount = typeof data.clients === "number" && Number.isFinite(data.clients)
+    ? String(data.clients)
+    : "—";
+  const uiHash = typeof data.uiHash === "string" && data.uiHash ? data.uiHash : "—";
+  const cpuTempText = typeof data.cpuTempC === "number" && Number.isFinite(data.cpuTempC)
+    ? `${data.cpuTempC.toFixed(1)} °C`
+    : "—";
+  const uptimeText = formatUptime(data.uptimeSeconds);
+  const hasFreeMem = typeof data.freeMemoryMb === "number"
+    && Number.isFinite(data.freeMemoryMb)
+    && data.freeMemoryMb >= 0;
+  const hasTotalMem = typeof data.totalMemoryMb === "number"
+    && Number.isFinite(data.totalMemoryMb)
+    && data.totalMemoryMb > 0;
+  const freeMemText = hasFreeMem
+    ? (hasTotalMem
+      ? `${Math.round(data.freeMemoryMb)} / ${Math.round(data.totalMemoryMb)} MB`
+      : `${Math.round(data.freeMemoryMb)} MB`)
+    : "—";
+
+  return [
+    { label: "Clients", value: clientCount },
+    { label: "UI Build", value: uiHash, mono: true },
+    { label: "CPU Temp", value: cpuTempText },
+    { label: "Uptime", value: uptimeText },
+    { label: "Free Memory", value: freeMemText }
+  ];
+}
+
 export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server = {}, co2 = {}) {
   const sig = JSON.stringify([baos, tunnel, vallox, shelly, server, co2]);
   if (sig === lastGatewayInfoSig) return;
@@ -553,11 +599,10 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
 
   // Server box
   if ($("server-info-dl")) {
-    const clientCount = typeof server.clients === "number" ? String(server.clients) : "—";
-    const uiHash = typeof server.uiHash === "string" && server.uiHash ? server.uiHash : "—";
-    $("server-info-dl").innerHTML =
-      `<dt>Clients</dt><dd>${escapeHtml(clientCount)}</dd>` +
-      `<dt>UI Build</dt><dd class="mono">${escapeHtml(uiHash)}</dd>`;
+    $("server-info-dl").innerHTML = formatServerDisplay(server)
+      .map(({ label, value, mono }) =>
+        `<dt>${escapeHtml(label)}</dt><dd${mono ? ' class="mono"' : ""}>${escapeHtml(String(value))}</dd>`)
+      .join("");
   }
 
   const valloxEndpoint = $("info-vallox-endpoint");

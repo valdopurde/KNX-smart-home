@@ -7,6 +7,8 @@ import {
   formatAxisEur,
   formatCo2SensorDisplay,
   formatHeatingMinutesDisplay,
+  formatServerDisplay,
+  formatUptime,
   formatValloxHeatExchangerEfficiency,
   formatValloxHeatingDisplay,
   renderGatewayInfo
@@ -419,6 +421,113 @@ describe("Vallox card heat exchanger efficiency display", () => {
       const bypassHtml = elements.get("vallox-general-grid").innerHTML;
       assert.match(bypassHtml, /<div class="vallox-stat-label">Heat Exchanger Efficiency<\/div>\s*<div class="vallox-stat-val ">—<\/div>/);
       assert.doesNotMatch(bypassHtml, /Supply Efficiency:/);
+    } finally {
+      globalThis.document = prevDocument;
+    }
+  });
+});
+
+describe("Info tab Server card display", () => {
+  it("formats uptime across seconds, minutes, hours, and days", () => {
+    assert.equal(formatUptime(0), "0s");
+    assert.equal(formatUptime(45), "45s");
+    assert.equal(formatUptime(60), "1m");
+    assert.equal(formatUptime(3599), "59m");
+    assert.equal(formatUptime(3600), "1h 0m");
+    assert.equal(formatUptime(6 * 3600 + 22 * 60 + 5), "6h 22m");
+    assert.equal(formatUptime(14 * 86400 + 6 * 3600 + 22 * 60), "14d 6h 22m");
+    assert.equal(formatUptime(-1), "—");
+    assert.equal(formatUptime(null), "—");
+  });
+
+  it("formats Clients, UI Build, CPU Temp, Uptime, and Free Memory rows", () => {
+    const rows = formatServerDisplay({
+      clients: 2,
+      uiHash: "a1b2c3d4e5f60708",
+      cpuTempC: 47.2,
+      uptimeSeconds: 14 * 86400 + 6 * 3600 + 22 * 60,
+      freeMemoryMb: 612,
+      totalMemoryMb: 923
+    });
+
+    assert.deepEqual(rows, [
+      { label: "Clients", value: "2" },
+      { label: "UI Build", value: "a1b2c3d4e5f60708", mono: true },
+      { label: "CPU Temp", value: "47.2 °C" },
+      { label: "Uptime", value: "14d 6h 22m" },
+      { label: "Free Memory", value: "612 / 923 MB" }
+    ]);
+  });
+
+  it("falls back cleanly when host metrics or total memory are unavailable", () => {
+    const partial = formatServerDisplay({
+      clients: 1,
+      uiHash: "deadbeef12345678",
+      cpuTempC: null,
+      uptimeSeconds: null,
+      freeMemoryMb: 512,
+      totalMemoryMb: null
+    });
+    const byLabel = Object.fromEntries(partial.map((r) => [r.label, r.value]));
+    assert.equal(byLabel["CPU Temp"], "—");
+    assert.equal(byLabel["Uptime"], "—");
+    assert.equal(byLabel["Free Memory"], "512 MB");
+
+    const empty = formatServerDisplay({});
+    const emptyByLabel = Object.fromEntries(empty.map((r) => [r.label, r.value]));
+    assert.equal(emptyByLabel["Clients"], "—");
+    assert.equal(emptyByLabel["UI Build"], "—");
+    assert.equal(emptyByLabel["CPU Temp"], "—");
+    assert.equal(emptyByLabel["Uptime"], "—");
+    assert.equal(emptyByLabel["Free Memory"], "—");
+  });
+
+  it("renders Pi CPU temp, uptime, and free memory into server-info-dl", () => {
+    const prevDocument = globalThis.document;
+    const elements = new Map();
+    const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
+    for (const id of [
+      "info-baos-badge",
+      "info-tunnel-badge",
+      "info-vallox-badge",
+      "baos-info-dl",
+      "tunnel-info-dl",
+      "monthly-cost-chart",
+      "cost-chart-sub",
+      "info-shelly-badge",
+      "shelly-info-dl",
+      "info-co2-badge",
+      "co2-info-dl",
+      "server-info-dl",
+      "info-vallox-endpoint",
+      "vallox-general-grid",
+      "vallox-modes-grid"
+    ]) {
+      elements.set(id, makeEl());
+    }
+    globalThis.document = { getElementById: (id) => elements.get(id) ?? null };
+    try {
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        { connected: true },
+        { connected: true },
+        {
+          clients: 3,
+          uiHash: "0123456789abcdef",
+          cpuTempC: 48.5,
+          uptimeSeconds: 3 * 86400 + 4 * 3600 + 15 * 60,
+          freeMemoryMb: 598,
+          totalMemoryMb: 923
+        },
+        { connected: true }
+      );
+      const html = elements.get("server-info-dl").innerHTML;
+      assert.match(html, /<dt>Clients<\/dt><dd>3<\/dd>/);
+      assert.match(html, /<dt>UI Build<\/dt><dd class="mono">0123456789abcdef<\/dd>/);
+      assert.match(html, /<dt>CPU Temp<\/dt><dd>48\.5 °C<\/dd>/);
+      assert.match(html, /<dt>Uptime<\/dt><dd>3d 4h 15m<\/dd>/);
+      assert.match(html, /<dt>Free Memory<\/dt><dd>598 \/ 923 MB<\/dd>/);
     } finally {
       globalThis.document = prevDocument;
     }

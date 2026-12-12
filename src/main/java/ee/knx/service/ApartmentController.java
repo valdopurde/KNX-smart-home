@@ -33,6 +33,7 @@ import java.time.ZonedDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,6 +45,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -83,6 +85,8 @@ public final class ApartmentController implements AutoCloseable {
     private final Co2AutoControlService co2AutoControlService;
     private final BaosPoller baosPoller;
     private final KnxWriteRouter writeRouter;
+    private final Clock clock;
+    private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
     private final SnapshotBuilder snapshotBuilder;
 
     private final ScheduledExecutorService pollScheduler = Executors.newScheduledThreadPool(3, new java.util.concurrent.ThreadFactory() {
@@ -128,6 +132,8 @@ public final class ApartmentController implements AutoCloseable {
     private volatile long demoFireplaceHeatingDelayMs = TimeUnit.SECONDS.toMillis(DEMO_FIREPLACE_HEATING_DELAY_SECONDS);
     private volatile long lastBroadcastTempLogRev = 0L;
     private volatile long lastHeatingFlushBucket = Long.MIN_VALUE;
+    private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
+    private volatile SystemMetricsReader.SystemMetrics cachedSystemMetrics;
     private volatile KnxTunnelClient knxTunnel;
     private volatile String uiHash;
 
@@ -173,7 +179,21 @@ public final class ApartmentController implements AutoCloseable {
     ) {
         this(config, sseHub, valloxClient, smartPlugClient, co2SensorClient,
                 config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)),
-                clock);
+                clock, null);
+    }
+
+    ApartmentController(
+            AppConfig config,
+            SseHub sseHub,
+            ValloxClient valloxClient,
+            SmartPlugClient smartPlugClient,
+            Co2SensorClient co2SensorClient,
+            Clock clock,
+            Supplier<SystemMetricsReader.SystemMetrics> suppliedMetricsReader
+    ) {
+        this(config, sseHub, valloxClient, smartPlugClient, co2SensorClient,
+                config.demoMode() ? null : HttpClients.createBoundedClient(Duration.ofSeconds(5)),
+                clock, suppliedMetricsReader);
     }
 
     private ApartmentController(
@@ -184,7 +204,7 @@ public final class ApartmentController implements AutoCloseable {
             Co2SensorClient suppliedCo2Sensor,
             HttpClient sharedHttpClient
     ) {
-        this(config, sseHub, valloxClient, suppliedSmartPlug, suppliedCo2Sensor, sharedHttpClient, Clock.systemUTC());
+        this(config, sseHub, valloxClient, suppliedSmartPlug, suppliedCo2Sensor, sharedHttpClient, Clock.systemUTC(), null);
     }
 
     private ApartmentController(
@@ -196,9 +216,23 @@ public final class ApartmentController implements AutoCloseable {
             HttpClient sharedHttpClient,
             Clock clock
     ) {
+        this(config, sseHub, valloxClient, suppliedSmartPlug, suppliedCo2Sensor, sharedHttpClient, clock, null);
+    }
+
+    private ApartmentController(
+            AppConfig config,
+            SseHub sseHub,
+            ValloxClient valloxClient,
+            SmartPlugClient suppliedSmartPlug,
+            Co2SensorClient suppliedCo2Sensor,
+            HttpClient sharedHttpClient,
+            Clock clock,
+            Supplier<SystemMetricsReader.SystemMetrics> suppliedMetricsReader
+    ) {
         this.config = config;
         this.sseHub = sseHub;
         this.sharedHttpClient = sharedHttpClient;
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
             states.put(spec.ga(), new GaValueState());
         }
@@ -236,12 +270,18 @@ public final class ApartmentController implements AutoCloseable {
                 () -> this.knxTunnel, rec -> {},
                 home -> co2AutoControlService.pauseForManualOverride(home ? "Home" : "Away"),
                 this::broadcastStateImmediate);
+        this.systemMetricsReader = suppliedMetricsReader != null
+                ? suppliedMetricsReader
+                : (config.demoMode()
+                        ? SystemMetricsReader.demo(clock)::read
+                        : SystemMetricsReader.linux()::read);
         this.snapshotBuilder = new SnapshotBuilder(
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
                 this::isFireplaceAutoEnabled, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
-                stateStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash);
+                stateStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount, () -> this.uiHash,
+                () -> this.cachedSystemMetrics);
         this.sseHub.setOnClientsChanged(this::onSseClientsChanged);
     }
 
@@ -250,6 +290,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public void start() {
+        refreshSystemMetrics(currentMetricsBucket());
         if (config.demoMode()) {
             LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
             baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
@@ -448,13 +489,37 @@ public final class ApartmentController implements AutoCloseable {
             }
         }
 
+        boolean metricsUpdated = false;
+        if (bucketRolled && sseHub.hasClients()) {
+            metricsUpdated = refreshSystemMetrics(bucket);
+        }
+
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                 states, currentCellBypass(), currentValloxHeating(), currentFanPct(), now, !asyncFlush);
         if (res.newBucket() && asyncFlush) {
             scheduleTempLogFlush();
         }
-        if (res.changed() || heatingUpdated) {
+        if (res.changed() || heatingUpdated || metricsUpdated) {
             markStateDirty();
+        }
+    }
+
+    private long currentMetricsBucket() {
+        return RoomTemperatureLogService.alignToBucket(clock.instant().getEpochSecond());
+    }
+
+    private boolean refreshSystemMetrics(long bucket) {
+        SystemMetricsReader.SystemMetrics next = systemMetricsReader.get();
+        boolean changed = !Objects.equals(cachedSystemMetrics, next);
+        cachedSystemMetrics = next;
+        lastSystemMetricsBucket = bucket;
+        return changed;
+    }
+
+    private void refreshSystemMetricsIfStale() {
+        long bucket = currentMetricsBucket();
+        if (cachedSystemMetrics == null || lastSystemMetricsBucket != bucket) {
+            refreshSystemMetrics(bucket);
         }
     }
 
@@ -740,6 +805,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public void refreshAll() {
+        refreshSystemMetrics(currentMetricsBucket());
         if (config.demoMode()) {
             demoSimulator.tick();
             valloxService.pollQuietly();
@@ -976,6 +1042,7 @@ public final class ApartmentController implements AutoCloseable {
      * omitting Logs-tab ring buffers (fetched on demand via /api/logs when Logs tab is open).
      */
     public Map<String, Object> sseInitialSnapshot() {
+        refreshSystemMetricsIfStale();
         return snapshotBuilder.build(false, true);
     }
 
@@ -984,6 +1051,7 @@ public final class ApartmentController implements AutoCloseable {
      * joining client immediately sees itself counted in {@code server.clients}.
      */
     public Map<String, Object> sseInitialSnapshotForJoiningClient() {
+        refreshSystemMetricsIfStale();
         return snapshotBuilder.build(false, true, sseHub.clientCount() + 1);
     }
 

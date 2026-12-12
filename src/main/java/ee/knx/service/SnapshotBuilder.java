@@ -67,6 +67,7 @@ public final class SnapshotBuilder {
     private final AppLog appLog;
     private final IntSupplier activeClientCountSupplier;
     private final Supplier<String> uiHashSupplier;
+    private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsSupplier;
 
     SnapshotBuilder(
             AppConfig config,
@@ -88,7 +89,8 @@ public final class SnapshotBuilder {
             Co2EventLog co2EventLog,
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
-            Supplier<String> uiHashSupplier
+            Supplier<String> uiHashSupplier,
+            Supplier<SystemMetricsReader.SystemMetrics> systemMetricsSupplier
     ) {
         this.config = config;
         this.states = states;
@@ -110,6 +112,7 @@ public final class SnapshotBuilder {
         this.appLog = appLog;
         this.activeClientCountSupplier = activeClientCountSupplier;
         this.uiHashSupplier = uiHashSupplier;
+        this.systemMetricsSupplier = systemMetricsSupplier;
     }
 
     public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
@@ -333,6 +336,11 @@ public final class SnapshotBuilder {
         if (hash != null && !hash.isBlank()) {
             server.put("uiHash", hash);
         }
+        SystemMetricsReader.SystemMetrics metrics = systemMetricsSupplier != null ? systemMetricsSupplier.get() : null;
+        server.put("cpuTempC", metrics != null ? metrics.cpuTempC() : null);
+        server.put("uptimeSeconds", metrics != null ? metrics.uptimeSeconds() : null);
+        server.put("freeMemoryMb", metrics != null ? metrics.freeMemoryMb() : null);
+        server.put("totalMemoryMb", metrics != null ? metrics.totalMemoryMb() : null);
         return server;
     }
 

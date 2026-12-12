@@ -506,6 +506,10 @@ class WebServerIntegrationTest {
                 assertNotNull(sseServer, "Initial SSE state must include server info");
                 assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
                 assertEquals(uiHash, sseServer.get("uiHash"), "Initial SSE state must include matching server.uiHash");
+                assertTrue(Json.asDouble(sseServer.get("cpuTempC")) > 0.0, "Demo server info must include cpuTempC");
+                assertTrue(Json.asInt(sseServer.get("uptimeSeconds")) > 0, "Demo server info must include uptimeSeconds");
+                assertTrue(Json.asInt(sseServer.get("freeMemoryMb")) > 0, "Demo server info must include freeMemoryMb");
+                assertTrue(Json.asInt(sseServer.get("totalMemoryMb")) > 0, "Demo server info must include totalMemoryMb");
                 Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
                 Map<String, Object> shelly = Json.asObject(sseConns.get("shelly"));
                 assertNotNull(shelly, "Connections must include shelly smart plug info");

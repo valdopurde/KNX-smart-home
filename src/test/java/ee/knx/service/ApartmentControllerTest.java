@@ -750,4 +750,96 @@ class ApartmentControllerTest {
             java.nio.file.Files.deleteIfExists(stateFile);
         }
     }
+
+    @Test
+    void cachesSystemMetricsAndRefreshesOnTenMinuteCycleOnlyWithClients() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<java.time.Instant> now =
+                new java.util.concurrent.atomic.AtomicReference<>(java.time.Instant.parse("2026-12-12T10:00:00Z"));
+        java.time.Clock mutableClock = new java.time.Clock() {
+            @Override
+            public java.time.ZoneOffset getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now.get();
+            }
+        };
+        java.util.concurrent.atomic.AtomicInteger readCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.function.Supplier<SystemMetricsReader.SystemMetrics> reader = () -> {
+            int n = readCount.incrementAndGet();
+            return new SystemMetricsReader.SystemMetrics(45.0 + n, 1000L * n, 600L - n, 923L);
+        };
+
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(
+                     cfg, sse, new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80),
+                     null, null, mutableClock, reader)) {
+            ctrl.start();
+            assertEquals(1, readCount.get(), "Startup should populate initial system metrics once");
+
+            // Repeated snapshots serve from memory without re-reading host metrics
+            Map<String, Object> server1 = Json.asObject(ctrl.snapshot().get("server"));
+            assertEquals(46.0, Json.asDouble(server1.get("cpuTempC")), 0.001);
+            assertEquals(1000, Json.asInt(server1.get("uptimeSeconds")));
+            assertEquals(599, Json.asInt(server1.get("freeMemoryMb")));
+            assertEquals(1, readCount.get());
+
+            // 1-minute samples within the initial 10-minute bucket do not re-read metrics
+            ctrl.sampleMinute(now.get(), false);
+            now.set(java.time.Instant.parse("2026-12-12T10:05:00Z"));
+            ctrl.sampleMinute(now.get(), false);
+            assertEquals(1, readCount.get());
+
+            // 10-minute bucket rollover with NO connected clients skips reading metrics
+            now.set(java.time.Instant.parse("2026-12-12T10:10:00Z"));
+            ctrl.sampleMinute(now.get(), false);
+            assertEquals(1, readCount.get(), "10-minute tick without clients must not read system metrics");
+
+            // Joining client refreshes stale cache once for the 10:10 bucket; subsequent reads serve from cache
+            Map<String, Object> joinSnap = ctrl.sseInitialSnapshotForJoiningClient();
+            assertEquals(2, readCount.get());
+            assertEquals(47.0, Json.asDouble(Json.asObject(joinSnap.get("server")).get("cpuTempC")), 0.001);
+
+            java.io.ByteArrayOutputStream sseOut = new java.io.ByteArrayOutputStream();
+            SseHub.Client client = sse.register(sseOut);
+            try {
+                // Another snapshot in the same 10-minute bucket still serves from memory
+                ctrl.sseInitialSnapshot();
+                ctrl.snapshot();
+                assertEquals(2, readCount.get());
+
+                // 1-minute tick inside the 10:10 bucket does not re-read
+                now.set(java.time.Instant.parse("2026-12-12T10:15:00Z"));
+                ctrl.sampleMinute(now.get(), false);
+                assertEquals(2, readCount.get());
+
+                // Next 10-minute bucket rollover WITH a connected client refreshes cache in memory
+                now.set(java.time.Instant.parse("2026-12-12T10:20:00Z"));
+                ctrl.sampleMinute(now.get(), false);
+                assertEquals(3, readCount.get(), "10-minute tick with clients must refresh cached system metrics");
+
+                // 20-second web update cycle flushes updated metrics from memory without re-reading
+                assertTrue(ctrl.flushPendingState());
+                assertEquals(3, readCount.get(), "20-second broadcast must serve cached system metrics from memory");
+                Map<String, Object> serverAfter = Json.asObject(ctrl.snapshot().get("server"));
+                assertEquals(48.0, Json.asDouble(serverAfter.get("cpuTempC")), 0.001);
+                assertEquals(3000, Json.asInt(serverAfter.get("uptimeSeconds")));
+                assertEquals(597, Json.asInt(serverAfter.get("freeMemoryMb")));
+                assertEquals(3, readCount.get());
+            } finally {
+                sse.unregister(client);
+            }
+        }
+    }
 }
