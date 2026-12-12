@@ -7,7 +7,9 @@ import {
   formatAxisEur,
   formatCo2SensorDisplay,
   formatHeatingMinutesDisplay,
-  formatValloxHeatingDisplay
+  formatValloxHeatExchangerEfficiency,
+  formatValloxHeatingDisplay,
+  renderGatewayInfo
 } from "../../main/resources/static/js/gateway-info.js";
 
 describe("KNX card heating hours display", () => {
@@ -248,5 +250,177 @@ describe("Info tab CO2 sensor card display", () => {
     assert.equal(byKey["Temperature"], "21.80 °C");
     assert.equal(byKey["Humidity"], "45.0 %");
     assert.equal(byKey["Last Error"], "I2C read timeout");
+  });
+});
+
+describe("Vallox card heat exchanger efficiency display", () => {
+  it("calculates combined efficiency as the average of supply and exhaust efficiency with hover breakdown", () => {
+    const res = formatValloxHeatExchangerEfficiency({
+      cellState: 0,
+      cellStateLabel: "Heat recovery",
+      outdoorAirTempC: 11.5,
+      extractAirTempC: 22.2,
+      supplyCellAirTempC: 21.4,
+      supplyAirTempC: 21.3,
+      exhaustAirTempC: 12.6
+    });
+
+    assert.equal(res.label, "91.1 %");
+    assert.equal(res.tooltip, "Supply Efficiency: 92.5 %\nExhaust Efficiency: 89.7 %");
+  });
+
+  it("prefers post-cell supply air temp over post-heater supply air temp and falls back to supplyAirTempC", () => {
+    const withCellTemp = formatValloxHeatExchangerEfficiency({
+      cellState: 0,
+      outdoorAirTempC: 0.0,
+      extractAirTempC: 20.0,
+      supplyCellAirTempC: 16.0,
+      supplyAirTempC: 19.0,
+      exhaustAirTempC: 4.0
+    });
+    assert.equal(withCellTemp.label, "80.0 %");
+    assert.equal(withCellTemp.tooltip, "Supply Efficiency: 80.0 %\nExhaust Efficiency: 80.0 %");
+
+    const fallbackSupply = formatValloxHeatExchangerEfficiency({
+      cellState: 0,
+      outdoorAirTempC: 0.0,
+      extractAirTempC: 20.0,
+      supplyAirTempC: 17.0,
+      exhaustAirTempC: 5.0
+    });
+    assert.equal(fallbackSupply.label, "80.0 %");
+    assert.equal(fallbackSupply.tooltip, "Supply Efficiency: 85.0 %\nExhaust Efficiency: 75.0 %");
+  });
+
+  it("handles cool recovery mode when outdoor air is warmer than extract air", () => {
+    const res = formatValloxHeatExchangerEfficiency({
+      cellState: 1,
+      cellStateLabel: "Cool recovery",
+      outdoorAirTempC: 28.0,
+      extractAirTempC: 22.0,
+      supplyCellAirTempC: 23.2,
+      exhaustAirTempC: 26.8
+    });
+
+    assert.equal(res.label, "80.0 %");
+    assert.equal(res.tooltip, "Supply Efficiency: 80.0 %\nExhaust Efficiency: 80.0 %");
+  });
+
+  it("shows dash without tooltip when cell is in bypass mode", () => {
+    const byCode = formatValloxHeatExchangerEfficiency({
+      cellState: 2,
+      cellStateLabel: "Bypass",
+      outdoorAirTempC: 11.5,
+      extractAirTempC: 22.2,
+      supplyCellAirTempC: 12.0,
+      exhaustAirTempC: 21.8
+    });
+    assert.equal(byCode.label, "—");
+    assert.equal(byCode.tooltip, "");
+    assert.equal(byCode.efficiencyPct, null);
+
+    const byLabel = formatValloxHeatExchangerEfficiency({
+      cellStateLabel: "Bypass",
+      outdoorAirTempC: 11.5,
+      extractAirTempC: 22.2,
+      supplyCellAirTempC: 12.0,
+      exhaustAirTempC: 21.8
+    });
+    assert.equal(byLabel.label, "—");
+    assert.equal(byLabel.tooltip, "");
+  });
+
+  it("shows dash without tooltip when temperatures are missing or deltaT < 1 °C, and clamps 0..100%", () => {
+    const missing = formatValloxHeatExchangerEfficiency({ cellState: 0, outdoorAirTempC: 5.0 });
+    assert.equal(missing.label, "—");
+    assert.equal(missing.tooltip, "");
+
+    const tinyDelta = formatValloxHeatExchangerEfficiency({
+      cellState: 0,
+      outdoorAirTempC: 21.5,
+      extractAirTempC: 22.0,
+      supplyCellAirTempC: 21.9,
+      exhaustAirTempC: 21.6
+    });
+    assert.equal(tinyDelta.label, "—");
+    assert.equal(tinyDelta.tooltip, "");
+
+    const clamped = formatValloxHeatExchangerEfficiency({
+      cellState: 0,
+      outdoorAirTempC: 10.0,
+      extractAirTempC: 20.0,
+      supplyCellAirTempC: 21.0,
+      exhaustAirTempC: 22.0
+    });
+    assert.equal(clamped.label, "50.0 %");
+    assert.equal(clamped.tooltip, "Supply Efficiency: 100.0 %\nExhaust Efficiency: 0.0 %");
+  });
+
+  it("renders Heat Exchanger Efficiency under Vallox General with tooltip in recovery and dash in bypass", () => {
+    const prevDocument = globalThis.document;
+    const elements = new Map();
+    const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
+    for (const id of [
+      "info-baos-badge",
+      "info-tunnel-badge",
+      "info-vallox-badge",
+      "baos-info-dl",
+      "tunnel-info-dl",
+      "monthly-cost-chart",
+      "cost-chart-sub",
+      "info-shelly-badge",
+      "shelly-info-dl",
+      "info-co2-badge",
+      "co2-info-dl",
+      "server-info-dl",
+      "info-vallox-endpoint",
+      "vallox-general-grid",
+      "vallox-modes-grid"
+    ]) {
+      elements.set(id, makeEl());
+    }
+    globalThis.document = { getElementById: (id) => elements.get(id) ?? null };
+    try {
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        {
+          connected: true,
+          profile: "Home",
+          cellState: 0,
+          cellStateLabel: "Heat recovery",
+          outdoorAirTempC: 11.5,
+          extractAirTempC: 22.2,
+          supplyCellAirTempC: 21.4,
+          supplyAirTempC: 21.3,
+          exhaustAirTempC: 12.6
+        }
+      );
+      const recoveryHtml = elements.get("vallox-general-grid").innerHTML;
+      assert.match(recoveryHtml, /Heat Exchanger Efficiency/);
+      assert.match(recoveryHtml, /data-tooltip="Supply Efficiency: 92\.5 %\nExhaust Efficiency: 89\.7 %"/);
+      assert.match(recoveryHtml, />91\.1 %<\/span>/);
+
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        {
+          connected: true,
+          profile: "Cooling (20m)",
+          cellState: 2,
+          cellStateLabel: "Bypass",
+          outdoorAirTempC: 11.5,
+          extractAirTempC: 22.2,
+          supplyCellAirTempC: 12.0,
+          supplyAirTempC: 12.0,
+          exhaustAirTempC: 21.8
+        }
+      );
+      const bypassHtml = elements.get("vallox-general-grid").innerHTML;
+      assert.match(bypassHtml, /<div class="vallox-stat-label">Heat Exchanger Efficiency<\/div>\s*<div class="vallox-stat-val ">—<\/div>/);
+      assert.doesNotMatch(bypassHtml, /Supply Efficiency:/);
+    } finally {
+      globalThis.document = prevDocument;
+    }
   });
 });

@@ -152,6 +152,62 @@ export function formatValloxHeatingDisplay(vallox = {}) {
   return { label, tooltip, costLabel, costTooltip };
 }
 
+export function formatValloxHeatExchangerEfficiency(vallox = {}) {
+  const data = vallox && typeof vallox === "object" ? vallox : {};
+  const isBypass = data.cellState === 2
+    || (typeof data.cellStateLabel === "string" && data.cellStateLabel.trim().toLowerCase() === "bypass");
+  if (isBypass) {
+    return {
+      label: "—",
+      tooltip: "",
+      efficiencyPct: null,
+      supplyEfficiencyPct: null,
+      exhaustEfficiencyPct: null
+    };
+  }
+
+  const outdoor = data.outdoorAirTempC;
+  const extract = data.extractAirTempC;
+  const supply = typeof data.supplyCellAirTempC === "number" && Number.isFinite(data.supplyCellAirTempC)
+    ? data.supplyCellAirTempC
+    : data.supplyAirTempC;
+  const exhaust = data.exhaustAirTempC;
+
+  if (![outdoor, extract, supply, exhaust].every((v) => typeof v === "number" && Number.isFinite(v))) {
+    return {
+      label: "—",
+      tooltip: "",
+      efficiencyPct: null,
+      supplyEfficiencyPct: null,
+      exhaustEfficiencyPct: null
+    };
+  }
+
+  const deltaT = extract - outdoor;
+  if (Math.abs(deltaT) < 1.0) {
+    return {
+      label: "—",
+      tooltip: "",
+      efficiencyPct: null,
+      supplyEfficiencyPct: null,
+      exhaustEfficiencyPct: null
+    };
+  }
+
+  const clampPct = (v) => Math.max(0, Math.min(100, v));
+  const supplyEfficiencyPct = clampPct(((supply - outdoor) / deltaT) * 100);
+  const exhaustEfficiencyPct = clampPct(((extract - exhaust) / deltaT) * 100);
+  const efficiencyPct = (supplyEfficiencyPct + exhaustEfficiencyPct) / 2;
+
+  return {
+    label: `${efficiencyPct.toFixed(1)} %`,
+    tooltip: `Supply Efficiency: ${supplyEfficiencyPct.toFixed(1)} %\nExhaust Efficiency: ${exhaustEfficiencyPct.toFixed(1)} %`,
+    efficiencyPct,
+    supplyEfficiencyPct,
+    exhaustEfficiencyPct
+  };
+}
+
 export function buildMonthlyCostSeries(tunnel = {}, vallox = {}, maxMonths = 12) {
   const knxByMonth = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
     ? tunnel.heatingMinutesByMonth
@@ -529,9 +585,14 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     costLabel: valloxCostLabel,
     costTooltip: valloxCostTooltip
   } = formatValloxHeatingDisplay(vallox);
+  const {
+    label: valloxEffLabel,
+    tooltip: valloxEffTooltip
+  } = formatValloxHeatExchangerEfficiency(vallox);
   const generalItems = [
     { label: "Active Profile", value: vallox.profile || "—" },
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
+    { label: "Heat Exchanger Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip },
     { label: "Heater Status", value: heaterText, cls: vallox.heaterOn === true ? "is-heat" : "" },
     { label: "Live Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
     { label: "Outdoor Air", value: fmtDeg(vallox.outdoorAirTempC) },
