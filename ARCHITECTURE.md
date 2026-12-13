@@ -27,7 +27,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 | `ee.knx.vallox` | Vallox 096 MV L WebSocket client, binary protocol, demo client | `ValloxClient`, `ValloxWebSocketClient`, `ValloxProtocol`, `DemoValloxClient` |
 | `ee.knx.shelly` | Shelly Plug S Gen3 HTTP RPC client (Fireplace power supervision) | `SmartPlugClient`, `ShellyPlugClient`, `DemoSmartPlugClient` |
 | `ee.knx.co2` | Sensirion SCD30 I²C sensor client (via `scripts/scd30_read.py`) & demo client | `Co2SensorClient`, `Scd30SensorClient`, `DemoCo2SensorClient` |
-| `ee.knx.service` | Wiring/lifecycle root, 10-min disk flusher, snapshot assembler, settings store, legacy migration | `ApartmentController` (`.Builder`), `PeriodicDiskFlusher`, `SnapshotBuilder`, `SettingsStore`, `LegacyStateMigration` (+ package-private `MinuteSampler`, `StateBroadcaster`, `SideEffectExecutor`) |
+| `ee.knx.service` | Wiring/lifecycle root, 10-min disk flusher, snapshot assembler, settings store | `ApartmentController` (`.Builder`), `PeriodicDiskFlusher`, `SnapshotBuilder`, `SettingsStore` (+ package-private `MinuteSampler`, `StateBroadcaster`, `SideEffectExecutor`) |
 | `ee.knx.service.vallox` | Vallox ventilation facade + package-private control & snapshot helpers | `ValloxService` (facade) |
 | `ee.knx.service.timer` | BAOS & local weekly/cooling/Vallox temp timers + timer store/snapshots | `TimerService`, `CoolingTimerService`, `ValloxTempTimerService`, `LocalTimerStore`, `WeeklySchedule`, `TimerSnapshotBuilder` |
 | `ee.knx.service.co2` | SCD30 CO₂ polling, snapshots & automatic Boost/Away control | `Co2SensorService`, `Co2AutoControlService` |
@@ -50,7 +50,6 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
   - `StateBroadcaster` (package-private) — dirty-flag coalescing and incremental 7-day room-temperature delta broadcasts over `SseHub`.
   - `SnapshotBuilder` — lightweight top-level assembler composing domain snapshot builders and incremental log snapshots.
   - `SettingsStore` — crash-safe persistence for automation toggles (`knx-settings.json`).
-  - `LegacyStateMigration` — temporary one-way fallback migrating legacy `knx-state.json` sections into the per-domain files (safe to delete once deployed).
 - **KNX / BAOS Coordination (`ee.knx.service.knx`)**
   - `BaosPoller` — periodic BAOS REST refresh and datapoint discovery.
   - `KnxWriteRouter` — routes room/apartment/GA writes to BAOS REST, KNXnet/IP tunnel, or `DemoSimulator`.

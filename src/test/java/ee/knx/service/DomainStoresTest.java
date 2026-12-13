@@ -5,13 +5,10 @@ import ee.knx.knx.CemiFrame;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
-import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.model.ValloxTempTimer;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.knx.KnxBusStateStore;
-import ee.knx.service.timer.LocalTimerStore;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,12 +18,11 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class DomainStoresAndMigrationTest {
+class DomainStoresTest {
 
     private static Map<String, GaValueState> emptyStates() {
         Map<String, GaValueState> map = new LinkedHashMap<>();
@@ -194,82 +190,5 @@ class DomainStoresAndMigrationTest {
         SettingsStore reader2 = new SettingsStore(settingsFile, true);
         assertTrue(reader2.loadCo2AutoEnabled());
         assertTrue(reader2.loadFireplaceAutoEnabled());
-    }
-
-    @Test
-    void legacyMigrationTransfersAllSectionsFromKnxStateJsonWithoutOverwritingExistingFiles(@TempDir Path dir)
-            throws Exception {
-        Path legacyFile = dir.resolve("knx-state.json");
-        Files.writeString(legacyFile, """
-                {
-                  "savedAt": "2026-12-13T10:00:00Z",
-                  "busOnlyStates": {
-                    "5/1/5": { "value": true, "lastSource": "1.1.11", "updatedAt": "2026-12-13T09:55:00Z" },
-                    "5/2/3": { "value": false, "lastSource": "1.1.12", "updatedAt": "2026-12-13T09:56:00Z" }
-                  },
-                  "coolingTimers": [
-                    { "id": 1, "name": "Evening Cool", "enabled": true, "durationMinutes": 30, "daysOfWeek": ["mon","fri"], "hour": 21, "minute": 15 }
-                  ],
-                  "valloxTempTimers": [
-                    { "id": 1, "name": "Night Temp", "enabled": true, "targetTempC": 16.0, "daysOfWeek": ["mon","tue"], "hour": 22, "minute": 0 }
-                  ],
-                  "co2AutoEnabled": true,
-                  "fireplaceAutoEnabled": false,
-                  "heatingMinutesByMonth": { "2026-12": 42 },
-                  "valloxHeatingWattMinutesByMonth": { "2026-12": 1850 }
-                }
-                """);
-
-        AppConfig cfg = new AppConfig(
-                "127.0.0.1", 3671, "http://127.0.0.1",
-                dir.resolve("secret.json"), legacyFile,
-                "127.0.0.1", 0, 300, false);
-
-        // End-to-end: ApartmentController.loadPersistedState() migrates from knx-state.json and restores everything
-        try (SseHub sse = new SseHub();
-             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
-            ctrl.loadPersistedState();
-
-            assertTrue(Files.exists(cfg.busStateFile()));
-            assertTrue(Files.exists(cfg.coolingTimersFile()));
-            assertTrue(Files.exists(cfg.valloxTempTimersFile()));
-            assertTrue(Files.exists(cfg.settingsFile()));
-            assertTrue(Files.exists(cfg.heatingStatsFile()));
-
-            assertTrue(ctrl.co2AutoControlService().isEnabled());
-            assertFalse(ctrl.valloxService().isFireplaceAutoEnabled());
-            assertEquals(1, ctrl.coolingTimerService().timers().size());
-            assertEquals("Evening Cool", ctrl.coolingTimerService().timers().get(0).name());
-            assertEquals(1, ctrl.valloxTempTimerService().timers().size());
-            assertEquals(16.0, ctrl.valloxTempTimerService().timers().get(0).targetTempC(), 0.01);
-
-            @SuppressWarnings("unchecked")
-            Map<String, Object> snap = ctrl.snapshot();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> conns = (Map<String, Object>) snap.get("connections");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> tunnel = (Map<String, Object>) conns.get("knxTunnel");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> vallox = (Map<String, Object>) conns.get("vallox");
-            assertEquals(Map.of("2026-12", 42), tunnel.get("heatingMinutesByMonth"));
-            assertEquals(Map.of("2026-12", 1850), vallox.get("heatingWattMinutesByMonth"));
-
-            // Updating a new domain file must NOT be overwritten by legacy knx-state.json on next restart
-            ctrl.co2AutoControlService().setEnabled(false);
-        }
-
-        // Second restart sees migrated files and preserves the updated CO2 auto=false setting
-        try (SseHub sse2 = new SseHub();
-             ApartmentController ctrl2 = new ApartmentController(cfg, sse2)) {
-            ctrl2.loadPersistedState();
-            assertFalse(ctrl2.co2AutoControlService().isEnabled(),
-                    "Legacy knx-state.json must not overwrite already-migrated knx-settings.json");
-            assertFalse(ctrl2.valloxService().isFireplaceAutoEnabled());
-
-            List<CoolingTimer> cooling = LocalTimerStore.coolingTimers(cfg.coolingTimersFile(), true).load();
-            List<ValloxTempTimer> tempTimers = LocalTimerStore.valloxTempTimers(cfg.valloxTempTimersFile(), true).load();
-            assertEquals(1, cooling.size());
-            assertEquals(1, tempTimers.size());
-        }
     }
 }

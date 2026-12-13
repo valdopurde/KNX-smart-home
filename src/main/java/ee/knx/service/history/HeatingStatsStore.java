@@ -241,7 +241,7 @@ public final class HeatingStatsStore implements FlushableStore {
         }
     }
 
-    public static Map<String, Integer> parseMonthlyIntMap(Object raw) {
+    private static Map<String, Integer> parseMonthlyIntMap(Object raw) {
         Map<String, Object> obj = Json.asObject(raw);
         if (obj == null || obj.isEmpty()) {
             return Map.of();

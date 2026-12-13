@@ -104,14 +104,6 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         }
     }
 
-    public static List<CoolingTimer> parseCoolingList(Object raw) {
-        return parseWeeklyTimers(raw, LocalTimerStore::parseCoolingItem);
-    }
-
-    public static List<ValloxTempTimer> parseValloxTempList(Object raw) {
-        return parseWeeklyTimers(raw, LocalTimerStore::parseValloxTempItem);
-    }
-
     private static CoolingTimer parseCoolingItem(
             int id, String name, boolean enabled, Map<String, Object> m, List<String> days, int hour, int minute
     ) {

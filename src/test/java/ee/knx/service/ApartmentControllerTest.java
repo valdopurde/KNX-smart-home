@@ -108,8 +108,13 @@ class ApartmentControllerTest {
     @Test
     void persistsAndRestoresBusOnlyStatesAcrossRestarts() throws Exception {
         Path stateFile = java.nio.file.Files.createTempFile("knx-state-test-", ".json");
+        AppConfig liveCfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
+                "127.0.0.1", 0, 30, false
+        );
+        Path busStateFile = liveCfg.busStateFile();
         try {
-            java.nio.file.Files.writeString(stateFile, """
+            java.nio.file.Files.writeString(busStateFile, """
                     {
                       "savedAt": "2026-11-23T09:00:00Z",
                       "busOnlyStates": {
@@ -120,10 +125,6 @@ class ApartmentControllerTest {
                     }
                     """);
 
-            AppConfig liveCfg = new AppConfig(
-                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"), stateFile,
-                    "127.0.0.1", 0, 30, false
-            );
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
                 ctrl.loadPersistedState();
@@ -136,6 +137,7 @@ class ApartmentControllerTest {
             }
         } finally {
             java.nio.file.Files.deleteIfExists(stateFile);
+            java.nio.file.Files.deleteIfExists(busStateFile);
         }
     }
 

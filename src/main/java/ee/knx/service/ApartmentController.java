@@ -278,7 +278,6 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public void loadPersistedState() {
-        LegacyStateMigration.migrateIfNeeded(config);
         busStateStore.loadInto(states);
         heatingStatsStore.loadFromDisk();
         roomTempLogService.loadFromDisk();

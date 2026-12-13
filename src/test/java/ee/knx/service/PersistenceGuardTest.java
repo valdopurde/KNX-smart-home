@@ -32,7 +32,6 @@ class PersistenceGuardTest {
      * - Infra: AtomicJsonFile
      * - Tier 1 (10-minute FlushableStore): KnxBusStateStore, HeatingStatsStore, RoomTemperatureLogService
      * - Tier 2 (rare explicit user UI config): SettingsStore, LocalTimerStore
-     * - Temporary one-way legacy fallback: LegacyStateMigration
      */
     private static final Set<String> DISK_WRITE_ALLOWLIST = Set.of(
             "AtomicJsonFile.java",
@@ -40,8 +39,7 @@ class PersistenceGuardTest {
             "HeatingStatsStore.java",
             "RoomTemperatureLogService.java",
             "SettingsStore.java",
-            "LocalTimerStore.java",
-            "LegacyStateMigration.java"
+            "LocalTimerStore.java"
     );
 
     /**
