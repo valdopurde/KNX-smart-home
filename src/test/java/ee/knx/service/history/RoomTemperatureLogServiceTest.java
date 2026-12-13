@@ -10,6 +10,7 @@ import ee.knx.knx.PhysicalAddress;
 import ee.knx.logging.Co2EventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.ApartmentController;
+import ee.knx.service.PeriodicDiskFlusher;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 
@@ -78,11 +79,11 @@ class RoomTemperatureLogServiceTest {
 
             Instant base = Instant.parse("2026-11-22T08:00:00Z");
             // Write 1,020 samples spaced 10 minutes apart (170 hours total > 168h / 7 days).
-            // Defer disk sync until the final bucket rollover to avoid 1,020 redundant fsyncs in the test.
             for (int i = 0; i < 1020; i++) {
                 Instant ts = base.plusSeconds(i * 600L);
-                writer.recordSampleInternal(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0, null, null, null, i == 1019);
+                writer.recordSampleInternal(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0, null, null, null, null);
             }
+            new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
             Instant latest = base.plusSeconds(1019 * 600L);
             // Rolling 7-day buffer holds strictly the previous 7 days = 1,008 10-minute buckets
@@ -212,7 +213,9 @@ class RoomTemperatureLogServiceTest {
     void serializesConcurrentDiskWritesWithoutCorruptingFile() throws Exception {
         Path dir = Files.createTempDirectory("temp-log-concurrent-");
         Path logFile = dir.resolve("knx-temp-log.json");
-        try (RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true)) {
+        RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("roomTempLog", svc);
             Instant base = Instant.parse("2026-11-29T10:00:00Z");
             int threads = 4;
             int bucketsPerThread = 15;
@@ -225,7 +228,7 @@ class RoomTemperatureLogServiceTest {
                         for (int i = 0; i < bucketsPerThread; i++) {
                             Instant ts = base.plusSeconds((tid * bucketsPerThread + i) * 600L);
                             svc.recordSample(ts, 24.0 + (i % 3) * 0.1, 21.5, 20.0);
-                            svc.flushIfDirty();
+                            flusher.flushAllDirty();
                         }
                     } catch (Throwable ex) {
                         err.compareAndSet(null, ex);
@@ -270,7 +273,7 @@ class RoomTemperatureLogServiceTest {
             assertTrue(Files.exists(dir.resolve("knx-temp-log.json.corrupt")),
                     "Corrupt room temperature log must be backed up");
             svc.recordSample(now, 24.1, 21.5, 20.0);
-            svc.close();
+            new PeriodicDiskFlusher().flushStore("roomTempLog", svc);
 
             // 2. Far-future timestamps (>1h ahead) are ignored when loading from disk
             long validTs = RoomTemperatureLogService.alignToBucket(now.getEpochSecond());
@@ -285,7 +288,6 @@ class RoomTemperatureLogServiceTest {
             reader.loadFromDisk(now);
             assertEquals(1, reader.size(), "Far-future bucket must be filtered out on load");
             assertEquals(validTs, ((Number) reader.recentMaps(now).get(0).get("ts")).longValue());
-            reader.close();
         } finally {
             try (var stream = Files.list(dir)) {
                 for (Path p : stream.toList()) {
@@ -328,7 +330,7 @@ class RoomTemperatureLogServiceTest {
             // Vallox-only sample (no room temps yet) still creates a valid bucket
             Instant b2 = Instant.parse("2026-12-02T10:22:00Z");
             assertTrue(writer.recordSample(b2, null, null, null, true, false));
-            writer.close();
+            new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
             // Reload from disk and verify all 3 buckets preserved cellBypass and valloxHeating
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
@@ -480,7 +482,7 @@ class RoomTemperatureLogServiceTest {
             Instant b1 = Instant.parse("2026-12-06T10:12:00Z");
             assertTrue(writer.recordSample(b1, null, null, null, null, null, 65));
             assertFalse(writer.recordSample(b1.plusSeconds(60), null, null, null, null, null, 150));
-            writer.close();
+            new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(b1);
@@ -537,7 +539,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(615, Json.asInt(writer.recentMaps(b0).get(0).get("co2Ppm")));
 
             // Standalone CO2 update in the same bucket updates co2Ppm without erasing room temps or fanPct
-            assertTrue(writer.recordCo2(b0.plusSeconds(180), 690, true).changed());
+            assertTrue(writer.recordCo2(b0.plusSeconds(180), 690).changed());
             Map<String, Object> merged = writer.recentMaps(b0.plusSeconds(180)).get(0);
             assertEquals(690, Json.asInt(merged.get("co2Ppm")));
             assertEquals(21.5, Json.asDouble(merged.get("elutuba")), 0.01);
@@ -545,10 +547,10 @@ class RoomTemperatureLogServiceTest {
 
             // Next bucket with CO2-only reading + out-of-range values (0 ppm / 20000 ppm) ignored
             Instant b1 = Instant.parse("2026-12-11T10:12:00Z");
-            assertTrue(writer.recordCo2(b1, 745, true).changed());
-            assertFalse(writer.recordCo2(b1.plusSeconds(60), 0, true).changed());
-            assertFalse(writer.recordCo2(b1.plusSeconds(120), 20_000, true).changed());
-            writer.close();
+            assertTrue(writer.recordCo2(b1, 745).changed());
+            assertFalse(writer.recordCo2(b1.plusSeconds(60), 0).changed());
+            assertFalse(writer.recordCo2(b1.plusSeconds(120), 20_000).changed());
+            new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(b1);

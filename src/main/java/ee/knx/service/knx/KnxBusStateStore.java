@@ -15,15 +15,12 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Crash-safe persistence for bus-only KNX group address states ({@code knx-bus-state.json}).
- * Changes are marked dirty in memory and flushed on the 10-minute bucket rollover via
- * {@link #flushIfDirty()} and synchronously on {@link #close()}.
+ * In-memory persistence state for bus-only KNX group addresses ({@code knx-bus-state.json}).
+ * Disk writes and I/O locking are handled centrally by {@code PeriodicDiskFlusher}.
  */
 public final class KnxBusStateStore implements FlushableStore {
 
@@ -31,10 +28,12 @@ public final class KnxBusStateStore implements FlushableStore {
 
     private final Path file;
     private final boolean enabled;
-    private final ReentrantLock fileLock = new ReentrantLock();
-    private final AtomicBoolean dirty = new AtomicBoolean(false);
-    private volatile Map<String, GaValueState> pendingStates;
+    private final Object stateLock = new Object();
+    private boolean dirty = false;
+    private long revision = 0L;
+    private Map<String, GaValueState> pendingStates;
     private Map<String, Object> lastWrittenEntries = Map.of();
+    private Map<String, Object> lastPreparedEntries = Map.of();
 
     public KnxBusStateStore(Path file, boolean enabled) {
         this.file = file;
@@ -45,7 +44,6 @@ public final class KnxBusStateStore implements FlushableStore {
         if (!enabled || !Files.exists(file)) {
             return;
         }
-        fileLock.lock();
         try {
             String content = Files.readString(file, StandardCharsets.UTF_8).trim();
             if (content.isEmpty()) {
@@ -80,7 +78,9 @@ public final class KnxBusStateStore implements FlushableStore {
                     restored++;
                 }
             }
-            this.lastWrittenEntries = retained;
+            synchronized (stateLock) {
+                this.lastWrittenEntries = retained;
+            }
             if (restored > 0) {
                 LOG.info("Restored " + restored + " cached bus-only KNX state(s) from " + file);
             }
@@ -90,8 +90,6 @@ public final class KnxBusStateStore implements FlushableStore {
             LOG.log(Level.WARNING, "KNX bus state file " + file + " is corrupt ("
                     + ex.getMessage() + "); backing up before next write");
             AtomicJsonFile.backupCorruptFileQuietly(file);
-        } finally {
-            fileLock.unlock();
         }
     }
 
@@ -99,57 +97,63 @@ public final class KnxBusStateStore implements FlushableStore {
         if (!enabled || states == null) {
             return;
         }
-        this.pendingStates = states;
-        dirty.set(true);
+        synchronized (stateLock) {
+            this.pendingStates = states;
+            this.dirty = true;
+            this.revision++;
+        }
     }
 
     @Override
     public boolean isDirty() {
-        return enabled && dirty.get();
+        if (!enabled) {
+            return false;
+        }
+        synchronized (stateLock) {
+            return dirty;
+        }
     }
 
     @Override
-    public void flushIfDirty() {
-        if (!isDirty()) {
-            return;
+    public PreparedWrite prepareWrite() {
+        if (!enabled) {
+            return null;
         }
-        Map<String, GaValueState> target = this.pendingStates;
-        if (target != null) {
-            save(target);
-        }
-    }
-
-    public void save(Map<String, GaValueState> states) {
-        if (!enabled || states == null) {
-            return;
-        }
-        fileLock.lock();
-        try {
-            boolean wasDirty = dirty.getAndSet(false);
-            Map<String, Object> entries = buildEntries(states);
-            if (entries.equals(this.lastWrittenEntries) && Files.exists(file)) {
-                return;
+        Map<String, GaValueState> target;
+        long revSnap;
+        Map<String, Object> previous;
+        synchronized (stateLock) {
+            if (!dirty || pendingStates == null) {
+                return null;
             }
-            Map<String, Object> root = new LinkedHashMap<>();
-            root.put("savedAt", Instant.now().toString());
-            root.put("busOnlyStates", entries);
-            try {
-                AtomicJsonFile.write(file, Json.stringify(root));
-                this.lastWrittenEntries = entries;
-            } catch (IOException ex) {
-                if (wasDirty) {
-                    dirty.set(true);
+            target = pendingStates;
+            revSnap = revision;
+            previous = lastWrittenEntries;
+        }
+        Map<String, Object> entries = buildEntries(target);
+        if (entries.equals(previous) && Files.exists(file)) {
+            synchronized (stateLock) {
+                if (revision == revSnap) {
+                    dirty = false;
                 }
-                LOG.log(Level.WARNING, "Could not persist KNX bus state to " + file + ": " + ex.getMessage());
             }
-        } finally {
-            fileLock.unlock();
+            return null;
         }
+        this.lastPreparedEntries = entries;
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("savedAt", Instant.now().toString());
+        root.put("busOnlyStates", entries);
+        return new PreparedWrite(file, Json.stringify(root), revSnap);
     }
 
     @Override
-    public void close() {
-        flushIfDirty();
+    public void markFlushed(long token) {
+        synchronized (stateLock) {
+            this.lastWrittenEntries = this.lastPreparedEntries;
+            if (revision == token) {
+                dirty = false;
+            }
+        }
     }
 
     public static Map<String, Object> buildEntries(Map<String, GaValueState> states) {

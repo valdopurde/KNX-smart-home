@@ -2,6 +2,7 @@ package ee.knx.service;
 
 import ee.knx.util.FlushableStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,8 +12,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -20,8 +24,9 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Verifies {@link PeriodicDiskFlusher} behavior and enforces project-wide SD-card write discipline
- * so future features cannot bypass the central 10-minute flush cycle or spawn rogue write timers.
+ * Verifies {@link PeriodicDiskFlusher} behavior (including I/O lock serialization on shutdown)
+ * and enforces project-wide SD-card write discipline so future features cannot bypass the
+ * central 10-minute writer or spawn rogue write timers.
  */
 class PersistenceGuardTest {
 
@@ -30,14 +35,12 @@ class PersistenceGuardTest {
     /**
      * Approved classes allowed to perform file writes:
      * - Infra: AtomicJsonFile
-     * - Tier 1 (10-minute FlushableStore): KnxBusStateStore, HeatingStatsStore, RoomTemperatureLogService
+     * - Tier 1 (ALL 10-minute FlushableStore persistence): PeriodicDiskFlusher ONLY
      * - Tier 2 (rare explicit user UI config): SettingsStore, LocalTimerStore
      */
     private static final Set<String> DISK_WRITE_ALLOWLIST = Set.of(
             "AtomicJsonFile.java",
-            "KnxBusStateStore.java",
-            "HeatingStatsStore.java",
-            "RoomTemperatureLogService.java",
+            "PeriodicDiskFlusher.java",
             "SettingsStore.java",
             "LocalTimerStore.java"
     );
@@ -59,8 +62,8 @@ class PersistenceGuardTest {
                     + "|Files\\.newOutputStream\\s*\\(|new\\s+FileOutputStream\\s*\\(|new\\s+FileWriter\\s*\\("
     );
 
-    private static final Pattern EXTERNAL_FLUSH_CALL_PATTERN = Pattern.compile(
-            "\\.[ \\t]*flushIfDirty\\s*\\(|::[ \\t]*flushIfDirty\\b"
+    private static final Pattern DIRECT_STORE_FLUSH_PATTERN = Pattern.compile(
+            "\\.[ \\t]*(?:prepareWrite|markFlushed|flushIfDirty)\\s*\\(|::[ \\t]*(?:prepareWrite|markFlushed|flushIfDirty)\\b"
     );
 
     private static final Pattern SCHEDULER_CREATION_PATTERN = Pattern.compile(
@@ -72,11 +75,12 @@ class PersistenceGuardTest {
     );
 
     @Test
-    void periodicDiskFlusherFlushesOnlyDirtyStoresOnTenMinuteBoundaryAndShutdown() {
-        AtomicBoolean cleanDirty = new AtomicBoolean(false);
-        AtomicInteger cleanFlushes = new AtomicInteger(0);
+    void periodicDiskFlusherFlushesOnlyDirtyStoresOnTenMinuteBoundaryAndShutdown(@TempDir Path dir) throws Exception {
+        Path activeFile = dir.resolve("active.json");
+        Path cleanFile = dir.resolve("clean.json");
         AtomicBoolean activeDirty = new AtomicBoolean(false);
-        AtomicInteger activeFlushes = new AtomicInteger(0);
+        AtomicLong activeRev = new AtomicLong(0);
+        AtomicInteger activeWrites = new AtomicInteger(0);
         AtomicBoolean failingDirty = new AtomicBoolean(true);
 
         try (SideEffectExecutor sideEffects = new SideEffectExecutor();
@@ -84,14 +88,16 @@ class PersistenceGuardTest {
             flusher.register("clean", new FlushableStore() {
                 @Override
                 public boolean isDirty() {
-                    return cleanDirty.get();
+                    return false;
                 }
 
                 @Override
-                public void flushIfDirty() {
-                    cleanFlushes.incrementAndGet();
-                    cleanDirty.set(false);
+                public PreparedWrite prepareWrite() {
+                    return new PreparedWrite(cleanFile, "{}", 0L);
                 }
+
+                @Override
+                public void markFlushed(long token) {}
             });
             flusher.register("failing", new FlushableStore() {
                 @Override
@@ -100,10 +106,13 @@ class PersistenceGuardTest {
                 }
 
                 @Override
-                public void flushIfDirty() {
+                public PreparedWrite prepareWrite() {
                     failingDirty.set(false);
-                    throw new IllegalStateException("simulated I/O failure");
+                    throw new IllegalStateException("simulated serialize failure");
                 }
+
+                @Override
+                public void markFlushed(long token) {}
             });
             flusher.register("active", new FlushableStore() {
                 @Override
@@ -112,36 +121,108 @@ class PersistenceGuardTest {
                 }
 
                 @Override
-                public void flushIfDirty() {
-                    activeFlushes.incrementAndGet();
-                    activeDirty.set(false);
+                public PreparedWrite prepareWrite() {
+                    long rev = activeRev.get();
+                    return new PreparedWrite(activeFile, "{\"rev\":" + rev + "}", rev);
+                }
+
+                @Override
+                public void markFlushed(long token) {
+                    activeWrites.incrementAndGet();
+                    if (activeRev.get() == token) {
+                        activeDirty.set(false);
+                    }
                 }
             });
 
             // First tick initializes bucket without flushing
             assertFalse(flusher.onTick(Instant.parse("2026-12-13T10:05:00Z"), false));
-            assertEquals(0, cleanFlushes.get());
-            assertEquals(0, activeFlushes.get());
+            assertFalse(Files.exists(activeFile));
+            assertFalse(Files.exists(cleanFile));
 
             // Same 10-minute bucket does not flush
+            activeRev.incrementAndGet();
             activeDirty.set(true);
             assertFalse(flusher.onTick(Instant.parse("2026-12-13T10:09:00Z"), false));
-            assertEquals(0, activeFlushes.get());
+            assertFalse(Files.exists(activeFile));
 
-            // Crossing 10:10 boundary flushes dirty stores (even if one throws) and skips clean stores
+            // Crossing 10:10 boundary flushes dirty stores (even if sibling throws) and skips clean stores
             assertTrue(flusher.onTick(Instant.parse("2026-12-13T10:10:00Z"), false));
-            assertEquals(0, cleanFlushes.get(), "Clean store must not be flushed");
-            assertEquals(1, activeFlushes.get(), "Dirty store must be flushed even after sibling exception");
+            assertFalse(Files.exists(cleanFile), "Clean store must not be written");
+            assertEquals("{\"rev\":1}", Files.readString(activeFile));
+            assertEquals(1, activeWrites.get());
             assertFalse(activeDirty.get());
 
-            // Next boundary with nothing dirty flushes nothing
+            // Next boundary with nothing dirty writes nothing
             assertTrue(flusher.onTick(Instant.parse("2026-12-13T10:20:00Z"), false));
-            assertEquals(1, activeFlushes.get());
+            assertEquals(1, activeWrites.get());
 
-            // Dirty store before close() is flushed synchronously on shutdown
+            // Dirty mutation before close() is flushed synchronously on shutdown
+            activeRev.incrementAndGet();
             activeDirty.set(true);
         }
-        assertEquals(2, activeFlushes.get(), "close() must flush remaining dirty stores");
+        assertEquals(2, activeWrites.get(), "close() must flush remaining dirty stores");
+        assertEquals("{\"rev\":2}", Files.readString(activeFile));
+    }
+
+    @Test
+    void closeWaitsForInFlightFlushLockThenWritesNewerDirtyState(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("raced.json");
+        CountDownLatch inFlightEntered = new CountDownLatch(1);
+        CountDownLatch releaseInFlight = new CountDownLatch(1);
+        AtomicLong rev = new AtomicLong(1);
+        AtomicBoolean dirty = new AtomicBoolean(true);
+
+        PeriodicDiskFlusher flusher = new PeriodicDiskFlusher();
+        flusher.register("raced", new FlushableStore() {
+            @Override
+            public boolean isDirty() {
+                return dirty.get();
+            }
+
+            @Override
+            public PreparedWrite prepareWrite() {
+                long snap = rev.get();
+                if (snap == 1L) {
+                    inFlightEntered.countDown();
+                    try {
+                        releaseInFlight.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return new PreparedWrite(file, "{\"rev\":" + snap + "}", snap);
+            }
+
+            @Override
+            public void markFlushed(long token) {
+                if (rev.get() == token) {
+                    dirty.set(false);
+                }
+            }
+        });
+
+        Thread inFlight = new Thread(flusher::flushAllDirty, "in-flight-flush");
+        inFlight.start();
+        assertTrue(inFlightEntered.await(2, TimeUnit.SECONDS));
+
+        // Newer mutation arrives while rev=1 flush is still in flight
+        rev.set(2L);
+        dirty.set(true);
+
+        // close() starts on shutdown thread and must block on ioLock until rev=1 finishes
+        Thread shutdown = new Thread(flusher::close, "shutdown-flush");
+        shutdown.start();
+        Thread.sleep(30);
+        assertTrue(shutdown.isAlive(), "close() must wait for in-flight flush to release ioLock");
+
+        releaseInFlight.countDown();
+        inFlight.join(5000);
+        shutdown.join(5000);
+
+        assertFalse(dirty.get());
+        assertEquals("{\"rev\":2}", Files.readString(file),
+                "Final file must hold newer rev=2 rather than being overwritten by slower rev=1");
     }
 
     @Test
@@ -156,15 +237,15 @@ class PersistenceGuardTest {
             String fileName = file.getFileName().toString();
             String code = stripCommentsAndStrings(Files.readString(file, StandardCharsets.UTF_8));
 
-            // 1. Direct disk writes allowed only in explicitly allowlisted persistence classes
+            // 1. Direct disk writes allowed ONLY in PeriodicDiskFlusher (+ AtomicJsonFile, Tier-2 config stores, migration)
             if (!DISK_WRITE_ALLOWLIST.contains(fileName) && DISK_WRITE_PATTERN.matcher(code).find()) {
                 violations.add(file + " performs direct disk writes outside the allowlist. "
                         + "Implement FlushableStore and register with PeriodicDiskFlusher instead.");
             }
 
-            // 2. Only PeriodicDiskFlusher may invoke external .flushIfDirty() calls
-            if (!"PeriodicDiskFlusher.java".equals(fileName) && EXTERNAL_FLUSH_CALL_PATTERN.matcher(code).find()) {
-                violations.add(file + " invokes flushIfDirty() externally. "
+            // 2. Only PeriodicDiskFlusher may invoke store write-lifecycle methods
+            if (!"PeriodicDiskFlusher.java".equals(fileName) && DIRECT_STORE_FLUSH_PATTERN.matcher(code).find()) {
+                violations.add(file + " invokes prepareWrite/markFlushed/flushIfDirty externally. "
                         + "All periodic flushes must go through PeriodicDiskFlusher.");
             }
 

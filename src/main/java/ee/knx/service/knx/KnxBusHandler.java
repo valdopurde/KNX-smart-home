@@ -117,7 +117,7 @@ public final class KnxBusHandler {
         if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                     states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(),
-                    Instant.now(), false);
+                    Instant.now());
             tempLogged = res.changed();
         }
 

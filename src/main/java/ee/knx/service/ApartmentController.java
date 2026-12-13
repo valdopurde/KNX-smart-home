@@ -390,7 +390,7 @@ public final class ApartmentController implements AutoCloseable {
                 ValloxService.SMART_PLUG_PING_INTERVAL_HOURS,
                 TimeUnit.HOURS);
         roomTempLogService.recordFromStates(
-                states, currentCellBypass(), currentValloxHeating(), currentFanPct(), Instant.now(), false);
+                states, currentCellBypass(), currentValloxHeating(), currentFanPct(), Instant.now());
         broadcaster.syncTempLogRevision();
         pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
         pollScheduler.scheduleWithFixedDelay(
@@ -473,7 +473,7 @@ public final class ApartmentController implements AutoCloseable {
         Integer fanPct = currentFanPct();
         if (cellBypass != null || valloxHeating != null || fanPct != null) {
             roomTempLogService.recordFromStates(
-                    states, cellBypass, valloxHeating, fanPct, Instant.now(), false);
+                    states, cellBypass, valloxHeating, fanPct, Instant.now());
         }
         markStateDirty();
     }
@@ -482,7 +482,7 @@ public final class ApartmentController implements AutoCloseable {
         if (reading == null) {
             return;
         }
-        RoomTemperatureLogService.RecordResult res = roomTempLogService.recordCo2(now, reading.roundedPpm(), false);
+        RoomTemperatureLogService.RecordResult res = roomTempLogService.recordCo2(now, reading.roundedPpm());
         if (res.changed()) {
             markStateDirty();
         }

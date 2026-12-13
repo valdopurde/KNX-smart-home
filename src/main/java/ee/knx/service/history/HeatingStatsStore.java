@@ -16,14 +16,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Thread-safe monthly accumulator and crash-safe persistence for KNX heating minutes and
- * Vallox post-heater watt-minutes ({@code knx-heating-stats.json}).
+ * Thread-safe monthly accumulator for KNX heating minutes and Vallox post-heater watt-minutes
+ * ({@code knx-heating-stats.json}). Disk writes and I/O locking are handled centrally by
+ * {@code PeriodicDiskFlusher}.
  */
 public final class HeatingStatsStore implements FlushableStore {
 
@@ -31,11 +30,10 @@ public final class HeatingStatsStore implements FlushableStore {
 
     private final Path file;
     private final boolean enabled;
-    private final ReentrantLock fileLock = new ReentrantLock();
     private final Object lock = new Object();
-    private final AtomicBoolean dirty = new AtomicBoolean(false);
     private final NavigableMap<String, Integer> heatingMinutesByMonth = new TreeMap<>();
     private final NavigableMap<String, Integer> valloxHeatingWattMinutesByMonth = new TreeMap<>();
+    private boolean dirty = false;
     private long revision = 0L;
     private boolean hydrated = false;
 
@@ -48,9 +46,8 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!enabled || !Files.exists(file)) {
             return;
         }
-        fileLock.lock();
         try {
-            Map<String, Object> root = readRootLocked();
+            Map<String, Object> root = readRoot();
             if (root == null) {
                 return;
             }
@@ -61,7 +58,7 @@ public final class HeatingStatsStore implements FlushableStore {
                 heatingMinutesByMonth.putAll(loadedHeating);
                 valloxHeatingWattMinutesByMonth.clear();
                 valloxHeatingWattMinutesByMonth.putAll(loadedVallox);
-                dirty.set(false);
+                dirty = false;
             }
             hydrated = true;
         } catch (IOException ex) {
@@ -71,8 +68,6 @@ public final class HeatingStatsStore implements FlushableStore {
                     + ex.getMessage() + "); backing up before next write");
             AtomicJsonFile.backupCorruptFileQuietly(file);
             hydrated = true;
-        } finally {
-            fileLock.unlock();
         }
     }
 
@@ -94,7 +89,12 @@ public final class HeatingStatsStore implements FlushableStore {
 
     @Override
     public boolean isDirty() {
-        return enabled && dirty.get();
+        if (!enabled) {
+            return false;
+        }
+        synchronized (lock) {
+            return dirty;
+        }
     }
 
     public Map<String, Integer> heatingMinutesByMonth() {
@@ -106,52 +106,44 @@ public final class HeatingStatsStore implements FlushableStore {
     }
 
     @Override
-    public void flushIfDirty() {
-        if (!isDirty()) {
-            return;
+    public PreparedWrite prepareWrite() {
+        if (!enabled || !ensureHydratedForWrite()) {
+            return null;
         }
-        fileLock.lock();
-        try {
-            if (!ensureHydratedForWriteLocked() || !isDirty()) {
-                return;
+        Map<String, Integer> heatingSnap;
+        Map<String, Integer> valloxSnap;
+        long revSnap;
+        synchronized (lock) {
+            if (!dirty) {
+                return null;
             }
-            Map<String, Integer> heatingSnap;
-            Map<String, Integer> valloxSnap;
-            long revSnap;
-            synchronized (lock) {
-                heatingSnap = heatingMinutesByMonth.isEmpty() ? Map.of() : new LinkedHashMap<>(heatingMinutesByMonth);
-                valloxSnap = valloxHeatingWattMinutesByMonth.isEmpty()
-                        ? Map.of()
-                        : new LinkedHashMap<>(valloxHeatingWattMinutesByMonth);
-                revSnap = revision;
-            }
-            Map<String, Object> root = new LinkedHashMap<>();
-            root.put("savedAt", Instant.now().toString());
-            if (!heatingSnap.isEmpty()) {
-                root.put("heatingMinutesByMonth", heatingSnap);
-            }
-            if (!valloxSnap.isEmpty()) {
-                root.put("valloxHeatingWattMinutesByMonth", valloxSnap);
-            }
-            AtomicJsonFile.write(file, Json.stringify(root));
-            synchronized (lock) {
-                if (revision == revSnap) {
-                    dirty.set(false);
-                }
-            }
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Could not persist heating stats to " + file + ": " + ex.getMessage());
-        } finally {
-            fileLock.unlock();
+            heatingSnap = heatingMinutesByMonth.isEmpty() ? Map.of() : new LinkedHashMap<>(heatingMinutesByMonth);
+            valloxSnap = valloxHeatingWattMinutesByMonth.isEmpty()
+                    ? Map.of()
+                    : new LinkedHashMap<>(valloxHeatingWattMinutesByMonth);
+            revSnap = revision;
         }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("savedAt", Instant.now().toString());
+        if (!heatingSnap.isEmpty()) {
+            root.put("heatingMinutesByMonth", heatingSnap);
+        }
+        if (!valloxSnap.isEmpty()) {
+            root.put("valloxHeatingWattMinutesByMonth", valloxSnap);
+        }
+        return new PreparedWrite(file, Json.stringify(root), revSnap);
     }
 
     @Override
-    public void close() {
-        flushIfDirty();
+    public void markFlushed(long token) {
+        synchronized (lock) {
+            if (revision == token) {
+                dirty = false;
+            }
+        }
     }
 
-    private boolean ensureHydratedForWriteLocked() {
+    private boolean ensureHydratedForWrite() {
         if (hydrated) {
             return true;
         }
@@ -160,7 +152,7 @@ public final class HeatingStatsStore implements FlushableStore {
             return true;
         }
         try {
-            Map<String, Object> root = readRootLocked();
+            Map<String, Object> root = readRoot();
             if (root != null) {
                 Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
                 Map<String, Integer> diskVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
@@ -184,7 +176,7 @@ public final class HeatingStatsStore implements FlushableStore {
         }
     }
 
-    private Map<String, Object> readRootLocked() throws IOException {
+    private Map<String, Object> readRoot() throws IOException {
         String content = Files.readString(file, StandardCharsets.UTF_8).trim();
         if (content.isEmpty()) {
             return null;
@@ -203,7 +195,7 @@ public final class HeatingStatsStore implements FlushableStore {
             map.put(key, next);
             revision++;
             if (enabled) {
-                dirty.set(true);
+                dirty = true;
             }
         }
     }
@@ -220,7 +212,7 @@ public final class HeatingStatsStore implements FlushableStore {
                 }
             }
             revision++;
-            dirty.set(false);
+            dirty = false;
         }
     }
 
@@ -241,7 +233,7 @@ public final class HeatingStatsStore implements FlushableStore {
         }
     }
 
-    private static Map<String, Integer> parseMonthlyIntMap(Object raw) {
+    public static Map<String, Integer> parseMonthlyIntMap(Object raw) {
         Map<String, Object> obj = Json.asObject(raw);
         if (obj == null || obj.isEmpty()) {
             return Map.of();

@@ -168,7 +168,7 @@ public final class BaosPoller implements AutoCloseable {
                 valloxHeating = valloxService.valloxHeatingForLog();
             }
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                    states, cellBypass, valloxHeating, fanPct, Instant.now(), false);
+                    states, cellBypass, valloxHeating, fanPct, Instant.now());
             tempLogged = res.changed();
         } finally {
             pollLock.unlock();

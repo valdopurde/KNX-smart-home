@@ -109,7 +109,7 @@ final class MinuteSampler {
         }
 
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now, false);
+                states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now);
 
         boolean bucketRolled = diskFlusher.onTick(now, asyncFlush);
 

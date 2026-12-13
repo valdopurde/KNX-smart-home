@@ -35,21 +35,27 @@ class DomainStoresTest {
     @Test
     void busStateStoreSavesRestoresOnlyBusOnlyStatesAndSkipsIdenticalRewrites(@TempDir Path dir) throws Exception {
         Path busFile = dir.resolve("nested/knx-bus-state.json");
-        try (KnxBusStateStore store = new KnxBusStateStore(busFile, true)) {
+        KnxBusStateStore store = new KnxBusStateStore(busFile, true);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("knx-bus-state", store);
             Map<String, GaValueState> initial = emptyStates();
             initial.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
             initial.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
             // BAOS-exposed GA must NOT be written into busOnlyStates
             initial.get("5/0/2").update(true, "BAOS", "BAOS_REST");
 
-            store.save(initial);
+            store.markDirty(initial);
+            flusher.flushAllDirty();
             assertTrue(Files.exists(busFile));
+            assertFalse(store.isDirty());
             String firstContent = Files.readString(busFile);
 
             Thread.sleep(15);
-            store.save(initial);
+            store.markDirty(initial);
+            flusher.flushAllDirty();
+            assertFalse(store.isDirty());
             assertEquals(firstContent, Files.readString(busFile),
-                    "Identical save() should not rewrite unchanged bus state file");
+                    "Identical flush should not rewrite unchanged bus state file");
 
             Map<String, GaValueState> restored = emptyStates();
             restored.get("5/2/3").update(true, "live", "KNX_BUS");
@@ -64,38 +70,41 @@ class DomainStoresTest {
     }
 
     @Test
-    void busStateStoreToleratesCorruptDisabledAndCoalescesAsyncWrites(@TempDir Path dir) throws Exception {
+    void busStateStoreToleratesCorruptDisabledAndCoalescesWrites(@TempDir Path dir) throws Exception {
         Path corruptFile = dir.resolve("corrupt.json");
         Files.writeString(corruptFile, "{not valid json");
         Map<String, GaValueState> states = emptyStates();
-        try (KnxBusStateStore corruptStore = new KnxBusStateStore(corruptFile, true)) {
-            assertDoesNotThrow(() -> corruptStore.loadInto(states));
-            assertTrue(Files.exists(dir.resolve("corrupt.json.corrupt")), "Corrupt file must be backed up");
-        }
+        KnxBusStateStore corruptStore = new KnxBusStateStore(corruptFile, true);
+        assertDoesNotThrow(() -> corruptStore.loadInto(states));
+        assertTrue(Files.exists(dir.resolve("corrupt.json.corrupt")), "Corrupt file must be backed up");
 
         Path disabledFile = dir.resolve("disabled.json");
-        try (KnxBusStateStore disabledStore = new KnxBusStateStore(disabledFile, false)) {
+        KnxBusStateStore disabledStore = new KnxBusStateStore(disabledFile, false);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("disabled", disabledStore);
             states.get("5/1/5").restore(true, Instant.now(), "1.1.11", "KNX_BUS");
-            disabledStore.save(states);
+            disabledStore.markDirty(states);
+            flusher.flushAllDirty();
             assertFalse(Files.exists(disabledFile), "Disabled store must not write to disk");
         }
 
         Path pendingFile = dir.resolve("pending-bus.json");
         Map<String, GaValueState> pendingStates = emptyStates();
-        try (KnxBusStateStore store = new KnxBusStateStore(pendingFile, true)) {
+        KnxBusStateStore store = new KnxBusStateStore(pendingFile, true);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("pending-bus", store);
             pendingStates.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
             store.markDirty(pendingStates);
             pendingStates.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
             store.markDirty(pendingStates);
             assertTrue(store.isDirty());
-            assertFalse(Files.exists(pendingFile), "markDirty() must not write until flushIfDirty() or close()");
+            assertFalse(Files.exists(pendingFile), "markDirty() must not write until flusher runs or closes");
         }
-        assertTrue(Files.exists(pendingFile), "close() must flush dirty bus state synchronously");
+        assertTrue(Files.exists(pendingFile), "PeriodicDiskFlusher.close() must flush dirty bus state synchronously");
 
         Map<String, GaValueState> restored = emptyStates();
-        try (KnxBusStateStore reader = new KnxBusStateStore(pendingFile, true)) {
-            reader.loadInto(restored);
-        }
+        KnxBusStateStore reader = new KnxBusStateStore(pendingFile, true);
+        reader.loadInto(restored);
         assertEquals(Boolean.TRUE, restored.get("5/1/5").value());
         assertEquals(Boolean.FALSE, restored.get("5/2/3").value());
     }
@@ -137,9 +146,11 @@ class DomainStoresTest {
     }
 
     @Test
-    void heatingStatsStoreAccumulatesFlushesAndRestoresKnxAndValloxCounters(@TempDir Path dir) throws Exception {
+    void heatingStatsStoreAccumulatesFlushesAndRestoresKnxAndValloxCounters(@TempDir Path dir) {
         Path heatingFile = dir.resolve("knx-heating-stats.json");
-        try (HeatingStatsStore store = new HeatingStatsStore(heatingFile, true)) {
+        HeatingStatsStore store = new HeatingStatsStore(heatingFile, true);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("heating-stats", store);
             store.recordHeatingMinutes(YearMonth.of(2026, 11), 1);
             store.recordHeatingMinutes(YearMonth.of(2026, 11), 2);
             store.recordHeatingMinutes(YearMonth.of(2026, 12), 3);
@@ -152,7 +163,7 @@ class DomainStoresTest {
             assertEquals(Map.of("2026-11", 3, "2026-12", 3), store.heatingMinutesByMonth());
             assertEquals(Map.of("2026-11", 800, "2026-12", 900), store.valloxHeatingWattMinutesByMonth());
 
-            store.flushIfDirty();
+            flusher.flushAllDirty();
             assertTrue(Files.exists(heatingFile));
             assertFalse(store.isDirty());
 
@@ -161,12 +172,11 @@ class DomainStoresTest {
             assertTrue(store.isDirty());
         }
 
-        try (HeatingStatsStore reader = new HeatingStatsStore(heatingFile, true)) {
-            reader.loadFromDisk();
-            assertEquals(Map.of("2026-11", 3, "2026-12", 5), reader.heatingMinutesByMonth());
-            assertEquals(Map.of("2026-11", 800, "2026-12", 1250), reader.valloxHeatingWattMinutesByMonth());
-            assertFalse(reader.isDirty());
-        }
+        HeatingStatsStore reader = new HeatingStatsStore(heatingFile, true);
+        reader.loadFromDisk();
+        assertEquals(Map.of("2026-11", 3, "2026-12", 5), reader.heatingMinutesByMonth());
+        assertEquals(Map.of("2026-11", 800, "2026-12", 1250), reader.valloxHeatingWattMinutesByMonth());
+        assertFalse(reader.isDirty());
     }
 
     @Test

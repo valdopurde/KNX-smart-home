@@ -44,7 +44,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 
 - **Root (`ee.knx.service`)**
   - `ApartmentController` — lean wiring & lifecycle root (`ApartmentController.builder(...)`), manages poll/timer schedulers, `start()`/`close()`, and exposes domain facades directly to `WebServer` routes.
-  - `PeriodicDiskFlusher` — **single 10-minute disk writer** (`FLUSH_INTERVAL_SECONDS = 600L`) flushing all registered dirty `FlushableStore`s (`KnxBusStateStore`, `HeatingStatsStore`, `RoomTemperatureLogService`) on `:00/:10/:20/:30/:40/:50` UTC boundaries and synchronously on shutdown. Enforced by `PersistenceGuardTest`.
+  - `PeriodicDiskFlusher` — **single 10-minute disk writer** (`FLUSH_INTERVAL_SECONDS = 600L`) owning the sole I/O lock (`ioLock`) and performing all atomic file writes for registered dirty `FlushableStore`s (`KnxBusStateStore`, `HeatingStatsStore`, `RoomTemperatureLogService`) on `:00/:10/:20/:30/:40/:50` UTC boundaries and synchronously on shutdown (`close()` waits for any in-flight flush to release `ioLock` before writing remaining dirty state). Enforced by `PersistenceGuardTest`.
   - `MinuteSampler` (package-private) — 1-minute sampler accumulating monthly heating counters, 10-minute room-temp history, cached Pi host metrics, and ticking `PeriodicDiskFlusher`.
   - `SideEffectExecutor` (package-private) — bounded single-threaded executor for coalesced disk flushes, safety checks, and SSE notifications.
   - `StateBroadcaster` (package-private) — dirty-flag coalescing and incremental 7-day room-temperature delta broadcasts over `SseHub`.
@@ -96,7 +96,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 1. **New hardware/client integration:** Add an interface + live/demo implementations under `ee.knx.<device>` (following `ee.knx.shelly` or `ee.knx.co2`).
 2. **New business rule or automation:** Add a focused service in `ee.knx.service.<domain>` (keep helpers package-private behind the domain facade), wire it in `ApartmentController`, and expose state via the domain's snapshot builder.
 3. **New persisted telemetry/state or user setting:**
-   - **Periodic state/telemetry (Tier 1):** Implement `FlushableStore` (`isDirty()` + `flushIfDirty()`) in the owning domain package and register it with `diskFlusher.register(...)` in `ApartmentController`. Do not call `flushIfDirty()` or `AtomicJsonFile.write(...)` directly outside stores — `PersistenceGuardTest` enforces this in `mvn test`.
+   - **Periodic state/telemetry (Tier 1):** Implement `FlushableStore` (`isDirty()`, `prepareWrite()`, `markFlushed(token)`) in the owning domain package and register it with `diskFlusher.register(...)` in `ApartmentController`. Periodic stores never touch disk or hold file locks — `PeriodicDiskFlusher` serializes all writes under a single `ioLock`, enforced by `PersistenceGuardTest` in `mvn test`.
    - **Rare explicit user setting (Tier 2):** Add a field in `SettingsStore` (`knx-settings.json`).
 4. **New HTTP endpoint:** Add route handling to the matching handler in `ee.knx.web` (`KnxRoutes`, `ValloxRoutes`, or `TimerRoutes`) and API helper in `static/js/api.js`.
 5. **New UI view or card:** Update `index.html`, the matching `static/js/*.js` module, and `StaticAssetHandler.STATIC_ALLOWLIST` if adding a new file.

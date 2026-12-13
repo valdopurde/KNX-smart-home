@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -110,7 +109,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
     private final Path file;
     private final boolean diskEnabled;
     private final Object dataLock = new Object();
-    private final ReentrantLock ioLock = new ReentrantLock();
     private final NavigableMap<Long, StoredSample> samples = new TreeMap<>();
     private boolean dirty = false;
     private boolean diskHydrated = false;
@@ -151,15 +149,10 @@ public final class RoomTemperatureLogService implements FlushableStore {
         if (!diskEnabled) {
             return;
         }
-        ioLock.lock();
-        try {
-            hydrateFromDiskLocked(now, false);
-        } finally {
-            ioLock.unlock();
-        }
+        hydrateFromDisk(now, false);
     }
 
-    private boolean hydrateFromDiskLocked(Instant now, boolean mergeExisting) {
+    private boolean hydrateFromDisk(Instant now, boolean mergeExisting) {
         if (!diskEnabled) {
             return true;
         }
@@ -253,27 +246,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
      * Returns true if a new 10-minute bucket was added or an existing bucket was updated.
      */
     public boolean recordFromStates(Map<String, GaValueState> states, Instant now) {
-        return recordFromStates(states, null, null, now, true).changed();
-    }
-
-    public RecordResult recordFromStates(Map<String, GaValueState> states, Instant now, boolean flushNewBucketSync) {
-        return recordFromStates(states, null, null, now, flushNewBucketSync);
-    }
-
-    public RecordResult recordFromStates(
-            Map<String, GaValueState> states, Boolean cellBypass, Instant now, boolean flushNewBucketSync
-    ) {
-        return recordFromStates(states, cellBypass, null, now, flushNewBucketSync);
-    }
-
-    public RecordResult recordFromStates(
-            Map<String, GaValueState> states,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Instant now,
-            boolean flushNewBucketSync
-    ) {
-        return recordFromStates(states, cellBypass, valloxHeating, null, now, flushNewBucketSync);
+        return recordFromStates(states, null, null, null, null, now).changed();
     }
 
     public RecordResult recordFromStates(
@@ -281,10 +254,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
             Boolean cellBypass,
             Boolean valloxHeating,
             Integer fanPct,
-            Instant now,
-            boolean flushNewBucketSync
+            Instant now
     ) {
-        return recordFromStates(states, cellBypass, valloxHeating, fanPct, null, now, flushNewBucketSync);
+        return recordFromStates(states, cellBypass, valloxHeating, fanPct, null, now);
     }
 
     public RecordResult recordFromStates(
@@ -293,8 +265,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
             Boolean valloxHeating,
             Integer fanPct,
             Integer co2Ppm,
-            Instant now,
-            boolean flushNewBucketSync
+            Instant now
     ) {
         GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
         GroupAddressRegistry.RoomDescriptor living = GroupAddressRegistry.room(ee.knx.model.RoomId.ELUTUBA);
@@ -305,21 +276,21 @@ public final class RoomTemperatureLogService implements FlushableStore {
         Double elutuba = cleanTemp(GaValueState.doubleVal(states, living.airTempGa()));
         Double magamistuba = cleanTemp(GaValueState.doubleVal(states, bed.airTempGa()));
         return recordSampleInternal(
-                now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm, flushNewBucketSync);
+                now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm);
     }
 
-    public RecordResult recordCo2(Instant now, Integer co2Ppm, boolean flushNewBucketSync) {
-        return recordSampleInternal(now, null, null, null, null, null, null, co2Ppm, flushNewBucketSync);
+    public RecordResult recordCo2(Instant now, Integer co2Ppm) {
+        return recordSampleInternal(now, null, null, null, null, null, null, co2Ppm);
     }
 
     public boolean recordSample(Instant now, Double vannituba, Double elutuba, Double magamistuba) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, null, null, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, null, null, null).changed();
     }
 
     public boolean recordSample(
             Instant now, Double vannituba, Double elutuba, Double magamistuba, Boolean cellBypass
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, null, null, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, null, null, null).changed();
     }
 
     public boolean recordSample(
@@ -330,7 +301,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
             Boolean cellBypass,
             Boolean valloxHeating
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null).changed();
     }
 
     public boolean recordSample(
@@ -342,7 +313,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
             Boolean valloxHeating,
             Integer fanPct
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null).changed();
     }
 
     public boolean recordSample(
@@ -355,7 +326,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
             Integer fanPct,
             Integer co2Ppm
     ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm, true).changed();
+        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm).changed();
     }
 
     RecordResult recordSampleInternal(
@@ -366,21 +337,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
             Boolean cellBypass,
             Boolean valloxHeating,
             Integer fanPct,
-            boolean flushNewBucketSync
-    ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null, flushNewBucketSync);
-    }
-
-    RecordResult recordSampleInternal(
-            Instant now,
-            Double vannituba,
-            Double elutuba,
-            Double magamistuba,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct,
-            Integer co2Ppm,
-            boolean flushNewBucketSync
+            Integer co2Ppm
     ) {
         long bucket = alignToBucket(now.getEpochSecond());
         TempSample incoming = new TempSample(
@@ -423,10 +380,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
                 }
             }
         }
-
-        if (newBucket && diskEnabled && flushNewBucketSync) {
-            flushIfDirty();
-        }
         return new RecordResult(changed, newBucket);
     }
 
@@ -440,47 +393,40 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    /**
-     * Flush any pending in-memory temperature log changes to disk atomically.
-     * Always acquires {@code ioLock} before {@code dataLock} so concurrent flushes
-     * are strictly serialized and never overwrite newer state with an older snapshot.
-     */
     @Override
-    public void flushIfDirty() {
+    public PreparedWrite prepareWrite() {
         if (!diskEnabled) {
-            return;
+            return null;
         }
-        ioLock.lock();
-        try {
-            if (!diskHydrated && !hydrateFromDiskLocked(Instant.now(), true)) {
-                LOG.warning("Skipping room temperature log save to " + file
-                        + " because existing file could not be read");
-                return;
-            }
-            List<TempSample> snapshot;
-            synchronized (dataLock) {
-                if (!dirty) {
-                    return;
-                }
-                snapshot = buildOrGetRecentSamplesLocked();
-                dirty = false;
-            }
-            try {
-                writeAtomically(snapshot);
-            } catch (IOException ex) {
-                synchronized (dataLock) {
-                    dirty = true;
-                }
-                LOG.log(Level.WARNING, "Could not persist room temperature log to " + file + ": " + ex.getMessage());
-            }
-        } finally {
-            ioLock.unlock();
+        if (!diskHydrated && !hydrateFromDisk(Instant.now(), true)) {
+            LOG.warning("Skipping room temperature log save to " + file
+                    + " because existing file could not be read");
+            return null;
         }
+        List<TempSample> snapshot;
+        long revSnap;
+        synchronized (dataLock) {
+            if (!dirty) {
+                return null;
+            }
+            snapshot = buildOrGetRecentSamplesLocked();
+            revSnap = revision;
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("savedAt", Instant.now().toString());
+        root.put("bucketSeconds", BUCKET_SECONDS);
+        root.put("samples", snapshot);
+        String json = Json.stringify(root, Math.max(256, snapshot.size() * 120 + 128));
+        return new PreparedWrite(file, json, revSnap);
     }
 
     @Override
-    public void close() {
-        flushIfDirty();
+    public void markFlushed(long token) {
+        synchronized (dataLock) {
+            if (revision == token) {
+                dirty = false;
+            }
+        }
     }
 
     /**
@@ -668,14 +614,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
 
     private static long cutoffEpochSec(Instant now) {
         return alignToBucket(now.getEpochSecond()) - RETENTION_SECONDS + BUCKET_SECONDS;
-    }
-
-    private void writeAtomically(List<TempSample> serialized) throws IOException {
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("savedAt", Instant.now().toString());
-        root.put("bucketSeconds", BUCKET_SECONDS);
-        root.put("samples", serialized);
-        AtomicJsonFile.write(file, Json.stringify(root, Math.max(256, serialized.size() * 120 + 128)));
     }
 
     private static Boolean parseOptionalBoolean(Object raw) {

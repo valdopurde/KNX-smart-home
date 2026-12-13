@@ -196,7 +196,7 @@ class ValloxServiceTest {
                     stateChanges.incrementAndGet();
                     ValloxService s = svcRef.get();
                     if (s != null && s.latestData() != null) {
-                        tempLog.recordFromStates(states, s.latestData().isBypass(), s.valloxHeatingForLog(), nowRef.get(), false);
+                        tempLog.recordFromStates(states, s.latestData().isBypass(), s.valloxHeatingForLog(), null, nowRef.get());
                     }
                 }, mutableClock)) {
             svcRef.set(svc);

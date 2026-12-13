@@ -1,19 +1,23 @@
 package ee.knx.service;
 
+import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Central 10-minute disk flusher for all registered {@link FlushableStore} instances.
- * Flushes only stores that report {@link FlushableStore#isDirty()} on each 10-minute UTC
- * wall-clock boundary ({@code :00, :10, :20, :30, :40, :50}) and synchronously on {@link #close()}.
+ * Central 10-minute disk writer for all registered {@link FlushableStore} instances.
+ * Owns the single {@link ReentrantLock} serializing all periodic and shutdown disk writes,
+ * flushing only dirty stores on each 10-minute UTC boundary ({@code :00, :10, :20, :30, :40, :50})
+ * and waiting for any in-flight flush before completing a final dirty flush on {@link #close()}.
  */
 public final class PeriodicDiskFlusher implements AutoCloseable {
 
@@ -24,9 +28,17 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     private record Entry(String name, FlushableStore store) {}
 
     private final SideEffectExecutor sideEffects;
+    private final ReentrantLock ioLock = new ReentrantLock();
     private final List<Entry> stores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean flushPending = new AtomicBoolean(false);
     private volatile long lastFlushBucket = Long.MIN_VALUE;
+
+    /**
+     * Creates a synchronous-only flusher (useful in unit tests without a background executor).
+     */
+    public PeriodicDiskFlusher() {
+        this.sideEffects = null;
+    }
 
     PeriodicDiskFlusher(SideEffectExecutor sideEffects) {
         this.sideEffects = Objects.requireNonNull(sideEffects, "sideEffects must not be null");
@@ -60,7 +72,7 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
         }
         lastFlushBucket = bucket;
         if (hasAnyDirty()) {
-            if (asyncFlush) {
+            if (asyncFlush && sideEffects != null) {
                 sideEffects.submitCoalesced("10-minute disk flush", this::flushAllDirty, flushPending);
             } else {
                 flushAllDirty();
@@ -79,19 +91,47 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     }
 
     public void flushAllDirty() {
-        for (Entry entry : stores) {
-            try {
-                if (entry.store().isDirty()) {
-                    entry.store().flushIfDirty();
-                }
-            } catch (Throwable ex) {
-                LOG.log(Level.WARNING, "Error flushing store " + entry.name() + ": " + ex.getMessage(), ex);
+        ioLock.lock();
+        try {
+            for (Entry entry : stores) {
+                flushStoreLocked(entry.name(), entry.store());
             }
+        } finally {
+            ioLock.unlock();
+        }
+    }
+
+    public void flushStore(String name, FlushableStore store) {
+        ioLock.lock();
+        try {
+            flushStoreLocked(name, store);
+        } finally {
+            ioLock.unlock();
         }
     }
 
     @Override
     public void close() {
+        // Acquires ioLock so shutdown waits for any in-flight 10-minute flush to finish,
+        // then flushes any remaining dirty state synchronously.
         flushAllDirty();
+    }
+
+    private static void flushStoreLocked(String name, FlushableStore store) {
+        try {
+            if (!store.isDirty()) {
+                return;
+            }
+            FlushableStore.PreparedWrite prepared = store.prepareWrite();
+            if (prepared == null) {
+                return;
+            }
+            AtomicJsonFile.write(prepared.file(), prepared.json());
+            store.markFlushed(prepared.token());
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Could not persist store " + name + ": " + ex.getMessage());
+        } catch (Throwable ex) {
+            LOG.log(Level.WARNING, "Error flushing store " + name + ": " + ex.getMessage(), ex);
+        }
     }
 }
