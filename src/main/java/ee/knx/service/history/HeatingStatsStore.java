@@ -2,6 +2,7 @@ package ee.knx.service.history;
 
 import ee.knx.json.Json;
 import ee.knx.util.AtomicJsonFile;
+import ee.knx.util.FlushableStore;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +25,7 @@ import java.util.logging.Logger;
  * Thread-safe monthly accumulator and crash-safe persistence for KNX heating minutes and
  * Vallox post-heater watt-minutes ({@code knx-heating-stats.json}).
  */
-public final class HeatingStatsStore implements AutoCloseable {
+public final class HeatingStatsStore implements FlushableStore {
 
     private static final Logger LOG = Logger.getLogger(HeatingStatsStore.class.getName());
 
@@ -91,6 +92,7 @@ public final class HeatingStatsStore implements AutoCloseable {
         initDemo(valloxHeatingWattMinutesByMonth, demoMonths);
     }
 
+    @Override
     public boolean isDirty() {
         return enabled && dirty.get();
     }
@@ -103,6 +105,7 @@ public final class HeatingStatsStore implements AutoCloseable {
         return copyMap(valloxHeatingWattMinutesByMonth);
     }
 
+    @Override
     public void flushIfDirty() {
         if (!isDirty()) {
             return;

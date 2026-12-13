@@ -112,7 +112,6 @@ public final class BaosPoller implements AutoCloseable {
         boolean stateChanged = false;
         boolean connChanged;
         boolean tempLogged;
-        boolean newBucket;
         pollLock.lock();
         try {
             if (!baosDiscovered) {
@@ -171,12 +170,8 @@ public final class BaosPoller implements AutoCloseable {
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                     states, cellBypass, valloxHeating, fanPct, Instant.now(), false);
             tempLogged = res.changed();
-            newBucket = res.newBucket();
         } finally {
             pollLock.unlock();
-        }
-        if (newBucket) {
-            roomTempLogService.flushIfDirty();
         }
         boolean stoppedCooling = valloxService.enforceSafetyStopIfHeating();
         if (!stoppedCooling && (stateChanged || connChanged || tempLogged)) {

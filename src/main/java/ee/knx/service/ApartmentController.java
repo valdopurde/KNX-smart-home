@@ -142,6 +142,7 @@ public final class ApartmentController implements AutoCloseable {
     private final KnxWriteRouter writeRouter;
     private final KnxBusHandler busHandler;
     private final SideEffectExecutor sideEffects = new SideEffectExecutor();
+    private final PeriodicDiskFlusher diskFlusher = new PeriodicDiskFlusher(sideEffects);
     private final MinuteSampler minuteSampler;
     private final SnapshotBuilder snapshotBuilder;
     private final StateBroadcaster broadcaster;
@@ -165,9 +166,6 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
     private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
-    private final AtomicBoolean tempLogFlushPending = new AtomicBoolean(false);
-    private final AtomicBoolean busStateFlushPending = new AtomicBoolean(false);
-    private final AtomicBoolean heatingFlushPending = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
     private volatile KnxTunnelClient knxTunnel;
     private volatile String uiHash;
@@ -233,8 +231,10 @@ public final class ApartmentController implements AutoCloseable {
         this.busHandler = new KnxBusHandler(
                 states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
                 this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
-                sideEffects::submit, this::scheduleTempLogFlush, this::scheduleSafetyStopCheck,
-                this::markStateDirty);
+                sideEffects::submit, this::scheduleSafetyStopCheck, this::markStateDirty);
+        this.diskFlusher.register("busState", busStateStore);
+        this.diskFlusher.register("heatingStats", heatingStatsStore);
+        this.diskFlusher.register("roomTempLog", roomTempLogService);
 
         Supplier<SystemMetricsReader.SystemMetrics> metricsReader = b.metricsReader != null
                 ? b.metricsReader
@@ -242,10 +242,9 @@ public final class ApartmentController implements AutoCloseable {
                         ? SystemMetricsReader.demo(b.clock)::read
                         : SystemMetricsReader.linux()::read);
         this.minuteSampler = new MinuteSampler(
-                states, busStateStore, heatingStatsStore, roomTempLogService, sseHub, b.clock, metricsReader,
+                states, heatingStatsStore, roomTempLogService, diskFlusher, sseHub, b.clock, metricsReader,
                 this::currentCellBypass, this::currentValloxHeating, this::currentValloxHeaterWatts,
-                this::currentFanPct, this::scheduleBusStateFlush, this::scheduleHeatingMinutesFlush,
-                this::scheduleTempLogFlush, this::markStateDirty);
+                this::currentFanPct, this::markStateDirty);
         this.snapshotBuilder = new SnapshotBuilder(new SnapshotBuilder.Sources(
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
@@ -374,9 +373,7 @@ public final class ApartmentController implements AutoCloseable {
         if (sharedHttpClient != null) {
             runQuietly("sharedHttpClient", () -> HttpClients.close(sharedHttpClient));
         }
-        runQuietly("roomTempLogService", roomTempLogService::close);
-        runQuietly("busStateStore", busStateStore::close);
-        runQuietly("heatingStatsStore", heatingStatsStore::close);
+        runQuietly("diskFlusher", diskFlusher::close);
     }
 
     private void startDemoMode() {
@@ -476,11 +473,8 @@ public final class ApartmentController implements AutoCloseable {
         Boolean valloxHeating = currentValloxHeating();
         Integer fanPct = currentFanPct();
         if (cellBypass != null || valloxHeating != null || fanPct != null) {
-            RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
+            roomTempLogService.recordFromStates(
                     states, cellBypass, valloxHeating, fanPct, Instant.now(), false);
-            if (res.newBucket()) {
-                scheduleTempLogFlush();
-            }
         }
         markStateDirty();
     }
@@ -490,9 +484,6 @@ public final class ApartmentController implements AutoCloseable {
             return;
         }
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordCo2(now, reading.roundedPpm(), false);
-        if (res.newBucket()) {
-            scheduleTempLogFlush();
-        }
         if (res.changed()) {
             markStateDirty();
         }
@@ -521,18 +512,6 @@ public final class ApartmentController implements AutoCloseable {
         }
         ValloxProtocol.ValloxData vd = valloxService.latestData();
         return vd != null ? vd.averageFanPct() : null;
-    }
-
-    private void scheduleBusStateFlush() {
-        sideEffects.submitCoalesced("bus state flush", busStateStore::flushIfDirty, busStateFlushPending);
-    }
-
-    private void scheduleHeatingMinutesFlush() {
-        sideEffects.submitCoalesced("heating minutes flush", heatingStatsStore::flushIfDirty, heatingFlushPending);
-    }
-
-    private void scheduleTempLogFlush() {
-        sideEffects.submitCoalesced("roomTempLog flush", roomTempLogService::flushIfDirty, tempLogFlushPending);
     }
 
     private void scheduleSafetyStopCheck() {

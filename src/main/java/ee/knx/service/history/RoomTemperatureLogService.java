@@ -7,6 +7,7 @@ import ee.knx.json.JsonProperty;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.util.AtomicJsonFile;
+import ee.knx.util.FlushableStore;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -42,7 +43,7 @@ import java.util.logging.Logger;
  *       and concurrent temp-file races.</li>
  * </ul>
  */
-public final class RoomTemperatureLogService implements AutoCloseable {
+public final class RoomTemperatureLogService implements FlushableStore {
 
     private static final Logger LOG = Logger.getLogger(RoomTemperatureLogService.class.getName());
 
@@ -429,11 +430,22 @@ public final class RoomTemperatureLogService implements AutoCloseable {
         return new RecordResult(changed, newBucket);
     }
 
+    @Override
+    public boolean isDirty() {
+        if (!diskEnabled) {
+            return false;
+        }
+        synchronized (dataLock) {
+            return dirty;
+        }
+    }
+
     /**
      * Flush any pending in-memory temperature log changes to disk atomically.
      * Always acquires {@code ioLock} before {@code dataLock} so concurrent flushes
      * are strictly serialized and never overwrite newer state with an older snapshot.
      */
+    @Override
     public void flushIfDirty() {
         if (!diskEnabled) {
             return;

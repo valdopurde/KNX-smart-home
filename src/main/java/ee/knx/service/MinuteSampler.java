@@ -4,7 +4,6 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
-import ee.knx.service.knx.KnxBusStateStore;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
 
@@ -21,16 +20,17 @@ import java.util.logging.Logger;
 
 /**
  * 1-minute telemetry sampler accumulating monthly KNX/Vallox heating counters, 10-minute
- * room-temperature history buckets, and cached Raspberry Pi system metrics.
+ * room-temperature history buckets, cached Raspberry Pi system metrics, and driving the
+ * central {@link PeriodicDiskFlusher} on 10-minute bucket rollovers.
  */
 final class MinuteSampler {
 
     private static final Logger LOG = Logger.getLogger(MinuteSampler.class.getName());
 
     private final Map<String, GaValueState> states;
-    private final KnxBusStateStore busStateStore;
     private final HeatingStatsStore heatingStatsStore;
     private final RoomTemperatureLogService roomTempLogService;
+    private final PeriodicDiskFlusher diskFlusher;
     private final SseHub sseHub;
     private final Clock clock;
     private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
@@ -38,20 +38,16 @@ final class MinuteSampler {
     private final Supplier<Boolean> currentValloxHeating;
     private final IntSupplier currentValloxHeaterWatts;
     private final Supplier<Integer> currentFanPct;
-    private final Runnable scheduleBusStateFlush;
-    private final Runnable scheduleHeatingFlush;
-    private final Runnable scheduleTempLogFlush;
     private final Runnable markStateDirty;
 
-    private volatile long lastFlushBucket = Long.MIN_VALUE;
     private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
     private volatile SystemMetricsReader.SystemMetrics cachedSystemMetrics;
 
     MinuteSampler(
             Map<String, GaValueState> states,
-            KnxBusStateStore busStateStore,
             HeatingStatsStore heatingStatsStore,
             RoomTemperatureLogService roomTempLogService,
+            PeriodicDiskFlusher diskFlusher,
             SseHub sseHub,
             Clock clock,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader,
@@ -59,15 +55,12 @@ final class MinuteSampler {
             Supplier<Boolean> currentValloxHeating,
             IntSupplier currentValloxHeaterWatts,
             Supplier<Integer> currentFanPct,
-            Runnable scheduleBusStateFlush,
-            Runnable scheduleHeatingFlush,
-            Runnable scheduleTempLogFlush,
             Runnable markStateDirty
     ) {
         this.states = states;
-        this.busStateStore = busStateStore;
         this.heatingStatsStore = heatingStatsStore;
         this.roomTempLogService = roomTempLogService;
+        this.diskFlusher = diskFlusher;
         this.sseHub = sseHub;
         this.clock = clock;
         this.systemMetricsReader = systemMetricsReader;
@@ -75,9 +68,6 @@ final class MinuteSampler {
         this.currentValloxHeating = currentValloxHeating;
         this.currentValloxHeaterWatts = currentValloxHeaterWatts;
         this.currentFanPct = currentFanPct;
-        this.scheduleBusStateFlush = scheduleBusStateFlush;
-        this.scheduleHeatingFlush = scheduleHeatingFlush;
-        this.scheduleTempLogFlush = scheduleTempLogFlush;
         this.markStateDirty = markStateDirty;
     }
 
@@ -118,49 +108,23 @@ final class MinuteSampler {
             heatingUpdated = true;
         }
 
-        long bucket = RoomTemperatureLogService.alignToBucket(now.getEpochSecond());
-        boolean bucketRolled = false;
-        long prevBucket = lastFlushBucket;
-        if (prevBucket == Long.MIN_VALUE) {
-            lastFlushBucket = bucket;
-        } else if (bucket != prevBucket) {
-            lastFlushBucket = bucket;
-            bucketRolled = true;
-        }
+        RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
+                states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now, false);
 
-        if (bucketRolled && busStateStore.isDirty()) {
-            if (asyncFlush) {
-                scheduleBusStateFlush.run();
-            } else {
-                busStateStore.flushIfDirty();
-            }
-        }
-
-        if (bucketRolled && heatingStatsStore.isDirty()) {
-            if (asyncFlush) {
-                scheduleHeatingFlush.run();
-            } else {
-                heatingStatsStore.flushIfDirty();
-            }
-        }
+        boolean bucketRolled = diskFlusher.onTick(now, asyncFlush);
 
         boolean metricsUpdated = false;
         if (bucketRolled && sseHub.hasClients()) {
-            metricsUpdated = refreshSystemMetrics(bucket);
+            metricsUpdated = refreshSystemMetrics(PeriodicDiskFlusher.alignToFlushBucket(now.getEpochSecond()));
         }
 
-        RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now, !asyncFlush);
-        if (res.newBucket() && asyncFlush) {
-            scheduleTempLogFlush.run();
-        }
         if (res.changed() || heatingUpdated || metricsUpdated) {
             markStateDirty.run();
         }
     }
 
     private long currentMetricsBucket() {
-        return RoomTemperatureLogService.alignToBucket(clock.instant().getEpochSecond());
+        return PeriodicDiskFlusher.alignToFlushBucket(clock.instant().getEpochSecond());
     }
 
     private boolean refreshSystemMetrics(long bucket) {

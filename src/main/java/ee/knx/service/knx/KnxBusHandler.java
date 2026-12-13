@@ -37,7 +37,6 @@ public final class KnxBusHandler {
     private final Supplier<Boolean> currentValloxHeating;
     private final Supplier<Integer> currentFanPct;
     private final BiConsumer<String, Runnable> submitSideEffect;
-    private final Runnable scheduleTempLogFlush;
     private final Runnable scheduleSafetyStopCheck;
     private final Runnable markStateDirty;
 
@@ -52,7 +51,6 @@ public final class KnxBusHandler {
             Supplier<Boolean> currentValloxHeating,
             Supplier<Integer> currentFanPct,
             BiConsumer<String, Runnable> submitSideEffect,
-            Runnable scheduleTempLogFlush,
             Runnable scheduleSafetyStopCheck,
             Runnable markStateDirty
     ) {
@@ -66,7 +64,6 @@ public final class KnxBusHandler {
         this.currentValloxHeating = currentValloxHeating;
         this.currentFanPct = currentFanPct;
         this.submitSideEffect = submitSideEffect;
-        this.scheduleTempLogFlush = scheduleTempLogFlush;
         this.scheduleSafetyStopCheck = scheduleSafetyStopCheck;
         this.markStateDirty = markStateDirty;
     }
@@ -120,11 +117,8 @@ public final class KnxBusHandler {
         if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                     states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(),
-                    Instant.now(), !asyncSideEffects);
+                    Instant.now(), false);
             tempLogged = res.changed();
-            if (asyncSideEffects && res.newBucket()) {
-                scheduleTempLogFlush.run();
-            }
         }
 
         boolean ventStoppedOverride = handleVentilationFrame(

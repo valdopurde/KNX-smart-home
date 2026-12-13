@@ -6,6 +6,7 @@ import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.util.AtomicJsonFile;
+import ee.knx.util.FlushableStore;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +25,7 @@ import java.util.logging.Logger;
  * Changes are marked dirty in memory and flushed on the 10-minute bucket rollover via
  * {@link #flushIfDirty()} and synchronously on {@link #close()}.
  */
-public final class KnxBusStateStore implements AutoCloseable {
+public final class KnxBusStateStore implements FlushableStore {
 
     private static final Logger LOG = Logger.getLogger(KnxBusStateStore.class.getName());
 
@@ -102,10 +103,12 @@ public final class KnxBusStateStore implements AutoCloseable {
         dirty.set(true);
     }
 
+    @Override
     public boolean isDirty() {
         return enabled && dirty.get();
     }
 
+    @Override
     public void flushIfDirty() {
         if (!isDirty()) {
             return;

@@ -27,7 +27,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 | `ee.knx.vallox` | Vallox 096 MV L WebSocket client, binary protocol, demo client | `ValloxClient`, `ValloxWebSocketClient`, `ValloxProtocol`, `DemoValloxClient` |
 | `ee.knx.shelly` | Shelly Plug S Gen3 HTTP RPC client (Fireplace power supervision) | `SmartPlugClient`, `ShellyPlugClient`, `DemoSmartPlugClient` |
 | `ee.knx.co2` | Sensirion SCD30 I²C sensor client (via `scripts/scd30_read.py`) & demo client | `Co2SensorClient`, `Scd30SensorClient`, `DemoCo2SensorClient` |
-| `ee.knx.service` | Wiring/lifecycle root, snapshot assembler, settings store, legacy migration | `ApartmentController` (`.Builder`), `SnapshotBuilder`, `SettingsStore`, `LegacyStateMigration` (+ package-private `MinuteSampler`, `StateBroadcaster`, `SideEffectExecutor`) |
+| `ee.knx.service` | Wiring/lifecycle root, 10-min disk flusher, snapshot assembler, settings store, legacy migration | `ApartmentController` (`.Builder`), `PeriodicDiskFlusher`, `SnapshotBuilder`, `SettingsStore`, `LegacyStateMigration` (+ package-private `MinuteSampler`, `StateBroadcaster`, `SideEffectExecutor`) |
 | `ee.knx.service.vallox` | Vallox ventilation facade + package-private control & snapshot helpers | `ValloxService` (facade) |
 | `ee.knx.service.timer` | BAOS & local weekly/cooling/Vallox temp timers + timer store/snapshots | `TimerService`, `CoolingTimerService`, `ValloxTempTimerService`, `LocalTimerStore`, `WeeklySchedule`, `TimerSnapshotBuilder` |
 | `ee.knx.service.co2` | SCD30 CO₂ polling, snapshots & automatic Boost/Away control | `Co2SensorService`, `Co2AutoControlService` |
@@ -35,7 +35,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 | `ee.knx.service.history` | 7-day 10-minute room temperature/CO₂ history & monthly heating stats store | `RoomTemperatureLogService`, `HeatingStatsStore` |
 | `ee.knx.web` | Embedded `jdk.httpserver` router, SSE fan-out & package-private domain route/static handlers | `WebServer`, `SseHub` (+ `KnxRoutes`, `ValloxRoutes`, `TimerRoutes`, `StaticAssetHandler`, `HttpIO`) |
 | `ee.knx.logging` | Bounded thread-safe in-memory event & JUL log buffers | `AppLog`, `TelegramLog`, `ValloxEventLog`, `Co2EventLog` |
-| `ee.knx.util` | Shared non-domain utilities & host telemetry | `RingLog`, `AtomicJsonFile`, `SystemMetricsReader` |
+| `ee.knx.util` | Shared non-domain utilities, persistence contracts & host telemetry | `RingLog`, `AtomicJsonFile`, `FlushableStore`, `SystemMetricsReader` |
 | `ee.knx.demo` | Simulated KNX bus, BAOS gateway & demo fireplace heater for `--demo` mode | `DemoSimulator`, `DemoFireplaceHeater` |
 | `ee.knx.http` | Shared bounded `java.net.http.HttpClient` factory | `HttpClients` |
 | `ee.knx.json` | Zero-dependency JSON parser/serializer & record annotations | `Json`, `JsonObject`, `JsonProperty`, `JsonIgnore` |
@@ -44,7 +44,8 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 
 - **Root (`ee.knx.service`)**
   - `ApartmentController` — lean wiring & lifecycle root (`ApartmentController.builder(...)`), manages poll/timer schedulers, `start()`/`close()`, and exposes domain facades directly to `WebServer` routes.
-  - `MinuteSampler` (package-private) — 1-minute sampler accumulating monthly heating counters, 10-minute room-temp history, and cached Pi host metrics.
+  - `PeriodicDiskFlusher` — **single 10-minute disk writer** (`FLUSH_INTERVAL_SECONDS = 600L`) flushing all registered dirty `FlushableStore`s (`KnxBusStateStore`, `HeatingStatsStore`, `RoomTemperatureLogService`) on `:00/:10/:20/:30/:40/:50` UTC boundaries and synchronously on shutdown. Enforced by `PersistenceGuardTest`.
+  - `MinuteSampler` (package-private) — 1-minute sampler accumulating monthly heating counters, 10-minute room-temp history, cached Pi host metrics, and ticking `PeriodicDiskFlusher`.
   - `SideEffectExecutor` (package-private) — bounded single-threaded executor for coalesced disk flushes, safety checks, and SSE notifications.
   - `StateBroadcaster` (package-private) — dirty-flag coalescing and incremental 7-day room-temperature delta broadcasts over `SseHub`.
   - `SnapshotBuilder` — lightweight top-level assembler composing domain snapshot builders and incremental log snapshots.
@@ -95,7 +96,9 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 
 1. **New hardware/client integration:** Add an interface + live/demo implementations under `ee.knx.<device>` (following `ee.knx.shelly` or `ee.knx.co2`).
 2. **New business rule or automation:** Add a focused service in `ee.knx.service.<domain>` (keep helpers package-private behind the domain facade), wire it in `ApartmentController`, and expose state via the domain's snapshot builder.
-3. **New persisted setting or domain state:** Add a field in `SettingsStore` (`knx-settings.json`) or a dedicated small store using `AtomicJsonFile` inside the owning domain package.
+3. **New persisted telemetry/state or user setting:**
+   - **Periodic state/telemetry (Tier 1):** Implement `FlushableStore` (`isDirty()` + `flushIfDirty()`) in the owning domain package and register it with `diskFlusher.register(...)` in `ApartmentController`. Do not call `flushIfDirty()` or `AtomicJsonFile.write(...)` directly outside stores — `PersistenceGuardTest` enforces this in `mvn test`.
+   - **Rare explicit user setting (Tier 2):** Add a field in `SettingsStore` (`knx-settings.json`).
 4. **New HTTP endpoint:** Add route handling to the matching handler in `ee.knx.web` (`KnxRoutes`, `ValloxRoutes`, or `TimerRoutes`) and API helper in `static/js/api.js`.
 5. **New UI view or card:** Update `index.html`, the matching `static/js/*.js` module, and `StaticAssetHandler.STATIC_ALLOWLIST` if adding a new file.
 
