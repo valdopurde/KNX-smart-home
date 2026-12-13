@@ -4,6 +4,7 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.knx.KnxBusStateStore;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
 
@@ -27,6 +28,7 @@ final class MinuteSampler {
     private static final Logger LOG = Logger.getLogger(MinuteSampler.class.getName());
 
     private final Map<String, GaValueState> states;
+    private final KnxBusStateStore busStateStore;
     private final HeatingStatsStore heatingStatsStore;
     private final RoomTemperatureLogService roomTempLogService;
     private final SseHub sseHub;
@@ -36,16 +38,18 @@ final class MinuteSampler {
     private final Supplier<Boolean> currentValloxHeating;
     private final IntSupplier currentValloxHeaterWatts;
     private final Supplier<Integer> currentFanPct;
+    private final Runnable scheduleBusStateFlush;
     private final Runnable scheduleHeatingFlush;
     private final Runnable scheduleTempLogFlush;
     private final Runnable markStateDirty;
 
-    private volatile long lastHeatingFlushBucket = Long.MIN_VALUE;
+    private volatile long lastFlushBucket = Long.MIN_VALUE;
     private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
     private volatile SystemMetricsReader.SystemMetrics cachedSystemMetrics;
 
     MinuteSampler(
             Map<String, GaValueState> states,
+            KnxBusStateStore busStateStore,
             HeatingStatsStore heatingStatsStore,
             RoomTemperatureLogService roomTempLogService,
             SseHub sseHub,
@@ -55,11 +59,13 @@ final class MinuteSampler {
             Supplier<Boolean> currentValloxHeating,
             IntSupplier currentValloxHeaterWatts,
             Supplier<Integer> currentFanPct,
+            Runnable scheduleBusStateFlush,
             Runnable scheduleHeatingFlush,
             Runnable scheduleTempLogFlush,
             Runnable markStateDirty
     ) {
         this.states = states;
+        this.busStateStore = busStateStore;
         this.heatingStatsStore = heatingStatsStore;
         this.roomTempLogService = roomTempLogService;
         this.sseHub = sseHub;
@@ -69,6 +75,7 @@ final class MinuteSampler {
         this.currentValloxHeating = currentValloxHeating;
         this.currentValloxHeaterWatts = currentValloxHeaterWatts;
         this.currentFanPct = currentFanPct;
+        this.scheduleBusStateFlush = scheduleBusStateFlush;
         this.scheduleHeatingFlush = scheduleHeatingFlush;
         this.scheduleTempLogFlush = scheduleTempLogFlush;
         this.markStateDirty = markStateDirty;
@@ -113,12 +120,20 @@ final class MinuteSampler {
 
         long bucket = RoomTemperatureLogService.alignToBucket(now.getEpochSecond());
         boolean bucketRolled = false;
-        long prevBucket = lastHeatingFlushBucket;
+        long prevBucket = lastFlushBucket;
         if (prevBucket == Long.MIN_VALUE) {
-            lastHeatingFlushBucket = bucket;
+            lastFlushBucket = bucket;
         } else if (bucket != prevBucket) {
-            lastHeatingFlushBucket = bucket;
+            lastFlushBucket = bucket;
             bucketRolled = true;
+        }
+
+        if (bucketRolled && busStateStore.isDirty()) {
+            if (asyncFlush) {
+                scheduleBusStateFlush.run();
+            } else {
+                busStateStore.flushIfDirty();
+            }
         }
 
         if (bucketRolled && heatingStatsStore.isDirty()) {

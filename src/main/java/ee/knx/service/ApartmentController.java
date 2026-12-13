@@ -166,6 +166,7 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean tempLogFlushPending = new AtomicBoolean(false);
+    private final AtomicBoolean busStateFlushPending = new AtomicBoolean(false);
     private final AtomicBoolean heatingFlushPending = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
     private volatile KnxTunnelClient knxTunnel;
@@ -241,10 +242,10 @@ public final class ApartmentController implements AutoCloseable {
                         ? SystemMetricsReader.demo(b.clock)::read
                         : SystemMetricsReader.linux()::read);
         this.minuteSampler = new MinuteSampler(
-                states, heatingStatsStore, roomTempLogService, sseHub, b.clock, metricsReader,
+                states, busStateStore, heatingStatsStore, roomTempLogService, sseHub, b.clock, metricsReader,
                 this::currentCellBypass, this::currentValloxHeating, this::currentValloxHeaterWatts,
-                this::currentFanPct, this::scheduleHeatingMinutesFlush, this::scheduleTempLogFlush,
-                this::markStateDirty);
+                this::currentFanPct, this::scheduleBusStateFlush, this::scheduleHeatingMinutesFlush,
+                this::scheduleTempLogFlush, this::markStateDirty);
         this.snapshotBuilder = new SnapshotBuilder(new SnapshotBuilder.Sources(
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
@@ -520,6 +521,10 @@ public final class ApartmentController implements AutoCloseable {
         }
         ValloxProtocol.ValloxData vd = valloxService.latestData();
         return vd != null ? vd.averageFanPct() : null;
+    }
+
+    private void scheduleBusStateFlush() {
+        sideEffects.submitCoalesced("bus state flush", busStateStore::flushIfDirty, busStateFlushPending);
     }
 
     private void scheduleHeatingMinutesFlush() {

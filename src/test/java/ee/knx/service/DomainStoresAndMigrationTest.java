@@ -1,7 +1,10 @@
 package ee.knx.service;
 
 import ee.knx.config.AppConfig;
+import ee.knx.knx.CemiFrame;
 import ee.knx.knx.GaValueState;
+import ee.knx.knx.GroupAddress;
+import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
@@ -81,23 +84,60 @@ class DomainStoresAndMigrationTest {
             assertFalse(Files.exists(disabledFile), "Disabled store must not write to disk");
         }
 
-        Path debouncedFile = dir.resolve("debounced-bus.json");
-        Map<String, GaValueState> asyncStates = emptyStates();
-        try (KnxBusStateStore store = new KnxBusStateStore(debouncedFile, true, 60_000L)) {
-            asyncStates.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
-            store.saveAsync(asyncStates);
-            asyncStates.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
-            store.saveAsync(asyncStates);
-            assertFalse(Files.exists(debouncedFile), "Debounce window has not elapsed yet");
+        Path pendingFile = dir.resolve("pending-bus.json");
+        Map<String, GaValueState> pendingStates = emptyStates();
+        try (KnxBusStateStore store = new KnxBusStateStore(pendingFile, true)) {
+            pendingStates.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
+            store.markDirty(pendingStates);
+            pendingStates.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
+            store.markDirty(pendingStates);
+            assertTrue(store.isDirty());
+            assertFalse(Files.exists(pendingFile), "markDirty() must not write until flushIfDirty() or close()");
         }
-        assertTrue(Files.exists(debouncedFile), "close() must flush pending async write synchronously");
+        assertTrue(Files.exists(pendingFile), "close() must flush dirty bus state synchronously");
 
         Map<String, GaValueState> restored = emptyStates();
-        try (KnxBusStateStore reader = new KnxBusStateStore(debouncedFile, true)) {
+        try (KnxBusStateStore reader = new KnxBusStateStore(pendingFile, true)) {
             reader.loadInto(restored);
         }
         assertEquals(Boolean.TRUE, restored.get("5/1/5").value());
         assertEquals(Boolean.FALSE, restored.get("5/2/3").value());
+    }
+
+    @Test
+    void busStateFlushesOnTenMinuteBucketRolloverOnlyWhenDirty(@TempDir Path dir) {
+        Path stateFile = dir.resolve("knx-state.json");
+        AppConfig liveCfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1",
+                dir.resolve("secret.json"), stateFile,
+                "127.0.0.1", 0, 300, false);
+
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+            Instant t0 = Instant.parse("2026-12-13T10:05:00Z");
+            ctrl.sampleMinute(t0, false);
+
+            // Rollover with no bus-only changes -> must NOT write knx-bus-state.json
+            ctrl.sampleMinute(Instant.parse("2026-12-13T10:10:00Z"), false);
+            assertFalse(Files.exists(liveCfg.busStateFile()),
+                    "10-minute rollover must skip writing knx-bus-state.json when not dirty");
+
+            // Bus-only frame marks store dirty without immediate disk write
+            PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x0B);
+            ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/5"),
+                    CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+            assertFalse(Files.exists(liveCfg.busStateFile()),
+                    "Bus-only KNX frame must not write knx-bus-state.json immediately");
+
+            // Still inside 10:10..10:19 bucket -> still not flushed
+            ctrl.sampleMinute(Instant.parse("2026-12-13T10:15:00Z"), false);
+            assertFalse(Files.exists(liveCfg.busStateFile()));
+
+            // Rollover into 10:20 bucket -> flushes dirty bus state to knx-bus-state.json
+            ctrl.sampleMinute(Instant.parse("2026-12-13T10:20:00Z"), false);
+            assertTrue(Files.exists(liveCfg.busStateFile()),
+                    "10-minute bucket rollover must flush dirty bus-only states to knx-bus-state.json");
+        }
     }
 
     @Test

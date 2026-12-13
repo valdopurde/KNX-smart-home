@@ -258,7 +258,7 @@ public final class KnxWriteRouter {
             String src = localSourceLabel(tunnel);
             states.get(ga).update(normalized, src, "KNX_BUS");
             if (!spec.isBaosExposed()) {
-                busStateStore.saveAsync(states);
+                busStateStore.markDirty(states);
             }
             TelegramLog.TelegramRecord rec = telegramLog.record("TX", src, ga,
                     "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());

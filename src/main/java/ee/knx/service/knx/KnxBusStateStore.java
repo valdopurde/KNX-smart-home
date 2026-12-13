@@ -14,50 +14,30 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Crash-safe debounced persistence for bus-only KNX group address states ({@code knx-bus-state.json}).
+ * Crash-safe persistence for bus-only KNX group address states ({@code knx-bus-state.json}).
+ * Changes are marked dirty in memory and flushed on the 10-minute bucket rollover via
+ * {@link #flushIfDirty()} and synchronously on {@link #close()}.
  */
 public final class KnxBusStateStore implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(KnxBusStateStore.class.getName());
-    public static final long DEFAULT_ASYNC_DEBOUNCE_MS = 15_000L;
 
     private final Path file;
     private final boolean enabled;
-    private final long asyncDebounceMs;
     private final ReentrantLock fileLock = new ReentrantLock();
-    private final Object asyncLock = new Object();
-    private final ScheduledExecutorService asyncSaver;
     private final AtomicBoolean dirty = new AtomicBoolean(false);
-    private ScheduledFuture<?> pendingFuture;
     private volatile Map<String, GaValueState> pendingStates;
-    private volatile boolean closed = false;
     private Map<String, Object> lastWrittenEntries = Map.of();
 
     public KnxBusStateStore(Path file, boolean enabled) {
-        this(file, enabled, DEFAULT_ASYNC_DEBOUNCE_MS);
-    }
-
-    public KnxBusStateStore(Path file, boolean enabled, long asyncDebounceMs) {
         this.file = file;
         this.enabled = enabled && file != null;
-        this.asyncDebounceMs = Math.max(0L, asyncDebounceMs);
-        this.asyncSaver = this.enabled
-                ? Executors.newSingleThreadScheduledExecutor(r -> {
-                    Thread t = new Thread(r, "knx-bus-state-saver");
-                    t.setDaemon(true);
-                    return t;
-                })
-                : null;
     }
 
     public void loadInto(Map<String, GaValueState> states) {
@@ -114,20 +94,25 @@ public final class KnxBusStateStore implements AutoCloseable {
         }
     }
 
-    public void saveAsync(Map<String, GaValueState> states) {
-        if (!enabled || closed || asyncSaver == null) {
+    public void markDirty(Map<String, GaValueState> states) {
+        if (!enabled || states == null) {
             return;
         }
         this.pendingStates = states;
         dirty.set(true);
-        synchronized (asyncLock) {
-            if (closed || pendingFuture != null) {
-                return;
-            }
-            try {
-                pendingFuture = asyncSaver.schedule(this::flushPendingAsync, asyncDebounceMs, TimeUnit.MILLISECONDS);
-            } catch (RuntimeException ignored) {
-            }
+    }
+
+    public boolean isDirty() {
+        return enabled && dirty.get();
+    }
+
+    public void flushIfDirty() {
+        if (!isDirty()) {
+            return;
+        }
+        Map<String, GaValueState> target = this.pendingStates;
+        if (target != null) {
+            save(target);
         }
     }
 
@@ -161,42 +146,7 @@ public final class KnxBusStateStore implements AutoCloseable {
 
     @Override
     public void close() {
-        closed = true;
-        synchronized (asyncLock) {
-            if (pendingFuture != null) {
-                pendingFuture.cancel(false);
-                pendingFuture = null;
-            }
-        }
-        if (asyncSaver != null) {
-            asyncSaver.shutdown();
-            try {
-                if (!asyncSaver.awaitTermination(3, TimeUnit.SECONDS)) {
-                    asyncSaver.shutdownNow();
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                asyncSaver.shutdownNow();
-            }
-        }
-        saveIfDirty();
-    }
-
-    private void flushPendingAsync() {
-        synchronized (asyncLock) {
-            pendingFuture = null;
-        }
-        saveIfDirty();
-    }
-
-    private void saveIfDirty() {
-        if (!enabled || !dirty.get()) {
-            return;
-        }
-        Map<String, GaValueState> target = this.pendingStates;
-        if (target != null) {
-            save(target);
-        }
+        flushIfDirty();
     }
 
     public static Map<String, Object> buildEntries(Map<String, GaValueState> states) {

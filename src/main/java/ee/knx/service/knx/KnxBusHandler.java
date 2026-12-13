@@ -113,7 +113,7 @@ public final class KnxBusHandler {
         // floor temp is already persisted in the 10-minute RoomTemperatureLogService.
         if (valueChanged && !spec.isBaosExposed()
                 && !GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP.equals(gaStr)) {
-            busStateStore.saveAsync(states);
+            busStateStore.markDirty(states);
         }
 
         boolean tempLogged = false;

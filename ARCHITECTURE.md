@@ -54,7 +54,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
   - `BaosPoller` — periodic BAOS REST refresh and datapoint discovery.
   - `KnxWriteRouter` — routes room/apartment/GA writes to BAOS REST, KNXnet/IP tunnel, or `DemoSimulator`.
   - `KnxBusHandler` — handles incoming KNXnet/IP cEMI frames (logging, state updates, persistence, Vallox sync, safety stop).
-  - `KnxBusStateStore` — debounced crash-safe persistence for bus-only KNX states (`knx-bus-state.json`).
+  - `KnxBusStateStore` — crash-safe persistence for bus-only KNX states (`knx-bus-state.json`), flushed on the 10-minute bucket rollover only when dirty (and on shutdown).
   - `KnxSnapshotBuilder` — builds BAOS, KNX tunnel, rooms, and group-address snapshot sections.
 - **Vallox Ventilation (`ee.knx.service.vallox`)**
   - `ValloxService` — sole `public` facade in this package (including Fireplace auto-mode toggle/API gating), coordinating package-private helpers:
