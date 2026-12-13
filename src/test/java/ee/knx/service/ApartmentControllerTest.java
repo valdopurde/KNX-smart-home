@@ -7,6 +7,7 @@ import ee.knx.knx.DptCodec;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.RoomId;
+import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 

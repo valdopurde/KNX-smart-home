@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.util;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

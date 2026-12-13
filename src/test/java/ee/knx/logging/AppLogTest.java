@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.logging;
 
 import org.junit.jupiter.api.Test;
 

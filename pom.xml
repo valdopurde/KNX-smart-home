@@ -144,4 +144,15 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Skip Checkstyle & PMD during rapid local test iteration: mvn test -Pfast -Dtest=... -->
+        <profile>
+            <id>fast</id>
+            <properties>
+                <checkstyle.skip>true</checkstyle.skip>
+                <pmd.skip>true</pmd.skip>
+            </properties>
+        </profile>
+    </profiles>
 </project>

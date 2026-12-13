@@ -2,6 +2,8 @@ package ee.knx.service;
 
 import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
+import ee.knx.knx.GaValueState;
+import ee.knx.logging.ValloxEventLog;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;

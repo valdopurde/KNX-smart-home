@@ -1,8 +1,6 @@
-package ee.knx.service;
+package ee.knx.knx;
 
 import ee.knx.json.Json;
-import ee.knx.knx.CemiFrame;
-import ee.knx.knx.DptCodec;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressSpec;
 

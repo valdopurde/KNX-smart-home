@@ -1,5 +1,7 @@
 package ee.knx.service;
 
+import ee.knx.knx.GaValueState;
+import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;

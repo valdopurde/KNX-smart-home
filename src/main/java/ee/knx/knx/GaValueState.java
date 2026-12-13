@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.knx;
 
 import java.time.Instant;
 import java.util.Map;

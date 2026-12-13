@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.util;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -11,12 +11,12 @@ import java.util.Map;
 import java.util.function.Function;
 
 /**
- * Thread-safe bounded newest-first ring buffer shared by AppLog, TelegramLog, and ValloxEventLog.
+ * Thread-safe bounded newest-first ring buffer shared by AppLog, TelegramLog, ValloxEventLog, and Co2EventLog.
  * Evicts before inserting so the backing ArrayDeque never doubles past its configured capacity.
  */
-final class RingLog<T> {
+public final class RingLog<T> {
 
-    static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
+    public static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss")
             .withZone(ZoneId.systemDefault());
 
     private record Entry<T>(long seq, T value) {}
@@ -26,16 +26,16 @@ final class RingLog<T> {
     private final Object lock = new Object();
     private long seq = 0L;
 
-    RingLog(int maxEntries) {
+    public RingLog(int maxEntries) {
         this.maxEntries = Math.max(1, maxEntries);
         this.entries = new ArrayDeque<>(this.maxEntries);
     }
 
-    static String formatTime(Instant instant) {
+    public static String formatTime(Instant instant) {
         return TIME_FMT.format(instant);
     }
 
-    long append(T entry) {
+    public long append(T entry) {
         synchronized (lock) {
             while (entries.size() >= maxEntries) {
                 entries.removeLast();
@@ -46,17 +46,17 @@ final class RingLog<T> {
         }
     }
 
-    long latestSeq() {
+    public long latestSeq() {
         synchronized (lock) {
             return seq;
         }
     }
 
-    List<T> recent() {
+    public List<T> recent() {
         return recentSince(0L);
     }
 
-    List<T> recentSince(long sinceSeq) {
+    public List<T> recentSince(long sinceSeq) {
         synchronized (lock) {
             if (entries.isEmpty()) {
                 return List.of();
@@ -77,11 +77,11 @@ final class RingLog<T> {
         }
     }
 
-    List<Map<String, Object>> recentMaps(Function<T, Map<String, Object>> mapper) {
+    public List<Map<String, Object>> recentMaps(Function<T, Map<String, Object>> mapper) {
         return recentMapsSince(0L, mapper);
     }
 
-    List<Map<String, Object>> recentMapsSince(long sinceSeq, Function<T, Map<String, Object>> mapper) {
+    public List<Map<String, Object>> recentMapsSince(long sinceSeq, Function<T, Map<String, Object>> mapper) {
         List<T> items = recentSince(sinceSeq);
         if (items.isEmpty()) {
             return List.of();

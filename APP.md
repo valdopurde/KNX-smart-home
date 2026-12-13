@@ -16,9 +16,14 @@ A lightweight, zero-runtime-dependency Java 21 web application designed for a **
 
 ## Build & Test
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for a quick package map and data-flow overview.
+
 Requires JDK 21+ and Maven (plus Node.js 20+ for frontend unit tests):
 
 ```bash
+# Fast inner-loop Java test run (skips Checkstyle & PMD while iterating)
+mvn test -Pfast -Dtest=ValloxServiceTest
+
 # Run pre-build Java lint checks (Checkstyle + PMD) on main & test sources
 mvn validate
 

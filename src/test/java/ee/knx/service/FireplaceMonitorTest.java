@@ -1,5 +1,6 @@
 package ee.knx.service;
 
+import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.shelly.SmartPlugClient;

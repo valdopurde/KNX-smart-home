@@ -1,9 +1,5 @@
-package ee.knx.service;
+package ee.knx.knx;
 
-import ee.knx.knx.CemiFrame;
-import ee.knx.knx.DptCodec;
-import ee.knx.knx.GroupAddress;
-import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;

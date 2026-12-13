@@ -1,8 +1,9 @@
-package ee.knx.service;
+package ee.knx.logging;
 
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
+import ee.knx.util.RingLog;
 
 import java.time.Instant;
 import java.util.List;

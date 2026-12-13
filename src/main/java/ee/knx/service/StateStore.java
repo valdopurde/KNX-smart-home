@@ -1,11 +1,14 @@
 package ee.knx.service;
 
 import ee.knx.json.Json;
+import ee.knx.knx.GaValueState;
+import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
 import ee.knx.model.WeeklyTimer;
+import ee.knx.util.AtomicJsonFile;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;

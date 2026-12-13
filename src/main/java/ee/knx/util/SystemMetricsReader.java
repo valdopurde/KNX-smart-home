@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.util;
 
 import java.io.BufferedReader;
 import java.io.IOException;

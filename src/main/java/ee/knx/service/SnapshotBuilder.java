@@ -4,12 +4,18 @@ import ee.knx.baos.BaosRestClient;
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
+import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxTunnelClient;
+import ee.knx.knx.KnxValueCodec;
+import ee.knx.logging.AppLog;
+import ee.knx.logging.Co2EventLog;
+import ee.knx.logging.TelegramLog;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
 import ee.knx.model.WeeklyTimer;
+import ee.knx.util.SystemMetricsReader;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 

@@ -1,5 +1,6 @@
 package ee.knx.service;
 
+import ee.knx.knx.GaValueState;
 import ee.knx.model.CoolingTimer;
 import ee.knx.vallox.ValloxProtocol;
 

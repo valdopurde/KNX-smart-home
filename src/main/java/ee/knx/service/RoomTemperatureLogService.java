@@ -4,7 +4,9 @@ import ee.knx.co2.DemoCo2SensorClient;
 import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
+import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.util.AtomicJsonFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

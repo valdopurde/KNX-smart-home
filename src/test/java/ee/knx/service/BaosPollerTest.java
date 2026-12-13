@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.vallox.DemoValloxClient;
 import org.junit.jupiter.api.Test;

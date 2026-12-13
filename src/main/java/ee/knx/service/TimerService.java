@@ -4,6 +4,7 @@ import ee.knx.baos.BaosRestClient;
 import ee.knx.baos.BaosTimerCodec;
 import ee.knx.json.Json;
 import ee.knx.knx.GroupAddress;
+import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;

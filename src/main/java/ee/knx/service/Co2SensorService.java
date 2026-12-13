@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.co2.Co2SensorClient;
+import ee.knx.logging.Co2EventLog;
 
 import java.time.Instant;
 import java.util.Locale;

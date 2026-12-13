@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.util;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -17,13 +17,13 @@ import java.util.logging.Logger;
  * writes UTF-8 bytes to a unique sibling temp file, fsyncs via {@link FileChannel#force(boolean)},
  * atomically renames over the target, and cleans up the temp file on failure.
  */
-final class AtomicJsonFile {
+public final class AtomicJsonFile {
 
     private static final Logger LOG = Logger.getLogger(AtomicJsonFile.class.getName());
 
     private AtomicJsonFile() {}
 
-    static void write(Path target, String json) throws IOException {
+    public static void write(Path target, String json) throws IOException {
         Path absTarget = target.toAbsolutePath();
         Path parent = absTarget.getParent();
         if (parent != null) {
@@ -71,7 +71,7 @@ final class AtomicJsonFile {
         }
     }
 
-    static void backupCorruptFileQuietly(Path target) {
+    public static void backupCorruptFileQuietly(Path target) {
         if (target == null || !Files.exists(target)) {
             return;
         }

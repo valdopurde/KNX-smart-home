@@ -1,9 +1,13 @@
-package ee.knx.service;
+package ee.knx.demo;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.knx.GaValueState;
+import ee.knx.knx.KnxValueCodec;
+import ee.knx.logging.TelegramLog;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
+import ee.knx.service.TimerService;
 
 import java.time.Instant;
 import java.util.Map;

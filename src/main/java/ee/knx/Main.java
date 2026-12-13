@@ -1,8 +1,8 @@
 package ee.knx;
 
 import ee.knx.config.AppConfig;
+import ee.knx.logging.AppLog;
 import ee.knx.service.ApartmentController;
-import ee.knx.service.AppLog;
 import ee.knx.web.SseHub;
 import ee.knx.web.WebServer;
 

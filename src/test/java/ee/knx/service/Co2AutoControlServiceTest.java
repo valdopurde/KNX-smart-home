@@ -6,6 +6,7 @@ import ee.knx.json.Json;
 import ee.knx.knx.CemiFrame;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
+import ee.knx.logging.AppLog;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxProtocol;

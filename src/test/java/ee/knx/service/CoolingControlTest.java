@@ -4,6 +4,7 @@ import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
 import ee.knx.knx.CemiFrame;
 import ee.knx.knx.DptCodec;
+import ee.knx.knx.GaValueState;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.GroupAddressRegistry;
