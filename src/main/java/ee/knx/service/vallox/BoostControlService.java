@@ -1,5 +1,6 @@
-package ee.knx.service;
+package ee.knx.service.vallox;
 
+import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;

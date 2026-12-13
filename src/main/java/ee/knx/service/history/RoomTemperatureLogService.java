@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.history;
 
 import ee.knx.co2.DemoCo2SensorClient;
 import ee.knx.json.Json;

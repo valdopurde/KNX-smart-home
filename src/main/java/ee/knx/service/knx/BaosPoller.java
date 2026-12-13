@@ -1,10 +1,13 @@
-package ee.knx.service;
+package ee.knx.service.knx;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
+import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.timer.TimerService;
+import ee.knx.service.vallox.ValloxService;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -20,7 +23,7 @@ import java.util.logging.Logger;
 /**
  * Serialized single-flight BAOS 777 REST discovery and background polling collaborator.
  */
-final class BaosPoller implements AutoCloseable {
+public final class BaosPoller implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(BaosPoller.class.getName());
 
@@ -41,7 +44,7 @@ final class BaosPoller implements AutoCloseable {
     private volatile Boolean lastBaosConnected;
     private volatile String lastBaosError;
 
-    BaosPoller(
+    public BaosPoller(
             Map<String, GaValueState> states,
             Map<String, Integer> discoveredWriteDp,
             Map<String, String> discoveredRoomNames,
@@ -59,27 +62,27 @@ final class BaosPoller implements AutoCloseable {
         this.onStateChanged = onStateChanged;
     }
 
-    void attachClient(BaosRestClient client) {
+    public void attachClient(BaosRestClient client) {
         this.baosClient = client;
     }
 
-    void setDemoDeviceInfo(BaosRestClient.DeviceInfo info) {
+    public void setDemoDeviceInfo(BaosRestClient.DeviceInfo info) {
         this.deviceInfo = info;
     }
 
-    BaosRestClient client() {
+    public BaosRestClient client() {
         return baosClient;
     }
 
-    BaosRestClient.DeviceInfo deviceInfo() {
+    public BaosRestClient.DeviceInfo deviceInfo() {
         return deviceInfo;
     }
 
-    String apartmentTitle() {
+    public String apartmentTitle() {
         return apartmentTitle;
     }
 
-    void pollQuietly() {
+    public void pollQuietly() {
         try {
             poll();
         } catch (Exception ex) {
@@ -101,7 +104,7 @@ final class BaosPoller implements AutoCloseable {
         }
     }
 
-    void poll() throws IOException {
+    public void poll() throws IOException {
         BaosRestClient client = this.baosClient;
         if (client == null) {
             throw new IOException("BAOS REST client is not initialized");

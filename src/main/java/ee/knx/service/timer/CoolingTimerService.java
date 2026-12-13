@@ -1,6 +1,8 @@
-package ee.knx.service;
+package ee.knx.service.timer;
 
 import ee.knx.model.CoolingTimer;
+import ee.knx.service.StateStore;
+import ee.knx.service.vallox.ValloxService;
 
 import java.time.Instant;
 import java.time.ZonedDateTime;

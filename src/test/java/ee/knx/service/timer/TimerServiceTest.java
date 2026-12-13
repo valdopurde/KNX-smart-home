@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.timer;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.knx.GroupAddress;

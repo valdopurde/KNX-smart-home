@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.vallox;
 
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
@@ -8,6 +8,7 @@ import ee.knx.knx.GaValueState;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.service.ApartmentController;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;

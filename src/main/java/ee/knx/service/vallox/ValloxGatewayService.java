@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.vallox;
 
 import ee.knx.knx.GaValueState;
 import ee.knx.logging.ValloxEventLog;

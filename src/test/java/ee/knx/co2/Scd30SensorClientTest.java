@@ -1,6 +1,6 @@
 package ee.knx.co2;
 
-import ee.knx.service.Co2SensorService;
+import ee.knx.service.co2.Co2SensorService;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;

@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.vallox;
 
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxProtocol;

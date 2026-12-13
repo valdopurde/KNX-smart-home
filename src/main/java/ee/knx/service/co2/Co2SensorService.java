@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.co2;
 
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.logging.Co2EventLog;

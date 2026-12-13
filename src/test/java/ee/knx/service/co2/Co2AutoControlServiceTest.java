@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.co2;
 
 import ee.knx.co2.DemoCo2SensorClient;
 import ee.knx.config.AppConfig;
@@ -7,6 +7,7 @@ import ee.knx.knx.CemiFrame;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.logging.AppLog;
+import ee.knx.service.ApartmentController;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxProtocol;

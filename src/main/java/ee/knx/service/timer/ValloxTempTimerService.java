@@ -1,6 +1,8 @@
-package ee.knx.service;
+package ee.knx.service.timer;
 
 import ee.knx.model.ValloxTempTimer;
+import ee.knx.service.StateStore;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.time.Instant;

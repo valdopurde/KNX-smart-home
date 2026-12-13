@@ -8,6 +8,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
 import ee.knx.model.WeeklyTimer;
+import ee.knx.service.timer.WeeklySchedule;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.vallox.ValloxProtocol;
 

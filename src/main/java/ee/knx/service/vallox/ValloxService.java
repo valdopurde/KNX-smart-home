@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.vallox;
 
 import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
@@ -93,8 +93,8 @@ public final class ValloxService implements AutoCloseable {
 
     public record TimerTriggerOutcome(boolean started, String message) {}
 
-    record AutoCo2Outcome(boolean changed, String logMessage) {
-        static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
+    public record AutoCo2Outcome(boolean changed, String logMessage) {
+        public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
     }
 
     private final ValloxGatewayService gateway;
@@ -244,7 +244,7 @@ public final class ValloxService implements AutoCloseable {
         return coolingControl.startCooling(durationMinutes, sourceLabel);
     }
 
-    TimerTriggerOutcome startCoolingFromTimer(
+    public TimerTriggerOutcome startCoolingFromTimer(
             String timerName, int durationMinutes, boolean notifyOnChange
     ) throws IOException {
         return coolingControl.startCoolingFromTimer(timerName, durationMinutes, notifyOnChange);
@@ -258,7 +258,7 @@ public final class ValloxService implements AutoCloseable {
         return boostControl.extendBoost();
     }
 
-    AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
+    public AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
         return boostControl.applyAutoCo2Decision(co2Ppm, shouldProceed);
     }
 
@@ -277,7 +277,7 @@ public final class ValloxService implements AutoCloseable {
         return res.data();
     }
 
-    ValloxProtocol.ValloxData setHomeAwayTargetTemp(
+    public ValloxProtocol.ValloxData setHomeAwayTargetTemp(
             double rawTempC, String sourceLabel, boolean notifyOnChange
     ) throws IOException {
         ValloxGatewayService.SettingsUpdateResult res = gateway.setHomeAwayTargetTemp(rawTempC, sourceLabel);
@@ -379,6 +379,10 @@ public final class ValloxService implements AutoCloseable {
 
     public static boolean anyRoomHeating(Map<String, GaValueState> states) {
         return ValloxEvaluator.anyRoomHeating(states);
+    }
+
+    public static String formatProfileLabel(ValloxProtocol.ValloxData data) {
+        return ValloxEvaluator.formatProfileLabel(data);
     }
 
     @Override

@@ -15,6 +15,15 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
 import ee.knx.model.WeeklyTimer;
+import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.co2.Co2SensorService;
+import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.knx.BaosPoller;
+import ee.knx.service.knx.KnxWriteRouter;
+import ee.knx.service.timer.CoolingTimerService;
+import ee.knx.service.timer.TimerService;
+import ee.knx.service.timer.ValloxTempTimerService;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
@@ -235,7 +244,7 @@ public final class SnapshotBuilder {
             vallox.put("smartPlugError", valloxService.lastPlugError());
             if (vd != null) {
                 vallox.put("state", vd.state());
-                vallox.put("profile", ValloxEvaluator.formatProfileLabel(vd));
+                vallox.put("profile", ValloxService.formatProfileLabel(vd));
                 vallox.put("extraTimerMinutes", vd.extraTimerMinutes());
                 vallox.put("extraIndefinite", vd.isExtraIndefinite());
                 vallox.put("boostTimerMinutes", vd.boostTimerMinutes());
@@ -410,7 +419,7 @@ public final class SnapshotBuilder {
         m.put("roomsKnownCount", knownRooms);
         m.put("allRoomsHome", knownRooms == totalRooms && homeCount == totalRooms);
         m.put("allRoomsAway", knownRooms == totalRooms && homeCount == 0);
-        m.put("anyHeating", ValloxEvaluator.anyRoomHeating(states));
+        m.put("anyHeating", ValloxService.anyRoomHeating(states));
         boolean valloxConnected = valloxService != null && valloxService.client().isConnected();
         m.put("valloxConnected", valloxConnected);
         Boolean ventHeating = null;

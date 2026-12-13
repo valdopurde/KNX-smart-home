@@ -1,8 +1,11 @@
-package ee.knx.service;
+package ee.knx.service.knx;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.timer.TimerService;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import org.junit.jupiter.api.Test;
 

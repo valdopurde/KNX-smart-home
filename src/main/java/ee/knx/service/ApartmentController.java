@@ -20,6 +20,15 @@ import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
+import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.co2.Co2SensorService;
+import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.knx.BaosPoller;
+import ee.knx.service.knx.KnxWriteRouter;
+import ee.knx.service.timer.CoolingTimerService;
+import ee.knx.service.timer.TimerService;
+import ee.knx.service.timer.ValloxTempTimerService;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.shelly.ShellyPlugClient;
 import ee.knx.shelly.SmartPlugClient;
@@ -177,7 +186,7 @@ public final class ApartmentController implements AutoCloseable {
                 Clock.systemUTC());
     }
 
-    ApartmentController(
+    public ApartmentController(
             AppConfig config,
             SseHub sseHub,
             ValloxClient valloxClient,
@@ -585,7 +594,7 @@ public final class ApartmentController implements AutoCloseable {
         handleKnxFrame(frame, true);
     }
 
-    void onKnxFrame(CemiFrame frame) {
+    public void onKnxFrame(CemiFrame frame) {
         handleKnxFrame(frame, false);
     }
 
@@ -797,7 +806,7 @@ public final class ApartmentController implements AutoCloseable {
         return TimerService.baseSecondForGroupAddress(ga);
     }
 
-    void loadPersistedState() {
+    public void loadPersistedState() {
         stateStore.loadInto(states);
         roomTempLogService.loadFromDisk();
         coolingTimerService.loadFromStore();

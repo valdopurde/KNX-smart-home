@@ -6,8 +6,8 @@ import com.sun.net.httpserver.HttpServer;
 import ee.knx.json.Json;
 import ee.knx.model.RoomId;
 import ee.knx.service.ApartmentController;
-import ee.knx.service.Co2AutoControlService;
-import ee.knx.service.ValloxService;
+import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.vallox.ValloxService;
 
 import java.io.IOException;
 import java.io.InputStream;

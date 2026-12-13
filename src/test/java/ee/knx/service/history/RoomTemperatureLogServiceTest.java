@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.history;
 
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
@@ -9,6 +9,7 @@ import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.logging.Co2EventLog;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.service.ApartmentController;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 

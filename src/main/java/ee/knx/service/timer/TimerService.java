@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.timer;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.baos.BaosTimerCodec;
@@ -8,6 +8,7 @@ import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
+import ee.knx.service.ApartmentController;
 
 import java.io.IOException;
 import java.time.LocalDateTime;

@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.timer;
 
 import ee.knx.model.WeeklyTimer;
 

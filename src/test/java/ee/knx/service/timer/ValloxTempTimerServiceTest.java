@@ -1,9 +1,11 @@
-package ee.knx.service;
+package ee.knx.service.timer;
 
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
+import ee.knx.service.StateStore;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

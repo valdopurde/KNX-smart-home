@@ -7,7 +7,7 @@ import ee.knx.logging.TelegramLog;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.service.TimerService;
+import ee.knx.service.timer.TimerService;
 
 import java.time.Instant;
 import java.util.Map;

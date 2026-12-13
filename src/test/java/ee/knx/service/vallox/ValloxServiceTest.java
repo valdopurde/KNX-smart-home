@@ -1,8 +1,9 @@
-package ee.knx.service;
+package ee.knx.service.vallox;
 
 import ee.knx.knx.GaValueState;
 import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;

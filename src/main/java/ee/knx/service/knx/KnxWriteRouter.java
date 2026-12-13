@@ -1,4 +1,4 @@
-package ee.knx.service;
+package ee.knx.service.knx;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.config.AppConfig;
@@ -11,6 +11,9 @@ import ee.knx.logging.TelegramLog;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
+import ee.knx.service.ApartmentController;
+import ee.knx.service.StateStore;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
 
@@ -27,7 +30,7 @@ import java.util.logging.Logger;
  * Routes outbound KNX reads and writes across BAOS 777 REST (with KNXnet/IP tunnel fallback),
  * bus-only tunnelling, and demo simulation.
  */
-final class KnxWriteRouter {
+public final class KnxWriteRouter {
 
     private static final Logger LOG = Logger.getLogger(KnxWriteRouter.class.getName());
 
@@ -45,7 +48,7 @@ final class KnxWriteRouter {
     private final Consumer<Boolean> onManualVentilationSelected;
     private final Runnable onStateChanged;
 
-    KnxWriteRouter(
+    public KnxWriteRouter(
             AppConfig config,
             Map<String, GaValueState> states,
             Map<String, Integer> discoveredWriteDp,
@@ -81,7 +84,7 @@ final class KnxWriteRouter {
      * - Bathroom controller objects 5/1/5 and 5/1/1 are passive-only: a GroupValueRead can trigger
      *   a GroupValueResponse 0 on the bus that overwrites Bathroom (1.1.11) back to Away.
      */
-    static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
+    public static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
         if (spec == null) return false;
         if (spec.isBaosExposed()) return false;
         if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) return false;
@@ -90,7 +93,7 @@ final class KnxWriteRouter {
         return true;
     }
 
-    void readSingleGroupAddress(String ga) throws IOException {
+    public void readSingleGroupAddress(String ga) throws IOException {
         GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
         if (spec == null) {
             throw new IllegalArgumentException("Unknown group address: " + ga);
@@ -126,7 +129,7 @@ final class KnxWriteRouter {
         throw new IOException("KNX tunnel is not connected");
     }
 
-    List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
+    public List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
         List<String> targets = new ArrayList<>();
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
             targets.add(rd.homeGa());
@@ -161,7 +164,7 @@ final class KnxWriteRouter {
         return written;
     }
 
-    void writeGroupAddress(String ga, Object rawValue) throws IOException {
+    public void writeGroupAddress(String ga, Object rawValue) throws IOException {
         GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
         if (spec == null) {
             throw new IllegalArgumentException("Unknown group address: " + ga);

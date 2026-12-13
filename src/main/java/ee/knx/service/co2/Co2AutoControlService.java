@@ -1,7 +1,9 @@
-package ee.knx.service;
+package ee.knx.service.co2;
 
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.json.JsonObject;
+import ee.knx.service.StateStore;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;
@@ -74,7 +76,7 @@ public final class Co2AutoControlService {
         this(stateStore, valloxService, onStateChanged, Clock.systemUTC());
     }
 
-    Co2AutoControlService(
+    public Co2AutoControlService(
             StateStore stateStore,
             ValloxService valloxService,
             Runnable onStateChanged,
