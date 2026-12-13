@@ -1121,4 +1121,34 @@
     min-width: 0;
     padding: 9px 10px;
   }
+  .vallox-modes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .vallox-mode-card {
+    min-width: 0;
+    padding: 9px 10px;
+  }
+  .vallox-mode-head {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+  }
+  .vallox-mode-title {
+    font-size: 0.84rem;
+  }
+  .vallox-mode-head .pill {
+    padding: 2px 7px;
+    font-size: 0.68rem;
+  }
+  .vallox-mode-kv {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 6px;
+    font-size: 0.75rem;
+  }
+  .vallox-mode-kv dd {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
 }
