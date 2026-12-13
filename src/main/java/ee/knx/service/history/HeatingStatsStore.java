@@ -4,9 +4,6 @@ import ee.knx.json.Json;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.YearMonth;
@@ -16,8 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * Thread-safe monthly accumulator for KNX heating minutes and Vallox post-heater watt-minutes
@@ -25,8 +20,6 @@ import java.util.logging.Logger;
  * {@code PeriodicDiskFlusher}.
  */
 public final class HeatingStatsStore implements FlushableStore {
-
-    private static final Logger LOG = Logger.getLogger(HeatingStatsStore.class.getName());
 
     private final Path file;
     private final boolean enabled;
@@ -43,16 +36,16 @@ public final class HeatingStatsStore implements FlushableStore {
     }
 
     public void loadFromDisk() {
-        if (!enabled || !Files.exists(file)) {
+        if (!enabled) {
             return;
         }
-        try {
-            Map<String, Object> root = readRoot();
-            if (root == null) {
-                return;
-            }
-            Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
-            Map<String, Integer> loadedVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "heating stats");
+        if (!result.isSafeToOverwrite()) {
+            return;
+        }
+        if (result.status() == AtomicJsonFile.ReadStatus.OK) {
+            Map<String, Integer> loadedHeating = parseMonthlyIntMap(result.root().get("heatingMinutesByMonth"));
+            Map<String, Integer> loadedVallox = parseMonthlyIntMap(result.root().get("valloxHeatingWattMinutesByMonth"));
             synchronized (lock) {
                 heatingMinutesByMonth.clear();
                 heatingMinutesByMonth.putAll(loadedHeating);
@@ -60,15 +53,8 @@ public final class HeatingStatsStore implements FlushableStore {
                 valloxHeatingWattMinutesByMonth.putAll(loadedVallox);
                 dirty = false;
             }
-            hydrated = true;
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Could not load heating stats from " + file + ": " + ex.getMessage());
-        } catch (RuntimeException ex) {
-            LOG.log(Level.WARNING, "Heating stats file " + file + " is corrupt ("
-                    + ex.getMessage() + "); backing up before next write");
-            AtomicJsonFile.backupCorruptFileQuietly(file);
-            hydrated = true;
         }
+        hydrated = true;
     }
 
     public void recordHeatingMinutes(YearMonth month, int minutes) {
@@ -147,41 +133,20 @@ public final class HeatingStatsStore implements FlushableStore {
         if (hydrated) {
             return true;
         }
-        if (!Files.exists(file)) {
-            hydrated = true;
-            return true;
-        }
-        try {
-            Map<String, Object> root = readRoot();
-            if (root != null) {
-                Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
-                Map<String, Integer> diskVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
-                synchronized (lock) {
-                    mergeInto(heatingMinutesByMonth, diskHeating);
-                    mergeInto(valloxHeatingWattMinutesByMonth, diskVallox);
-                }
-            }
-            hydrated = true;
-            return true;
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Skipping heating stats save to " + file
-                    + " because existing file could not be read: " + ex.getMessage());
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "heating stats");
+        if (!result.isSafeToOverwrite()) {
             return false;
-        } catch (RuntimeException ex) {
-            LOG.log(Level.WARNING, "Heating stats file " + file + " is corrupt ("
-                    + ex.getMessage() + "); backing up before rewrite");
-            AtomicJsonFile.backupCorruptFileQuietly(file);
-            hydrated = true;
-            return true;
         }
-    }
-
-    private Map<String, Object> readRoot() throws IOException {
-        String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-        if (content.isEmpty()) {
-            return null;
+        if (result.status() == AtomicJsonFile.ReadStatus.OK) {
+            Map<String, Integer> diskHeating = parseMonthlyIntMap(result.root().get("heatingMinutesByMonth"));
+            Map<String, Integer> diskVallox = parseMonthlyIntMap(result.root().get("valloxHeatingWattMinutesByMonth"));
+            synchronized (lock) {
+                mergeInto(heatingMinutesByMonth, diskHeating);
+                mergeInto(valloxHeatingWattMinutesByMonth, diskVallox);
+            }
         }
-        return Json.parseObject(content);
+        hydrated = true;
+        return true;
     }
 
     private void addMonthly(NavigableMap<String, Integer> map, YearMonth month, int delta) {

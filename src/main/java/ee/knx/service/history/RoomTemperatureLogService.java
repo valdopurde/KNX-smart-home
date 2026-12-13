@@ -9,9 +9,6 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -24,7 +21,6 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -38,7 +34,7 @@ import java.util.logging.Logger;
  *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
  *   <li>For Vallox Cell state, logs {@code cellBypass} ({@code true} = Bypass/Cooling, {@code false} = Heat Recovery).</li>
  *   <li>For Vallox Heating, logs {@code valloxHeating} ({@code true} = post-heater active, {@code false} = off).</li>
- *   <li>Serializes disk writes and flushes on bucket rollover or {@link #close()} to avoid SD wear
+ *   <li>Flushes are serialized and written centrally by {@code PeriodicDiskFlusher} to avoid SD wear
  *       and concurrent temp-file races.</li>
  * </ul>
  */
@@ -156,33 +152,16 @@ public final class RoomTemperatureLogService implements FlushableStore {
         if (!diskEnabled) {
             return true;
         }
-        if (!Files.exists(file)) {
-            diskHydrated = true;
-            return true;
-        }
-        String content;
-        try {
-            content = Files.readString(file, StandardCharsets.UTF_8).trim();
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Could not read room temperature log from " + file + ": " + ex.getMessage());
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "room temperature log");
+        if (!result.isSafeToOverwrite()) {
             return false;
         }
-        if (content.isEmpty()) {
-            diskHydrated = true;
-            return true;
-        }
-        Map<String, Object> root;
-        try {
-            root = Json.parseObject(content);
-        } catch (IllegalArgumentException ex) {
-            LOG.log(Level.WARNING, "Room temperature log " + file + " is corrupt (" + ex.getMessage()
-                    + "); backing up before rewrite");
-            AtomicJsonFile.backupCorruptFileQuietly(file);
+        if (result.status() != AtomicJsonFile.ReadStatus.OK) {
             diskHydrated = true;
             return true;
         }
 
-        List<Object> rawList = Json.asList(root.get("samples"));
+        List<Object> rawList = Json.asList(result.root().get("samples"));
         if (rawList == null) {
             diskHydrated = true;
             return true;

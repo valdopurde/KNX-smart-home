@@ -1,5 +1,7 @@
 package ee.knx.util;
 
+import ee.knx.json.Json;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -9,19 +11,70 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Crash-safe atomic JSON file writer for Raspberry Pi / ext4:
- * writes UTF-8 bytes to a unique sibling temp file, fsyncs via {@link FileChannel#force(boolean)},
- * atomically renames over the target, and cleans up the temp file on failure.
+ * Crash-safe atomic JSON file reader and writer for Raspberry Pi / ext4:
+ * reads UTF-8 JSON objects with uniform corrupt-file backup handling, and writes UTF-8 bytes
+ * to a unique sibling temp file, fsyncs via {@link FileChannel#force(boolean)}, atomically
+ * renames over the target, and cleans up the temp file on failure.
  */
 public final class AtomicJsonFile {
 
     private static final Logger LOG = Logger.getLogger(AtomicJsonFile.class.getName());
 
+    public enum ReadStatus {
+        OK,
+        MISSING_OR_EMPTY,
+        CORRUPT,
+        IO_ERROR
+    }
+
+    public record ReadResult(ReadStatus status, Map<String, Object> root) {
+        public boolean isSafeToOverwrite() {
+            return status != ReadStatus.IO_ERROR;
+        }
+    }
+
     private AtomicJsonFile() {}
+
+    /**
+     * Reads and parses a JSON object file from disk.
+     * <ul>
+     *   <li>{@link ReadStatus#OK}: file existed and parsed into a JSON object ({@code root != null}).</li>
+     *   <li>{@link ReadStatus#MISSING_OR_EMPTY}: file does not exist or is blank.</li>
+     *   <li>{@link ReadStatus#CORRUPT}: file could not be parsed as a JSON object; backed up to
+     *       {@code <file>.corrupt} before returning.</li>
+     *   <li>{@link ReadStatus#IO_ERROR}: transient I/O failure reading the file; callers must not
+     *       overwrite the existing file on disk.</li>
+     * </ul>
+     */
+    public static ReadResult readObject(Path file, String label) {
+        if (file == null || !Files.exists(file)) {
+            return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
+        }
+        String content;
+        try {
+            content = Files.readString(file, StandardCharsets.UTF_8).trim();
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Could not read " + label + " from " + file + ": " + ex.getMessage());
+            return new ReadResult(ReadStatus.IO_ERROR, null);
+        }
+        if (content.isEmpty()) {
+            return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
+        }
+        try {
+            Map<String, Object> root = Json.parseObject(content);
+            return new ReadResult(ReadStatus.OK, root);
+        } catch (RuntimeException ex) {
+            LOG.log(Level.WARNING, label + " file " + file + " is corrupt ("
+                    + ex.getMessage() + "); backing up before rewrite");
+            backupCorruptFileQuietly(file);
+            return new ReadResult(ReadStatus.CORRUPT, null);
+        }
+    }
 
     public static void write(Path target, String json) throws IOException {
         Path absTarget = target.toAbsolutePath();
@@ -71,7 +124,7 @@ public final class AtomicJsonFile {
         }
     }
 
-    public static void backupCorruptFileQuietly(Path target) {
+    private static void backupCorruptFileQuietly(Path target) {
         if (target == null || !Files.exists(target)) {
             return;
         }

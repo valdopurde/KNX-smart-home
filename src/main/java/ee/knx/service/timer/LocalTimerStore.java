@@ -9,8 +9,6 @@ import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -58,29 +56,20 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     }
 
     public List<T> load() {
-        if (!enabled || !Files.exists(file)) {
+        if (!enabled) {
             return List.of();
         }
         fileLock.lock();
         try {
-            String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-            if (content.isEmpty()) {
+            AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, label + " timers");
+            if (result.status() != AtomicJsonFile.ReadStatus.OK) {
                 return List.of();
             }
-            Map<String, Object> root = Json.parseObject(content);
-            List<T> timers = parseWeeklyTimers(root.get("timers"), itemParser);
+            List<T> timers = parseWeeklyTimers(result.root().get("timers"), itemParser);
             if (!timers.isEmpty()) {
                 LOG.info("Restored " + timers.size() + " " + label + " timer(s) from " + file);
             }
             return timers;
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Could not load " + label + " timers from " + file + ": " + ex.getMessage());
-            return List.of();
-        } catch (RuntimeException ex) {
-            LOG.log(Level.WARNING, label + " timers file " + file + " is corrupt ("
-                    + ex.getMessage() + "); backing up before next write");
-            AtomicJsonFile.backupCorruptFileQuietly(file);
-            return List.of();
         } finally {
             fileLock.unlock();
         }

@@ -5,8 +5,6 @@ import ee.knx.util.AtomicJsonFile;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -35,7 +33,7 @@ public final class SettingsStore {
     }
 
     public boolean loadCo2AutoEnabled() {
-        if (!enabled || !Files.exists(file)) {
+        if (!enabled) {
             return false;
         }
         fileLock.lock();
@@ -70,7 +68,7 @@ public final class SettingsStore {
     }
 
     public boolean loadFireplaceAutoEnabled() {
-        if (!enabled || !Files.exists(file)) {
+        if (!enabled) {
             return true;
         }
         fileLock.lock();
@@ -109,30 +107,17 @@ public final class SettingsStore {
         if (hydrated) {
             return true;
         }
-        if (!Files.exists(file)) {
-            hydrated = true;
-            return true;
-        }
-        try {
-            String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-            if (!content.isEmpty()) {
-                Map<String, Object> root = Json.parseObject(content);
-                this.co2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
-                Boolean fp = Json.asBoolean(root.get("fireplaceAutoEnabled"));
-                this.fireplaceAutoEnabled = fp != null ? fp : true;
-            }
-            hydrated = true;
-            return true;
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Could not load settings from " + file + ": " + ex.getMessage());
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "settings");
+        if (!result.isSafeToOverwrite()) {
             return false;
-        } catch (RuntimeException ex) {
-            LOG.log(Level.WARNING, "Settings file " + file + " is corrupt ("
-                    + ex.getMessage() + "); backing up before rewrite");
-            AtomicJsonFile.backupCorruptFileQuietly(file);
-            hydrated = true;
-            return true;
         }
+        if (result.status() == AtomicJsonFile.ReadStatus.OK) {
+            this.co2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(result.root().get("co2AutoEnabled")));
+            Boolean fp = Json.asBoolean(result.root().get("fireplaceAutoEnabled"));
+            this.fireplaceAutoEnabled = fp != null ? fp : true;
+        }
+        hydrated = true;
+        return true;
     }
 
     private void writeLocked() {

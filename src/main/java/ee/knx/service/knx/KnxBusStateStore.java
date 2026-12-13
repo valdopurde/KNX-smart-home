@@ -8,14 +8,11 @@ import ee.knx.model.GroupAddressSpec;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -41,55 +38,46 @@ public final class KnxBusStateStore implements FlushableStore {
     }
 
     public void loadInto(Map<String, GaValueState> states) {
-        if (!enabled || !Files.exists(file)) {
+        if (!enabled) {
             return;
         }
-        try {
-            String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-            if (content.isEmpty()) {
-                return;
-            }
-            Map<String, Object> root = Json.parseObject(content);
-            Map<String, Object> entries = Json.asObject(root.get("busOnlyStates"));
-            if (entries == null) {
-                return;
-            }
-            Map<String, Object> retained = new LinkedHashMap<>();
-            int restored = 0;
-            for (Map.Entry<String, Object> e : entries.entrySet()) {
-                GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
-                if (spec == null || spec.isBaosExposed()) continue;
-                Map<String, Object> item = Json.asObject(e.getValue());
-                if (item == null) continue;
-                Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), item.get("value"));
-                if (normalized == null) continue;
-                retained.put(spec.ga(), item);
-                GaValueState st = states.get(spec.ga());
-                if (st != null && st.value() == null) {
-                    String ts = Json.asString(item.get("updatedAt"));
-                    Instant updated;
-                    try {
-                        updated = ts != null ? Instant.parse(ts) : Instant.now();
-                    } catch (Exception ignored) {
-                        updated = Instant.now();
-                    }
-                    String src = Json.asString(item.get("lastSource"));
-                    st.restore(normalized, updated, src != null ? src : "cache", "CACHE");
-                    restored++;
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "KNX bus state");
+        if (result.status() != AtomicJsonFile.ReadStatus.OK) {
+            return;
+        }
+        Map<String, Object> entries = Json.asObject(result.root().get("busOnlyStates"));
+        if (entries == null) {
+            return;
+        }
+        Map<String, Object> retained = new LinkedHashMap<>();
+        int restored = 0;
+        for (Map.Entry<String, Object> e : entries.entrySet()) {
+            GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
+            if (spec == null || spec.isBaosExposed()) continue;
+            Map<String, Object> item = Json.asObject(e.getValue());
+            if (item == null) continue;
+            Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), item.get("value"));
+            if (normalized == null) continue;
+            retained.put(spec.ga(), item);
+            GaValueState st = states.get(spec.ga());
+            if (st != null && st.value() == null) {
+                String ts = Json.asString(item.get("updatedAt"));
+                Instant updated;
+                try {
+                    updated = ts != null ? Instant.parse(ts) : Instant.now();
+                } catch (Exception ignored) {
+                    updated = Instant.now();
                 }
+                String src = Json.asString(item.get("lastSource"));
+                st.restore(normalized, updated, src != null ? src : "cache", "CACHE");
+                restored++;
             }
-            synchronized (stateLock) {
-                this.lastWrittenEntries = retained;
-            }
-            if (restored > 0) {
-                LOG.info("Restored " + restored + " cached bus-only KNX state(s) from " + file);
-            }
-        } catch (IOException ex) {
-            LOG.log(Level.WARNING, "Could not load persisted KNX bus state from " + file + ": " + ex.getMessage());
-        } catch (RuntimeException ex) {
-            LOG.log(Level.WARNING, "KNX bus state file " + file + " is corrupt ("
-                    + ex.getMessage() + "); backing up before next write");
-            AtomicJsonFile.backupCorruptFileQuietly(file);
+        }
+        synchronized (stateLock) {
+            this.lastWrittenEntries = retained;
+        }
+        if (restored > 0) {
+            LOG.info("Restored " + restored + " cached bus-only KNX state(s) from " + file);
         }
     }
 
