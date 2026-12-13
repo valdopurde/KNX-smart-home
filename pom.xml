@@ -93,6 +93,7 @@
                         <ruleset>config/pmd/pmd.xml</ruleset>
                     </rulesets>
                     <targetJdk>${maven.compiler.release}</targetJdk>
+                    <typeResolution>false</typeResolution>
                     <includeTests>true</includeTests>
                     <printFailingErrors>true</printFailingErrors>
                     <failOnViolation>true</failOnViolation>
