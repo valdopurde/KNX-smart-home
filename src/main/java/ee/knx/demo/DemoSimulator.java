@@ -7,9 +7,13 @@ import ee.knx.logging.TelegramLog;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
+import ee.knx.service.StateStore;
 import ee.knx.service.timer.TimerService;
 
 import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -66,6 +70,23 @@ public final class DemoSimulator {
                 true,
                 10,
                 1200);
+    }
+
+    public void initDemoHeatingStats(StateStore stateStore) {
+        YearMonth curMonth = YearMonth.now(ZoneId.systemDefault());
+        Map<String, Integer> demoHeating = new LinkedHashMap<>();
+        demoHeating.put(curMonth.minusMonths(3).toString(), 610);
+        demoHeating.put(curMonth.minusMonths(2).toString(), 1180);
+        demoHeating.put(curMonth.minusMonths(1).toString(), 1420);
+        demoHeating.put(curMonth.toString(), 485);
+        stateStore.initDemoHeatingMinutes(demoHeating);
+
+        Map<String, Integer> demoValloxHeating = new LinkedHashMap<>();
+        demoValloxHeating.put(curMonth.minusMonths(3).toString(), 185_400);
+        demoValloxHeating.put(curMonth.minusMonths(2).toString(), 412_800);
+        demoValloxHeating.put(curMonth.minusMonths(1).toString(), 648_000);
+        demoValloxHeating.put(curMonth.toString(), 216_000);
+        stateStore.initDemoValloxHeatingWattMinutes(demoValloxHeating);
     }
 
     public void applyWrite(GroupAddressSpec spec, Object val) {

@@ -1,0 +1,119 @@
+package ee.knx.service;
+
+import ee.knx.json.Json;
+import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.web.SseHub;
+
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Coordinates dirty-flag state coalescing and incremental 7-day room-temperature log delta
+ * broadcasts over {@link SseHub}.
+ */
+final class StateBroadcaster {
+
+    private static final Logger LOG = Logger.getLogger(StateBroadcaster.class.getName());
+
+    private final SseHub sseHub;
+    private final SnapshotBuilder snapshotBuilder;
+    private final RoomTemperatureLogService roomTempLogService;
+    private final SideEffectExecutor sideEffects;
+    private final AtomicBoolean stateDirty = new AtomicBoolean(false);
+    private final Object tempLogBroadcastLock = new Object();
+    private volatile long lastBroadcastTempLogRev = 0L;
+
+    StateBroadcaster(
+            SseHub sseHub,
+            SnapshotBuilder snapshotBuilder,
+            RoomTemperatureLogService roomTempLogService,
+            SideEffectExecutor sideEffects
+    ) {
+        this.sseHub = sseHub;
+        this.snapshotBuilder = snapshotBuilder;
+        this.roomTempLogService = roomTempLogService;
+        this.sideEffects = sideEffects;
+    }
+
+    void syncTempLogRevision() {
+        this.lastBroadcastTempLogRev = roomTempLogService.revision();
+    }
+
+    void markStateDirty() {
+        stateDirty.set(true);
+    }
+
+    void flushPendingStateQuietly() {
+        try {
+            flushPendingState();
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Scheduled state broadcast error: " + ex.getMessage());
+        }
+    }
+
+    boolean flushPendingState() {
+        boolean dirty = stateDirty.getAndSet(false);
+        boolean tempChanged = roomTempLogService.revision() != lastBroadcastTempLogRev;
+        if (!dirty && !tempChanged) {
+            return false;
+        }
+        flushStateToClients(dirty);
+        return true;
+    }
+
+    void broadcastStateImmediate() {
+        stateDirty.set(false);
+        flushStateToClients(true);
+    }
+
+    void onSseClientsChanged(boolean joined, int activeClients) {
+        // When the first client joins, it already received activeClients=1 in its initial snapshot.
+        // Broadcast immediately when other clients are already connected so their Server -> Clients
+        // count reflects joins and background/tab-close disconnects right away.
+        boolean notifyOtherClients = (!joined && activeClients > 0) || (joined && activeClients > 1);
+        if (!notifyOtherClients) {
+            return;
+        }
+        if (!sideEffects.submit("SSE client count broadcast", this::broadcastStateImmediate)) {
+            markStateDirty();
+        }
+    }
+
+    private void flushStateToClients(boolean sendState) {
+        if (!sseHub.hasClients()) {
+            lastBroadcastTempLogRev = roomTempLogService.revision();
+            return;
+        }
+        if (sendState) {
+            String payload = Json.stringify(snapshotBuilder.build(false, false), 8192);
+            sseHub.broadcast("state", payload);
+        }
+        maybeBroadcastTempLog();
+    }
+
+    private void maybeBroadcastTempLog() {
+        long tempRev = roomTempLogService.revision();
+        if (tempRev == lastBroadcastTempLogRev) {
+            return;
+        }
+        synchronized (tempLogBroadcastLock) {
+            RoomTemperatureLogService.Delta delta = roomTempLogService.deltaSince(lastBroadcastTempLogRev);
+            if (delta == null) {
+                return;
+            }
+            lastBroadcastTempLogRev = delta.revision();
+            if (delta.fullSnapshot()) {
+                String payload = Json.stringify(Map.of("roomTempLog", delta.samples()), 65536);
+                sseHub.broadcast("roomTempLog", payload);
+            } else if (delta.samples().size() == 1) {
+                String payload = Json.stringify(Map.of("sample", delta.samples().get(0)), 256);
+                sseHub.broadcast("roomTempLogDelta", payload);
+            } else if (!delta.samples().isEmpty()) {
+                String payload = Json.stringify(Map.of("samples", delta.samples()), 1024);
+                sseHub.broadcast("roomTempLogDelta", payload);
+            }
+        }
+    }
+}

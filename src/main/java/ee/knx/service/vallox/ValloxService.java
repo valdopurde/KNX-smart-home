@@ -385,6 +385,22 @@ public final class ValloxService implements AutoCloseable {
         return ValloxEvaluator.formatProfileLabel(data);
     }
 
+    public static Map<String, Object> toConnectionSnapshot(
+            ValloxService valloxService,
+            boolean demoMode,
+            String defaultHost,
+            int defaultPort,
+            String currentMonth,
+            Map<String, Integer> valloxHeatingByMonth
+    ) {
+        return ValloxSnapshot.buildValloxConnection(
+                valloxService, demoMode, defaultHost, defaultPort, currentMonth, valloxHeatingByMonth);
+    }
+
+    public static Map<String, Object> toShellySnapshot(ValloxService valloxService, String defaultShellyUrl) {
+        return ValloxSnapshot.buildShellyConnection(valloxService, defaultShellyUrl);
+    }
+
     @Override
     public void close() {
         fireplaceMonitor.close();

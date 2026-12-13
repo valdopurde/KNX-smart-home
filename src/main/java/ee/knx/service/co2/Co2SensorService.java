@@ -4,7 +4,9 @@ import ee.knx.co2.Co2SensorClient;
 import ee.knx.logging.Co2EventLog;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
@@ -71,6 +73,32 @@ public final class Co2SensorService implements AutoCloseable {
 
     public String lastError() {
         return lastError;
+    }
+
+    public static Map<String, Object> toConnectionSnapshot(Co2SensorService service, int defaultI2cBus) {
+        Map<String, Object> co2 = new LinkedHashMap<>();
+        if (service != null) {
+            Co2SensorClient.Co2Reading reading = service.latestReading();
+            Instant lastReadingAt = service.lastReadingAt();
+            co2.put("connected", service.isConnected());
+            co2.put("source", service.client().sourceDescription());
+            co2.put("co2Ppm", reading != null ? Math.round(reading.co2Ppm() * 10.0) / 10.0 : null);
+            co2.put("tempC", reading != null && reading.tempC() != null
+                    ? Math.round(reading.tempC() * 100.0) / 100.0 : null);
+            co2.put("rhPct", reading != null && reading.rhPct() != null
+                    ? Math.round(reading.rhPct() * 10.0) / 10.0 : null);
+            co2.put("lastReadAt", lastReadingAt != null ? lastReadingAt.toString() : null);
+            co2.put("error", service.lastError());
+        } else {
+            co2.put("connected", false);
+            co2.put("source", "SCD30 /dev/i2c-" + defaultI2cBus);
+            co2.put("co2Ppm", null);
+            co2.put("tempC", null);
+            co2.put("rhPct", null);
+            co2.put("lastReadAt", null);
+            co2.put("error", null);
+        }
+        return co2;
     }
 
     /**
