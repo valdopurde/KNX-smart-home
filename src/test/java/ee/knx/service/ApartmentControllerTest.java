@@ -1,12 +1,15 @@
 package ee.knx.service;
 
 import ee.knx.config.AppConfig;
+import ee.knx.demo.DemoFireplaceHeater;
 import ee.knx.json.Json;
 import ee.knx.knx.CemiFrame;
 import ee.knx.knx.DptCodec;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.RoomId;
+import ee.knx.service.knx.KnxWriteRouter;
+import ee.knx.service.timer.TimerService;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
@@ -44,12 +47,12 @@ class ApartmentControllerTest {
             assertEquals(25.3, Json.asDouble(bath.get("floorTemp")), 0.01);
 
             // Set bathroom setpoint -> updates setpoint & mirror 5/1/0
-            ctrl.setRoomSetpoint(RoomId.VANNITUBA, 25.5);
+            ctrl.writeRouter().setRoomSetpoint(RoomId.VANNITUBA, 25.5);
             // Set all rooms + ventilation to Away
-            List<String> written = ctrl.setAllMode(false, true, false);
+            List<String> written = ctrl.writeRouter().setAllMode(false, true, false);
             assertEquals(List.of("5/1/5", "5/2/3", "5/3/3", "5/0/3"), written);
             // Toggle comfort OFF
-            ctrl.setComfortMode(false);
+            ctrl.writeRouter().setComfortMode(false);
 
             Map<String, Object> after = ctrl.snapshot();
             Map<String, Object> apt = Json.asObject(after.get("apartment"));
@@ -63,14 +66,14 @@ class ApartmentControllerTest {
             assertEquals(Boolean.FALSE, bathAfter.get("home"));
 
             // Individual ventilation override to Home
-            ctrl.setVentilation(true);
+            ctrl.writeRouter().setVentilation(true);
             Map<String, Object> afterVent = Json.asObject(ctrl.snapshot().get("apartment"));
             assertEquals(Boolean.TRUE, afterVent.get("ventilationHome"));
 
             // Validation guards (18.0..26.0 °C)
-            assertThrows(IllegalArgumentException.class, () -> ctrl.setRoomSetpoint(RoomId.ELUTUBA, 17.5));
-            assertThrows(IllegalArgumentException.class, () -> ctrl.setRoomSetpoint(RoomId.ELUTUBA, 26.5));
-            assertThrows(IllegalArgumentException.class, () -> ctrl.writeGroupAddress("5/1/6", 25.0));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.writeRouter().setRoomSetpoint(RoomId.ELUTUBA, 17.5));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.writeRouter().setRoomSetpoint(RoomId.ELUTUBA, 26.5));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.writeRouter().writeGroupAddress("5/1/6", 25.0));
         }
     }
 
@@ -83,12 +86,12 @@ class ApartmentControllerTest {
         var bathStatus = ee.knx.model.GroupAddressRegistry.byGa("5/1/1");
         var livingHome = ee.knx.model.GroupAddressRegistry.byGa("5/2/3");
 
-        assertFalse(ApartmentController.isSafeForManualBusRead(comfort));
-        assertFalse(ApartmentController.isSafeForManualBusRead(vent));
-        assertFalse(ApartmentController.isSafeForManualBusRead(bathSetpoint));
-        assertFalse(ApartmentController.isSafeForManualBusRead(bathHome));
-        assertFalse(ApartmentController.isSafeForManualBusRead(bathStatus));
-        assertTrue(ApartmentController.isSafeForManualBusRead(livingHome));
+        assertFalse(KnxWriteRouter.isSafeForManualBusRead(comfort));
+        assertFalse(KnxWriteRouter.isSafeForManualBusRead(vent));
+        assertFalse(KnxWriteRouter.isSafeForManualBusRead(bathSetpoint));
+        assertFalse(KnxWriteRouter.isSafeForManualBusRead(bathHome));
+        assertFalse(KnxWriteRouter.isSafeForManualBusRead(bathStatus));
+        assertTrue(KnxWriteRouter.isSafeForManualBusRead(livingHome));
 
         AppConfig cfg = new AppConfig(
                 "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
@@ -97,8 +100,8 @@ class ApartmentControllerTest {
         try (SseHub sse = new SseHub();
              ApartmentController ctrl = new ApartmentController(cfg, sse)) {
             ctrl.start();
-            assertThrows(IllegalArgumentException.class, () -> ctrl.readSingleGroupAddress("5/1/5"));
-            assertThrows(IllegalArgumentException.class, () -> ctrl.readSingleGroupAddress("5/1/1"));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.writeRouter().readSingleGroupAddress("5/1/5"));
+            assertThrows(IllegalArgumentException.class, () -> ctrl.writeRouter().readSingleGroupAddress("5/1/1"));
         }
     }
 
@@ -156,8 +159,8 @@ class ApartmentControllerTest {
             assertEquals(2, Json.asList(Json.asObject(timerTargets.get(3)).get("datapoints")).size());
 
             int initialCount = Json.asList(ctrl.snapshot().get("timers")).size();
-            int newId = ctrl.createWeeklyTimer("Bedroom Evening", 11, 19.5, List.of("mon", "wed", "fri"), 21, 15);
-            int earlyElutubaId = ctrl.createWeeklyTimer("Z_Elutuba_Early", 8, 21.5, List.of("mon"), 6, 15);
+            int newId = ctrl.timerService().createWeeklyTimer("Bedroom Evening", 11, 19.5, List.of("mon", "wed", "fri"), 21, 15);
+            int earlyElutubaId = ctrl.timerService().createWeeklyTimer("Z_Elutuba_Early", 8, 21.5, List.of("mon"), 6, 15);
 
             List<Object> afterCreate = Json.asList(ctrl.snapshot().get("timers"));
             assertEquals(initialCount + 2, afterCreate.size());
@@ -173,7 +176,7 @@ class ApartmentControllerTest {
                     "Vannituba_Day",
                     "Vannituba_Night"
             ), names);
-            ctrl.deleteTimer(earlyElutubaId);
+            ctrl.timerService().deleteTimer(earlyElutubaId);
             Map<String, Object> created = afterCreate.stream()
                     .map(Json::asObject)
                     .filter(m -> Json.asInt(m.get("id")) == newId)
@@ -185,7 +188,7 @@ class ApartmentControllerTest {
             assertEquals(0, Json.asInt(created.get("second")));
             assertEquals(List.of("mon", "wed", "fri"), Json.asList(created.get("daysOfWeek")));
 
-            ctrl.setTimerEnabled(newId, false);
+            ctrl.timerService().setTimerEnabled(newId, false);
             Map<String, Object> disabled = Json.asList(ctrl.snapshot().get("timers")).stream()
                     .map(Json::asObject)
                     .filter(m -> Json.asInt(m.get("id")) == newId)
@@ -194,7 +197,7 @@ class ApartmentControllerTest {
             assertEquals(Boolean.FALSE, disabled.get("enabled"));
 
             // Edit timer: updates name, target DP, value, days, time while preserving enabled=false
-            ctrl.updateWeeklyTimer(newId, "Living Room Night", 8, 20.0, List.of("sat", "sun"), 22, 45);
+            ctrl.timerService().updateWeeklyTimer(newId, "Living Room Night", 8, 20.0, List.of("sat", "sun"), 22, 45);
             Map<String, Object> edited = Json.asList(ctrl.snapshot().get("timers")).stream()
                     .map(Json::asObject)
                     .filter(m -> Json.asInt(m.get("id")) == newId)
@@ -209,22 +212,22 @@ class ApartmentControllerTest {
             assertEquals(List.of("sat", "sun"), Json.asList(edited.get("daysOfWeek")));
 
             assertThrows(IllegalArgumentException.class,
-                    () -> ctrl.updateWeeklyTimer(9999, "Missing", 8, 20.0, List.of("mon"), 7, 0));
+                    () -> ctrl.timerService().updateWeeklyTimer(9999, "Missing", 8, 20.0, List.of("mon"), 7, 0));
 
-            ctrl.deleteTimer(newId);
+            ctrl.timerService().deleteTimer(newId);
             assertEquals(initialCount, Json.asList(ctrl.snapshot().get("timers")).size());
 
             // Validation errors
             assertThrows(IllegalArgumentException.class,
-                    () -> ctrl.createWeeklyTimer("", 5, 22.0, List.of("mon"), 7, 0));
+                    () -> ctrl.timerService().createWeeklyTimer("", 5, 22.0, List.of("mon"), 7, 0));
             assertThrows(IllegalArgumentException.class,
-                    () -> ctrl.createWeeklyTimer("No Days", 5, 22.0, List.of(), 7, 0));
+                    () -> ctrl.timerService().createWeeklyTimer("No Days", 5, 22.0, List.of(), 7, 0));
             assertThrows(IllegalArgumentException.class,
-                    () -> ctrl.createWeeklyTimer("ReadOnly DP", 4, 22.0, List.of("mon"), 7, 0));
+                    () -> ctrl.timerService().createWeeklyTimer("ReadOnly DP", 4, 22.0, List.of("mon"), 7, 0));
             assertThrows(IllegalArgumentException.class,
-                    () -> ctrl.createWeeklyTimer("Too Cold", 5, 17.5, List.of("mon"), 7, 0));
+                    () -> ctrl.timerService().createWeeklyTimer("Too Cold", 5, 17.5, List.of("mon"), 7, 0));
             assertThrows(IllegalArgumentException.class,
-                    () -> ctrl.createWeeklyTimer("Too Hot", 5, 26.5, List.of("mon"), 7, 0));
+                    () -> ctrl.timerService().createWeeklyTimer("Too Hot", 5, 26.5, List.of("mon"), 7, 0));
         }
     }
 
@@ -234,7 +237,7 @@ class ApartmentControllerTest {
         List<String> writableGas = List.of("5/0/2", "5/0/3", "5/1/7", "5/2/2", "5/3/2");
         List<Integer> baseSeconds = writableGas.stream()
                 .map(ee.knx.knx.GroupAddress::parse)
-                .map(ApartmentController::baseSecondForGroupAddress)
+                .map(TimerService::baseSecondForGroupAddress)
                 .toList();
         for (int i = 0; i < baseSeconds.size(); i++) {
             for (int j = i + 1; j < baseSeconds.size(); j++) {
@@ -253,9 +256,9 @@ class ApartmentControllerTest {
              ApartmentController ctrl = new ApartmentController(cfg, sse)) {
             ctrl.start();
 
-            int id1 = ctrl.createWeeklyTimer("Bath Weekday", 5, 23.0, List.of("mon", "tue"), 8, 0);
-            int id2 = ctrl.createWeeklyTimer("Bath Weekend", 5, 24.0, List.of("sat", "sun"), 8, 0);
-            int id3 = ctrl.createWeeklyTimer("Living Morning", 8, 21.0, List.of("mon", "tue"), 8, 0);
+            int id1 = ctrl.timerService().createWeeklyTimer("Bath Weekday", 5, 23.0, List.of("mon", "tue"), 8, 0);
+            int id2 = ctrl.timerService().createWeeklyTimer("Bath Weekend", 5, 24.0, List.of("sat", "sun"), 8, 0);
+            int id3 = ctrl.timerService().createWeeklyTimer("Living Morning", 8, 21.0, List.of("mon", "tue"), 8, 0);
 
             List<Map<String, Object>> timers = Json.asList(ctrl.snapshot().get("timers")).stream()
                     .map(Json::asObject)
@@ -269,7 +272,7 @@ class ApartmentControllerTest {
             assertEquals(45, sec3); // 5/2/2 deterministic base slot
 
             // Editing id1 keeps its own slot (:35) rather than shifting away from itself
-            ctrl.updateWeeklyTimer(id1, "Bath Weekday Updated", 5, 23.5, List.of("mon", "tue"), 8, 0);
+            ctrl.timerService().updateWeeklyTimer(id1, "Bath Weekday Updated", 5, 23.5, List.of("mon", "tue"), 8, 0);
             int sec1AfterEdit = Json.asList(ctrl.snapshot().get("timers")).stream()
                     .map(Json::asObject)
                     .filter(m -> Json.asInt(m.get("id")) == id1)
@@ -434,8 +437,8 @@ class ApartmentControllerTest {
                         CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
                 ctrl.sampleMinute(t0.plusSeconds(180), false);
 
-                // Still inside the same 10-minute bucket (23:50..23:59): heating flush has not written stateFile yet
-                assertFalse(java.nio.file.Files.exists(stateFile),
+                // Still inside the same 10-minute bucket (23:50..23:59): heating flush has not written heatingStatsFile yet
+                assertFalse(java.nio.file.Files.exists(liveCfg.heatingStatsFile()),
                         "Heating minutes must not flush to disk every minute inside the same 10-minute bucket");
 
                 // Roll into next 10-minute bucket AND next month (2026-12-01 00:00) with 2 rooms heating -> +2 (Dec=2) and flush!
@@ -444,8 +447,8 @@ class ApartmentControllerTest {
                 java.time.Instant tNextBucket = java.time.ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, zone).toInstant();
                 ctrl.sampleMinute(tNextBucket, false);
 
-                assertTrue(java.nio.file.Files.exists(stateFile),
-                        "10-minute bucket rollover must flush dirty heating minutes to knx-state.json");
+                assertTrue(java.nio.file.Files.exists(liveCfg.heatingStatsFile()),
+                        "10-minute bucket rollover must flush dirty heating minutes to heatingStatsFile");
 
                 Map<String, Object> tunnel = Json.asObject(
                         Json.asObject(ctrl.snapshot().get("connections")).get("knxTunnel"));
@@ -478,7 +481,7 @@ class ApartmentControllerTest {
 
     @Test
     void demoModeEntersVentilationHeatingAfterFireplaceDelayAndCancelsOnExit() throws Exception {
-        assertEquals(10L, ApartmentController.DEMO_FIREPLACE_HEATING_DELAY_SECONDS);
+        assertEquals(10L, DemoFireplaceHeater.DEFAULT_DELAY_SECONDS);
 
         AppConfig cfg = new AppConfig(
                 "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
@@ -494,7 +497,7 @@ class ApartmentControllerTest {
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
 
             // 1. Switch to Fireplace via UI -> initially not heating, then enters heating after delay
-            ctrl.startVentilationFireplace();
+            ctrl.valloxService().startFireplace();
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
 
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
@@ -509,29 +512,29 @@ class ApartmentControllerTest {
                     Json.asObject(heatingSnap.get("connections")).get("vallox")).get("heaterOn"));
 
             // Leaving Fireplace back to Home immediately clears demo heating
-            ctrl.setVentilation(true);
+            ctrl.writeRouter().setVentilation(true);
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
             assertEquals(Boolean.FALSE, Json.asObject(
                     Json.asObject(ctrl.snapshot().get("connections")).get("vallox")).get("heaterOn"));
 
             // 2. Cancelling Fireplace before the delay expires prevents heating from activating
             ctrl.setDemoFireplaceHeatingDelayMs(150L);
-            ctrl.startVentilationFireplace();
-            ctrl.setVentilation(false);
+            ctrl.valloxService().startFireplace();
+            ctrl.writeRouter().setVentilation(false);
             Thread.sleep(250);
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"),
                     "Cancelled Fireplace session must not turn on heating after delay");
 
             // 3. API Fireplace trigger (/api/fireplace/on) also activates heating after delay and /api/fireplace/off clears it
             ctrl.setDemoFireplaceHeatingDelayMs(60L);
-            ctrl.enableFireplaceFromApi();
+            ctrl.valloxService().handleFireplaceApiCommand(true);
             deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
             while (!Boolean.TRUE.equals(Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"))
                     && System.nanoTime() < deadline) {
                 Thread.sleep(15);
             }
             assertEquals(Boolean.TRUE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
-            ctrl.disableFireplaceFromApi();
+            ctrl.valloxService().handleFireplaceApiCommand(false);
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
         }
     }
@@ -557,7 +560,7 @@ class ApartmentControllerTest {
             ));
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveCfg, sse).valloxClient(vallox).build()) {
                 java.time.Instant t0 = java.time.ZonedDateTime.of(2026, 11, 30, 23, 56, 0, 0, zone).toInstant();
 
                 // Minute 0: Fireplace just started, cell still warm, heater still OFF -> +0 W·min
@@ -583,7 +586,7 @@ class ApartmentControllerTest {
                 ctrl.sampleMinute(t0.plusSeconds(120), false);
 
                 // Still inside 23:50..23:59 bucket: must not flush to disk yet
-                assertFalse(java.nio.file.Files.exists(stateFile),
+                assertFalse(java.nio.file.Files.exists(liveCfg.heatingStatsFile()),
                         "Vallox watt-minutes must not flush to disk before 10-minute bucket rollover");
 
                 // Roll into next 10-minute bucket AND next month (2026-12-01 00:00): cell at 2.0 °C -> clamped 900 W
@@ -592,8 +595,8 @@ class ApartmentControllerTest {
                 java.time.Instant tNextBucket = java.time.ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, zone).toInstant();
                 ctrl.sampleMinute(tNextBucket, false);
 
-                assertTrue(java.nio.file.Files.exists(stateFile),
-                        "10-minute bucket rollover must flush dirty Vallox watt-minutes to knx-state.json");
+                assertTrue(java.nio.file.Files.exists(liveCfg.heatingStatsFile()),
+                        "10-minute bucket rollover must flush dirty Vallox watt-minutes to heatingStatsFile");
 
                 Map<String, Object> vx = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
                 assertNotNull(vx.get("heatingWattMinutesMonth"));
@@ -606,7 +609,7 @@ class ApartmentControllerTest {
 
             // Reload in a fresh controller instance and verify persisted Vallox watt-minutes appear in snapshot
             try (SseHub sse2 = new SseHub();
-                 ApartmentController ctrl2 = new ApartmentController(liveCfg, sse2, vallox)) {
+                 ApartmentController ctrl2 = ApartmentController.builder(liveCfg, sse2).valloxClient(vallox).build()) {
                 ctrl2.loadPersistedState();
                 Map<String, Object> vx2 = Json.asObject(Json.asObject(ctrl2.snapshot().get("connections")).get("vallox"));
                 Map<String, Object> byMonth2 = Json.asObject(vx2.get("heatingWattMinutesByMonth"));
@@ -696,36 +699,36 @@ class ApartmentControllerTest {
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(demoCfg, sse)) {
                 ctrl.start();
-                assertTrue(ctrl.isFireplaceAutoEnabled(), "Automatic Fireplace mode defaults to enabled");
+                assertTrue(ctrl.valloxService().isFireplaceAutoEnabled(), "Automatic Fireplace mode defaults to enabled");
 
                 // Disable Automatic Fireplace mode
-                assertFalse(ctrl.setFireplaceAutoEnabled(false));
-                assertFalse(ctrl.isFireplaceAutoEnabled());
+                assertFalse(ctrl.valloxService().setFireplaceAutoEnabled(false));
+                assertFalse(ctrl.valloxService().isFireplaceAutoEnabled());
 
                 // API ON command is ignored while disabled
-                ApartmentController.FireplaceApiOutcome ignoredOn = ctrl.handleFireplaceApiCommand(true);
+                ValloxService.FireplaceApiOutcome ignoredOn = ctrl.valloxService().handleFireplaceApiCommand(true);
                 assertFalse(ignoredOn.accepted());
                 assertFalse(ignoredOn.status().isActive());
                 assertFalse(ctrl.valloxService().isFireplaceActive());
 
                 // Manual UI Fireplace start still works
-                ValloxService.FireplaceStatus manualStarted = ctrl.startVentilationFireplace();
+                ValloxService.FireplaceStatus manualStarted = ctrl.valloxService().startFireplace();
                 assertTrue(manualStarted.isActive());
                 assertTrue(ctrl.valloxService().isFireplaceActive());
 
                 // API OFF command is ignored while disabled, leaving manual Fireplace running
-                ApartmentController.FireplaceApiOutcome ignoredOff = ctrl.handleFireplaceApiCommand(false);
+                ValloxService.FireplaceApiOutcome ignoredOff = ctrl.valloxService().handleFireplaceApiCommand(false);
                 assertFalse(ignoredOff.accepted());
                 assertTrue(ignoredOff.status().isActive());
                 assertTrue(ctrl.valloxService().isFireplaceActive());
 
                 // Re-enabling allows API OFF and API ON commands again
-                assertTrue(ctrl.setFireplaceAutoEnabled(true));
-                ApartmentController.FireplaceApiOutcome acceptedOff = ctrl.handleFireplaceApiCommand(false);
+                assertTrue(ctrl.valloxService().setFireplaceAutoEnabled(true));
+                ValloxService.FireplaceApiOutcome acceptedOff = ctrl.valloxService().handleFireplaceApiCommand(false);
                 assertTrue(acceptedOff.accepted());
                 assertFalse(acceptedOff.status().isActive());
 
-                ApartmentController.FireplaceApiOutcome acceptedOn = ctrl.handleFireplaceApiCommand(true);
+                ValloxService.FireplaceApiOutcome acceptedOn = ctrl.valloxService().handleFireplaceApiCommand(true);
                 assertTrue(acceptedOn.accepted());
                 assertTrue(acceptedOn.status().isActive());
                 assertEquals(59, acceptedOn.status().remainingMinutes());
@@ -738,12 +741,12 @@ class ApartmentControllerTest {
             );
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
-                ctrl.setFireplaceAutoEnabled(false);
+                ctrl.valloxService().setFireplaceAutoEnabled(false);
             }
             try (SseHub sse = new SseHub();
                  ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
                 ctrl.loadPersistedState();
-                assertFalse(ctrl.isFireplaceAutoEnabled());
+                assertFalse(ctrl.valloxService().isFireplaceAutoEnabled());
                 Map<String, Object> apt = Json.asObject(ctrl.snapshot().get("apartment"));
                 Map<String, Object> fpAuto = Json.asObject(apt.get("fireplaceAuto"));
                 assertEquals(Boolean.FALSE, fpAuto.get("enabled"));
@@ -784,9 +787,11 @@ class ApartmentControllerTest {
                 "127.0.0.1", 0, 30, true
         );
         try (SseHub sse = new SseHub();
-             ApartmentController ctrl = new ApartmentController(
-                     cfg, sse, new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80),
-                     null, null, mutableClock, reader)) {
+             ApartmentController ctrl = ApartmentController.builder(cfg, sse)
+                     .valloxClient(new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80))
+                     .clock(mutableClock)
+                     .metricsReader(reader)
+                     .build()) {
             ctrl.start();
             assertEquals(1, readCount.get(), "Startup should populate initial system metrics once");
 
@@ -862,7 +867,7 @@ class ApartmentControllerTest {
                 "127.0.0.1", 0, 30, true
         );
         try (SseHub sse = new SseHub();
-             ApartmentController ctrl = new ApartmentController(cfg, sse, vallox)) {
+             ApartmentController ctrl = ApartmentController.builder(cfg, sse).valloxClient(vallox).build()) {
             ctrl.start();
             Map<String, Object> snap = ctrl.snapshot();
             assertEquals("demo", snap.get("mode"));

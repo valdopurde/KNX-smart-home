@@ -4,6 +4,7 @@ import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
 import ee.knx.knx.GaValueState;
 import ee.knx.logging.ValloxEventLog;
+import ee.knx.service.SettingsStore;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -93,6 +95,8 @@ public final class ValloxService implements AutoCloseable {
 
     public record TimerTriggerOutcome(boolean started, String message) {}
 
+    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {}
+
     public record AutoCo2Outcome(boolean changed, String logMessage) {
         public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
     }
@@ -103,6 +107,11 @@ public final class ValloxService implements AutoCloseable {
     private final FireplaceMonitorService fireplaceMonitor;
     private final Map<String, GaValueState> states;
     private final Runnable onStateChanged;
+    private final Object fireplaceAutoLock = new Object();
+    private volatile SettingsStore settingsStore;
+    private volatile Consumer<String> onManualBoostOverride;
+    private volatile Runnable onImmediateBroadcast;
+    private volatile boolean fireplaceAutoEnabled = true;
     private volatile String lastPollError = null;
 
     public ValloxService(
@@ -232,12 +241,74 @@ public final class ValloxService implements AutoCloseable {
         }
     }
 
+    public void configureAutomationHooks(
+            SettingsStore settingsStore,
+            Consumer<String> onManualBoostOverride,
+            Runnable onImmediateBroadcast
+    ) {
+        this.settingsStore = settingsStore;
+        this.onManualBoostOverride = onManualBoostOverride;
+        this.onImmediateBroadcast = onImmediateBroadcast;
+    }
+
+    public void loadFireplaceAutoSetting() {
+        SettingsStore store = this.settingsStore;
+        if (store == null) {
+            return;
+        }
+        boolean restored = store.loadFireplaceAutoEnabled();
+        synchronized (fireplaceAutoLock) {
+            this.fireplaceAutoEnabled = restored;
+        }
+        if (!restored) {
+            LOG.info("Restored Automatic Fireplace mode state: disabled");
+        }
+    }
+
+    public boolean isFireplaceAutoEnabled() {
+        return fireplaceAutoEnabled;
+    }
+
+    public boolean setFireplaceAutoEnabled(boolean nextEnabled) {
+        boolean changed;
+        synchronized (fireplaceAutoLock) {
+            changed = this.fireplaceAutoEnabled != nextEnabled;
+            this.fireplaceAutoEnabled = nextEnabled;
+        }
+        SettingsStore store = this.settingsStore;
+        if (store != null) {
+            store.saveFireplaceAutoEnabled(nextEnabled);
+        }
+        if (changed) {
+            LOG.info("Automatic Fireplace mode " + (nextEnabled ? "enabled" : "disabled"));
+            notifyImmediate();
+        }
+        return nextEnabled;
+    }
+
+    public FireplaceApiOutcome handleFireplaceApiCommand(boolean enable) throws IOException {
+        if (!isFireplaceAutoEnabled()) {
+            String cmd = enable ? "ON" : "OFF";
+            LOG.info("Ignored API Fireplace " + cmd + " command because Automatic Fireplace mode is disabled");
+            gateway.eventLog().record("RX", "API_IGNORED", "Fireplace " + cmd,
+                    "Automatic Fireplace mode is disabled");
+            return new FireplaceApiOutcome(evaluateFireplace(), false);
+        }
+        FireplaceStatus st = enable ? startFireplaceFromApi() : stopFireplaceFromApi();
+        notifyImmediate();
+        return new FireplaceApiOutcome(st, true);
+    }
+
     public CoolingStatus startCooling() throws IOException {
-        return coolingControl.startCooling(COOLING_DURATION_MINUTES, "UI");
+        CoolingStatus st = coolingControl.startCooling(COOLING_DURATION_MINUTES, "UI");
+        notifyImmediate();
+        return st;
     }
 
     public CoolingStatus extendCooling() throws IOException {
-        return coolingControl.extendCooling("UI");
+        CoolingStatus st = coolingControl.extendCooling("UI");
+        notifyImmediate();
+        return st;
     }
 
     CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
@@ -251,11 +322,23 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public BoostStatus startBoost() throws IOException {
-        return boostControl.startBoost();
+        BoostStatus st = boostControl.startBoost();
+        Consumer<String> hook = this.onManualBoostOverride;
+        if (hook != null) {
+            hook.accept("Boost");
+        }
+        notifyImmediate();
+        return st;
     }
 
     public BoostStatus extendBoost() throws IOException {
-        return boostControl.extendBoost();
+        BoostStatus st = boostControl.extendBoost();
+        Consumer<String> hook = this.onManualBoostOverride;
+        if (hook != null) {
+            hook.accept("Boost extend");
+        }
+        notifyImmediate();
+        return st;
     }
 
     public AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
@@ -274,7 +357,14 @@ public final class ValloxService implements AutoCloseable {
         if (res.changed()) {
             onStateChanged.run();
         }
+        notifyImmediate();
         return res.data();
+    }
+
+    public ValloxProtocol.ValloxData setHomeAwayTargetTemp(double targetTempC) throws IOException {
+        ValloxProtocol.ValloxData data = setHomeAwayTargetTemp(targetTempC, "Settings UI", true);
+        notifyImmediate();
+        return data;
     }
 
     public ValloxProtocol.ValloxData setHomeAwayTargetTemp(
@@ -288,7 +378,16 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public FireplaceStatus startFireplace() throws IOException {
-        return fireplaceMonitor.startFireplace();
+        FireplaceStatus st = fireplaceMonitor.startFireplace();
+        notifyImmediate();
+        return st;
+    }
+
+    private void notifyImmediate() {
+        Runnable hook = this.onImmediateBroadcast;
+        if (hook != null) {
+            hook.run();
+        }
     }
 
     public FireplaceStatus startFireplaceFromApi() throws IOException {

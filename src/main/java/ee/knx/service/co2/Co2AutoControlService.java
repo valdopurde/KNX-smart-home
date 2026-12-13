@@ -2,7 +2,7 @@ package ee.knx.service.co2;
 
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.json.JsonObject;
-import ee.knx.service.StateStore;
+import ee.knx.service.SettingsStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.ValloxProtocol;
 
@@ -58,7 +58,7 @@ public final class Co2AutoControlService {
             String pillLabel
     ) {}
 
-    private final StateStore stateStore;
+    private final SettingsStore settingsStore;
     private final ValloxService valloxService;
     private final Runnable onStateChanged;
     private final Clock clock;
@@ -69,27 +69,27 @@ public final class Co2AutoControlService {
     private boolean manualPauseLogPending = false;
 
     public Co2AutoControlService(
-            StateStore stateStore,
+            SettingsStore settingsStore,
             ValloxService valloxService,
             Runnable onStateChanged
     ) {
-        this(stateStore, valloxService, onStateChanged, Clock.systemUTC());
+        this(settingsStore, valloxService, onStateChanged, Clock.systemUTC());
     }
 
     public Co2AutoControlService(
-            StateStore stateStore,
+            SettingsStore settingsStore,
             ValloxService valloxService,
             Runnable onStateChanged,
             Clock clock
     ) {
-        this.stateStore = Objects.requireNonNull(stateStore, "stateStore must not be null");
+        this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore must not be null");
         this.valloxService = Objects.requireNonNull(valloxService, "valloxService must not be null");
         this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     public void loadFromStore() {
-        boolean restored = stateStore.loadCo2AutoEnabled();
+        boolean restored = settingsStore.loadCo2AutoEnabled();
         synchronized (stateLock) {
             this.enabled = restored;
             this.manualPauseUntil = null;
@@ -112,7 +112,7 @@ public final class Co2AutoControlService {
             this.manualPauseUntil = null;
             this.manualPauseLogPending = false;
         }
-        stateStore.saveCo2AutoEnabled(nextEnabled);
+        settingsStore.saveCo2AutoEnabled(nextEnabled);
         if (changed) {
             LOG.info("Auto CO2 mode control " + (nextEnabled ? "enabled" : "disabled"));
             onStateChanged.run();

@@ -6,9 +6,11 @@ import ee.knx.knx.KnxTunnelClient;
 import ee.knx.logging.AppLog;
 import ee.knx.logging.Co2EventLog;
 import ee.knx.logging.TelegramLog;
+import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.co2.Co2SensorService;
+import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.knx.BaosPoller;
 import ee.knx.service.knx.KnxSnapshotBuilder;
@@ -50,7 +52,7 @@ public final class SnapshotBuilder {
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
             RoomTemperatureLogService roomTempLogService,
-            StateStore stateStore,
+            HeatingStatsStore heatingStatsStore,
             TelegramLog telegramLog,
             Co2EventLog co2EventLog,
             AppLog appLog,
@@ -108,13 +110,50 @@ public final class SnapshotBuilder {
         return root;
     }
 
+    public Map<String, Object> buildLogs(long sinceTgSeq, long sinceVxSeq, long sinceCo2Seq, long sinceAppSeq) {
+        long tgSeq = s.telegramLog().latestSeq();
+        long vxSeq = s.valloxService() != null ? s.valloxService().eventLog().latestSeq() : 0L;
+        long co2Seq = s.co2EventLog() != null ? s.co2EventLog().latestSeq() : 0L;
+        long appSeq = s.appLog() != null ? s.appLog().latestSeq() : 0L;
+
+        List<TelegramLog.TelegramRecord> tg = s.telegramLog().recentSince(sinceTgSeq);
+        List<ValloxEventLog.ValloxEventRecord> vx = s.valloxService() != null
+                ? s.valloxService().eventLog().recentSince(sinceVxSeq)
+                : List.of();
+        List<Co2EventLog.Co2EventRecord> co2 = s.co2EventLog() != null
+                ? s.co2EventLog().recentSince(sinceCo2Seq)
+                : List.of();
+        List<AppLog.AppLogRecord> app = s.appLog() != null
+                ? s.appLog().recentSince(sinceAppSeq)
+                : List.of();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("tgSeq", tgSeq);
+        out.put("vxSeq", vxSeq);
+        out.put("co2Seq", co2Seq);
+        out.put("appSeq", appSeq);
+        if (sinceTgSeq <= 0L || !tg.isEmpty()) {
+            out.put("telegrams", tg);
+        }
+        if (sinceVxSeq <= 0L || !vx.isEmpty()) {
+            out.put("valloxEvents", vx);
+        }
+        if (sinceCo2Seq <= 0L || !co2.isEmpty()) {
+            out.put("co2Events", co2);
+        }
+        if (sinceAppSeq <= 0L || !app.isEmpty()) {
+            out.put("appLogs", app);
+        }
+        return out;
+    }
+
     private Map<String, Object> buildConnections() {
         String currentMonth = YearMonth.now(ZoneId.systemDefault()).toString();
-        Map<String, Integer> heatingByMonth = s.stateStore() != null
-                ? s.stateStore().heatingMinutesByMonth()
+        Map<String, Integer> heatingByMonth = s.heatingStatsStore() != null
+                ? s.heatingStatsStore().heatingMinutesByMonth()
                 : Map.of();
-        Map<String, Integer> valloxHeatingByMonth = s.stateStore() != null
-                ? s.stateStore().valloxHeatingWattMinutesByMonth()
+        Map<String, Integer> valloxHeatingByMonth = s.heatingStatsStore() != null
+                ? s.heatingStatsStore().valloxHeatingWattMinutesByMonth()
                 : Map.of();
 
         Map<String, Object> connections = new LinkedHashMap<>();

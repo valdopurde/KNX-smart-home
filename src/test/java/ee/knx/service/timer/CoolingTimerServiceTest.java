@@ -4,7 +4,6 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.CoolingTimer;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.service.StateStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import org.junit.jupiter.api.Test;
@@ -44,14 +43,12 @@ class CoolingTimerServiceTest {
     }
 
     @Test
-    void persistsCoolingTimersAlongsideBusOnlyStatesInKnxStateJson(@TempDir Path dir) {
-        Path stateFile = dir.resolve("knx-state.json");
+    void persistsAndRestoresCoolingTimersInLocalTimerStore(@TempDir Path dir) {
+        Path timersFile = dir.resolve("cooling-timers.json");
         Map<String, GaValueState> states = eligibleStates();
-        states.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
 
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
-        StateStore store1 = new StateStore(stateFile, true);
-        store1.save(states);
+        LocalTimerStore<CoolingTimer> store1 = LocalTimerStore.coolingTimers(timersFile, true);
 
         try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
             CoolingTimerService svc1 = new CoolingTimerService(store1, cooling, () -> {});
@@ -59,22 +56,10 @@ class CoolingTimerServiceTest {
             int id2 = svc1.createTimer("Short Burst", 1, List.of("sun"), 14, 5);
             svc1.setTimerEnabled(id2, false);
 
-            // Saving bus-only states again must NOT wipe coolingTimers
-            states.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
-            store1.save(states);
-
-            // Fresh StateStore + CoolingTimerService restores BOTH bus-only states and cooling timers
-            StateStore store2 = new StateStore(stateFile, true);
-            Map<String, GaValueState> restoredStates = new ConcurrentHashMap<>();
-            for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
-                restoredStates.put(spec.ga(), new GaValueState());
-            }
-            store2.loadInto(restoredStates);
+            LocalTimerStore<CoolingTimer> store2 = LocalTimerStore.coolingTimers(timersFile, true);
             CoolingTimerService svc2 = new CoolingTimerService(store2, cooling, () -> {});
             svc2.loadFromStore();
 
-            assertEquals(Boolean.TRUE, restoredStates.get("5/1/5").value());
-            assertEquals(Boolean.FALSE, restoredStates.get("5/2/3").value());
             assertEquals(2, svc2.timers().size());
 
             CoolingTimer t1 = svc2.timers().stream().filter(t -> t.id() == id1).findFirst().orElseThrow();
@@ -98,7 +83,8 @@ class CoolingTimerServiceTest {
         try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
             cooling.pollQuietly();
 
-            StateStore store = new StateStore(dir.resolve("knx-state.json"), true);
+            LocalTimerStore<CoolingTimer> store =
+                    LocalTimerStore.coolingTimers(dir.resolve("cooling-timers.json"), true);
             CoolingTimerService svc = new CoolingTimerService(store, cooling, () -> {});
 
             // Duration validation: 1..59 min allowed, 0 and 60 rejected

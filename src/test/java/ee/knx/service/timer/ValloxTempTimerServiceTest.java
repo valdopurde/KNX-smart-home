@@ -4,7 +4,6 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.ValloxTempTimer;
-import ee.knx.service.StateStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import org.junit.jupiter.api.Test;
@@ -30,52 +29,35 @@ class ValloxTempTimerServiceTest {
     }
 
     @Test
-    void persistsValloxTempTimersAlongsideCoolingTimersAndBusStates(@TempDir Path dir) {
-        Path stateFile = dir.resolve("knx-state.json");
+    void persistsAndRestoresValloxTempTimersInLocalTimerStore(@TempDir Path dir) {
+        Path timersFile = dir.resolve("vallox-temp-timers.json");
         Map<String, GaValueState> states = emptyStates();
-        states.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
-
         DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
-        StateStore store1 = new StateStore(stateFile, true);
-        store1.save(states);
 
-        ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {});
-        CoolingTimerService coolSvc1 = new CoolingTimerService(store1, cooling, () -> {});
-        coolSvc1.createTimer("Evening Cool", 25, List.of("mon"), 21, 30);
+        try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
+            ValloxTempTimerService vxSvc1 = new ValloxTempTimerService(
+                    LocalTimerStore.valloxTempTimers(timersFile, true), cooling, () -> {});
+            int id1 = vxSvc1.createTimer("Vallox Morning", 17.5, List.of("mon", "fri"), 7, 15);
+            int id2 = vxSvc1.createTimer("Vallox Night", 16.0, List.of("sun"), 23, 0);
+            vxSvc1.setTimerEnabled(id2, false);
 
-        ValloxTempTimerService vxSvc1 = new ValloxTempTimerService(store1, cooling, () -> {});
-        int id1 = vxSvc1.createTimer("Vallox Morning", 17.5, List.of("mon", "fri"), 7, 15);
-        int id2 = vxSvc1.createTimer("Vallox Night", 16.0, List.of("sun"), 23, 0);
-        vxSvc1.setTimerEnabled(id2, false);
+            ValloxTempTimerService vxSvc2 = new ValloxTempTimerService(
+                    LocalTimerStore.valloxTempTimers(timersFile, true), cooling, () -> {});
+            vxSvc2.loadFromStore();
 
-        // Saving bus states again must NOT wipe coolingTimers or valloxTempTimers
-        states.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
-        store1.save(states);
+            assertEquals(2, vxSvc2.timers().size());
 
-        StateStore store2 = new StateStore(stateFile, true);
-        Map<String, GaValueState> restoredStates = emptyStates();
-        store2.loadInto(restoredStates);
-        CoolingTimerService coolSvc2 = new CoolingTimerService(store2, cooling, () -> {});
-        coolSvc2.loadFromStore();
-        ValloxTempTimerService vxSvc2 = new ValloxTempTimerService(store2, cooling, () -> {});
-        vxSvc2.loadFromStore();
+            ValloxTempTimer t1 = vxSvc2.timers().stream().filter(t -> t.id() == id1).findFirst().orElseThrow();
+            assertEquals("Vallox Morning", t1.name());
+            assertEquals(17.5, t1.targetTempC(), 0.01);
+            assertTrue(t1.enabled());
+            assertEquals(List.of("mon", "fri"), t1.daysOfWeek());
+            assertEquals("07:15", t1.timeFormatted());
 
-        assertEquals(Boolean.TRUE, restoredStates.get("5/1/5").value());
-        assertEquals(Boolean.FALSE, restoredStates.get("5/2/3").value());
-        assertEquals(1, coolSvc2.timers().size());
-        assertEquals(2, vxSvc2.timers().size());
-
-        ValloxTempTimer t1 = vxSvc2.timers().stream().filter(t -> t.id() == id1).findFirst().orElseThrow();
-        assertEquals("Vallox Morning", t1.name());
-        assertEquals(17.5, t1.targetTempC(), 0.01);
-        assertTrue(t1.enabled());
-        assertEquals(List.of("mon", "fri"), t1.daysOfWeek());
-        assertEquals("07:15", t1.timeFormatted());
-
-        ValloxTempTimer t2 = vxSvc2.timers().stream().filter(t -> t.id() == id2).findFirst().orElseThrow();
-        assertEquals(16.0, t2.targetTempC(), 0.01);
-        assertFalse(t2.enabled());
-        cooling.close();
+            ValloxTempTimer t2 = vxSvc2.timers().stream().filter(t -> t.id() == id2).findFirst().orElseThrow();
+            assertEquals(16.0, t2.targetTempC(), 0.01);
+            assertFalse(t2.enabled());
+        }
     }
 
     @Test
@@ -85,7 +67,8 @@ class ValloxTempTimerServiceTest {
         try (ValloxService cooling = new ValloxService(vallox, states, Map.of(), () -> {})) {
             cooling.pollQuietly();
 
-            StateStore store = new StateStore(dir.resolve("knx-state.json"), true);
+            LocalTimerStore<ValloxTempTimer> store =
+                    LocalTimerStore.valloxTempTimers(dir.resolve("vallox-temp-timers.json"), true);
             ValloxTempTimerService svc = new ValloxTempTimerService(store, cooling, () -> {});
 
             // Validation: 5.0..18.0 °C allowed

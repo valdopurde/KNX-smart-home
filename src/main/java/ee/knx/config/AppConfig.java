@@ -219,14 +219,38 @@ public record AppConfig(
     }
 
     public Path tempLogFile() {
+        return stateSiblingFile("knx-temp-log.json", "temps.json");
+    }
+
+    public Path busStateFile() {
+        return stateSiblingFile("knx-bus-state.json", "bus.json");
+    }
+
+    public Path coolingTimersFile() {
+        return stateSiblingFile("cooling-timers.json", "cooling-timers.json");
+    }
+
+    public Path valloxTempTimersFile() {
+        return stateSiblingFile("vallox-temp-timers.json", "vallox-temp-timers.json");
+    }
+
+    public Path settingsFile() {
+        return stateSiblingFile("knx-settings.json", "settings.json");
+    }
+
+    public Path heatingStatsFile() {
+        return stateSiblingFile("knx-heating-stats.json", "heating.json");
+    }
+
+    private Path stateSiblingFile(String standardName, String customSuffix) {
         if (stateFile == null || stateFile.getFileName() == null) {
-            return Path.of("knx-temp-log.json");
+            return Path.of(standardName);
         }
         String name = stateFile.getFileName().toString();
         if ("knx-state.json".equals(name)) {
-            return stateFile.resolveSibling("knx-temp-log.json");
+            return stateFile.resolveSibling(standardName);
         }
-        return stateFile.resolveSibling(name + ".temps.json");
+        return stateFile.resolveSibling(name + "." + customSuffix);
     }
 
     private static Path resolveDefaultSecret(String envPath) {

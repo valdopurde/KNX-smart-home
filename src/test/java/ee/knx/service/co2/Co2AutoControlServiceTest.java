@@ -86,7 +86,8 @@ class Co2AutoControlServiceTest {
             co2.setReading(600.0, 22.0, 45.0);
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(demoConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                 ApartmentController ctrl = ApartmentController.builder(demoConfig(stateFile), sse)
+                         .valloxClient(vallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
                 ctrl.start();
 
                 // Disabled by default -> > 800 ppm does nothing
@@ -101,7 +102,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
 
                 // Enable Auto CO2
-                Co2AutoControlService.AutoStatus onStatus = ctrl.setCo2AutoEnabled(true);
+                Co2AutoControlService.AutoStatus onStatus = ctrl.co2AutoControlService().setEnabled(true);
                 assertTrue(onStatus.enabled());
                 assertFalse(onStatus.paused());
                 assertEquals("Auto", onStatus.pillLabel());
@@ -155,10 +156,10 @@ class Co2AutoControlServiceTest {
                         .anyMatch(r -> r.message().contains("Boost -> Home")));
 
                 // Works from Away mode too (stays Away while CO2 < 480)
-                ctrl.setCo2AutoEnabled(false);
-                ctrl.setVentilation(false);
+                ctrl.co2AutoControlService().setEnabled(false);
+                ctrl.writeRouter().setVentilation(false);
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
-                ctrl.setCo2AutoEnabled(true);
+                ctrl.co2AutoControlService().setEnabled(true);
 
                 // CO2 below 480 ppm while in Away does not exit Away
                 co2.setReading(479.4, 22.0, 45.0);
@@ -182,7 +183,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(Boolean.TRUE, apt.get("ventilationHome"));
 
                 // User manually selects Away afterwards -> Vallox syncs back to Away & pauses Auto
-                ctrl.setVentilation(false);
+                ctrl.writeRouter().setVentilation(false);
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
                 Map<String, Object> aptAfterAway = Json.asObject(ctrl.snapshot().get("apartment"));
                 assertEquals(Boolean.FALSE, aptAfterAway.get("ventilationHome"));
@@ -208,9 +209,10 @@ class Co2AutoControlServiceTest {
             co2.setReading(600.0, 22.0, 45.0);
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(demoConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                 ApartmentController ctrl = ApartmentController.builder(demoConfig(stateFile), sse)
+                         .valloxClient(vallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
                 ctrl.start();
-                ctrl.setCo2AutoEnabled(true);
+                ctrl.co2AutoControlService().setEnabled(true);
 
                 // Auto switches to Boost when CO2 > 800
                 co2.setReading(860.0, 22.0, 45.0);
@@ -218,7 +220,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(27, vallox.readTables().boostTimerMinutes());
 
                 // User manually clicks Home -> stops Boost and pauses Auto for 30 min
-                ctrl.setVentilation(true);
+                ctrl.writeRouter().setVentilation(true);
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
                 Co2AutoControlService.AutoStatus paused = ctrl.co2AutoControlService().evaluate();
                 assertTrue(paused.enabled());
@@ -246,7 +248,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(27, vallox.readTables().boostTimerMinutes());
 
                 // Manual Boost extend also pauses Auto for 30 min so low CO2 keeps manual Boost running
-                ctrl.extendVentilationBoost();
+                ctrl.valloxService().extendBoost();
                 assertEquals(42, vallox.readTables().boostTimerMinutes());
                 assertTrue(ctrl.co2AutoControlService().evaluate().paused());
                 co2.setReading(500.0, 22.0, 45.0);
@@ -276,7 +278,8 @@ class Co2AutoControlServiceTest {
             co2.setReading(600.0, 22.0, 45.0);
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveConfig(stateFile), sse)
+                         .valloxClient(vallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
                 PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
                 // Populate room temps/setpoints so Cooling is eligible
                 ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/0/3"),
@@ -293,10 +296,10 @@ class Co2AutoControlServiceTest {
                             CemiFrame.APCI_GROUP_WRITE, 0, ee.knx.knx.DptCodec.encodeDpt9(entry.getValue())));
                 }
                 ctrl.valloxService().pollQuietly();
-                ctrl.setCo2AutoEnabled(true);
+                ctrl.co2AutoControlService().setEnabled(true);
 
                 // 1. Fireplace ON via API -> pauses Auto completely
-                ctrl.enableFireplaceFromApi();
+                ctrl.valloxService().handleFireplaceApiCommand(true);
                 Co2AutoControlService.AutoStatus fpStatus = ctrl.co2AutoControlService().evaluate();
                 assertTrue(fpStatus.paused());
                 assertEquals(Co2AutoControlService.PAUSE_REASON_FIREPLACE, fpStatus.pauseReason());
@@ -309,7 +312,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
 
                 // Fireplace OFF via API -> back to Home and Auto resumes immediately (no 30 min pause)
-                ctrl.disableFireplaceFromApi();
+                ctrl.valloxService().handleFireplaceApiCommand(false);
                 assertFalse(vallox.readTables().isFireplaceActive());
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
                 Co2AutoControlService.AutoStatus afterFp = ctrl.co2AutoControlService().evaluate();
@@ -326,7 +329,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
 
                 // 2. Cooling ON -> pauses Auto completely until Cooling timer ends
-                ctrl.startVentilationCooling();
+                ctrl.valloxService().startCooling();
                 Co2AutoControlService.AutoStatus coolStatus = ctrl.co2AutoControlService().evaluate();
                 assertTrue(coolStatus.paused());
                 assertEquals(Co2AutoControlService.PAUSE_REASON_COOLING, coolStatus.pauseReason());
@@ -365,28 +368,28 @@ class Co2AutoControlServiceTest {
             Files.deleteIfExists(stateFile);
             DemoValloxClient vallox1 = new DemoValloxClient("127.0.0.1", 80);
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl1 = new ApartmentController(liveConfig(stateFile), sse, vallox1)) {
+                 ApartmentController ctrl1 = ApartmentController.builder(liveConfig(stateFile), sse).valloxClient(vallox1).build()) {
                 ctrl1.loadPersistedState();
                 assertFalse(ctrl1.co2AutoControlService().isEnabled());
 
-                ctrl1.setCo2AutoEnabled(true);
+                ctrl1.co2AutoControlService().setEnabled(true);
                 assertTrue(ctrl1.co2AutoControlService().isEnabled());
             }
 
             // Reload in a fresh controller instance
             DemoValloxClient vallox2 = new DemoValloxClient("127.0.0.1", 80);
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl2 = new ApartmentController(liveConfig(stateFile), sse, vallox2)) {
+                 ApartmentController ctrl2 = ApartmentController.builder(liveConfig(stateFile), sse).valloxClient(vallox2).build()) {
                 ctrl2.loadPersistedState();
                 assertTrue(ctrl2.co2AutoControlService().isEnabled());
                 assertEquals("Auto", ctrl2.co2AutoControlService().evaluate().pillLabel());
 
-                ctrl2.setCo2AutoEnabled(false);
+                ctrl2.co2AutoControlService().setEnabled(false);
             }
 
             DemoValloxClient vallox3 = new DemoValloxClient("127.0.0.1", 80);
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl3 = new ApartmentController(liveConfig(stateFile), sse, vallox3)) {
+                 ApartmentController ctrl3 = ApartmentController.builder(liveConfig(stateFile), sse).valloxClient(vallox3).build()) {
                 ctrl3.loadPersistedState();
                 assertFalse(ctrl3.co2AutoControlService().isEnabled());
             }
@@ -409,9 +412,10 @@ class Co2AutoControlServiceTest {
             co2.setReading(600.0, 22.0, 45.0);
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveConfig(stateFile), sse)
+                         .valloxClient(vallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
                 ctrl.valloxService().pollQuietly();
-                ctrl.setCo2AutoEnabled(true);
+                ctrl.co2AutoControlService().setEnabled(true);
 
                 Co2AutoControlService.AutoStatus online = ctrl.co2AutoControlService().evaluate();
                 assertTrue(online.enabled());
@@ -463,7 +467,8 @@ class Co2AutoControlServiceTest {
             co2.setReading(600.0, 22.0, 45.0);
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(demoConfig(stateFile), sse, vallox, plug, co2, clock)) {
+                 ApartmentController ctrl = ApartmentController.builder(demoConfig(stateFile), sse)
+                         .valloxClient(vallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
                 ctrl.start();
 
                 // Disabled by default -> < 450 ppm does nothing
@@ -471,7 +476,7 @@ class Co2AutoControlServiceTest {
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
 
-                ctrl.setCo2AutoEnabled(true);
+                ctrl.co2AutoControlService().setEnabled(true);
 
                 // Boundary 450.0 ppm does NOT switch to Away (must be < 450)
                 co2.setReading(450.0, 22.0, 45.0);
@@ -516,7 +521,7 @@ class Co2AutoControlServiceTest {
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
 
                 // Manual Home override pauses Auto for 30 min so < 450 ppm does not immediately revert to Away
-                ctrl.setVentilation(true);
+                ctrl.writeRouter().setVentilation(true);
                 assertTrue(ctrl.co2AutoControlService().evaluate().paused());
                 co2.setReading(420.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();

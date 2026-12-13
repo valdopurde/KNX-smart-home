@@ -6,7 +6,6 @@ import ee.knx.knx.KnxValueCodec;
 import ee.knx.logging.TelegramLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.service.StateStore;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.vallox.ValloxService;
@@ -30,7 +29,7 @@ public final class KnxBusHandler {
 
     private final Map<String, GaValueState> states;
     private final TelegramLog telegramLog;
-    private final StateStore stateStore;
+    private final KnxBusStateStore busStateStore;
     private final RoomTemperatureLogService roomTempLogService;
     private final ValloxService valloxService;
     private final Co2AutoControlService co2AutoControlService;
@@ -45,7 +44,7 @@ public final class KnxBusHandler {
     public KnxBusHandler(
             Map<String, GaValueState> states,
             TelegramLog telegramLog,
-            StateStore stateStore,
+            KnxBusStateStore busStateStore,
             RoomTemperatureLogService roomTempLogService,
             ValloxService valloxService,
             Co2AutoControlService co2AutoControlService,
@@ -59,7 +58,7 @@ public final class KnxBusHandler {
     ) {
         this.states = states;
         this.telegramLog = telegramLog;
-        this.stateStore = stateStore;
+        this.busStateStore = busStateStore;
         this.roomTempLogService = roomTempLogService;
         this.valloxService = valloxService;
         this.co2AutoControlService = co2AutoControlService;
@@ -110,11 +109,11 @@ public final class KnxBusHandler {
 
         boolean valueChanged = !decoded.equals(st.value());
         st.update(decoded, frame.source().toString(), "KNX_BUS");
-        // Skip triggering StateStore rewrites on ~10s floor-temp broadcasts to reduce SD wear;
+        // Skip triggering bus state rewrites on ~10s floor-temp broadcasts to reduce SD wear;
         // floor temp is already persisted in the 10-minute RoomTemperatureLogService.
         if (valueChanged && !spec.isBaosExposed()
                 && !GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP.equals(gaStr)) {
-            stateStore.saveAsync(states);
+            busStateStore.saveAsync(states);
         }
 
         boolean tempLogged = false;

@@ -3,7 +3,7 @@ package ee.knx.web;
 import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
 import ee.knx.model.RoomId;
-import ee.knx.service.ApartmentController;
+import ee.knx.service.knx.KnxWriteRouter;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -12,13 +12,16 @@ import java.util.Map;
 
 /**
  * REST route handlers for KNX apartment modes, per-room setpoints/modes, and direct group-address I/O.
+ * Talks directly to {@link KnxWriteRouter}.
  */
 final class KnxRoutes {
 
-    private final ApartmentController controller;
+    private final KnxWriteRouter writeRouter;
+    private final Runnable refreshAll;
 
-    KnxRoutes(ApartmentController controller) {
-        this.controller = controller;
+    KnxRoutes(KnxWriteRouter writeRouter, Runnable refreshAll) {
+        this.writeRouter = writeRouter;
+        this.refreshAll = refreshAll;
     }
 
     boolean handle(HttpExchange ex, String method, String path) throws IOException {
@@ -47,7 +50,7 @@ final class KnxRoutes {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
                     return true;
                 }
-                controller.setVentilation(home);
+                writeRouter.setVentilation(home);
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "home", home));
                 return true;
             }
@@ -58,7 +61,7 @@ final class KnxRoutes {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'on'");
                     return true;
                 }
-                controller.setComfortMode(on);
+                writeRouter.setComfortMode(on);
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "on", on));
                 return true;
             }
@@ -75,7 +78,7 @@ final class KnxRoutes {
                 Boolean incComfort = body.containsKey("includeComfort")
                         ? Json.asBoolean(body.get("includeComfort"))
                         : Boolean.FALSE;
-                List<String> written = controller.setAllMode(
+                List<String> written = writeRouter.setAllMode(
                         home,
                         Boolean.TRUE.equals(incVent),
                         Boolean.TRUE.equals(incComfort));
@@ -112,7 +115,7 @@ final class KnxRoutes {
                     HttpIO.sendError(ex, 400, "Missing numeric field 'value'");
                     return;
                 }
-                controller.setRoomSetpoint(room, val);
+                writeRouter.setRoomSetpoint(room, val);
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "room", room.id(), "setpoint", val));
             }
             case "mode" -> {
@@ -121,7 +124,7 @@ final class KnxRoutes {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
                     return;
                 }
-                controller.setRoomMode(room, home);
+                writeRouter.setRoomMode(room, home);
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "room", room.id(), "home", home));
             }
             default -> HttpIO.sendError(ex, 404, "Unknown room action: " + action);
@@ -133,10 +136,10 @@ final class KnxRoutes {
             Map<String, Object> body = HttpIO.readJsonBody(ex);
             String ga = Json.asString(body.get("ga"));
             if (ga == null || ga.isBlank()) {
-                controller.refreshAll();
+                refreshAll.run();
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "scope", "all"));
             } else {
-                controller.readSingleGroupAddress(ga.trim());
+                writeRouter.readSingleGroupAddress(ga.trim());
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "ga", ga.trim()));
             }
             return true;
@@ -149,7 +152,7 @@ final class KnxRoutes {
                 HttpIO.sendError(ex, 400, "Fields 'ga' and 'value' are required");
                 return true;
             }
-            controller.writeGroupAddress(ga.trim(), val);
+            writeRouter.writeGroupAddress(ga.trim(), val);
             HttpIO.sendJson(ex, 200, Map.of("ok", true, "ga", ga.trim(), "value", val));
             return true;
         }

@@ -11,8 +11,7 @@ import ee.knx.logging.TelegramLog;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.service.ApartmentController;
-import ee.knx.service.StateStore;
+import ee.knx.model.RoomId;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
@@ -34,11 +33,14 @@ public final class KnxWriteRouter {
 
     private static final Logger LOG = Logger.getLogger(KnxWriteRouter.class.getName());
 
+    public static final double MIN_SETPOINT_C = 18.0;
+    public static final double MAX_SETPOINT_C = 26.0;
+
     private final AppConfig config;
     private final Map<String, GaValueState> states;
     private final Map<String, Integer> discoveredWriteDp;
     private final TelegramLog telegramLog;
-    private final StateStore stateStore;
+    private final KnxBusStateStore busStateStore;
     private final DemoSimulator demoSimulator;
     private final ValloxClient valloxClient;
     private final ValloxService valloxService;
@@ -53,7 +55,7 @@ public final class KnxWriteRouter {
             Map<String, GaValueState> states,
             Map<String, Integer> discoveredWriteDp,
             TelegramLog telegramLog,
-            StateStore stateStore,
+            KnxBusStateStore busStateStore,
             DemoSimulator demoSimulator,
             ValloxClient valloxClient,
             ValloxService valloxService,
@@ -67,7 +69,7 @@ public final class KnxWriteRouter {
         this.states = states;
         this.discoveredWriteDp = discoveredWriteDp;
         this.telegramLog = telegramLog;
-        this.stateStore = stateStore;
+        this.busStateStore = busStateStore;
         this.demoSimulator = demoSimulator;
         this.valloxClient = valloxClient;
         this.valloxService = valloxService;
@@ -129,6 +131,26 @@ public final class KnxWriteRouter {
         throw new IOException("KNX tunnel is not connected");
     }
 
+    public void setRoomSetpoint(RoomId room, double setpoint) throws IOException {
+        if (Double.isNaN(setpoint) || setpoint < MIN_SETPOINT_C || setpoint > MAX_SETPOINT_C) {
+            throw new IllegalArgumentException("Setpoint must be between 18.0 and 26.0 °C");
+        }
+        double rounded = Math.round(setpoint * 10.0) / 10.0;
+        writeGroupAddress(GroupAddressRegistry.roomSetpointGa(room), rounded);
+    }
+
+    public void setRoomMode(RoomId room, boolean home) throws IOException {
+        writeGroupAddress(GroupAddressRegistry.roomHomeGa(room), home);
+    }
+
+    public void setVentilation(boolean home) throws IOException {
+        writeGroupAddress(GroupAddressRegistry.GA_VENTILATION, home);
+    }
+
+    public void setComfortMode(boolean on) throws IOException {
+        writeGroupAddress(GroupAddressRegistry.GA_COMFORT_MODE, on);
+    }
+
     public List<String> setAllMode(boolean home, boolean includeVentilation, boolean includeComfort) throws IOException {
         List<String> targets = new ArrayList<>();
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
@@ -178,7 +200,7 @@ public final class KnxWriteRouter {
         }
         if (spec.dpt() == DptType.DPT_9_001) {
             double v = (Double) normalized;
-            if (v < ApartmentController.MIN_SETPOINT_C || v > ApartmentController.MAX_SETPOINT_C) {
+            if (v < MIN_SETPOINT_C || v > MAX_SETPOINT_C) {
                 throw new IllegalArgumentException("Temperature out of safe range (18.0..26.0 °C): " + v);
             }
         }
@@ -236,7 +258,7 @@ public final class KnxWriteRouter {
             String src = localSourceLabel(tunnel);
             states.get(ga).update(normalized, src, "KNX_BUS");
             if (!spec.isBaosExposed()) {
-                stateStore.saveAsync(states);
+                busStateStore.saveAsync(states);
             }
             TelegramLog.TelegramRecord rec = telegramLog.record("TX", src, ga,
                     "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());

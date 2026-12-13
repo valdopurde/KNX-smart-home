@@ -8,7 +8,7 @@ import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
-import ee.knx.service.ApartmentController;
+import ee.knx.service.knx.KnxWriteRouter;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -330,10 +330,10 @@ public final class TimerService {
         }
         if (spec.dpt() == DptType.DPT_9_001) {
             double v = (Double) normalizedVal;
-            if (v < ApartmentController.MIN_SETPOINT_C || v > ApartmentController.MAX_SETPOINT_C) {
+            if (v < KnxWriteRouter.MIN_SETPOINT_C || v > KnxWriteRouter.MAX_SETPOINT_C) {
                 throw new IllegalArgumentException(String.format(Locale.ROOT,
                         "Target temperature must be between %.1f and %.1f °C",
-                        ApartmentController.MIN_SETPOINT_C, ApartmentController.MAX_SETPOINT_C));
+                        KnxWriteRouter.MIN_SETPOINT_C, KnxWriteRouter.MAX_SETPOINT_C));
             }
         }
         return new ValidatedWeeklyTimer(

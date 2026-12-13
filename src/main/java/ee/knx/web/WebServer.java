@@ -37,9 +37,8 @@ public final class WebServer implements AutoCloseable {
         this.sseHub = sseHub;
         this.staticAssets = new StaticAssetHandler();
         this.controller.setUiHash(this.staticAssets.uiHash());
-        this.knxRoutes = new KnxRoutes(controller);
-        this.valloxRoutes = new ValloxRoutes(
-                controller, controller.valloxService(), controller.co2AutoControlService());
+        this.knxRoutes = new KnxRoutes(controller.writeRouter(), controller::refreshAll);
+        this.valloxRoutes = new ValloxRoutes(controller.valloxService(), controller.co2AutoControlService());
         this.timerRoutes = new TimerRoutes(
                 controller.timerService(), controller.coolingTimerService(), controller.valloxTempTimerService());
 

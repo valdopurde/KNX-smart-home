@@ -11,9 +11,8 @@ BAOS 777 REST API  ──► BaosPoller ─────────┐
 KNXnet/IP UDP      ──► KnxTunnelClient ────┼──► ApartmentController ──► SnapshotBuilder ──► WebServer / SseHub ──► Browser UI
 Vallox 096 WS      ──► ValloxService ──────┤         │  ▲                                     (REST + SSE)
 Shelly Plug HTTP   ──► FireplaceMonitor ───┤         ▼  │
-SCD30 I²C Sensor   ──► Co2SensorService ───┘    StateStore &
-                                                RoomTemperatureLogService
-                                                (knx-state.json / knx-temp-log.json)
+SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON stores
+                                                (bus, timers, settings, heating, temp-log)
 ```
 
 ## Backend Package Map (`src/main/java/ee/knx/`)
@@ -28,12 +27,12 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    StateStore &
 | `ee.knx.vallox` | Vallox 096 MV L WebSocket client, binary protocol, demo client | `ValloxClient`, `ValloxWebSocketClient`, `ValloxProtocol`, `DemoValloxClient` |
 | `ee.knx.shelly` | Shelly Plug S Gen3 HTTP RPC client (Fireplace power supervision) | `SmartPlugClient`, `ShellyPlugClient`, `DemoSmartPlugClient` |
 | `ee.knx.co2` | Sensirion SCD30 I²C sensor client (via `scripts/scd30_read.py`) & demo client | `Co2SensorClient`, `Scd30SensorClient`, `DemoCo2SensorClient` |
-| `ee.knx.service` | Wiring/lifecycle root, snapshot assembler, SSE broadcaster, side-effect executor, persistence engine | `ApartmentController` (`.Builder`), `SnapshotBuilder`, `StateStore` (+ package-private `StateBroadcaster`, `SideEffectExecutor`, `StateStoreCodec`, `MonthlyCounterStore`) |
+| `ee.knx.service` | Wiring/lifecycle root, snapshot assembler, settings store, legacy migration | `ApartmentController` (`.Builder`), `SnapshotBuilder`, `SettingsStore`, `LegacyStateMigration` (+ package-private `MinuteSampler`, `StateBroadcaster`, `SideEffectExecutor`) |
 | `ee.knx.service.vallox` | Vallox ventilation facade + package-private control & snapshot helpers | `ValloxService` (facade) |
-| `ee.knx.service.timer` | BAOS & local weekly/cooling/Vallox temp timers + timer snapshots | `TimerService`, `CoolingTimerService`, `ValloxTempTimerService`, `WeeklySchedule`, `TimerSnapshotBuilder` |
+| `ee.knx.service.timer` | BAOS & local weekly/cooling/Vallox temp timers + timer store/snapshots | `TimerService`, `CoolingTimerService`, `ValloxTempTimerService`, `LocalTimerStore`, `WeeklySchedule`, `TimerSnapshotBuilder` |
 | `ee.knx.service.co2` | SCD30 CO₂ polling, snapshots & automatic Boost/Away control | `Co2SensorService`, `Co2AutoControlService` |
-| `ee.knx.service.knx` | BAOS REST polling, KNX write routing, incoming frame handling & KNX snapshots | `BaosPoller`, `KnxWriteRouter`, `KnxBusHandler`, `KnxSnapshotBuilder` |
-| `ee.knx.service.history` | 7-day 10-minute room temperature, Vallox & CO₂ history | `RoomTemperatureLogService` |
+| `ee.knx.service.knx` | BAOS REST polling, KNX write routing, incoming frame handling, bus state store & KNX snapshots | `BaosPoller`, `KnxWriteRouter`, `KnxBusHandler`, `KnxBusStateStore`, `KnxSnapshotBuilder` |
+| `ee.knx.service.history` | 7-day 10-minute room temperature/CO₂ history & monthly heating stats store | `RoomTemperatureLogService`, `HeatingStatsStore` |
 | `ee.knx.web` | Embedded `jdk.httpserver` router, SSE fan-out & package-private domain route/static handlers | `WebServer`, `SseHub` (+ `KnxRoutes`, `ValloxRoutes`, `TimerRoutes`, `StaticAssetHandler`, `HttpIO`) |
 | `ee.knx.logging` | Bounded thread-safe in-memory event & JUL log buffers | `AppLog`, `TelegramLog`, `ValloxEventLog`, `Co2EventLog` |
 | `ee.knx.util` | Shared non-domain utilities & host telemetry | `RingLog`, `AtomicJsonFile`, `SystemMetricsReader` |
@@ -44,18 +43,21 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    StateStore &
 ### `ee.knx.service.*` Breakdown
 
 - **Root (`ee.knx.service`)**
-  - `ApartmentController` — wires all domain services (with `ApartmentController.builder(...)`), manages poll/timer schedulers, lifecycle `start()`/`close()`, and top-level coordination.
+  - `ApartmentController` — lean wiring & lifecycle root (`ApartmentController.builder(...)`), manages poll/timer schedulers, `start()`/`close()`, and exposes domain facades directly to `WebServer` routes.
+  - `MinuteSampler` (package-private) — 1-minute sampler accumulating monthly heating counters, 10-minute room-temp history, and cached Pi host metrics.
   - `SideEffectExecutor` (package-private) — bounded single-threaded executor for coalesced disk flushes, safety checks, and SSE notifications.
   - `StateBroadcaster` (package-private) — dirty-flag coalescing and incremental 7-day room-temperature delta broadcasts over `SseHub`.
-  - `SnapshotBuilder` — lightweight top-level assembler composing domain snapshot builders.
-  - `StateStore` — crash-safe debounced persistence engine for `knx-state.json`, delegating JSON encoding to `StateStoreCodec` and monthly heating counters to `MonthlyCounterStore`.
+  - `SnapshotBuilder` — lightweight top-level assembler composing domain snapshot builders and incremental log snapshots.
+  - `SettingsStore` — crash-safe persistence for automation toggles (`knx-settings.json`).
+  - `LegacyStateMigration` — temporary one-way fallback migrating legacy `knx-state.json` sections into the per-domain files (safe to delete once deployed).
 - **KNX / BAOS Coordination (`ee.knx.service.knx`)**
   - `BaosPoller` — periodic BAOS REST refresh and datapoint discovery.
-  - `KnxWriteRouter` — routes writes to BAOS REST, KNXnet/IP tunnel, or `DemoSimulator`.
+  - `KnxWriteRouter` — routes room/apartment/GA writes to BAOS REST, KNXnet/IP tunnel, or `DemoSimulator`.
   - `KnxBusHandler` — handles incoming KNXnet/IP cEMI frames (logging, state updates, persistence, Vallox sync, safety stop).
+  - `KnxBusStateStore` — debounced crash-safe persistence for bus-only KNX states (`knx-bus-state.json`).
   - `KnxSnapshotBuilder` — builds BAOS, KNX tunnel, rooms, and group-address snapshot sections.
 - **Vallox Ventilation (`ee.knx.service.vallox`)**
-  - `ValloxService` — sole `public` facade in this package, coordinating package-private helpers:
+  - `ValloxService` — sole `public` facade in this package (including Fireplace auto-mode toggle/API gating), coordinating package-private helpers:
     - `ValloxGatewayService` (connection, polling, table reads/writes)
     - `ValloxEvaluator` (mode/cooling/boost/efficiency calculations)
     - `ValloxSnapshot` (Vallox & Shelly connection snapshot sections)
@@ -64,8 +66,9 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    StateStore &
     - `FireplaceMonitorService` (Fireplace mode + Shelly Plug power supervision)
 - **Timers & Schedules (`ee.knx.service.timer`)**
   - `TimerService` — BAOS weekly timers + local weekly timer coordination (using package-private `LocalWeeklyTimerService`).
-  - `CoolingTimerService` — app-managed Vallox Cooling timers.
-  - `ValloxTempTimerService` — app-managed Vallox Home/Away target temp timers.
+  - `CoolingTimerService` — app-managed Vallox Cooling timers (`cooling-timers.json`).
+  - `ValloxTempTimerService` — app-managed Vallox Home/Away target temp timers (`vallox-temp-timers.json`).
+  - `LocalTimerStore` — generic crash-safe JSON persistence for local weekly timers.
   - `WeeklySchedule` — shared weekly day/time validation and normalization.
   - `TimerSnapshotBuilder` — builds BAOS/local timer lists and timer-target metadata snapshots.
 - **CO₂ Automation (`ee.knx.service.co2`)**
@@ -73,6 +76,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    StateStore &
   - `Co2AutoControlService` — automatic Vallox Boost / Away control based on CO₂ ppm.
 - **History (`ee.knx.service.history`)**
   - `RoomTemperatureLogService` — 7-day 10-minute history (`knx-temp-log.json`) for room temps, Vallox bypass/heater/fan, and CO₂ ppm, with delta revisions for SSE.
+  - `HeatingStatsStore` — thread-safe monthly KNX heating minutes and Vallox post-heater watt-minutes accumulator & persistence (`knx-heating-stats.json`).
 
 ## Frontend Map (`src/main/resources/static/`)
 
@@ -91,7 +95,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    StateStore &
 
 1. **New hardware/client integration:** Add an interface + live/demo implementations under `ee.knx.<device>` (following `ee.knx.shelly` or `ee.knx.co2`).
 2. **New business rule or automation:** Add a focused service in `ee.knx.service.<domain>` (keep helpers package-private behind the domain facade), wire it in `ApartmentController`, and expose state via the domain's snapshot builder.
-3. **New persisted setting or local timer:** Add JSON codec fields in `StateStoreCodec` and accessor methods in `StateStore` (writes go through `AtomicJsonFile`).
+3. **New persisted setting or domain state:** Add a field in `SettingsStore` (`knx-settings.json`) or a dedicated small store using `AtomicJsonFile` inside the owning domain package.
 4. **New HTTP endpoint:** Add route handling to the matching handler in `ee.knx.web` (`KnxRoutes`, `ValloxRoutes`, or `TimerRoutes`) and API helper in `static/js/api.js`.
 5. **New UI view or card:** Update `index.html`, the matching `static/js/*.js` module, and `StaticAssetHandler.STATIC_ALLOWLIST` if adding a new file.
 

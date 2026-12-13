@@ -363,7 +363,7 @@ class RoomTemperatureLogServiceTest {
             );
             tempLogFile = liveCfg.tempLogFile();
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveCfg, sse).valloxClient(vallox).build()) {
                 ctrl.valloxService().pollQuietly();
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
@@ -430,7 +430,7 @@ class RoomTemperatureLogServiceTest {
             PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveCfg, sse).valloxClient(vallox).build()) {
                 // Put Vallox in Cooling mode and poll so ValloxService observes extraTimerMinutes > 0
                 vallox.writeRegisters(Map.of(ee.knx.vallox.ValloxProtocol.A_CYC_EXTRA_TIMER, 1));
                 ctrl.valloxService().pollQuietly();
@@ -510,7 +510,7 @@ class RoomTemperatureLogServiceTest {
             );
             tempLogFile = liveCfg.tempLogFile();
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveCfg, sse).valloxClient(vallox).build()) {
                 ctrl.valloxService().pollQuietly();
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());
@@ -575,7 +575,8 @@ class RoomTemperatureLogServiceTest {
             );
             tempLogFile = liveCfg.tempLogFile();
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox, null, co2)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveCfg, sse)
+                         .valloxClient(vallox).co2SensorClient(co2).build()) {
                 assertTrue(ctrl.co2SensorService().pollQuietly());
                 List<Object> logged = Json.asList(ctrl.snapshot().get("roomTempLog"));
                 assertEquals(1, logged.size());

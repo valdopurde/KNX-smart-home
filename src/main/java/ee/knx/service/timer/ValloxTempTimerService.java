@@ -1,7 +1,6 @@
 package ee.knx.service.timer;
 
 import ee.knx.model.ValloxTempTimer;
-import ee.knx.service.StateStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.ValloxProtocol;
 
@@ -27,7 +26,7 @@ public final class ValloxTempTimerService {
     private final LocalWeeklyTimerService<ValloxTempTimer> delegate;
 
     public ValloxTempTimerService(
-            StateStore stateStore,
+            LocalTimerStore<ValloxTempTimer> timerStore,
             ValloxService valloxService,
             Runnable onStateChanged
     ) {
@@ -35,8 +34,8 @@ public final class ValloxTempTimerService {
         this.delegate = new LocalWeeklyTimerService<>(
                 "Vallox target temperature timer",
                 LOG,
-                stateStore::loadValloxTempTimers,
-                stateStore::saveValloxTempTimers,
+                timerStore::load,
+                timerStore::save,
                 onStateChanged,
                 MAX_TIMERS
         );

@@ -2,7 +2,6 @@ package ee.knx.web;
 
 import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
-import ee.knx.service.ApartmentController;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.vallox.ValloxService;
 
@@ -12,19 +11,14 @@ import java.util.Map;
 
 /**
  * REST route handlers for Vallox ventilation modes/settings, Fireplace API, and Auto-CO₂ control.
+ * Talks directly to {@link ValloxService} and {@link Co2AutoControlService}.
  */
 final class ValloxRoutes {
 
-    private final ApartmentController controller;
     private final ValloxService valloxService;
     private final Co2AutoControlService co2AutoControlService;
 
-    ValloxRoutes(
-            ApartmentController controller,
-            ValloxService valloxService,
-            Co2AutoControlService co2AutoControlService
-    ) {
-        this.controller = controller;
+    ValloxRoutes(ValloxService valloxService, Co2AutoControlService co2AutoControlService) {
         this.valloxService = valloxService;
         this.co2AutoControlService = co2AutoControlService;
     }
@@ -46,28 +40,23 @@ final class ValloxRoutes {
     private boolean handleApartmentVentilationRoute(HttpExchange ex, String path) throws IOException {
         switch (path) {
             case "/api/apartment/cooling" -> {
-                ValloxService.CoolingStatus status = controller.startVentilationCooling();
-                HttpIO.sendOk(ex, 200, status);
+                HttpIO.sendOk(ex, 200, valloxService.startCooling());
                 return true;
             }
             case "/api/apartment/cooling/extend" -> {
-                ValloxService.CoolingStatus status = controller.extendVentilationCooling();
-                HttpIO.sendOk(ex, 200, status);
+                HttpIO.sendOk(ex, 200, valloxService.extendCooling());
                 return true;
             }
             case "/api/apartment/boost" -> {
-                ValloxService.BoostStatus status = controller.startVentilationBoost();
-                HttpIO.sendOk(ex, 200, status);
+                HttpIO.sendOk(ex, 200, valloxService.startBoost());
                 return true;
             }
             case "/api/apartment/boost/extend" -> {
-                ValloxService.BoostStatus status = controller.extendVentilationBoost();
-                HttpIO.sendOk(ex, 200, status);
+                HttpIO.sendOk(ex, 200, valloxService.extendBoost());
                 return true;
             }
             case "/api/apartment/fireplace" -> {
-                ValloxService.FireplaceStatus status = controller.startVentilationFireplace();
-                HttpIO.sendOk(ex, 200, status);
+                HttpIO.sendOk(ex, 200, valloxService.startFireplace());
                 return true;
             }
             case "/api/apartment/co2-auto" -> {
@@ -77,8 +66,7 @@ final class ValloxRoutes {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
                     return true;
                 }
-                Co2AutoControlService.AutoStatus status = co2AutoControlService.setEnabled(enabled);
-                HttpIO.sendOk(ex, 200, status);
+                HttpIO.sendOk(ex, 200, co2AutoControlService.setEnabled(enabled));
                 return true;
             }
             case "/api/apartment/fireplace-auto" -> {
@@ -88,7 +76,7 @@ final class ValloxRoutes {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
                     return true;
                 }
-                boolean nextEnabled = controller.setFireplaceAutoEnabled(enabled);
+                boolean nextEnabled = valloxService.setFireplaceAutoEnabled(enabled);
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "enabled", nextEnabled));
                 return true;
             }
@@ -100,7 +88,7 @@ final class ValloxRoutes {
 
     private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
         if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            ApartmentController.FireplaceApiOutcome outcome = controller.handleFireplaceApiCommand(true);
+            ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(true);
             Map<String, Object> resp = Json.toMap(outcome.status());
             if (outcome.accepted()) {
                 resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
@@ -111,7 +99,7 @@ final class ValloxRoutes {
             return true;
         }
         if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            ApartmentController.FireplaceApiOutcome outcome = controller.handleFireplaceApiCommand(false);
+            ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(false);
             Map<String, Object> resp = Json.toMap(outcome.status());
             resp.put("accepted", outcome.accepted());
             resp.put("ignored", !outcome.accepted());
@@ -120,7 +108,7 @@ final class ValloxRoutes {
         }
         if ("/api/fireplace".equals(path) && "GET".equals(method)) {
             Map<String, Object> resp = Json.toMap(valloxService.evaluateFireplace());
-            resp.put("automaticEnabled", controller.isFireplaceAutoEnabled());
+            resp.put("automaticEnabled", valloxService.isFireplaceAutoEnabled());
             HttpIO.sendOk(ex, 200, resp);
             return true;
         }
@@ -134,7 +122,7 @@ final class ValloxRoutes {
                         "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
                 return true;
             }
-            ApartmentController.FireplaceApiOutcome outcome = controller.handleFireplaceApiCommand(enabled);
+            ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(enabled);
             Map<String, Object> resp = Json.toMap(outcome.status());
             if (enabled && outcome.accepted()) {
                 resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
@@ -160,7 +148,7 @@ final class ValloxRoutes {
                 HttpIO.sendError(ex, 400, "Missing numeric field 'value'");
                 return true;
             }
-            var updated = controller.setValloxHomeAwayTargetTemp(val);
+            var updated = valloxService.setHomeAwayTargetTemp(val);
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("value", updated.homeTargetTempC());
             resp.put("homeTargetTempC", updated.homeTargetTempC());
@@ -175,7 +163,7 @@ final class ValloxRoutes {
             Integer extractFanPct = body.containsKey("extractFanPct") ? Json.asInt(body.get("extractFanPct")) : null;
             Integer supplyFanPct = body.containsKey("supplyFanPct") ? Json.asInt(body.get("supplyFanPct")) : null;
             Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
-            var updated = controller.updateValloxModeSettings(
+            var updated = valloxService.updateModeSettings(
                     mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("mode", mode);

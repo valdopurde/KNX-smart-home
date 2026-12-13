@@ -1,7 +1,6 @@
 package ee.knx.service.timer;
 
 import ee.knx.model.CoolingTimer;
-import ee.knx.service.StateStore;
 import ee.knx.service.vallox.ValloxService;
 
 import java.time.Instant;
@@ -23,7 +22,7 @@ public final class CoolingTimerService {
     private final LocalWeeklyTimerService<CoolingTimer> delegate;
 
     public CoolingTimerService(
-            StateStore stateStore,
+            LocalTimerStore<CoolingTimer> timerStore,
             ValloxService valloxService,
             Runnable onStateChanged
     ) {
@@ -31,8 +30,8 @@ public final class CoolingTimerService {
         this.delegate = new LocalWeeklyTimerService<>(
                 "Cooling timer",
                 LOG,
-                stateStore::loadCoolingTimers,
-                stateStore::saveCoolingTimers,
+                timerStore::load,
+                timerStore::save,
                 onStateChanged
         );
     }

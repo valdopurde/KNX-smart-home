@@ -272,7 +272,7 @@ class CoolingControlTest {
             vallox.setBaseProfileHome(false); // Previous Vallox profile is Away (1)
 
             try (SseHub sse = new SseHub();
-                 ApartmentController ctrl = new ApartmentController(liveCfg, sse, vallox)) {
+                 ApartmentController ctrl = ApartmentController.builder(liveCfg, sse).valloxClient(vallox).build()) {
 
                 PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
                 // Populate room states via KNX frames so Cooling is ENABLED while Ventilation was Away
@@ -292,7 +292,7 @@ class CoolingControlTest {
                 ctrl.valloxService().pollQuietly();
 
                 // 1. Start Cooling (previous profile was Away)
-                ValloxService.CoolingStatus running = ctrl.startVentilationCooling();
+                ValloxService.CoolingStatus running = ctrl.valloxService().startCooling();
                 assertEquals("RUNNING", running.state());
                 assertEquals(25, vallox.readTables().extraTimerMinutes());
 
@@ -306,7 +306,7 @@ class CoolingControlTest {
                 // 3. Living room stops heating -> start Cooling again, then user switches Ventilation to Home
                 ctrl.onKnxFrame(new CemiFrame(CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/0"),
                         CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]));
-                ctrl.startVentilationCooling();
+                ctrl.valloxService().startCooling();
                 assertEquals(25, vallox.readTables().extraTimerMinutes());
 
                 // Simulate user/bus switching Ventilation 5/0/3 to Home -> cancels extra_timer & sets Home
