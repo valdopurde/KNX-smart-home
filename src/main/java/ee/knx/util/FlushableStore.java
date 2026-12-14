@@ -1,27 +1,51 @@
 package ee.knx.util;
 
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Contract for periodic/telemetry persistence stores written exclusively by {@code PeriodicDiskFlusher}.
- * Implementations accumulate updates in memory and produce a serialized snapshot on {@link #prepareWrite()};
- * {@code PeriodicDiskFlusher} owns the I/O lock and performs the atomic disk write.
+ * Implementations accumulate updates in memory and produce serialized write operations on
+ * {@link #prepareWrite()} or {@link #prepareWrite(long, boolean)}; {@code PeriodicDiskFlusher}
+ * owns the I/O lock and performs all disk writes and expired-file deletions.
  */
 public interface FlushableStore {
 
-    record PreparedWrite(Path file, String json, long token) {}
+    enum WriteMode {
+        ATOMIC_REPLACE,
+        APPEND
+    }
+
+    record FileOperation(Path file, String content, WriteMode mode) {}
+
+    record PreparedWrite(List<FileOperation> writes, List<Path> filesToDelete, long token) {
+        public PreparedWrite(Path file, String json, long token) {
+            this(List.of(new FileOperation(file, json, WriteMode.ATOMIC_REPLACE)), List.of(), token);
+        }
+    }
 
     boolean isDirty();
 
     /**
-     * Produces the target path, JSON payload, and revision token to write to disk, or {@code null}
+     * Produces the write operations and revision token to persist to disk, or {@code null}
      * if nothing needs to be written (disabled, clean, or unchanged).
      * Always invoked while {@code PeriodicDiskFlusher} holds its I/O lock.
      */
     PreparedWrite prepareWrite();
 
     /**
-     * Called immediately after {@code PeriodicDiskFlusher} atomically writes the prepared payload.
+     * Context-aware variant invoked by {@code PeriodicDiskFlusher}:
+     * {@code periodicBoundary} is {@code true} during a 10-minute boundary rollover (where
+     * {@code boundaryEpochSec} is the newly entered 10-minute bucket), and {@code false}
+     * during explicit or shutdown flushes (which persist all dirty state including any active
+     * in-progress bucket).
+     */
+    default PreparedWrite prepareWrite(long boundaryEpochSec, boolean periodicBoundary) {
+        return prepareWrite();
+    }
+
+    /**
+     * Called immediately after {@code PeriodicDiskFlusher} finishes persisting the prepared payload.
      * Clears the dirty flag only if no newer mutation occurred since {@code token}.
      */
     void markFlushed(long token);

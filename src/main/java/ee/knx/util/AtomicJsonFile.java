@@ -8,18 +8,23 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 /**
- * Crash-safe atomic JSON file reader and writer for Raspberry Pi / ext4:
- * reads UTF-8 JSON objects with uniform corrupt-file backup handling, and writes UTF-8 bytes
- * to a unique sibling temp file, fsyncs via {@link FileChannel#force(boolean)}, atomically
- * renames over the target, and cleans up the temp file on failure.
+ * Crash-safe atomic JSON / NDJSON file reader and writer for Raspberry Pi / ext4:
+ * reads UTF-8 JSON objects (with uniform corrupt-file backup handling) and append-only NDJSON
+ * files (skipping torn/malformed lines), lists regular directory files safely, writes UTF-8 bytes
+ * atomically via sibling temp file + {@link FileChannel#force(boolean)} + atomic rename, and
+ * appends UTF-8 NDJSON payloads with {@code fsync}.
  */
 public final class AtomicJsonFile {
 
@@ -34,6 +39,16 @@ public final class AtomicJsonFile {
 
     public record ReadResult(ReadStatus status, Map<String, Object> root) {
         public boolean isSafeToOverwrite() {
+            return status != ReadStatus.IO_ERROR;
+        }
+    }
+
+    public record ReadLinesResult(
+            ReadStatus status,
+            List<Map<String, Object>> objects,
+            boolean missingTrailingNewline
+    ) {
+        public boolean isReadable() {
             return status != ReadStatus.IO_ERROR;
         }
     }
@@ -76,6 +91,70 @@ public final class AtomicJsonFile {
         }
     }
 
+    /**
+     * Reads and parses an append-only NDJSON (JSON Lines) file from disk, skipping any individual
+     * blank or malformed/truncated lines while reporting whether a non-empty file lacked a trailing
+     * newline (e.g. after a mid-append power loss).
+     */
+    public static ReadLinesResult readJsonLines(Path file, String label) {
+        if (file == null || !Files.exists(file)) {
+            return new ReadLinesResult(ReadStatus.MISSING_OR_EMPTY, List.of(), false);
+        }
+        String content;
+        try {
+            content = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Could not read " + label + " from " + file + ": " + ex.getMessage());
+            return new ReadLinesResult(ReadStatus.IO_ERROR, List.of(), false);
+        }
+        if (content.isEmpty()) {
+            return new ReadLinesResult(ReadStatus.MISSING_OR_EMPTY, List.of(), false);
+        }
+        boolean missingTrailingNewline = !content.endsWith("\n");
+        List<Map<String, Object>> objects = new ArrayList<>();
+        int lineNo = 0;
+        int start = 0;
+        int len = content.length();
+        while (start < len) {
+            int nl = content.indexOf('\n', start);
+            int end = nl >= 0 ? nl : len;
+            String line = content.substring(start, end).trim();
+            lineNo++;
+            start = nl >= 0 ? nl + 1 : len;
+            if (line.isEmpty()) {
+                continue;
+            }
+            try {
+                objects.add(Json.parseObject(line));
+            } catch (RuntimeException ex) {
+                LOG.log(Level.WARNING, "Skipping malformed line " + lineNo + " in " + file.getFileName()
+                        + ": " + ex.getMessage());
+            }
+        }
+        return new ReadLinesResult(ReadStatus.OK, List.copyOf(objects), missingTrailingNewline);
+    }
+
+    /**
+     * Lists direct regular files (excluding directories and symlinks) in {@code dir}.
+     */
+    public static List<Path> listRegularFiles(Path dir, String label) {
+        if (dir == null || !Files.isDirectory(dir)) {
+            return List.of();
+        }
+        List<Path> files = new ArrayList<>();
+        try (Stream<Path> stream = Files.list(dir)) {
+            stream.forEach(path -> {
+                if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    files.add(path.toAbsolutePath().normalize());
+                }
+            });
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Could not list " + label + " directory " + dir + ": " + ex.getMessage());
+            return List.of();
+        }
+        return files;
+    }
+
     public static void write(Path target, String json) throws IOException {
         Path absTarget = target.toAbsolutePath();
         Path parent = absTarget.getParent();
@@ -110,6 +189,34 @@ public final class AtomicJsonFile {
                     LOG.log(Level.FINE, "Could not clean up temp file " + tmp + ": " + cleanupEx.getMessage());
                 }
             }
+        }
+    }
+
+    public static void append(Path target, String content) throws IOException {
+        if (content == null || content.isEmpty()) {
+            return;
+        }
+        Path absTarget = target.toAbsolutePath();
+        Path parent = absTarget.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+
+        boolean created = !Files.exists(absTarget);
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        try (FileChannel ch = FileChannel.open(
+                absTarget,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE,
+                StandardOpenOption.APPEND)) {
+            ByteBuffer buf = ByteBuffer.wrap(bytes);
+            while (buf.hasRemaining()) {
+                ch.write(buf);
+            }
+            ch.force(true);
+        }
+        if (created) {
+            syncDirectoryQuietly(parent);
         }
     }
 

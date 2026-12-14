@@ -56,4 +56,42 @@ class AtomicJsonFileTest {
         assertFalse(ioError.isSafeToOverwrite(), "I/O error must prevent overwriting existing file");
         assertFalse(Files.exists(dir.resolve("unreadable-dir.corrupt")));
     }
+
+    @Test
+    void appendCreatesFileAndAppendsSubsequentLines(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("nested/log-2026-12-14.jsonl");
+        AtomicJsonFile.append(file, "{\"ts\":1}\n");
+        AtomicJsonFile.append(file, "{\"ts\":2}\n");
+        AtomicJsonFile.append(file, "");
+
+        assertEquals("{\"ts\":1}\n{\"ts\":2}\n", Files.readString(file));
+    }
+
+    @Test
+    void readJsonLinesAndListRegularFilesHandleTornLinesAndDirectories(@TempDir Path dir) throws Exception {
+        AtomicJsonFile.ReadLinesResult missing =
+                AtomicJsonFile.readJsonLines(dir.resolve("missing.jsonl"), "missing");
+        assertEquals(AtomicJsonFile.ReadStatus.MISSING_OR_EMPTY, missing.status());
+        assertTrue(missing.objects().isEmpty());
+        assertFalse(missing.missingTrailingNewline());
+
+        Path torn = dir.resolve("torn.jsonl");
+        Files.writeString(torn, "{\"ts\":1}\n\n{bad}\n{\"ts\":2,\"partial");
+        AtomicJsonFile.ReadLinesResult parsed = AtomicJsonFile.readJsonLines(torn, "torn");
+        assertEquals(AtomicJsonFile.ReadStatus.OK, parsed.status());
+        assertTrue(parsed.isReadable());
+        assertTrue(parsed.missingTrailingNewline());
+        assertEquals(1, parsed.objects().size());
+        assertEquals(1, parsed.objects().get(0).get("ts"));
+
+        Path subDir = dir.resolve("subdir");
+        Files.createDirectory(subDir);
+        AtomicJsonFile.ReadLinesResult ioError = AtomicJsonFile.readJsonLines(subDir, "dir");
+        assertEquals(AtomicJsonFile.ReadStatus.IO_ERROR, ioError.status());
+        assertFalse(ioError.isReadable());
+
+        var regular = AtomicJsonFile.listRegularFiles(dir, "test");
+        assertEquals(1, regular.size());
+        assertEquals(torn.toAbsolutePath().normalize(), regular.get(0));
+    }
 }

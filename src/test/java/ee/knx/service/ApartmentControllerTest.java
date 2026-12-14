@@ -395,10 +395,7 @@ class ApartmentControllerTest {
         } finally {
             java.nio.file.Files.deleteIfExists(stateFile);
             java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
-            if (tempLogFile != null) {
-                java.nio.file.Files.deleteIfExists(tempLogFile);
-                java.nio.file.Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
-            }
+            deleteTempLogFiles(tempLogFile);
         }
     }
 
@@ -474,10 +471,7 @@ class ApartmentControllerTest {
         } finally {
             java.nio.file.Files.deleteIfExists(stateFile);
             java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
-            if (tempLogFile != null) {
-                java.nio.file.Files.deleteIfExists(tempLogFile);
-                java.nio.file.Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
-            }
+            deleteTempLogFiles(tempLogFile);
         }
     }
 
@@ -621,9 +615,27 @@ class ApartmentControllerTest {
         } finally {
             java.nio.file.Files.deleteIfExists(stateFile);
             java.nio.file.Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
-            if (tempLogFile != null) {
-                java.nio.file.Files.deleteIfExists(tempLogFile);
-                java.nio.file.Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            deleteTempLogFiles(tempLogFile);
+        }
+    }
+
+    private static void deleteTempLogFiles(Path baseFile) throws Exception {
+        if (baseFile == null) {
+            return;
+        }
+        java.nio.file.Files.deleteIfExists(baseFile);
+        java.nio.file.Files.deleteIfExists(baseFile.resolveSibling(baseFile.getFileName() + ".tmp"));
+        Path dir = baseFile.toAbsolutePath().normalize().getParent();
+        if (dir == null || !java.nio.file.Files.isDirectory(dir)) {
+            return;
+        }
+        String prefix = ee.knx.service.history.RoomTemperatureLogService.dailyFilePrefix(baseFile);
+        try (var stream = java.nio.file.Files.list(dir)) {
+            for (Path p : stream.toList()) {
+                String name = p.getFileName().toString();
+                if (name.startsWith(prefix) && name.endsWith(".jsonl")) {
+                    java.nio.file.Files.deleteIfExists(p);
+                }
             }
         }
     }

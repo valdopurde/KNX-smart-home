@@ -17,9 +17,11 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -70,11 +72,32 @@ class RoomTemperatureLogServiceTest {
         }
     }
 
+    private static void deleteTempLogFiles(Path baseFile) throws Exception {
+        if (baseFile == null) {
+            return;
+        }
+        Files.deleteIfExists(baseFile);
+        Files.deleteIfExists(baseFile.resolveSibling(baseFile.getFileName() + ".tmp"));
+        Path dir = baseFile.toAbsolutePath().normalize().getParent();
+        if (dir == null || !Files.isDirectory(dir)) {
+            return;
+        }
+        String prefix = RoomTemperatureLogService.dailyFilePrefix(baseFile);
+        try (Stream<Path> stream = Files.list(dir)) {
+            for (Path p : stream.toList()) {
+                String name = p.getFileName().toString();
+                if (name.startsWith(prefix) && name.endsWith(".jsonl")) {
+                    Files.deleteIfExists(p);
+                }
+            }
+        }
+    }
+
     @Test
     void maintains7DayRollingBufferPersistsToDiskAndReadsFromMemory() throws Exception {
-        Path logFile = Files.createTempFile("temp-log-rolling-", ".json");
+        Path dir = Files.createTempDirectory("temp-log-rolling-");
+        Path logFile = dir.resolve("knx-temp-log.json");
         try {
-            Files.deleteIfExists(logFile);
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
             Instant base = Instant.parse("2026-11-22T08:00:00Z");
@@ -93,7 +116,9 @@ class RoomTemperatureLogServiceTest {
                     - RoomTemperatureLogService.RETENTION_SECONDS
                     + RoomTemperatureLogService.BUCKET_SECONDS;
             assertEquals(oldestExpected, ((Number) inMem.get(0).get("ts")).longValue());
-            assertTrue(Files.exists(logFile), "Disk cache file must be written");
+            assertFalse(Files.exists(logFile), "Legacy single JSON file must not be rewritten");
+            Path latestDailyFile = RoomTemperatureLogService.dailyFileFor(logFile, LocalDate.of(2026, 11, 29));
+            assertTrue(Files.exists(latestDailyFile), "Daily NDJSON log file must be written");
 
             // Simulate app restart 2 hours later: loadFromDisk prunes entries now older than 7 days
             Instant restartTime = latest.plusSeconds(2 * 3600L);
@@ -101,12 +126,12 @@ class RoomTemperatureLogServiceTest {
             reader.loadFromDisk(restartTime);
             assertEquals(996, reader.size(), "2 hours (12 buckets) expired during 2h downtime");
 
-            // Delete disk file after startup -> runtime reads come strictly from memory cache
-            Files.deleteIfExists(logFile);
+            // Delete daily files after startup -> runtime reads come strictly from memory cache
+            deleteTempLogFiles(logFile);
             assertEquals(996, reader.recentMaps(restartTime).size());
         } finally {
-            Files.deleteIfExists(logFile);
-            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+            deleteTempLogFiles(logFile);
+            Files.deleteIfExists(dir);
         }
     }
 
@@ -202,10 +227,7 @@ class RoomTemperatureLogServiceTest {
             }
         } finally {
             Files.deleteIfExists(stateFile);
-            if (tempLogFile != null) {
-                Files.deleteIfExists(tempLogFile);
-                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
-            }
+            deleteTempLogFiles(tempLogFile);
         }
     }
 
@@ -214,9 +236,9 @@ class RoomTemperatureLogServiceTest {
         Path dir = Files.createTempDirectory("temp-log-concurrent-");
         Path logFile = dir.resolve("knx-temp-log.json");
         RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
+        Instant base = Instant.parse("2026-11-29T10:00:00Z");
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("roomTempLog", svc);
-            Instant base = Instant.parse("2026-11-29T10:00:00Z");
             int threads = 4;
             int bucketsPerThread = 15;
             List<Thread> workers = new java.util.ArrayList<>();
@@ -242,11 +264,17 @@ class RoomTemperatureLogServiceTest {
             }
             assertNull(err.get(), () -> "Unexpected concurrent error: " + err.get());
         } finally {
-            // Verify written file is valid JSON and no orphan .tmp files remain
-            if (Files.exists(logFile)) {
-                Map<String, Object> parsed = Json.parseObject(Files.readString(logFile));
-                assertEquals(60, Json.asList(parsed.get("samples")).size());
+            // Verify written daily NDJSON file has valid JSON lines and reloads all 60 buckets
+            Path dailyFile = RoomTemperatureLogService.dailyFileFor(logFile, LocalDate.of(2026, 11, 29));
+            assertTrue(Files.exists(dailyFile), "Daily NDJSON file must be written");
+            List<String> lines = Files.readAllLines(dailyFile).stream().filter(l -> !l.isBlank()).toList();
+            assertEquals(60, lines.size(), "Each of the 60 buckets should be appended once");
+            for (String line : lines) {
+                assertNotNull(Json.parseObject(line).get("ts"));
             }
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(base.plusSeconds(60 * 600L));
+            assertEquals(60, reader.size());
             try (var stream = Files.list(dir)) {
                 assertTrue(stream.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
                         "No orphan .tmp files should remain after concurrent writes");
@@ -344,8 +372,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(Boolean.TRUE, restored.get(2).get("cellBypass"));
             assertEquals(Boolean.FALSE, restored.get(2).get("valloxHeating"));
         } finally {
-            Files.deleteIfExists(logFile);
-            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+            deleteTempLogFiles(logFile);
         }
     }
 
@@ -374,10 +401,7 @@ class RoomTemperatureLogServiceTest {
             }
         } finally {
             Files.deleteIfExists(stateFile);
-            if (tempLogFile != null) {
-                Files.deleteIfExists(tempLogFile);
-                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
-            }
+            deleteTempLogFiles(tempLogFile);
         }
     }
 
@@ -456,10 +480,7 @@ class RoomTemperatureLogServiceTest {
             }
         } finally {
             Files.deleteIfExists(stateFile);
-            if (tempLogFile != null) {
-                Files.deleteIfExists(tempLogFile);
-                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
-            }
+            deleteTempLogFiles(tempLogFile);
         }
     }
 
@@ -491,8 +512,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(30, Json.asInt(restored.get(0).get("fanPct")));
             assertEquals(65, Json.asInt(restored.get(1).get("fanPct")));
         } finally {
-            Files.deleteIfExists(logFile);
-            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+            deleteTempLogFiles(logFile);
         }
 
         // Verify ApartmentController logs Fireplace formula: (supply 60% - extract 0%) * 1.3 = 78%
@@ -520,10 +540,7 @@ class RoomTemperatureLogServiceTest {
             }
         } finally {
             Files.deleteIfExists(stateFile);
-            if (tempLogFile != null) {
-                Files.deleteIfExists(tempLogFile);
-                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
-            }
+            deleteTempLogFiles(tempLogFile);
         }
     }
 
@@ -559,8 +576,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(690, Json.asInt(restored.get(0).get("co2Ppm")));
             assertEquals(745, Json.asInt(restored.get(1).get("co2Ppm")));
         } finally {
-            Files.deleteIfExists(logFile);
-            Files.deleteIfExists(logFile.resolveSibling(logFile.getFileName() + ".tmp"));
+            deleteTempLogFiles(logFile);
         }
 
         // Verify ApartmentController logs CO2 readings from Co2SensorClient into knx-temp-log.json
@@ -597,10 +613,214 @@ class RoomTemperatureLogServiceTest {
             }
         } finally {
             Files.deleteIfExists(stateFile);
-            if (tempLogFile != null) {
-                Files.deleteIfExists(tempLogFile);
-                Files.deleteIfExists(tempLogFile.resolveSibling(tempLogFile.getFileName() + ".tmp"));
+            deleteTempLogFiles(tempLogFile);
+        }
+    }
+
+    @Test
+    void optionBAppendsStrictlyOneLinePerFinalizedBucketAndFlushesActiveOnShutdown() throws Exception {
+        Path dir = Files.createTempDirectory("temp-log-optionb-");
+        Path logFile = dir.resolve("knx-temp-log.json");
+        Path dailyFile = RoomTemperatureLogService.dailyFileFor(logFile, LocalDate.of(2026, 12, 14));
+        try {
+            RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
+            try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+                flusher.register("roomTempLog", svc);
+
+                // First tick initializes 10:00 bucket; multiple updates inside 10:00..10:09 stay in memory
+                Instant t0 = Instant.parse("2026-12-14T10:01:00Z");
+                svc.recordSample(t0, 24.0, 21.0, 20.0, false, false, 40, 500);
+                assertFalse(flusher.onTick(t0, false));
+                svc.recordSample(Instant.parse("2026-12-14T10:05:00Z"), 24.5, 21.2, 20.1, true, false, 45, 550);
+                assertFalse(flusher.onTick(Instant.parse("2026-12-14T10:09:00Z"), false));
+                assertFalse(Files.exists(dailyFile), "No disk write before 10-minute rollover");
+
+                // Rollover to 10:10: new active 10:10 bucket recorded first (like MinuteSampler), then flusher ticks
+                Instant t1 = Instant.parse("2026-12-14T10:10:00Z");
+                svc.recordSample(t1, 24.6, 21.3, 20.1, false, false, 48, 560);
+                assertTrue(flusher.onTick(t1, false));
+
+                // Strictly 1 line written: finalized 10:00 bucket ONLY (active 10:10 bucket stays in memory)
+                List<String> linesAfterFirstRollover = Files.readAllLines(dailyFile);
+                assertEquals(1, linesAfterFirstRollover.size(),
+                        "Periodic flush must append only finalized bucket, not active in-progress bucket");
+                Map<String, Object> line0 = Json.parseObject(linesAfterFirstRollover.get(0));
+                assertEquals(Instant.parse("2026-12-14T10:00:00Z").getEpochSecond(),
+                        ((Number) line0.get("ts")).longValue());
+                assertEquals(24.5, Json.asDouble(line0.get("vannituba")), 0.01);
+                assertEquals(Boolean.TRUE, line0.get("cellBypass"));
+                assertEquals(550, Json.asInt(line0.get("co2Ppm")));
+
+                // More updates during 10:10..10:19 update active bucket in memory only
+                svc.recordSample(Instant.parse("2026-12-14T10:15:00Z"), 25.1, 21.6, 20.3, false, true, 52, 620);
+                assertFalse(flusher.onTick(Instant.parse("2026-12-14T10:19:00Z"), false));
+                assertEquals(1, Files.readAllLines(dailyFile).size());
+
+                // Rollover to 10:20: appends finalized 10:10 bucket (strictly 1 line), holds 10:20 in memory
+                Instant t2 = Instant.parse("2026-12-14T10:20:00Z");
+                svc.recordSample(t2, 25.2, 21.7, 20.4, false, false, 50, 640);
+                assertTrue(flusher.onTick(t2, false));
+
+                List<String> linesAfterSecondRollover = Files.readAllLines(dailyFile);
+                assertEquals(2, linesAfterSecondRollover.size());
+                Map<String, Object> line1 = Json.parseObject(linesAfterSecondRollover.get(1));
+                assertEquals(Instant.parse("2026-12-14T10:10:00Z").getEpochSecond(),
+                        ((Number) line1.get("ts")).longValue());
+                assertEquals(25.1, Json.asDouble(line1.get("vannituba")), 0.01);
+                assertEquals(Boolean.TRUE, line1.get("valloxHeating"));
+                assertEquals(620, Json.asInt(line1.get("co2Ppm")));
+
+                // Update active 10:20 bucket at 10:24, then shutdown (try-with-resources close())
+                svc.recordSample(Instant.parse("2026-12-14T10:24:00Z"), 25.4, 21.8, 20.5, false, false, 55, 680);
             }
+
+            // Shutdown must flush the active in-progress 10:20 bucket as line 3
+            List<String> linesAfterShutdown = Files.readAllLines(dailyFile);
+            assertEquals(3, linesAfterShutdown.size(), "Shutdown must append the active in-progress bucket");
+            Map<String, Object> line2 = Json.parseObject(linesAfterShutdown.get(2));
+            assertEquals(Instant.parse("2026-12-14T10:20:00Z").getEpochSecond(),
+                    ((Number) line2.get("ts")).longValue());
+            assertEquals(25.4, Json.asDouble(line2.get("vannituba")), 0.01);
+            assertEquals(680, Json.asInt(line2.get("co2Ppm")));
+
+            // Fresh instance reloads all 3 buckets identically
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
+            reader.loadFromDisk(Instant.parse("2026-12-14T10:25:00Z"));
+            assertEquals(3, reader.size());
+            assertEquals(680, Json.asInt(reader.recentMaps(Instant.parse("2026-12-14T10:25:00Z")).get(2).get("co2Ppm")));
+        } finally {
+            try (var stream = Files.list(dir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    void rotatesDailyFilesAtMidnightAndDeletesOnlyExpiredKnxTempLogFiles() throws Exception {
+        Path dir = Files.createTempDirectory("temp-log-daily-cleanup-");
+        Path logFile = dir.resolve("knx-temp-log.json");
+        Path expiredOld = dir.resolve("knx-temp-log-2026-12-06.jsonl");
+        Path boundaryDay = dir.resolve("knx-temp-log-2026-12-07.jsonl");
+        Path retainedDay = dir.resolve("knx-temp-log-2026-12-08.jsonl");
+        Path day14File = dir.resolve("knx-temp-log-2026-12-14.jsonl");
+        Path day15File = dir.resolve("knx-temp-log-2026-12-15.jsonl");
+
+        // Unrelated files & similarly named non-daily files that MUST NEVER be deleted
+        List<Path> protectedFiles = List.of(
+                dir.resolve("knx-state.json"),
+                dir.resolve("knx-bus-state.json"),
+                dir.resolve("knx-heating-stats.json"),
+                dir.resolve("knx-control.log"),
+                dir.resolve("other-log-2020-01-01.jsonl"),
+                dir.resolve("knx-temp-log.json.corrupt"),
+                dir.resolve("knx-temp-log-notes.jsonl"),
+                dir.resolve("knx-temp-log-2020-01-01.log")
+        );
+        Path protectedDir = dir.resolve("knx-temp-log-2020-01-01.jsonl");
+        try {
+            Files.writeString(expiredOld, "{\"ts\":1796515200,\"elutuba\":20.0}\n");
+            Files.writeString(boundaryDay, "{\"ts\":1796601600,\"elutuba\":20.5}\n");
+            Files.writeString(retainedDay, "{\"ts\":1796688600,\"elutuba\":21.0}\n");
+            for (Path p : protectedFiles) {
+                Files.writeString(p, "keep\n");
+            }
+            Files.createDirectory(protectedDir);
+
+            RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
+            svc.loadFromDisk(Instant.parse("2026-12-14T23:45:00Z"));
+            try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+                flusher.register("roomTempLog", svc);
+
+                // 23:45Z -> initializes flusher bucket
+                Instant t2345 = Instant.parse("2026-12-14T23:45:00Z");
+                svc.recordSample(t2345, 24.0, 21.5, 20.0);
+                flusher.onTick(t2345, false);
+
+                // 23:50Z rollover -> appends 23:40Z to Dec 14, deletes Dec 06 (< Dec 07), keeps Dec 07 & Dec 08
+                Instant t2350 = Instant.parse("2026-12-14T23:50:00Z");
+                svc.recordSample(t2350, 24.1, 21.5, 20.0);
+                flusher.onTick(t2350, false);
+
+                assertTrue(Files.exists(day14File));
+                assertEquals(1, Files.readAllLines(day14File).size());
+                assertFalse(Files.exists(expiredOld), "8-day-old knx-temp-log file must be deleted");
+                assertTrue(Files.exists(boundaryDay), "Dec 07 file must remain until midnight UTC");
+                assertTrue(Files.exists(retainedDay), "Dec 08 file must remain");
+
+                // 00:00Z midnight rollover -> appends 23:50Z to Dec 14, deletes Dec 07 (< Dec 08), holds 00:00Z in memory
+                Instant t0000 = Instant.parse("2026-12-15T00:00:00Z");
+                svc.recordSample(t0000, 24.2, 21.4, 19.9);
+                flusher.onTick(t0000, false);
+
+                assertEquals(2, Files.readAllLines(day14File).size(),
+                        "23:50Z bucket must be finalized into Dec 14 file at midnight");
+                assertFalse(Files.exists(day15File), "00:00Z active bucket must wait until 00:10Z");
+                assertFalse(Files.exists(boundaryDay), "Dec 07 file must be deleted on passing midnight");
+                assertTrue(Files.exists(retainedDay), "Dec 08 file must still be retained");
+
+                // 00:10Z rollover -> creates Dec 15 file with finalized 00:00Z bucket
+                Instant t0010 = Instant.parse("2026-12-15T00:10:00Z");
+                svc.recordSample(t0010, 24.3, 21.3, 19.8);
+                flusher.onTick(t0010, false);
+
+                assertTrue(Files.exists(day15File), "New Dec 15 daily file must be created on 00:10Z rollover");
+                assertEquals(1, Files.readAllLines(day15File).size());
+            }
+
+            // Every protected non-matching file and directory must still exist untouched
+            for (Path p : protectedFiles) {
+                assertTrue(Files.exists(p), "Must never delete non-matching file: " + p.getFileName());
+            }
+            assertTrue(Files.isDirectory(protectedDir), "Must never delete directories");
+        } finally {
+            try (var stream = Files.list(dir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    void recoversFromTornTrailingLineAndMigratesLegacyJsonSnapshot() throws Exception {
+        Path dir = Files.createTempDirectory("temp-log-recovery-");
+        Path legacyFile = dir.resolve("knx-temp-log.json");
+        Path dailyFile = RoomTemperatureLogService.dailyFileFor(legacyFile, LocalDate.of(2026, 12, 14));
+        try {
+            long legacyTs = Instant.parse("2026-12-13T18:00:00Z").getEpochSecond();
+            long validDailyTs = Instant.parse("2026-12-14T09:00:00Z").getEpochSecond();
+            long newTs = Instant.parse("2026-12-14T09:10:00Z").getEpochSecond();
+
+            Files.writeString(legacyFile,
+                    "{\"samples\":[{\"ts\":" + legacyTs + ",\"elutuba\":21.1}]}");
+            // Daily file ends with a power-loss torn line missing trailing newline
+            Files.writeString(dailyFile,
+                    "{\"ts\":" + validDailyTs + ",\"elutuba\":21.5}\n{\"ts\":1797239400,\"elutu");
+
+            RoomTemperatureLogService svc = new RoomTemperatureLogService(legacyFile, true);
+            Instant now = Instant.parse("2026-12-14T09:15:00Z");
+            svc.loadFromDisk(now);
+            assertEquals(2, svc.size(), "Must load both legacy snapshot and valid daily line while skipping torn line");
+
+            // Appending a new bucket must insert a leading newline so it does not glue onto the torn line
+            svc.recordSample(Instant.ofEpochSecond(newTs), 24.4, 21.8, 20.2);
+            new PeriodicDiskFlusher().flushStore("roomTempLog", svc);
+
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(legacyFile, true);
+            reader.loadFromDisk(now);
+            assertEquals(3, reader.size(), "Appended line after torn EOF must parse cleanly on next restart");
+            assertEquals(21.8, Json.asDouble(reader.recentMaps(now).get(2).get("elutuba")), 0.01);
+        } finally {
+            try (var stream = Files.list(dir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            Files.deleteIfExists(dir);
         }
     }
 }

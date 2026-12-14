@@ -4,6 +4,8 @@ import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -73,9 +75,12 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
         lastFlushBucket = bucket;
         if (hasAnyDirty()) {
             if (asyncFlush && sideEffects != null) {
-                sideEffects.submitCoalesced("10-minute disk flush", this::flushAllDirty, flushPending);
+                sideEffects.submitCoalesced(
+                        "10-minute disk flush",
+                        () -> flushAllDirty(lastFlushBucket, true),
+                        flushPending);
             } else {
-                flushAllDirty();
+                flushAllDirty(bucket, true);
             }
         }
         return true;
@@ -91,10 +96,14 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     }
 
     public void flushAllDirty() {
+        flushAllDirty(Long.MIN_VALUE, false);
+    }
+
+    private void flushAllDirty(long boundaryEpochSec, boolean periodicBoundary) {
         ioLock.lock();
         try {
             for (Entry entry : stores) {
-                flushStoreLocked(entry.name(), entry.store());
+                flushStoreLocked(entry.name(), entry.store(), boundaryEpochSec, periodicBoundary);
             }
         } finally {
             ioLock.unlock();
@@ -104,7 +113,7 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     public void flushStore(String name, FlushableStore store) {
         ioLock.lock();
         try {
-            flushStoreLocked(name, store);
+            flushStoreLocked(name, store, Long.MIN_VALUE, false);
         } finally {
             ioLock.unlock();
         }
@@ -113,20 +122,41 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     @Override
     public void close() {
         // Acquires ioLock so shutdown waits for any in-flight 10-minute flush to finish,
-        // then flushes any remaining dirty state synchronously.
+        // then flushes any remaining dirty state synchronously (including active buckets).
         flushAllDirty();
     }
 
-    private static void flushStoreLocked(String name, FlushableStore store) {
+    private static void flushStoreLocked(
+            String name,
+            FlushableStore store,
+            long boundaryEpochSec,
+            boolean periodicBoundary
+    ) {
         try {
             if (!store.isDirty()) {
                 return;
             }
-            FlushableStore.PreparedWrite prepared = store.prepareWrite();
+            FlushableStore.PreparedWrite prepared = store.prepareWrite(boundaryEpochSec, periodicBoundary);
             if (prepared == null) {
                 return;
             }
-            AtomicJsonFile.write(prepared.file(), prepared.json());
+            for (FlushableStore.FileOperation op : prepared.writes()) {
+                if (op.mode() == FlushableStore.WriteMode.APPEND) {
+                    AtomicJsonFile.append(op.file(), op.content());
+                } else {
+                    AtomicJsonFile.write(op.file(), op.content());
+                }
+            }
+            for (Path expired : prepared.filesToDelete()) {
+                try {
+                    if (Files.deleteIfExists(expired)) {
+                        LOG.info("Deleted expired " + name + " file " + expired.getFileName());
+                    }
+                } catch (IOException deleteEx) {
+                    LOG.log(Level.WARNING, "Could not delete expired " + name + " file " + expired
+                            + ": " + deleteEx.getMessage());
+                }
+            }
             store.markFlushed(prepared.token());
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not persist store " + name + ": " + ex.getMessage());

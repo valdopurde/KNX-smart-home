@@ -14,28 +14,40 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Logs room temperatures, Vallox heat-recovery cell state (Bypass/Cooling vs Heat Recovery),
- * and Vallox post-heater state into an in-memory 7-day rolling buffer (10-minute accuracy)
- * backed by a crash-safe atomic JSON cache file on disk.
+ * Vallox post-heater state, effective fan %, and CO2 ppm into an in-memory 7-day rolling buffer
+ * (10-minute accuracy) backed by append-only daily NDJSON files ({@code knx-temp-log-YYYY-MM-DD.jsonl}).
  *
  * <ul>
- *   <li>Loads cached entries from disk once on startup; all runtime reads come strictly from memory.</li>
- *   <li>Quantizes timestamps into 10-minute buckets (600s) and retains the previous 7 days.</li>
+ *   <li>Loads cached entries from daily files (plus legacy {@code knx-temp-log.json} if present)
+ *       once on startup; all runtime reads come strictly from memory.</li>
+ *   <li>Quantizes timestamps into 10-minute UTC buckets (600s) and retains the previous 7 days.</li>
  *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
  *   <li>For Vallox Cell state, logs {@code cellBypass} ({@code true} = Bypass/Cooling, {@code false} = Heat Recovery).</li>
  *   <li>For Vallox Heating, logs {@code valloxHeating} ({@code true} = post-heater active, {@code false} = off).</li>
- *   <li>Flushes are serialized and written centrally by {@code PeriodicDiskFlusher} to avoid SD wear
- *       and concurrent temp-file races.</li>
+ *   <li>During periodic 10-minute rollovers, appends strictly finalized buckets ({@code bucket < boundary})
+ *       — one line per bucket — to that bucket's UTC daily file, keeping the active in-progress bucket in
+ *       memory until the next boundary or shutdown.</li>
+ *   <li>On UTC day rollover, deletes only expired daily files strictly matching
+ *       {@code <prefix>YYYY-MM-DD.jsonl} (e.g. {@code knx-temp-log-YYYY-MM-DD.jsonl}) via
+ *       {@code PeriodicDiskFlusher}.</li>
  * </ul>
  */
 public final class RoomTemperatureLogService implements FlushableStore {
@@ -47,12 +59,20 @@ public final class RoomTemperatureLogService implements FlushableStore {
     public static final long RETENTION_SECONDS = RETENTION_DAYS * 24L * 3600L; // 604,800s (1,008 buckets)
     public static final long MAX_FUTURE_SKEW_SECONDS = 3600L;                  // Reject >1h future timestamps
     public static final int MAX_STORED_BUCKETS = (int) ((RETENTION_SECONDS + MAX_FUTURE_SKEW_SECONDS) / BUCKET_SECONDS);
+    private static final long SECONDS_PER_DAY = 86_400L;
+    private static final String DAILY_FILE_SUFFIX = ".jsonl";
 
     public record RecordResult(boolean changed, boolean newBucket) {}
 
     public record Delta(long revision, boolean fullSnapshot, List<TempSample> samples) {}
 
-    private record StoredSample(TempSample sample, long rev) {}
+    private record StoredSample(TempSample sample, long rev, long persistedRev) {
+        boolean isUnpersisted() {
+            return rev > persistedRev;
+        }
+    }
+
+    private record DailyFileEntry(LocalDate date, Path path) {}
 
     @JsonObject(omitNulls = true)
     public record TempSample(
@@ -103,18 +123,73 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     private final Path file;
+    private final Path dailyDir;
+    private final String dailyPrefix;
+    private final Pattern dailyFilePattern;
     private final boolean diskEnabled;
     private final Object dataLock = new Object();
     private final NavigableMap<Long, StoredSample> samples = new TreeMap<>();
-    private boolean dirty = false;
+    private final Set<Path> filesNeedingLeadingNewline = new HashSet<>();
+    private boolean hasUnpersistedBuckets = false;
     private boolean diskHydrated = false;
     private long revision = 0L;
     private long fullReloadRevision = 0L;
+    private long flushTokenSeq = 0L;
+    private long pendingFlushToken = 0L;
+    private Map<Long, Long> pendingFlushedRevs = Map.of();
+    private List<Path> pendingNewlineHealedFiles = List.of();
+    private long latestObservedRetentionDay = Long.MIN_VALUE;
+    private long lastCleanupRetentionDay = Long.MIN_VALUE;
+    private long pendingCleanupDay = Long.MIN_VALUE;
     private List<TempSample> cachedRecentSamples = null;
 
     public RoomTemperatureLogService(Path file, boolean diskEnabled) {
         this.file = file;
         this.diskEnabled = diskEnabled && file != null;
+        if (file != null) {
+            Path abs = file.toAbsolutePath().normalize();
+            this.dailyDir = abs.getParent();
+            this.dailyPrefix = dailyFilePrefix(file);
+            this.dailyFilePattern = Pattern.compile(
+                    "^" + Pattern.quote(dailyPrefix) + "(\\d{4}-\\d{2}-\\d{2})\\.jsonl$");
+        } else {
+            this.dailyDir = null;
+            this.dailyPrefix = null;
+            this.dailyFilePattern = null;
+        }
+    }
+
+    public static String dailyFilePrefix(Path baseFile) {
+        if (baseFile == null || baseFile.getFileName() == null) {
+            return "knx-temp-log-";
+        }
+        String name = baseFile.getFileName().toString();
+        String lower = name.toLowerCase(Locale.ROOT);
+        String stem = name;
+        if (lower.endsWith(DAILY_FILE_SUFFIX)) {
+            stem = name.substring(0, name.length() - DAILY_FILE_SUFFIX.length());
+        } else if (lower.endsWith(".json")) {
+            stem = name.substring(0, name.length() - ".json".length());
+        }
+        if (stem.isBlank()) {
+            stem = "knx-temp-log";
+        }
+        return stem.endsWith("-") ? stem : stem + "-";
+    }
+
+    public static Path dailyFileFor(Path baseFile, LocalDate utcDate) {
+        Objects.requireNonNull(baseFile, "baseFile must not be null");
+        Objects.requireNonNull(utcDate, "utcDate must not be null");
+        return baseFile.toAbsolutePath().normalize()
+                .resolveSibling(dailyFilePrefix(baseFile) + utcDate + DAILY_FILE_SUFFIX);
+    }
+
+    public static LocalDate utcDateOfBucket(long bucketEpochSec) {
+        return LocalDate.ofEpochDay(Math.floorDiv(bucketEpochSec, SECONDS_PER_DAY));
+    }
+
+    public static LocalDate retentionCutoffDate(long referenceEpochSec) {
+        return utcDateOfBucket(alignToBucket(referenceEpochSec)).minusDays(RETENTION_DAYS);
     }
 
     public static long alignToBucket(long epochSeconds) {
@@ -152,72 +227,168 @@ public final class RoomTemperatureLogService implements FlushableStore {
         if (!diskEnabled) {
             return true;
         }
-        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "room temperature log");
-        if (!result.isSafeToOverwrite()) {
-            return false;
-        }
-        if (result.status() != AtomicJsonFile.ReadStatus.OK) {
-            diskHydrated = true;
-            return true;
-        }
-
-        List<Object> rawList = Json.asList(result.root().get("samples"));
-        if (rawList == null) {
-            diskHydrated = true;
-            return true;
-        }
-
         long cutoff = cutoffEpochSec(now);
         long maxAllowed = alignToBucket(now.getEpochSecond()) + MAX_FUTURE_SKEW_SECONDS;
         NavigableMap<Long, TempSample> loaded = new TreeMap<>();
-        for (Object item : rawList) {
-            try {
-                Map<String, Object> m = Json.asObject(item);
-                if (m == null) continue;
-                Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
-                if (tsNum == null) continue;
-                long bucket = alignToBucket(tsNum.longValue());
-                if (bucket < cutoff || bucket > maxAllowed) continue;
 
-                Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
-                Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
-                Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
-                Boolean cellBypass = parseOptionalBoolean(m.get("cellBypass"));
-                Boolean valloxHeating = parseOptionalBoolean(m.get("valloxHeating"));
-                Integer fanPct = cleanFanPct(parseOptionalNumber(m.get("fanPct")));
-                Integer co2Ppm = cleanCo2Ppm(parseOptionalNumber(m.get("co2Ppm")));
-                TempSample sample = new TempSample(bucket, van, elu, mag, cellBypass, valloxHeating, fanPct, co2Ppm);
-                if (sample.hasAnyReading()) {
-                    loaded.put(bucket, sample);
+        // 1. Read legacy single-file snapshot (knx-temp-log.json) if present for seamless migration
+        AtomicJsonFile.ReadResult legacyResult = AtomicJsonFile.readObject(file, "room temperature log");
+        if (!legacyResult.isSafeToOverwrite()) {
+            return false;
+        }
+        if (legacyResult.status() == AtomicJsonFile.ReadStatus.OK) {
+            List<Object> rawList = Json.asList(legacyResult.root().get("samples"));
+            if (rawList != null) {
+                for (Object item : rawList) {
+                    try {
+                        TempSample sample = parseSampleObject(Json.asObject(item), cutoff, maxAllowed);
+                        if (sample != null) {
+                            loaded.merge(sample.bucketEpochSec(), sample, RoomTemperatureLogService::mergeBucket);
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Skip individual malformed entries rather than aborting load
+                    }
                 }
-            } catch (RuntimeException ignored) {
-                // Skip individual malformed entries rather than aborting load
             }
         }
+
+        // 2. Read retained daily NDJSON files in chronological order
+        LocalDate minLoadDate = utcDateOfBucket(cutoff);
+        LocalDate maxLoadDate = utcDateOfBucket(maxAllowed);
+        Set<Path> tornFiles = new HashSet<>();
+        int dailyFilesLoaded = 0;
+        for (DailyFileEntry entry : listDailyFiles()) {
+            if (entry.date().isBefore(minLoadDate) || entry.date().isAfter(maxLoadDate)) {
+                continue;
+            }
+            if (readDailyFile(entry.path(), cutoff, maxAllowed, loaded, tornFiles)) {
+                dailyFilesLoaded++;
+            }
+        }
+
         while (loaded.size() > MAX_STORED_BUCKETS) {
             loaded.pollFirstEntry();
         }
         synchronized (dataLock) {
             revision++;
+            filesNeedingLeadingNewline.addAll(tornFiles);
             if (!mergeExisting) {
                 samples.clear();
                 for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
-                    samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision));
+                    samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision, revision));
                 }
-                dirty = false;
+                hasUnpersistedBuckets = false;
             } else {
                 for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
-                    samples.merge(entry.getKey(), new StoredSample(entry.getValue(), revision),
-                            (inMem, fromDisk) -> new StoredSample(
-                                    mergeBucket(fromDisk.sample(), inMem.sample()), revision));
+                    StoredSample inMem = samples.get(entry.getKey());
+                    if (inMem == null) {
+                        samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision, revision));
+                    } else {
+                        samples.put(entry.getKey(), new StoredSample(
+                                mergeBucket(entry.getValue(), inMem.sample()), revision, inMem.persistedRev()));
+                    }
                 }
+                hasUnpersistedBuckets = hasAnyUnpersistedLocked();
             }
             fullReloadRevision = revision;
             cachedRecentSamples = null;
         }
         diskHydrated = true;
-        LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from " + file);
+        if (!loaded.isEmpty()) {
+            LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from "
+                    + dailyFilesLoaded + " daily file(s) in " + dailyDir);
+        }
         return true;
+    }
+
+    private boolean readDailyFile(
+            Path path,
+            long cutoff,
+            long maxAllowed,
+            NavigableMap<Long, TempSample> loaded,
+            Set<Path> tornFiles
+    ) {
+        AtomicJsonFile.ReadLinesResult result =
+                AtomicJsonFile.readJsonLines(path, "daily room temperature log");
+        if (!result.isReadable()) {
+            return false;
+        }
+        if (result.missingTrailingNewline()) {
+            tornFiles.add(path.toAbsolutePath().normalize());
+        }
+        for (Map<String, Object> m : result.objects()) {
+            try {
+                TempSample sample = parseSampleObject(m, cutoff, maxAllowed);
+                if (sample != null) {
+                    loaded.merge(sample.bucketEpochSec(), sample, RoomTemperatureLogService::mergeBucket);
+                }
+            } catch (RuntimeException ignored) {
+                // Skip individual invalid samples rather than aborting load
+            }
+        }
+        return true;
+    }
+
+    private TempSample parseSampleObject(Map<String, Object> m, long cutoff, long maxAllowed) {
+        if (m == null) {
+            return null;
+        }
+        Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
+        if (tsNum == null) {
+            return null;
+        }
+        long bucket = alignToBucket(tsNum.longValue());
+        if (bucket < cutoff || bucket > maxAllowed) {
+            return null;
+        }
+        Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
+        Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
+        Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
+        Boolean cellBypass = parseOptionalBoolean(m.get("cellBypass"));
+        Boolean valloxHeating = parseOptionalBoolean(m.get("valloxHeating"));
+        Integer fanPct = cleanFanPct(parseOptionalNumber(m.get("fanPct")));
+        Integer co2Ppm = cleanCo2Ppm(parseOptionalNumber(m.get("co2Ppm")));
+        TempSample sample = new TempSample(bucket, van, elu, mag, cellBypass, valloxHeating, fanPct, co2Ppm);
+        return sample.hasAnyReading() ? sample : null;
+    }
+
+    private List<DailyFileEntry> listDailyFiles() {
+        List<Path> regularFiles = AtomicJsonFile.listRegularFiles(dailyDir, "room temperature log");
+        if (regularFiles.isEmpty()) {
+            return List.of();
+        }
+        List<DailyFileEntry> entries = new ArrayList<>();
+        for (Path path : regularFiles) {
+            LocalDate date = matchDailyFileDate(path);
+            if (date != null) {
+                entries.add(new DailyFileEntry(date, path));
+            }
+        }
+        entries.sort(Comparator.comparing(DailyFileEntry::date));
+        return entries;
+    }
+
+    private LocalDate matchDailyFileDate(Path path) {
+        if (path == null || dailyFilePattern == null) {
+            return null;
+        }
+        Path fileName = path.getFileName();
+        if (fileName == null) {
+            return null;
+        }
+        Matcher matcher = dailyFilePattern.matcher(fileName.toString());
+        if (!matcher.matches()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(matcher.group(1));
+        } catch (DateTimeParseException ignored) {
+            return null;
+        }
+    }
+
+    private Path dailyFile(LocalDate utcDate) {
+        return dailyDir.resolve(dailyPrefix + utcDate + DAILY_FILE_SUFFIX).normalize();
     }
 
     /**
@@ -332,6 +503,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
 
         boolean changed;
         boolean newBucket = false;
+        long observedRetentionDay = retentionCutoffDate(now.getEpochSecond()).toEpochDay();
         synchronized (dataLock) {
             changed = pruneOlderThanLocked(cutoffEpochSec(now));
 
@@ -344,19 +516,24 @@ public final class RoomTemperatureLogService implements FlushableStore {
                         newBucket = true;
                     }
                     long nextRev = revision + 1;
-                    samples.put(bucket, new StoredSample(merged, nextRev));
+                    long prevPersisted = existingEntry != null ? existingEntry.persistedRev() : 0L;
+                    samples.put(bucket, new StoredSample(merged, nextRev, prevPersisted));
                     revision = nextRev;
                     changed = true;
+                    if (diskEnabled) {
+                        hasUnpersistedBuckets = true;
+                    }
                 }
             } else if (changed) {
                 revision++;
             }
 
+            if (diskEnabled && observedRetentionDay > latestObservedRetentionDay) {
+                latestObservedRetentionDay = observedRetentionDay;
+            }
+
             if (changed) {
                 cachedRecentSamples = null;
-                if (diskEnabled) {
-                    dirty = true;
-                }
             }
         }
         return new RecordResult(changed, newBucket);
@@ -368,44 +545,151 @@ public final class RoomTemperatureLogService implements FlushableStore {
             return false;
         }
         synchronized (dataLock) {
-            return dirty;
+            return hasUnpersistedBuckets || latestObservedRetentionDay > lastCleanupRetentionDay;
         }
     }
 
     @Override
     public PreparedWrite prepareWrite() {
+        return prepareWrite(Long.MIN_VALUE, false);
+    }
+
+    @Override
+    public PreparedWrite prepareWrite(long boundaryEpochSec, boolean periodicBoundary) {
         if (!diskEnabled) {
             return null;
         }
-        if (!diskHydrated && !hydrateFromDisk(Instant.now(), true)) {
-            LOG.warning("Skipping room temperature log save to " + file
-                    + " because existing file could not be read");
+        long referenceEpochSec;
+        if (periodicBoundary) {
+            referenceEpochSec = boundaryEpochSec;
+        } else {
+            synchronized (dataLock) {
+                referenceEpochSec = samples.isEmpty() ? Instant.now().getEpochSecond() : samples.lastKey();
+            }
+        }
+        if (!diskHydrated && !hydrateFromDisk(Instant.ofEpochSecond(referenceEpochSec), true)) {
+            LOG.warning("Skipping room temperature log save to " + dailyDir
+                    + " because existing log file could not be read");
             return null;
         }
-        List<TempSample> snapshot;
-        long revSnap;
+
+        LocalDate cutoffDate = retentionCutoffDate(referenceEpochSec);
+        long cutoffEpochDay = cutoffDate.toEpochDay();
+
+        NavigableMap<LocalDate, List<TempSample>> byDate = new TreeMap<>();
+        Map<Long, Long> flushedRevs = new LinkedHashMap<>();
+        Set<Path> newlineNeededSnap;
+        boolean runCleanup;
+        long token;
         synchronized (dataLock) {
-            if (!dirty) {
+            for (Map.Entry<Long, StoredSample> entry : samples.entrySet()) {
+                long bucket = entry.getKey();
+                StoredSample stored = entry.getValue();
+                if (!stored.isUnpersisted()) {
+                    continue;
+                }
+                if (periodicBoundary && bucket >= boundaryEpochSec) {
+                    // Option B: keep the active in-progress 10-minute bucket in memory until
+                    // the next 10-minute boundary rollover (or shutdown) so each bucket is
+                    // written strictly once.
+                    continue;
+                }
+                byDate.computeIfAbsent(utcDateOfBucket(bucket), ignored -> new ArrayList<>())
+                        .add(stored.sample());
+                flushedRevs.put(bucket, stored.rev());
+            }
+            runCleanup = cutoffEpochDay > lastCleanupRetentionDay;
+            if (byDate.isEmpty() && !runCleanup) {
                 return null;
             }
-            snapshot = buildOrGetRecentSamplesLocked();
-            revSnap = revision;
+            newlineNeededSnap = filesNeedingLeadingNewline.isEmpty()
+                    ? Set.of()
+                    : new HashSet<>(filesNeedingLeadingNewline);
+            token = ++flushTokenSeq;
+            pendingFlushToken = token;
+            pendingFlushedRevs = flushedRevs;
+            pendingCleanupDay = runCleanup ? cutoffEpochDay : Long.MIN_VALUE;
+            pendingNewlineHealedFiles = List.of();
         }
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("savedAt", Instant.now().toString());
-        root.put("bucketSeconds", BUCKET_SECONDS);
-        root.put("samples", snapshot);
-        String json = Json.stringify(root, Math.max(256, snapshot.size() * 120 + 128));
-        return new PreparedWrite(file, json, revSnap);
+
+        List<FileOperation> ops = new ArrayList<>(byDate.size());
+        List<Path> healedFiles = new ArrayList<>();
+        Set<Path> writtenFiles = new HashSet<>();
+        for (Map.Entry<LocalDate, List<TempSample>> entry : byDate.entrySet()) {
+            Path target = dailyFile(entry.getKey());
+            writtenFiles.add(target);
+            List<TempSample> daySamples = entry.getValue();
+            StringBuilder sb = new StringBuilder(daySamples.size() * 128);
+            if (newlineNeededSnap.contains(target)) {
+                sb.append('\n');
+                healedFiles.add(target);
+            }
+            for (TempSample sample : daySamples) {
+                sb.append(Json.stringify(sample, 128)).append('\n');
+            }
+            ops.add(new FileOperation(target, sb.toString(), WriteMode.APPEND));
+        }
+
+        List<Path> filesToDelete = List.of();
+        if (runCleanup) {
+            List<Path> expired = new ArrayList<>();
+            for (DailyFileEntry entry : listDailyFiles()) {
+                if (entry.date().isBefore(cutoffDate) && !writtenFiles.contains(entry.path())) {
+                    expired.add(entry.path());
+                }
+            }
+            filesToDelete = expired;
+        }
+
+        synchronized (dataLock) {
+            if (!healedFiles.isEmpty()) {
+                pendingNewlineHealedFiles = healedFiles;
+            }
+            if (ops.isEmpty() && filesToDelete.isEmpty()) {
+                if (pendingCleanupDay != Long.MIN_VALUE) {
+                    lastCleanupRetentionDay = Math.max(lastCleanupRetentionDay, pendingCleanupDay);
+                    pendingCleanupDay = Long.MIN_VALUE;
+                }
+                pendingFlushedRevs = Map.of();
+                return null;
+            }
+        }
+        return new PreparedWrite(ops, filesToDelete, token);
     }
 
     @Override
     public void markFlushed(long token) {
         synchronized (dataLock) {
-            if (revision == token) {
-                dirty = false;
+            if (token != pendingFlushToken) {
+                return;
+            }
+            for (Map.Entry<Long, Long> entry : pendingFlushedRevs.entrySet()) {
+                StoredSample cur = samples.get(entry.getKey());
+                if (cur != null && cur.persistedRev() < entry.getValue()) {
+                    samples.put(entry.getKey(),
+                            new StoredSample(cur.sample(), cur.rev(), entry.getValue()));
+                }
+            }
+            pendingFlushedRevs = Map.of();
+            if (pendingCleanupDay != Long.MIN_VALUE) {
+                lastCleanupRetentionDay = Math.max(lastCleanupRetentionDay, pendingCleanupDay);
+                pendingCleanupDay = Long.MIN_VALUE;
+            }
+            if (!pendingNewlineHealedFiles.isEmpty()) {
+                filesNeedingLeadingNewline.removeAll(pendingNewlineHealedFiles);
+                pendingNewlineHealedFiles = List.of();
+            }
+            hasUnpersistedBuckets = hasAnyUnpersistedLocked();
+        }
+    }
+
+    private boolean hasAnyUnpersistedLocked() {
+        for (StoredSample entry : samples.values()) {
+            if (entry.isUnpersisted()) {
+                return true;
             }
         }
+        return false;
     }
 
     /**
@@ -471,9 +755,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
                     co2Ppm = Math.max(410, co2Ppm - 55);
                 }
                 samples.put(ts, new StoredSample(
-                        new TempSample(ts, van, elu, mag, bypass, valloxHeating, fanPct, co2Ppm), initRev));
+                        new TempSample(ts, van, elu, mag, bypass, valloxHeating, fanPct, co2Ppm), initRev, initRev));
             }
-            dirty = false;
+            hasUnpersistedBuckets = false;
             cachedRecentSamples = null;
             revision = initRev;
             fullReloadRevision = initRev;
