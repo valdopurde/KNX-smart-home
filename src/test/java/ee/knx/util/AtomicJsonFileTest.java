@@ -3,6 +3,8 @@ package ee.knx.util;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -93,5 +95,57 @@ class AtomicJsonFileTest {
         var regular = AtomicJsonFile.listRegularFiles(dir, "test");
         assertEquals(1, regular.size());
         assertEquals(torn.toAbsolutePath().normalize(), regular.get(0));
+    }
+
+    @Test
+    void readObjectTreatsInvalidUtf8AsCorruptAndBacksUpFile(@TempDir Path dir) throws Exception {
+        Path binaryCorrupt = dir.resolve("binary-corrupt.json");
+        byte[] garbage = new byte[]{(byte) 0xFF, (byte) 0xFE, 0x7B, (byte) 0xC3, 0x28};
+        Files.write(binaryCorrupt, garbage);
+
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(binaryCorrupt, "settings");
+        assertEquals(AtomicJsonFile.ReadStatus.CORRUPT, result.status());
+        assertTrue(result.isSafeToOverwrite(), "Invalid UTF-8 must be recoverable, not treated as IO_ERROR");
+        assertNull(result.root());
+        Path backup = dir.resolve("binary-corrupt.json.corrupt");
+        assertTrue(Files.exists(backup), "Invalid UTF-8 file must be backed up to .corrupt");
+        assertArrayEquals(garbage, Files.readAllBytes(backup));
+
+        Path embeddedInvalidUtf8 = dir.resolve("embedded-bad-utf8.json");
+        byte[] jsonWithBadByte = new byte[]{
+                '{', '"', 'k', '"', ':', '"', 'v', (byte) 0xFF, '"', '}'
+        };
+        Files.write(embeddedInvalidUtf8, jsonWithBadByte);
+
+        AtomicJsonFile.ReadResult embeddedResult = AtomicJsonFile.readObject(embeddedInvalidUtf8, "settings");
+        assertEquals(AtomicJsonFile.ReadStatus.CORRUPT, embeddedResult.status());
+        assertTrue(embeddedResult.isSafeToOverwrite());
+        assertTrue(Files.exists(dir.resolve("embedded-bad-utf8.json.corrupt")));
+    }
+
+    @Test
+    void readJsonLinesSkipsInvalidUtf8LinesAndPreservesValidLinesAndTornEofFlag(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("corrupt-lines.jsonl");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write("{\"ts\":100,\"elutuba\":21.5}\n".getBytes(StandardCharsets.UTF_8));
+        // Corrupted middle line with invalid UTF-8 bytes
+        out.write("{\"ts\":200,\"bad\":\"".getBytes(StandardCharsets.UTF_8));
+        out.write(new byte[]{(byte) 0xFF, (byte) 0xFE});
+        out.write("\"}\n".getBytes(StandardCharsets.UTF_8));
+        // Valid line with multi-byte UTF-8
+        out.write("{\"ts\":300,\"room\":\"Vannituba 24°C\"}\n".getBytes(StandardCharsets.UTF_8));
+        // Torn trailing line with truncated UTF-8 sequence and no trailing newline
+        out.write("{\"ts\":400,\"elut".getBytes(StandardCharsets.UTF_8));
+        out.write(new byte[]{(byte) 0xC3});
+        Files.write(file, out.toByteArray());
+
+        AtomicJsonFile.ReadLinesResult parsed = AtomicJsonFile.readJsonLines(file, "daily log");
+        assertEquals(AtomicJsonFile.ReadStatus.OK, parsed.status());
+        assertTrue(parsed.isReadable());
+        assertTrue(parsed.missingTrailingNewline(), "Torn invalid-UTF-8 EOF must still report missing trailing newline");
+        assertEquals(2, parsed.objects().size());
+        assertEquals(100, parsed.objects().get(0).get("ts"));
+        assertEquals(300, parsed.objects().get(1).get("ts"));
+        assertEquals("Vannituba 24°C", parsed.objects().get(1).get("room"));
     }
 }

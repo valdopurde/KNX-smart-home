@@ -5,6 +5,9 @@ import ee.knx.json.Json;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -73,6 +76,11 @@ public final class AtomicJsonFile {
         String content;
         try {
             content = Files.readString(file, StandardCharsets.UTF_8).trim();
+        } catch (CharacterCodingException ex) {
+            LOG.log(Level.WARNING, label + " file " + file + " contains invalid UTF-8 ("
+                    + ex.getMessage() + "); backing up before rewrite");
+            backupCorruptFileQuietly(file);
+            return new ReadResult(ReadStatus.CORRUPT, null);
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not read " + label + " from " + file + ": " + ex.getMessage());
             return new ReadResult(ReadStatus.IO_ERROR, null);
@@ -100,38 +108,56 @@ public final class AtomicJsonFile {
         if (file == null || !Files.exists(file)) {
             return new ReadLinesResult(ReadStatus.MISSING_OR_EMPTY, List.of(), false);
         }
-        String content;
+        byte[] bytes;
         try {
-            content = Files.readString(file, StandardCharsets.UTF_8);
+            bytes = Files.readAllBytes(file);
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not read " + label + " from " + file + ": " + ex.getMessage());
             return new ReadLinesResult(ReadStatus.IO_ERROR, List.of(), false);
         }
-        if (content.isEmpty()) {
+        if (bytes.length == 0) {
             return new ReadLinesResult(ReadStatus.MISSING_OR_EMPTY, List.of(), false);
         }
-        boolean missingTrailingNewline = !content.endsWith("\n");
+        boolean missingTrailingNewline = bytes[bytes.length - 1] != '\n';
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
         List<Map<String, Object>> objects = new ArrayList<>();
         int lineNo = 0;
         int start = 0;
-        int len = content.length();
+        int len = bytes.length;
         while (start < len) {
-            int nl = content.indexOf('\n', start);
+            int nl = indexOfNewline(bytes, start);
             int end = nl >= 0 ? nl : len;
-            String line = content.substring(start, end).trim();
+            int lineLen = end - start;
             lineNo++;
-            start = nl >= 0 ? nl + 1 : len;
-            if (line.isEmpty()) {
+            int nextStart = nl >= 0 ? nl + 1 : len;
+            if (lineLen == 0) {
+                start = nextStart;
                 continue;
             }
             try {
-                objects.add(Json.parseObject(line));
-            } catch (RuntimeException ex) {
+                decoder.reset();
+                String line = decoder.decode(ByteBuffer.wrap(bytes, start, lineLen)).toString().trim();
+                if (!line.isEmpty()) {
+                    objects.add(Json.parseObject(line));
+                }
+            } catch (CharacterCodingException | RuntimeException ex) {
                 LOG.log(Level.WARNING, "Skipping malformed line " + lineNo + " in " + file.getFileName()
                         + ": " + ex.getMessage());
             }
+            start = nextStart;
         }
         return new ReadLinesResult(ReadStatus.OK, List.copyOf(objects), missingTrailingNewline);
+    }
+
+    private static int indexOfNewline(byte[] bytes, int fromIndex) {
+        for (int i = fromIndex; i < bytes.length; i++) {
+            if (bytes[i] == '\n') {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**
