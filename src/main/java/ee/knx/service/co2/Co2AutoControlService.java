@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -62,7 +63,7 @@ public final class Co2AutoControlService {
     private final ValloxService valloxService;
     private final Runnable onStateChanged;
     private final Clock clock;
-    private final Object stateLock = new Object();
+    private final ReentrantLock stateLock = new ReentrantLock();
 
     private volatile boolean enabled = false;
     private volatile Instant manualPauseUntil = null;
@@ -89,11 +90,15 @@ public final class Co2AutoControlService {
     }
 
     public void loadFromStore() {
-        boolean restored = settingsStore.loadCo2AutoEnabled();
-        synchronized (stateLock) {
+        boolean restored;
+        stateLock.lock();
+        try {
+            restored = settingsStore.loadCo2AutoEnabled();
             this.enabled = restored;
             this.manualPauseUntil = null;
             this.manualPauseLogPending = false;
+        } finally {
+            stateLock.unlock();
         }
         if (restored) {
             LOG.info("Restored Auto CO2 mode control state: enabled");
@@ -106,13 +111,16 @@ public final class Co2AutoControlService {
 
     public AutoStatus setEnabled(boolean nextEnabled) {
         boolean changed;
-        synchronized (stateLock) {
+        stateLock.lock();
+        try {
+            settingsStore.saveCo2AutoEnabled(nextEnabled);
             changed = this.enabled != nextEnabled || this.manualPauseUntil != null;
             this.enabled = nextEnabled;
             this.manualPauseUntil = null;
             this.manualPauseLogPending = false;
+        } finally {
+            stateLock.unlock();
         }
-        settingsStore.saveCo2AutoEnabled(nextEnabled);
         if (changed) {
             LOG.info("Auto CO2 mode control " + (nextEnabled ? "enabled" : "disabled"));
             onStateChanged.run();
@@ -126,13 +134,16 @@ public final class Co2AutoControlService {
      */
     public boolean pauseForManualOverride(String reason) {
         Instant until;
-        synchronized (stateLock) {
+        stateLock.lock();
+        try {
             if (!enabled) {
                 return false;
             }
             until = clock.instant().plusSeconds(MANUAL_OVERRIDE_PAUSE_MINUTES * 60L);
             this.manualPauseUntil = until;
             this.manualPauseLogPending = true;
+        } finally {
+            stateLock.unlock();
         }
         String suffix = (reason != null && !reason.isBlank()) ? (" (" + reason + ")") : "";
         LOG.info("Auto CO2 paused for " + MANUAL_OVERRIDE_PAUSE_MINUTES
@@ -146,7 +157,8 @@ public final class Co2AutoControlService {
      */
     public boolean clearExpiredManualPause() {
         boolean expired = false;
-        synchronized (stateLock) {
+        stateLock.lock();
+        try {
             if (manualPauseUntil != null && !clock.instant().isBefore(manualPauseUntil)) {
                 manualPauseUntil = null;
                 if (manualPauseLogPending) {
@@ -154,6 +166,8 @@ public final class Co2AutoControlService {
                     expired = true;
                 }
             }
+        } finally {
+            stateLock.unlock();
         }
         if (expired) {
             LOG.info("Auto CO2 manual override pause expired; resuming automatic control");
@@ -167,9 +181,12 @@ public final class Co2AutoControlService {
     public AutoStatus evaluate() {
         boolean isEnabled;
         Instant pauseUntil;
-        synchronized (stateLock) {
+        stateLock.lock();
+        try {
             isEnabled = this.enabled;
             pauseUntil = this.manualPauseUntil;
+        } finally {
+            stateLock.unlock();
         }
         if (!isEnabled) {
             return new AutoStatus(false, false, null, 0, null, null);
@@ -248,11 +265,14 @@ public final class Co2AutoControlService {
     }
 
     private boolean canRunAutomaticControl() {
-        synchronized (stateLock) {
+        stateLock.lock();
+        try {
             if (!enabled) {
                 return false;
             }
             return manualPauseUntil == null || !clock.instant().isBefore(manualPauseUntil);
+        } finally {
+            stateLock.unlock();
         }
     }
 }

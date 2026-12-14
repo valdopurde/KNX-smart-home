@@ -8,12 +8,16 @@ import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
 import ee.knx.logging.AppLog;
 import ee.knx.service.ApartmentController;
+import ee.knx.service.SettingsStore;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -22,6 +26,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -549,6 +554,49 @@ class Co2AutoControlServiceTest {
             root.removeHandler(handler);
             Files.deleteIfExists(stateFile);
             Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void setEnabledLeavesInMemoryStateUnchangedWhenSettingsPersistFails(@TempDir Path dir) throws Exception {
+        Path blockedSettingsPath = dir.resolve("knx-settings.json");
+        Files.createDirectory(blockedSettingsPath);
+
+        DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+        AtomicInteger stateChanges = new AtomicInteger(0);
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-15T00:00:00Z"));
+        try (ValloxService valloxService = new ValloxService(vallox, Map.of(), Map.of(), () -> {})) {
+            valloxService.pollQuietly();
+            SettingsStore unhydratableStore = new SettingsStore(blockedSettingsPath, true);
+            Co2AutoControlService svc = new Co2AutoControlService(
+                    unhydratableStore, valloxService, stateChanges::incrementAndGet, clock);
+
+            assertFalse(svc.isEnabled());
+            assertThrows(UncheckedIOException.class, () -> svc.setEnabled(true));
+            assertFalse(svc.isEnabled(), "Failed disk write must not flip in-memory enabled flag");
+            assertEquals(0, stateChanges.get(), "Failed disk write must not trigger state broadcast");
+
+            // Also verify failure after successful hydration preserves both enabled flag and active manual pause
+            Path writableSettings = dir.resolve("writable-settings.json");
+            SettingsStore writableStore = new SettingsStore(writableSettings, true);
+            Co2AutoControlService svc2 = new Co2AutoControlService(
+                    writableStore, valloxService, stateChanges::incrementAndGet, clock);
+            svc2.setEnabled(true);
+            assertTrue(svc2.isEnabled());
+            assertTrue(svc2.pauseForManualOverride("manual"));
+            assertTrue(svc2.evaluate().paused());
+            int changesBeforeFailure = stateChanges.get();
+
+            // Replace file with a non-empty directory so AtomicJsonFile.write fails during move
+            Files.delete(writableSettings);
+            Files.createDirectory(writableSettings);
+            Files.writeString(writableSettings.resolve("blocker"), "x");
+
+            assertThrows(UncheckedIOException.class, () -> svc2.setEnabled(false));
+            assertTrue(svc2.isEnabled(), "Failed persist must leave enabled state intact");
+            assertTrue(svc2.evaluate().paused(), "Failed persist must leave active manual pause intact");
+            assertEquals(changesBeforeFailure, stateChanges.get(),
+                    "Failed persist must not trigger state broadcast");
         }
     }
 }

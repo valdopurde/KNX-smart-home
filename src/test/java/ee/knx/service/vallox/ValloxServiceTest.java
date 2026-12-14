@@ -3,13 +3,18 @@ package ee.knx.service.vallox;
 import ee.knx.knx.GaValueState;
 import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.service.SettingsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -411,6 +416,43 @@ class ValloxServiceTest {
             assertTrue(svc.latestData().hasActiveFault());
             assertEquals(1, svc.latestData().activeFaultCount());
             assertEquals(afterInitial + 2, changes.get());
+        }
+    }
+
+    @Test
+    void setFireplaceAutoEnabledLeavesInMemoryStateUnchangedWhenSettingsPersistFails(@TempDir Path dir)
+            throws Exception {
+        Path blockedSettingsPath = dir.resolve("knx-settings.json");
+        Files.createDirectory(blockedSettingsPath);
+
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        AtomicInteger broadcasts = new AtomicInteger(0);
+        try (ValloxService svc = new ValloxService(vallox, states, Map.of(), () -> {})) {
+            SettingsStore unhydratableStore = new SettingsStore(blockedSettingsPath, true);
+            svc.configureAutomationHooks(unhydratableStore, reason -> {}, broadcasts::incrementAndGet);
+
+            assertTrue(svc.isFireplaceAutoEnabled());
+            assertThrows(UncheckedIOException.class, () -> svc.setFireplaceAutoEnabled(false));
+            assertTrue(svc.isFireplaceAutoEnabled(),
+                    "Failed disk write must not flip in-memory fireplaceAutoEnabled flag");
+            assertEquals(0, broadcasts.get(), "Failed disk write must not broadcast state change");
+
+            // Also verify failure after successful hydration
+            Path writableSettings = dir.resolve("writable-settings.json");
+            SettingsStore writableStore = new SettingsStore(writableSettings, true);
+            svc.configureAutomationHooks(writableStore, reason -> {}, broadcasts::incrementAndGet);
+            assertFalse(svc.setFireplaceAutoEnabled(false));
+            assertEquals(1, broadcasts.get());
+
+            Files.delete(writableSettings);
+            Files.createDirectory(writableSettings);
+            Files.writeString(writableSettings.resolve("blocker"), "x");
+
+            assertThrows(UncheckedIOException.class, () -> svc.setFireplaceAutoEnabled(true));
+            assertFalse(svc.isFireplaceAutoEnabled(),
+                    "Failed disk write must keep previous fireplaceAutoEnabled value");
+            assertEquals(1, broadcasts.get(), "Failed disk write must not broadcast state change");
         }
     }
 }

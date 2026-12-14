@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -107,7 +108,7 @@ public final class ValloxService implements AutoCloseable {
     private final FireplaceMonitorService fireplaceMonitor;
     private final Map<String, GaValueState> states;
     private final Runnable onStateChanged;
-    private final Object fireplaceAutoLock = new Object();
+    private final ReentrantLock fireplaceAutoLock = new ReentrantLock();
     private volatile SettingsStore settingsStore;
     private volatile Consumer<String> onManualBoostOverride;
     private volatile Runnable onImmediateBroadcast;
@@ -256,9 +257,13 @@ public final class ValloxService implements AutoCloseable {
         if (store == null) {
             return;
         }
-        boolean restored = store.loadFireplaceAutoEnabled();
-        synchronized (fireplaceAutoLock) {
+        boolean restored;
+        fireplaceAutoLock.lock();
+        try {
+            restored = store.loadFireplaceAutoEnabled();
             this.fireplaceAutoEnabled = restored;
+        } finally {
+            fireplaceAutoLock.unlock();
         }
         if (!restored) {
             LOG.info("Restored Automatic Fireplace mode state: disabled");
@@ -271,13 +276,16 @@ public final class ValloxService implements AutoCloseable {
 
     public boolean setFireplaceAutoEnabled(boolean nextEnabled) {
         boolean changed;
-        synchronized (fireplaceAutoLock) {
+        fireplaceAutoLock.lock();
+        try {
+            SettingsStore store = this.settingsStore;
+            if (store != null) {
+                store.saveFireplaceAutoEnabled(nextEnabled);
+            }
             changed = this.fireplaceAutoEnabled != nextEnabled;
             this.fireplaceAutoEnabled = nextEnabled;
-        }
-        SettingsStore store = this.settingsStore;
-        if (store != null) {
-            store.saveFireplaceAutoEnabled(nextEnabled);
+        } finally {
+            fireplaceAutoLock.unlock();
         }
         if (changed) {
             LOG.info("Automatic Fireplace mode " + (nextEnabled ? "enabled" : "disabled"));
