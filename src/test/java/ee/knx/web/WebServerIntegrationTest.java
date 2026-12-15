@@ -23,29 +23,49 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WebServerIntegrationTest {
 
+    private static final class DemoServer implements AutoCloseable {
+        final SseHub sse;
+        final ApartmentController controller;
+        final WebServer server;
+        final String base;
+        final HttpClient http;
+
+        DemoServer() throws Exception {
+            AppConfig cfg = new AppConfig(
+                    "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                    "127.0.0.1", 0, 30, true
+            );
+            this.sse = new SseHub();
+            this.controller = new ApartmentController(cfg, sse);
+            this.server = new WebServer("127.0.0.1", 0, controller, sse);
+            this.controller.start();
+            this.server.start();
+            this.base = "http://127.0.0.1:" + server.port();
+            this.http = HttpClient.newHttpClient();
+        }
+
+        @Override
+        public void close() {
+            server.close();
+            controller.close();
+            sse.close();
+        }
+    }
+
     @Test
-    void servesUiAndControlsAllCapabilitiesInDemoMode() throws Exception {
-        AppConfig cfg = new AppConfig(
-                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
-                "127.0.0.1", 0, 30, true
-        );
-        try (SseHub sse = new SseHub();
-             ApartmentController controller = new ApartmentController(cfg, sse);
-             WebServer server = new WebServer("127.0.0.1", 0, controller, sse)) {
+    void servesStaticUiAssetsEtagHeadAndRejectsDirectoriesAndTraversal() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            HttpClient http = env.http;
+            String base = env.base;
 
-            controller.start();
-            server.start();
-            String base = "http://127.0.0.1:" + server.port();
-            HttpClient http = HttpClient.newHttpClient();
-
-            // 1. Static HTML, CSS, and ES modules
+            // Static HTML, CSS, and ES modules
             HttpResponse<String> htmlResp = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, htmlResp.statusCode());
             assertTrue(htmlResp.body().contains("KNX Apartment"));
             assertTrue(htmlResp.body().contains("/js/main.js"));
-            String uiHash = server.uiHash();
+            String uiHash = env.server.uiHash();
             assertNotNull(uiHash);
             assertTrue(uiHash.matches("[0-9a-f]{16}"), "Expected 16-char hex uiHash, got: " + uiHash);
             assertTrue(htmlResp.body().contains("<meta name=\"ui-version\" content=\"" + uiHash + "\">"));
@@ -88,7 +108,52 @@ class WebServerIntegrationTest {
             assertTrue(Long.parseLong(headResp.headers().firstValue("Content-Length").orElse("0")) > 0);
             assertTrue(headResp.body().isEmpty());
 
-            // 2. Initial state includes all 3 rooms, bathroom dual sensors, and all 18 GAs
+            // Room mode toggle, passive GA protection, health check, HEAD, error codes
+            HttpResponse<String> health = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, health.statusCode());
+
+            HttpResponse<String> roomMode = postJson(http, base + "/api/rooms/elutuba/mode", "{\"home\":false}");
+            assertEquals(200, roomMode.statusCode());
+            assertEquals(404, postJson(http, base + "/api/rooms/kitchen/mode", "{\"home\":true}").statusCode());
+            assertEquals(404, postJson(http, base + "/api/rooms/elutuba/bogus", "{}").statusCode());
+
+            // Passive-only Bathroom GAs reject manual bus read with 400
+            assertEquals(400, postJson(http, base + "/api/ga/read", "{\"ga\":\"5/1/5\"}").statusCode());
+            assertEquals(400, postJson(http, base + "/api/ga/read", "{\"ga\":\"5/1/1\"}").statusCode());
+            assertEquals(200, postJson(http, base + "/api/ga/read", "{}").statusCode());
+
+            assertEquals(400, postJson(http, base + "/api/timers/notanumber/enabled", "{\"enabled\":true}").statusCode());
+            assertEquals(404, getStatus(http, base + "/api/unknown"));
+            assertEquals(404, getStatus(http, base + "/missing-asset.js"));
+            assertEquals(405, postJson(http, base + "/index.html", "{}").statusCode());
+            assertEquals(200, http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/index.html"))
+                            .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+
+            // Path traversal over raw socket (HttpClient normalizes '..') returns 400
+            try (Socket sock = new Socket("127.0.0.1", env.server.port())) {
+                OutputStream os = sock.getOutputStream();
+                os.write("GET /../secret.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                String statusLine = new BufferedReader(
+                        new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)).readLine();
+                assertNotNull(statusLine);
+                assertTrue(statusLine.contains("400"), "Expected 400 Bad Request for path traversal, got: " + statusLine);
+            }
+        }
+    }
+
+    @Test
+    void controlsRoomsVentilationModesCoolingBoostAndFireplaceInDemoMode() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            HttpClient http = env.http;
+            String base = env.base;
+
+            // Initial state includes all 3 rooms, bathroom dual sensors, and all 18 GAs
             Map<String, Object> state = getJson(http, base + "/api/state");
             assertEquals("demo", state.get("mode"));
             List<Object> rooms = Json.asList(state.get("rooms"));
@@ -107,16 +172,16 @@ class WebServerIntegrationTest {
             assertNotNull(firstSample.get("elutuba"));
             assertNotNull(firstSample.get("magamistuba"));
 
-            // 3. Update bathroom setpoint -> updates setpoint + mirror 5/1/0
+            // Update bathroom setpoint -> updates setpoint + mirror 5/1/0
             HttpResponse<String> spResp = postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}");
             assertEquals(200, spResp.statusCode());
 
-            // 4. Set all to Away including ventilation
+            // Set all to Away including ventilation
             HttpResponse<String> awayResp = postJson(http, base + "/api/apartment/all-mode",
                     "{\"home\":false,\"includeVentilation\":true,\"includeComfort\":false}");
             assertEquals(200, awayResp.statusCode());
 
-            // 5. Toggle comfort mode off
+            // Toggle comfort mode off
             HttpResponse<String> comfortResp = postJson(http, base + "/api/apartment/comfort", "{\"on\":false}");
             assertEquals(200, comfortResp.statusCode());
 
@@ -131,7 +196,7 @@ class WebServerIntegrationTest {
             assertEquals(25.5, Json.asDouble(bathAfter.get("setpointMirror")), 0.01);
             assertEquals(Boolean.FALSE, bathAfter.get("home"));
 
-            // 5b. Cooling 25min: initially disabled while bathroom setpoint is 25.5 > air 23.1
+            // Cooling 25min: initially disabled while bathroom setpoint is 25.5 > air 23.1
             assertEquals(400, postJson(http, base + "/api/apartment/cooling", "{}").statusCode());
 
             // Lower all 3 room setpoints >= 1.0 °C below room temps so none heat and all qualify
@@ -175,7 +240,7 @@ class WebServerIntegrationTest {
             assertEquals(200, postJson(http, base + "/api/rooms/vannituba/setpoint", "{\"value\":25.5}").statusCode());
             assertEquals(200, postJson(http, base + "/api/apartment/ventilation", "{\"home\":false}").statusCode());
 
-            // 5c. Boost mode: enabled even while bathroom setpoint is 25.5 (heating), defaults to 25min and extends up to 59min
+            // Boost mode: enabled even while bathroom setpoint is 25.5 (heating), defaults to 25min and extends up to 59min
             HttpResponse<String> startBoost = postJson(http, base + "/api/apartment/boost", "{}");
             assertEquals(200, startBoost.statusCode());
             Map<String, Object> boostJson = Json.parseObject(startBoost.body());
@@ -202,7 +267,7 @@ class WebServerIntegrationTest {
                     Json.asObject(getJson(http, base + "/api/state").get("apartment")).get("boost"));
             assertEquals("ENABLED", afterCancelBoost.get("state"));
 
-            // 5d. Fireplace mode: enabled even while bathroom setpoint is 25.5 (heating), exposes fireplace fans
+            // Fireplace mode: enabled even while bathroom setpoint is 25.5 (heating), exposes fireplace fans
             HttpResponse<String> startFp = postJson(http, base + "/api/apartment/fireplace", "{}");
             assertEquals(200, startFp.statusCode());
             Map<String, Object> fpResp = Json.parseObject(startFp.body());
@@ -220,7 +285,7 @@ class WebServerIntegrationTest {
                     Json.asObject(getJson(http, base + "/api/state").get("apartment")).get("fireplace"));
             assertEquals("ENABLED", afterCancelFp.get("state"));
 
-            // 5d. Smart plug Fireplace API endpoints (GET & POST /api/fireplace/on, /api/fireplace/off, /api/fireplace)
+            // Smart plug Fireplace API endpoints (GET & POST /api/fireplace/on, /api/fireplace/off, /api/fireplace)
             Map<String, Object> apiFpOn = getJson(http, base + "/api/fireplace/on");
             assertEquals(Boolean.TRUE, apiFpOn.get("ok"));
             assertEquals("RUNNING", apiFpOn.get("state"));
@@ -242,14 +307,22 @@ class WebServerIntegrationTest {
             assertEquals(200, postJson(http, base + "/api/fireplace", "{\"enabled\":false}").statusCode());
             assertEquals("ENABLED", getJson(http, base + "/api/fireplace").get("state"));
 
-            // 6. Reject out-of-range setpoint (18.0..26.0) and read-only GA writes
+            // Reject out-of-range setpoint (18.0..26.0) and read-only GA writes
             HttpResponse<String> badSp = postJson(http, base + "/api/rooms/elutuba/setpoint", "{\"value\":26.5}");
             assertEquals(400, badSp.statusCode());
 
             HttpResponse<String> badRo = postJson(http, base + "/api/ga/write", "{\"ga\":\"5/1/6\",\"value\":25.0}");
             assertEquals(400, badRo.statusCode());
+        }
+    }
 
-            // 7. Timer CRUD via REST API
+    @Test
+    void managesTimersCoolingTimersAndValloxSettingsAndTimers() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            HttpClient http = env.http;
+            String base = env.base;
+
+            // Timer CRUD via REST API
             HttpResponse<String> createTimer = postJson(http, base + "/api/timers",
                     "{\"name\":\"Bath Morning\",\"dpId\":5,\"value\":24.5,\"days\":[\"mon\",\"tue\"],\"hour\":6,\"minute\":45}");
             assertEquals(201, createTimer.statusCode());
@@ -288,7 +361,7 @@ class WebServerIntegrationTest {
                     "{\"name\":\"\",\"dpId\":5,\"value\":24.5,\"days\":[\"mon\"],\"hour\":6,\"minute\":45}");
             assertEquals(400, badTimer.statusCode());
 
-            // 7b. App-managed Cooling timer CRUD via /api/cooling-timers (1..59 min)
+            // App-managed Cooling timer CRUD via /api/cooling-timers (1..59 min)
             HttpResponse<String> createCoolTimer = postJson(http, base + "/api/cooling-timers",
                     "{\"name\":\"Night Cool\",\"durationMinutes\":35,\"days\":[\"mon\",\"fri\"],\"hour\":22,\"minute\":10}");
             assertEquals(201, createCoolTimer.statusCode());
@@ -328,7 +401,7 @@ class WebServerIntegrationTest {
             assertEquals(400, postJson(http, base + "/api/cooling-timers",
                     "{\"name\":\"Sixty\",\"durationMinutes\":60,\"days\":[\"mon\"],\"hour\":12,\"minute\":0}").statusCode());
 
-            // 7c. Vallox Home/Away Target Temperature setting & app-managed timers (5..18 °C)
+            // Vallox Home/Away Target Temperature setting & app-managed timers (5..18 °C)
             HttpResponse<String> setVxTemp = postJson(http, base + "/api/vallox/target-temp", "{\"value\":17.0}");
             assertEquals(200, setVxTemp.statusCode());
             Map<String, Object> vxTempJson = Json.parseObject(setVxTemp.body());
@@ -337,7 +410,7 @@ class WebServerIntegrationTest {
             assertEquals(400, postJson(http, base + "/api/vallox/target-temp", "{\"value\":4.0}").statusCode());
             assertEquals(400, postJson(http, base + "/api/vallox/target-temp", "{\"value\":19.0}").statusCode());
 
-            // 7d. Vallox per-mode settings (Home, Away, Cooling, Fireplace)
+            // Vallox per-mode settings (Home, Away, Cooling, Fireplace)
             HttpResponse<String> editHomeMode = postJson(http, base + "/api/vallox/mode-settings",
                     "{\"mode\":\"home\",\"fanSpeedPct\":52,\"targetTempC\":17.0}");
             assertEquals(200, editHomeMode.statusCode());
@@ -415,45 +488,17 @@ class WebServerIntegrationTest {
                     HttpResponse.BodyHandlers.ofString()).statusCode());
             assertEquals(400, postJson(http, base + "/api/vallox-temp-timers",
                     "{\"name\":\"Bad Temp\",\"targetTemp\":19.0,\"days\":[\"mon\"],\"hour\":12,\"minute\":0}").statusCode());
+        }
+    }
 
-            // 8. Room mode toggle, passive GA protection, health check, HEAD, error codes
-            HttpResponse<String> health = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/health")).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, health.statusCode());
+    @Test
+    void streamsSlimStateIncrementalLogsAndSseLifecycle() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            HttpClient http = env.http;
+            String base = env.base;
+            String uiHash = env.server.uiHash();
 
-            HttpResponse<String> roomMode = postJson(http, base + "/api/rooms/elutuba/mode", "{\"home\":false}");
-            assertEquals(200, roomMode.statusCode());
-            assertEquals(404, postJson(http, base + "/api/rooms/kitchen/mode", "{\"home\":true}").statusCode());
-            assertEquals(404, postJson(http, base + "/api/rooms/elutuba/bogus", "{}").statusCode());
-
-            // Passive-only Bathroom GAs reject manual bus read with 400
-            assertEquals(400, postJson(http, base + "/api/ga/read", "{\"ga\":\"5/1/5\"}").statusCode());
-            assertEquals(400, postJson(http, base + "/api/ga/read", "{\"ga\":\"5/1/1\"}").statusCode());
-            assertEquals(200, postJson(http, base + "/api/ga/read", "{}").statusCode());
-
-            assertEquals(400, postJson(http, base + "/api/timers/notanumber/enabled", "{\"enabled\":true}").statusCode());
-            assertEquals(404, getStatus(http, base + "/api/unknown"));
-            assertEquals(404, getStatus(http, base + "/missing-asset.js"));
-            assertEquals(405, postJson(http, base + "/index.html", "{}").statusCode());
-            assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/index.html"))
-                            .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
-                    HttpResponse.BodyHandlers.discarding()).statusCode());
-
-            // 9. Path traversal over raw socket (HttpClient normalizes '..') returns 400
-            try (Socket sock = new Socket("127.0.0.1", server.port())) {
-                OutputStream os = sock.getOutputStream();
-                os.write("GET /../secret.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-                        .getBytes(StandardCharsets.UTF_8));
-                os.flush();
-                String statusLine = new BufferedReader(
-                        new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)).readLine();
-                assertNotNull(statusLine);
-                assertTrue(statusLine.contains("400"), "Expected 400 Bad Request for path traversal, got: " + statusLine);
-            }
-
-            // 10. Slim state & on-demand incremental /api/logs endpoint
+            // Slim state & on-demand incremental /api/logs endpoint
             Map<String, Object> slimState = getJson(http, base + "/api/state?slim=1");
             assertNotNull(slimState.get("rooms"));
             assertNotNull(slimState.get("roomTempLog"));
@@ -484,7 +529,7 @@ class WebServerIntegrationTest {
             assertTrue(deltaTgs.size() >= 1);
             assertTrue(((Number) deltaLogs.get("tgSeq")).longValue() > tgSeq);
 
-            // 11. SSE stream delivers slim initial state event (no logs arrays) and /api/events/close releases client immediately
+            // SSE stream delivers slim initial state event (no logs arrays) and /api/events/close releases client immediately
             HttpResponse<java.io.InputStream> sseResp = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/events?cid=tab-test-1"))
                             .timeout(Duration.ofSeconds(3))
@@ -526,10 +571,18 @@ class WebServerIntegrationTest {
                 HttpResponse<String> closeResp = postJson(http, base + "/api/events/close?cid=tab-test-1", "");
                 assertEquals(200, closeResp.statusCode());
                 assertEquals(Boolean.TRUE, Json.parseObject(closeResp.body()).get("closed"));
-                assertEquals(0, sse.clientCount());
+                assertEquals(0, env.sse.clientCount());
             }
+        }
+    }
 
-            // 12. Automatic CO2 mode control toggle API
+    @Test
+    void controlsAutomaticCo2AndFireplaceAutoModeToggles() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            HttpClient http = env.http;
+            String base = env.base;
+
+            // Automatic CO2 mode control toggle API
             HttpResponse<String> badAutoResp = postJson(http, base + "/api/apartment/co2-auto", "{}");
             assertEquals(400, badAutoResp.statusCode());
 
@@ -551,7 +604,7 @@ class WebServerIntegrationTest {
             assertEquals(200, disableAutoResp.statusCode());
             assertEquals(Boolean.FALSE, Json.parseObject(disableAutoResp.body()).get("enabled"));
 
-            // 13. Automatic Fireplace mode toggle API and gating of /api/fireplace/* commands
+            // Automatic Fireplace mode toggle API and gating of /api/fireplace/* commands
             assertEquals(400, postJson(http, base + "/api/apartment/fireplace-auto", "{}").statusCode());
 
             // Defaults to enabled in state snapshot

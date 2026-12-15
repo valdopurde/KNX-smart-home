@@ -476,7 +476,7 @@ class ApartmentControllerTest {
     }
 
     @Test
-    void demoModeEntersVentilationHeatingAfterFireplaceDelayAndCancelsOnExit() throws Exception {
+    void demoModeEntersVentilationHeatingAfterUiFireplaceDelay() throws Exception {
         assertEquals(10L, DemoFireplaceHeater.DEFAULT_DELAY_SECONDS);
 
         AppConfig cfg = new AppConfig(
@@ -492,7 +492,7 @@ class ApartmentControllerTest {
             // Initially idle (not heating)
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
 
-            // 1. Switch to Fireplace via UI -> initially not heating, then enters heating after delay
+            // Switch to Fireplace via UI -> initially not heating, then enters heating after delay
             ctrl.valloxService().startFireplace();
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
 
@@ -512,19 +512,45 @@ class ApartmentControllerTest {
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
             assertEquals(Boolean.FALSE, Json.asObject(
                     Json.asObject(ctrl.snapshot().get("connections")).get("vallox")).get("heaterOn"));
+        }
+    }
 
-            // 2. Cancelling Fireplace before the delay expires prevents heating from activating
+    @Test
+    void demoModeCancelledFireplaceBeforeDelayDoesNotActivateHeating() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
+
             ctrl.setDemoFireplaceHeatingDelayMs(150L);
+            ctrl.start();
+
+            // Cancelling Fireplace before the delay expires prevents heating from activating
             ctrl.valloxService().startFireplace();
             ctrl.writeRouter().setVentilation(false);
             Thread.sleep(250);
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"),
                     "Cancelled Fireplace session must not turn on heating after delay");
+        }
+    }
 
-            // 3. API Fireplace trigger (/api/fireplace/on) also activates heating after delay and /api/fireplace/off clears it
+    @Test
+    void demoModeEntersVentilationHeatingAfterApiFireplaceDelay() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(cfg, sse)) {
+
             ctrl.setDemoFireplaceHeatingDelayMs(60L);
+            ctrl.start();
+
+            // API Fireplace trigger (/api/fireplace/on) activates heating after delay and /api/fireplace/off clears it
             ctrl.valloxService().handleFireplaceApiCommand(true);
-            deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
             while (!Boolean.TRUE.equals(Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"))
                     && System.nanoTime() < deadline) {
                 Thread.sleep(15);
