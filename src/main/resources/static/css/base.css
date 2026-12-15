@@ -572,6 +572,30 @@ body {
   opacity: 0.9;
 }
 
+@media (max-width: 640px) {
+  .tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 4px;
+    margin-bottom: 14px;
+  }
+
+  .tab {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 7px 4px;
+    font-size: 0.68rem;
+    letter-spacing: 0.02em;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .tab::before,
+  .tab::after {
+    content: none;
+  }
+}
+
 .tab-panel {
   display: none;
 }
