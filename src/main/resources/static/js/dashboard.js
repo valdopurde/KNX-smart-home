@@ -287,6 +287,15 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
   }
 }
 
+export function calcVentFanLevel(fanSpeedPct, valloxOnline = true) {
+  if (!valloxOnline || typeof fanSpeedPct !== "number" || !Number.isFinite(fanSpeedPct)) {
+    return 0;
+  }
+  if (fanSpeedPct < 40) return 1;
+  if (fanSpeedPct <= 55) return 2;
+  return 3;
+}
+
 export function calcSegmentFillCount(value, min = TEMP_MIN, max = TEMP_MAX, count = SEG_METER_COUNT) {
   if (typeof value !== "number" || !Number.isFinite(value) || max <= min || count <= 0) return 0;
   return Math.max(0, Math.min(count, Math.round(((value - min) / (max - min)) * count)));
@@ -323,6 +332,24 @@ export function renderApartment(apt, vallox, mode, co2) {
   const valloxOnline = isValloxConnected(apt, resolvedVallox);
   renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline);
 
+  const fanEl = $("vent-stat-fan");
+  if (fanEl) {
+    const fanPct = resolvedVallox?.fanSpeedPct;
+    const fanLevel = calcVentFanLevel(fanPct, valloxOnline);
+    fanEl.setAttribute("data-level", String(fanLevel));
+    const icons = fanEl.children || [];
+    for (let i = 0; i < icons.length; i++) {
+      icons[i].classList.toggle("is-active", i < fanLevel);
+    }
+    if (fanLevel > 0) {
+      const pctLabel = `Fan: ${Math.round(fanPct)}%`;
+      fanEl.setAttribute("data-tooltip", pctLabel);
+      fanEl.setAttribute("aria-label", pctLabel);
+    } else {
+      fanEl.removeAttribute("data-tooltip");
+      fanEl.setAttribute("aria-label", "Fan: —");
+    }
+  }
   const outEl = $("vent-stat-out");
   if (outEl) {
     const outTemp = resolvedVallox?.outdoorAirTempC;

@@ -118,7 +118,7 @@
 .vent-head-info {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 6px 14px;
   min-width: 0;
 }
@@ -126,7 +126,7 @@
 .vent-telemetry {
   display: inline-flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 4px 12px;
   font-size: 0.76rem;
   font-weight: 400;
@@ -136,6 +136,25 @@
 
 .vent-stat {
   color: var(--text-muted);
+}
+
+.vent-fan-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vent-fan-icon {
+  display: block;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.22;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.vent-fan-icon.is-active {
+  color: var(--text);
+  opacity: 1;
 }
 
 .vent-stat-co2.is-live {

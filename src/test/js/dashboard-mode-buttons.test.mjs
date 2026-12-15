@@ -98,6 +98,12 @@ function createFakeEl(tagName = "div") {
   return el;
 }
 
+function createFakeFanMeter() {
+  const el = createFakeEl("span");
+  el.children = Array.from({ length: 3 }, () => createFakeEl("svg"));
+  return el;
+}
+
 const byId = new Map([
   ["app-title", createFakeEl("h1")],
   ["home-alert-banners", createFakeEl("div")],
@@ -109,6 +115,7 @@ const byId = new Map([
   ["tab-dashboard", createFakeEl("section")],
   ["tab-baos", createFakeEl("section")],
   ["vent-card", createFakeEl("div")],
+  ["vent-stat-fan", createFakeFanMeter()],
   ["vent-stat-out", createFakeEl("span")],
   ["vent-stat-sup", createFakeEl("span")],
   ["vent-stat-co2", createFakeEl("span")],
@@ -167,7 +174,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { calcSegmentFillCount, formatValloxBanners, initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
@@ -508,19 +515,34 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(offlineBanner.showContainer, false);
   });
 
-  it("renders VALLOX_096_MV live telemetry (OUT, SUP, CO2) and BMS post-heater state labels", () => {
+  it("renders VALLOX_096_MV live telemetry (3-slot fan meter, OUT, SUP, CO2) and BMS post-heater state labels", () => {
+    assert.equal(calcVentFanLevel(0, true), 1);
+    assert.equal(calcVentFanLevel(39.9, true), 1);
+    assert.equal(calcVentFanLevel(40, true), 2);
+    assert.equal(calcVentFanLevel(55, true), 2);
+    assert.equal(calcVentFanLevel(55.1, true), 3);
+    assert.equal(calcVentFanLevel(80, true), 3);
+    assert.equal(calcVentFanLevel(45, false), 0);
+    assert.equal(calcVentFanLevel(null, true), 0);
+
+    const fanEl = byId.get("vent-stat-fan");
     const outEl = byId.get("vent-stat-out");
     const supEl = byId.get("vent-stat-sup");
     const co2El = byId.get("vent-stat-co2");
     const heatPill = byId.get("vent-heating-pill");
+    const activeFanFlags = () => fanEl.children.map((icon) => icon.classList.contains("is-active"));
 
     currentState.apartment.ventilationHeating = true;
     renderApartment(
       currentState.apartment,
-      { connected: true, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
+      { connected: true, fanSpeedPct: 35, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
       "live",
       { co2Ppm: 618.4 }
     );
+    assert.equal(fanEl.getAttribute("data-level"), "1");
+    assert.deepEqual(activeFanFlags(), [true, false, false]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 35%");
+    assert.equal(fanEl.getAttribute("aria-label"), "Fan: 35%");
     assert.equal(outEl.textContent, "OUT:11.5°C");
     assert.equal(supEl.textContent, "SUP:19.4°C");
     assert.equal(co2El.textContent, "CO2:618PPM");
@@ -528,13 +550,37 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(heatPill.textContent, "HEATER: ON");
     assert.equal(heatPill.className, "pill pill-heat");
 
+    renderApartment(
+      currentState.apartment,
+      { connected: true, fanSpeedPct: 55, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
+      "live",
+      { co2Ppm: 618.4 }
+    );
+    assert.equal(fanEl.getAttribute("data-level"), "2");
+    assert.deepEqual(activeFanFlags(), [true, true, false]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 55%");
+
+    renderApartment(
+      currentState.apartment,
+      { connected: true, fanSpeedPct: 72, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
+      "live",
+      { co2Ppm: 618.4 }
+    );
+    assert.equal(fanEl.getAttribute("data-level"), "3");
+    assert.deepEqual(activeFanFlags(), [true, true, true]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 72%");
+
     currentState.apartment.ventilationHeating = false;
     renderApartment(
       currentState.apartment,
-      { connected: false, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
+      { connected: false, fanSpeedPct: 45, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
       "live",
       { co2Ppm: null }
     );
+    assert.equal(fanEl.getAttribute("data-level"), "0");
+    assert.deepEqual(activeFanFlags(), [false, false, false]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), null);
+    assert.equal(fanEl.getAttribute("aria-label"), "Fan: —");
     assert.equal(outEl.textContent, "OUT:—");
     assert.equal(supEl.textContent, "SUP:—");
     assert.equal(co2El.textContent, "CO2:—");
@@ -544,6 +590,8 @@ describe("Home view Home and Away buttons", () => {
 
     currentState.apartment.ventilationHeating = null;
     renderApartment(currentState.apartment, { connected: true }, "live", { co2Ppm: null });
+    assert.equal(fanEl.getAttribute("data-level"), "0");
+    assert.deepEqual(activeFanFlags(), [false, false, false]);
     assert.equal(heatPill.textContent, "HEATER: —");
     assert.equal(heatPill.className, "pill pill-muted");
   });
