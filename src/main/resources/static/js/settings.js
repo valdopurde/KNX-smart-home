@@ -122,15 +122,6 @@ function formatLiveFieldVal(field, vallox) {
   return formatFieldVal(field, vals[0]);
 }
 
-function formatPillFieldVal(field, vallox) {
-  const vals = getLiveNumericValues(field, vallox);
-  if (!vals.length) return null;
-  if (vals.length === 2 && Math.round(vals[0]) !== Math.round(vals[1])) {
-    return `${Math.round(vals[0])}/${Math.round(vals[1])}%`;
-  }
-  return field.decimals ? `${vals[0].toFixed(1)}°` : `${Math.round(vals[0])}%`;
-}
-
 function fieldDiffersFromLive(field, draftVal, vallox) {
   if (typeof draftVal !== "number") return false;
   const vals = getLiveNumericValues(field, vallox);
@@ -191,7 +182,6 @@ function buildCards() {
           <div class="card-label">${escapeHtml(def.title)}</div>
           ${subtitleHtml}
         </div>
-        <span class="pill pill-muted" data-pill="${def.id}">—</span>
       </div>
       <div class="settings-field-list">
         ${fieldsHtml}
@@ -292,17 +282,6 @@ function updateModeCard(def, vallox) {
 
   const st = modeState.get(def.id);
   const connected = Boolean(vallox.connected);
-  const pill = card.querySelector(`[data-pill="${def.id}"]`);
-
-  if (!connected) {
-    setPill(pill, "pill-err", "Offline");
-  } else {
-    const summaryParts = def.fields
-      .map((f) => formatPillFieldVal(f, vallox))
-      .filter(Boolean);
-    setPill(pill, summaryParts.length ? "pill-ok" : "pill-muted",
-      summaryParts.length ? summaryParts.join(" · ") : "—");
-  }
 
   for (const f of def.fields) {
     const liveVal = getLiveCanonicalVal(f, vallox);
