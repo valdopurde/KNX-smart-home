@@ -248,29 +248,52 @@ final class FireplaceMonitorService {
     ValloxService.FireplaceStatus startFireplaceFromApi() throws IOException {
         gateway.inLockVoid(() -> {
             ValloxProtocol.ValloxData data = gateway.ensureDataLocked();
-            gateway.capturePreviousProfileIfIdleLocked(data);
-            Map<Integer, Integer> writes = new LinkedHashMap<>();
-            if (data.extraTimerMinutes() > 0) {
-                writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
-            }
-            if (data.isBoostActive()) {
-                writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
-            }
-            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, ValloxService.API_FIREPLACE_DURATION_MINUTES);
-            gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
-                    "API: Start Fireplace %dmin (sup=%d%%, ext=%d%%, 1m plug poll)",
-                    ValloxService.API_FIREPLACE_DURATION_MINUTES,
-                    data.fireplaceSupplyFanPct(),
-                    data.fireplaceExtractFanPct()));
-            synchronized (plugLock) {
-                PlugSnapshot cur = this.plugSnapshot;
-                this.plugSnapshot = new PlugSnapshot(smartPlugClient != null, cur.watts(), cur.pollAt(), null);
-                this.consecutivePlugFailures = 0;
-                startPlugPollingLocked();
-            }
+            executeStartFireplaceFromApiLocked(data);
         });
         onStateChanged.run();
         return evaluate();
+    }
+
+    ValloxService.FireplaceApiOutcome startFireplaceFromApiWithOutdoorGuard() throws IOException {
+        String blockReason = gateway.inLock(() -> {
+            ValloxProtocol.ValloxData data = gateway.ensureDataLocked();
+            String reason = ValloxEvaluator.checkFireplaceApiOutdoorTemp(data);
+            if (reason != null) {
+                return reason;
+            }
+            executeStartFireplaceFromApiLocked(data);
+            return null;
+        });
+        if (blockReason != null) {
+            LOG.info("Ignored API Fireplace ON command: " + blockReason);
+            gateway.recordEvent("RX", "API_IGNORED", "Fireplace ON", blockReason);
+            return new ValloxService.FireplaceApiOutcome(evaluate(), false, blockReason);
+        }
+        onStateChanged.run();
+        return new ValloxService.FireplaceApiOutcome(evaluate(), true, null);
+    }
+
+    private void executeStartFireplaceFromApiLocked(ValloxProtocol.ValloxData data) throws IOException {
+        gateway.capturePreviousProfileIfIdleLocked(data);
+        Map<Integer, Integer> writes = new LinkedHashMap<>();
+        if (data.extraTimerMinutes() > 0) {
+            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+        }
+        if (data.isBoostActive()) {
+            writes.put(ValloxProtocol.A_CYC_BOOST_TIMER, 0);
+        }
+        writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, ValloxService.API_FIREPLACE_DURATION_MINUTES);
+        gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
+                "API: Start Fireplace %dmin (sup=%d%%, ext=%d%%, 1m plug poll)",
+                ValloxService.API_FIREPLACE_DURATION_MINUTES,
+                data.fireplaceSupplyFanPct(),
+                data.fireplaceExtractFanPct()));
+        synchronized (plugLock) {
+            PlugSnapshot cur = this.plugSnapshot;
+            this.plugSnapshot = new PlugSnapshot(smartPlugClient != null, cur.watts(), cur.pollAt(), null);
+            this.consecutivePlugFailures = 0;
+            startPlugPollingLocked();
+        }
     }
 
     ValloxService.FireplaceStatus stopFireplaceFromApi() throws IOException {

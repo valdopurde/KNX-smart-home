@@ -89,21 +89,12 @@ final class ValloxRoutes {
     private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
         if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
             ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(true);
-            Map<String, Object> resp = Json.toMap(outcome.status());
-            if (outcome.accepted()) {
-                resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
-            }
-            resp.put("accepted", outcome.accepted());
-            resp.put("ignored", !outcome.accepted());
-            HttpIO.sendOk(ex, 200, resp);
+            sendFireplaceApiOutcome(ex, outcome, true);
             return true;
         }
         if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
             ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(false);
-            Map<String, Object> resp = Json.toMap(outcome.status());
-            resp.put("accepted", outcome.accepted());
-            resp.put("ignored", !outcome.accepted());
-            HttpIO.sendOk(ex, 200, resp);
+            sendFireplaceApiOutcome(ex, outcome, false);
             return true;
         }
         if ("/api/fireplace".equals(path) && "GET".equals(method)) {
@@ -123,16 +114,25 @@ final class ValloxRoutes {
                 return true;
             }
             ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(enabled);
-            Map<String, Object> resp = Json.toMap(outcome.status());
-            if (enabled && outcome.accepted()) {
-                resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
-            }
-            resp.put("accepted", outcome.accepted());
-            resp.put("ignored", !outcome.accepted());
-            HttpIO.sendOk(ex, 200, resp);
+            sendFireplaceApiOutcome(ex, outcome, enabled);
             return true;
         }
         return false;
+    }
+
+    private static void sendFireplaceApiOutcome(
+            HttpExchange ex, ValloxService.FireplaceApiOutcome outcome, boolean isOnCommand
+    ) throws IOException {
+        Map<String, Object> resp = Json.toMap(outcome.status());
+        if (isOnCommand && outcome.accepted()) {
+            resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
+        }
+        resp.put("accepted", outcome.accepted());
+        resp.put("ignored", !outcome.accepted());
+        if (outcome.reason() != null) {
+            resp.put("reason", outcome.reason());
+        }
+        HttpIO.sendOk(ex, 200, resp);
     }
 
     private boolean handleValloxSettingsRoute(HttpExchange ex, String method, String path) throws IOException {

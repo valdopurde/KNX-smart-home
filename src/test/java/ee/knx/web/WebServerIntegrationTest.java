@@ -620,6 +620,66 @@ class WebServerIntegrationTest {
         }
     }
 
+    @Test
+    void fireplaceApiOnEnforcesOutdoorTemperatureAboveZeroGuardOverHttp() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        vallox.setOutdoorAirTempC(-1.5);
+
+        try (SseHub sse = new SseHub();
+             ApartmentController controller = ApartmentController.builder(cfg, sse)
+                     .valloxClient(vallox)
+                     .build();
+             WebServer server = new WebServer("127.0.0.1", 0, controller, sse)) {
+
+            controller.start();
+            server.start();
+            String base = "http://127.0.0.1:" + server.port();
+            HttpClient http = HttpClient.newHttpClient();
+
+            // Automatic Fireplace mode is ON, outdoor temp = -1.5 °C -> GET /api/fireplace/on ignored
+            Map<String, Object> coldGetOn = getJson(http, base + "/api/fireplace/on");
+            assertEquals(Boolean.TRUE, coldGetOn.get("ok"));
+            assertEquals(Boolean.FALSE, coldGetOn.get("accepted"));
+            assertEquals(Boolean.TRUE, coldGetOn.get("ignored"));
+            assertEquals(Boolean.FALSE, coldGetOn.get("fireplaceActive"));
+            assertFalse(coldGetOn.containsKey("durationMinutes"));
+            assertTrue(String.valueOf(coldGetOn.get("reason")).contains("-1.5 °C"));
+
+            // POST /api/fireplace {"enabled": true} at 0.0 °C -> ignored
+            vallox.setOutdoorAirTempC(0.0);
+            controller.valloxService().pollQuietly();
+            HttpResponse<String> zeroPostOnResp = postJson(http, base + "/api/fireplace", "{\"enabled\":true}");
+            assertEquals(200, zeroPostOnResp.statusCode());
+            Map<String, Object> zeroPostOn = Json.parseObject(zeroPostOnResp.body());
+            assertEquals(Boolean.FALSE, zeroPostOn.get("accepted"));
+            assertEquals(Boolean.TRUE, zeroPostOn.get("ignored"));
+            assertEquals(Boolean.FALSE, zeroPostOn.get("fireplaceActive"));
+            assertTrue(String.valueOf(zeroPostOn.get("reason")).contains("0.0 °C"));
+
+            // Above 0 °C (0.1 °C) -> accepted
+            vallox.setOutdoorAirTempC(0.1);
+            controller.valloxService().pollQuietly();
+            Map<String, Object> warmGetOn = getJson(http, base + "/api/fireplace/on");
+            assertEquals(Boolean.TRUE, warmGetOn.get("accepted"));
+            assertEquals(Boolean.FALSE, warmGetOn.get("ignored"));
+            assertEquals(Boolean.TRUE, warmGetOn.get("fireplaceActive"));
+            assertEquals(59, Json.asInt(warmGetOn.get("durationMinutes")));
+            assertFalse(warmGetOn.containsKey("reason"));
+
+            // Temp drops to -3.0 °C while active -> GET /api/fireplace/off is STILL accepted
+            vallox.setOutdoorAirTempC(-3.0);
+            controller.valloxService().pollQuietly();
+            Map<String, Object> coldGetOff = getJson(http, base + "/api/fireplace/off");
+            assertEquals(Boolean.TRUE, coldGetOff.get("accepted"));
+            assertEquals(Boolean.FALSE, coldGetOff.get("ignored"));
+            assertEquals(Boolean.FALSE, coldGetOff.get("fireplaceActive"));
+        }
+    }
+
     private static int getStatus(HttpClient http, String url) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
                 HttpResponse.BodyHandlers.discarding()).statusCode();

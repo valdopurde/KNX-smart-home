@@ -541,4 +541,83 @@ class FireplaceMonitorTest {
             assertFalse(svc.isFireplaceActive());
         }
     }
+
+    @Test
+    void automaticFireplaceApiOnRequiresOutdoorTempAboveZeroWhileApiOffStillWorks() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient vallox = new DemoValloxClient("192.168.0.193", 80);
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://192.168.0.190");
+        plug.setPowerWatts(160.0);
+
+        try (ValloxService svc = new ValloxService(vallox, plug, states, Map.of(), () -> {})) {
+            assertTrue(svc.isFireplaceAutoEnabled());
+
+            // 1. Even before initial pollQuietly(), API ON refreshes Vallox data and rejects <= 0.0 °C
+            vallox.setOutdoorAirTempC(-2.5);
+            ValloxService.FireplaceApiOutcome coldBeforePoll = svc.handleFireplaceApiCommand(true);
+            assertFalse(coldBeforePoll.accepted(), "API ON must be ignored at -2.5 °C");
+            assertNotNull(coldBeforePoll.reason());
+            assertTrue(coldBeforePoll.reason().contains("-2.5 °C"));
+            assertTrue(coldBeforePoll.reason().contains("> 0.0 °C"));
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive(), "Ignored API ON must not start Shelly plug polling");
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+
+            // 2. Exact boundary 0.0 °C (not strictly above 0) -> ignored
+            vallox.setOutdoorAirTempC(0.0);
+            svc.pollQuietly();
+            ValloxService.FireplaceApiOutcome atZero = svc.handleFireplaceApiCommand(true);
+            assertFalse(atZero.accepted(), "API ON must be ignored at exactly 0.0 °C");
+            assertTrue(atZero.reason().contains("0.0 °C"));
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
+
+            // Negative zero edge case -> ignored cleanly without '-0.0 °C'
+            vallox.setOutdoorAirTempC(-0.0);
+            svc.pollQuietly();
+            ValloxService.FireplaceApiOutcome atNegZero = svc.handleFireplaceApiCommand(true);
+            assertFalse(atNegZero.accepted());
+            assertFalse(atNegZero.reason().contains("-0.0"));
+
+            // 3. Manual UI Fireplace still works at <= 0 °C, and API ON while manual runs must not extend to 59 min
+            vallox.setOutdoorAirTempC(-5.0);
+            svc.pollQuietly();
+            ValloxService.FireplaceStatus manualStarted = svc.startFireplace();
+            assertTrue(manualStarted.isActive());
+            assertEquals(15, manualStarted.remainingMinutes());
+
+            ValloxService.FireplaceApiOutcome coldApiOnWhileManual = svc.handleFireplaceApiCommand(true);
+            assertFalse(coldApiOnWhileManual.accepted());
+            assertTrue(coldApiOnWhileManual.status().isActive());
+            assertEquals(15, vallox.readTables().fireplaceTimerMinutes(),
+                    "Ignored API ON must not overwrite active manual Fireplace timer");
+
+            // 4. API OFF is STILL accepted when outdoor temp <= 0 °C (safety stop always allowed when auto is ON)
+            ValloxService.FireplaceApiOutcome coldApiOff = svc.handleFireplaceApiCommand(false);
+            assertTrue(coldApiOff.accepted(), "API OFF must still be accepted when outdoor temp <= 0 °C");
+            assertNull(coldApiOff.reason());
+            assertFalse(coldApiOff.status().isActive());
+            assertFalse(svc.isFireplaceActive());
+            assertFalse(svc.isPlugPollingActive());
+            assertEquals(0, vallox.readTables().fireplaceTimerMinutes());
+
+            // 5. Just above 0 °C (0.1 °C) -> accepted!
+            vallox.setOutdoorAirTempC(0.1);
+            svc.pollQuietly();
+            ValloxService.FireplaceApiOutcome aboveZero = svc.handleFireplaceApiCommand(true);
+            assertTrue(aboveZero.accepted(), "API ON must be accepted at 0.1 °C (> 0 °C)");
+            assertNull(aboveZero.reason());
+            assertTrue(aboveZero.status().isActive());
+            assertEquals(59, aboveZero.status().remainingMinutes());
+            assertTrue(svc.isFireplaceActive());
+            assertTrue(svc.isPlugPollingActive());
+
+            // Verify API_IGNORED events were recorded in ValloxEventLog
+            boolean hasTempIgnoredEvent = svc.eventLog().recentMaps().stream()
+                    .anyMatch(e -> "API_IGNORED".equals(e.get("command"))
+                            && "Fireplace ON".equals(e.get("summary"))
+                            && String.valueOf(e.get("details")).contains("> 0.0 °C"));
+            assertTrue(hasTempIgnoredEvent, "Expected API_IGNORED event for outdoor temperature guard");
+        }
+    }
 }

@@ -281,6 +281,19 @@ final class ValloxEvaluator {
                 "Fireplace", null, lastPlugWatts, lastPlugPollAt, lastPlugError);
     }
 
+    static String checkFireplaceApiOutdoorTemp(ValloxProtocol.ValloxData data) {
+        if (data == null || !Double.isFinite(data.outdoorAirTempC())) {
+            return "Outdoor temperature data is missing";
+        }
+        double outdoorTempC = data.outdoorAirTempC() == 0.0 ? 0.0 : data.outdoorAirTempC();
+        if (outdoorTempC <= ValloxService.FIREPLACE_API_MIN_OUTDOOR_TEMP_C + EPSILON) {
+            return String.format(Locale.ROOT,
+                    "Outdoor temp (%.1f °C) must be > %.1f °C",
+                    outdoorTempC, ValloxService.FIREPLACE_API_MIN_OUTDOOR_TEMP_C);
+        }
+        return null;
+    }
+
     static int resolveFireplaceDuration(ValloxProtocol.ValloxData data) {
         if (data != null && data.fireplaceTimeMinutes() > 0 && data.fireplaceTimeMinutes() <= 480) {
             return data.fireplaceTimeMinutes();

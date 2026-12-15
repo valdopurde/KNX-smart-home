@@ -48,6 +48,7 @@ public final class ValloxService implements AutoCloseable {
     public static final int SMART_PLUG_MAX_CONSECUTIVE_FAILURES = 2;
     public static final double MIN_TEMP_ABOVE_SETPOINT_C = 1.0;
     public static final double MIN_OUTDOOR_TEMP_C = 1.5;
+    public static final double FIREPLACE_API_MIN_OUTDOOR_TEMP_C = 0.0;
     public static final long COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS = 45L;
 
     public static final String STATE_DISABLED = "DISABLED";
@@ -96,7 +97,11 @@ public final class ValloxService implements AutoCloseable {
 
     public record TimerTriggerOutcome(boolean started, String message) {}
 
-    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {}
+    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted, String reason) {
+        public FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {
+            this(status, accepted, null);
+        }
+    }
 
     public record AutoCo2Outcome(boolean changed, String logMessage) {
         public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
@@ -297,14 +302,21 @@ public final class ValloxService implements AutoCloseable {
     public FireplaceApiOutcome handleFireplaceApiCommand(boolean enable) throws IOException {
         if (!isFireplaceAutoEnabled()) {
             String cmd = enable ? "ON" : "OFF";
-            LOG.info("Ignored API Fireplace " + cmd + " command because Automatic Fireplace mode is disabled");
-            gateway.eventLog().record("RX", "API_IGNORED", "Fireplace " + cmd,
-                    "Automatic Fireplace mode is disabled");
-            return new FireplaceApiOutcome(evaluateFireplace(), false);
+            String reason = "Automatic Fireplace mode is disabled";
+            LOG.info("Ignored API Fireplace " + cmd + " command because " + reason);
+            gateway.eventLog().record("RX", "API_IGNORED", "Fireplace " + cmd, reason);
+            return new FireplaceApiOutcome(evaluateFireplace(), false, reason);
         }
-        FireplaceStatus st = enable ? startFireplaceFromApi() : stopFireplaceFromApi();
+        if (enable) {
+            FireplaceApiOutcome outcome = fireplaceMonitor.startFireplaceFromApiWithOutdoorGuard();
+            if (outcome.accepted()) {
+                notifyImmediate();
+            }
+            return outcome;
+        }
+        FireplaceStatus st = stopFireplaceFromApi();
         notifyImmediate();
-        return new FireplaceApiOutcome(st, true);
+        return new FireplaceApiOutcome(st, true, null);
     }
 
     public CoolingStatus startCooling() throws IOException {
