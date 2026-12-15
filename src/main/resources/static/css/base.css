@@ -242,6 +242,11 @@ body {
   margin-top: 1px;
 }
 
+.subtitle-sep {
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .status-strip {
   display: flex;
   flex-wrap: wrap;
