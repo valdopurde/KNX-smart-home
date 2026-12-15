@@ -641,12 +641,11 @@ function updateRoomCard(card, room) {
     const hasFloor = typeof room.floorTemp === "number" && Number.isFinite(room.floorTemp);
     const airDisplay = hasAir ? Number(room.airTemp.toFixed(1)) : null;
     const floorDisplay = hasFloor ? Number(room.floorTemp.toFixed(1)) : null;
-    const showFloor = hasFloor && (!hasAir || room.floorTemp > room.airTemp);
-    const airMuted = hasFloor && (!hasAir || airDisplay < floorDisplay);
+    const floorPrimary = hasFloor && (!hasAir || floorDisplay > airDisplay);
     const floorMuted = hasAir && (!hasFloor || floorDisplay < airDisplay);
-    card.querySelector(".temps-row")?.classList.toggle("mobile-show-floor", showFloor);
-    card.querySelector(".room-climate")?.classList.toggle("mobile-show-floor", showFloor);
-    card.querySelector(".air-box")?.classList.toggle("is-muted", airMuted);
+    card.querySelector(".temps-row")?.classList.toggle("floor-primary", floorPrimary);
+    card.querySelector(".room-climate")?.classList.toggle("floor-primary", floorPrimary);
+    card.querySelector(".air-box")?.classList.toggle("is-muted", floorPrimary);
     card.querySelector(".floor-box")?.classList.toggle("is-muted", floorMuted);
   }
 

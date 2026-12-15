@@ -393,6 +393,10 @@
   padding: 10px 12px;
 }
 
+.temps-row.dual.floor-primary {
+  flex-direction: row-reverse;
+}
+
 .temp-box {
   background: transparent;
   border: none;
@@ -406,8 +410,13 @@
   opacity: 0.62;
 }
 
-.temp-box.floor-box {
+.temp-box.floor-box,
+.temps-row.dual.floor-primary .temp-box.air-box {
   text-align: right;
+}
+
+.temps-row.dual.floor-primary .temp-box.floor-box {
+  text-align: left;
 }
 
 .temp-label {
@@ -421,8 +430,13 @@
   letter-spacing: 0.07em;
 }
 
-.floor-box .temp-label {
+.floor-box .temp-label,
+.temps-row.dual.floor-primary .air-box .temp-label {
   justify-content: flex-end;
+}
+
+.temps-row.dual.floor-primary .floor-box .temp-label {
+  justify-content: flex-start;
 }
 
 .temp-val {
@@ -1018,10 +1032,13 @@
     padding: 0 12px 0 0;
     gap: 0;
   }
-  .temps-row.dual:not(.mobile-show-floor) .floor-box {
+  .temps-row.dual.floor-primary {
+    flex-direction: row;
+  }
+  .temps-row.dual:not(.floor-primary) .floor-box {
     display: none;
   }
-  .temps-row.dual.mobile-show-floor .air-box {
+  .temps-row.dual.floor-primary .air-box {
     display: none;
   }
   .room-climate .temp-box.floor-box {
