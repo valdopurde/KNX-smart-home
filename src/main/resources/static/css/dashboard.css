@@ -176,7 +176,7 @@
 }
 
 .segmented.segmented-5 {
-  grid-template-columns: 0.75fr 0.75fr 1.25fr 1.25fr 0.95fr;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .seg-btn {
