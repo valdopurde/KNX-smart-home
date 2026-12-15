@@ -186,7 +186,7 @@
   padding: 8px 10px;
   border-radius: 0;
   font-size: 0.76rem;
-  font-weight: 700;
+  font-weight: 400;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   cursor: pointer;
@@ -391,7 +391,7 @@
   align-items: center;
   justify-content: space-between;
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
@@ -518,7 +518,7 @@
   padding: 8px 4px;
   border-radius: 0;
   font-size: 0.74rem;
-  font-weight: 700;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   display: inline-flex;
