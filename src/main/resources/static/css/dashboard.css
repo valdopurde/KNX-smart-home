@@ -399,7 +399,6 @@
 
 .floor-box .temp-label {
   justify-content: flex-end;
-  color: var(--heat);
 }
 
 .temp-val {
@@ -410,10 +409,6 @@
   letter-spacing: -0.02em;
   line-height: 1.1;
   white-space: nowrap;
-}
-
-.floor-box .temp-val {
-  color: var(--heat);
 }
 
 .temp-val .unit {
@@ -991,9 +986,6 @@
     padding: 8px 10px;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
-  }
-  .room-climate.mobile-show-floor {
-    border-color: var(--heat-border);
   }
   .room-climate .temps-row {
     background: transparent;
