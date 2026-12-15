@@ -129,6 +129,8 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
                 <configuration>
+                    <forkCount>0</forkCount>
+                    <argLine>-XX:TieredStopAtLevel=1</argLine>
                     <useManifestOnlyJar>false</useManifestOnlyJar>
                     <properties>
                         <configurationParameters>
