@@ -5,7 +5,7 @@ export const MODE_DEFS = [
   {
     id: "home",
     title: "Home Mode",
-    subtitle: "Registers 20507 (fan) · 20508 (target)",
+    // Registers 20507 (fan) · 20508 (target)
     fields: [
       { key: "fanSpeedPct", liveKey: "homeSpeedPct", label: "Fan Speed (Extract & Supply)", unit: "%", min: 10, max: 100, step: 1, ticks: ["10%", "55%", "100%"] },
       { key: "targetTempC", liveKey: "homeTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 0.5, decimals: 1, ticks: ["5°", "12°", "18°"] }
@@ -14,7 +14,7 @@ export const MODE_DEFS = [
   {
     id: "away",
     title: "Away Mode",
-    subtitle: "Registers 20501 (fan) · 20502 (target)",
+    // Registers 20501 (fan) · 20502 (target)
     fields: [
       { key: "fanSpeedPct", liveKey: "awaySpeedPct", label: "Fan Speed (Extract & Supply)", unit: "%", min: 10, max: 100, step: 1, ticks: ["10%", "55%", "100%"] },
       { key: "targetTempC", liveKey: "awayTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 0.5, decimals: 1, ticks: ["5°", "12°", "18°"] }
@@ -23,7 +23,7 @@ export const MODE_DEFS = [
   {
     id: "boost",
     title: "Boost Mode",
-    subtitle: "Registers 20513 (fan) · 20514 (target)",
+    // Registers 20513 (fan) · 20514 (target)
     fields: [
       { key: "fanSpeedPct", liveKey: "boostSpeedPct", label: "Fan Speed (Extract & Supply)", unit: "%", min: 10, max: 100, step: 1, ticks: ["10%", "55%", "100%"] },
       { key: "targetTempC", liveKey: "boostTargetTempC", label: "Target Temperature", unit: "°C", min: 5, max: 18, step: 0.5, decimals: 1, ticks: ["5°", "12°", "18°"] }
@@ -32,7 +32,7 @@ export const MODE_DEFS = [
   {
     id: "cooling",
     title: "Cooling Profile",
-    subtitle: "EXTRA registers 20494 & 20495 (fans) · 20493 (target)",
+    // EXTRA registers 20494 & 20495 (fans) · 20493 (target)
     fields: [
       {
         key: "fanSpeedPct",
@@ -60,7 +60,7 @@ export const MODE_DEFS = [
   {
     id: "fireplace",
     title: "Fireplace Mode",
-    subtitle: "Registers 20487 (extract) · 20488 (supply)",
+    // Registers 20487 (extract) · 20488 (supply)
     fields: [
       { key: "extractFanPct", liveKey: "fireplaceExtractFanPct", label: "Extract Fan", unit: "%", min: 0, max: 100, step: 1, ticks: ["0%", "50%", "100%"] },
       { key: "supplyFanPct", liveKey: "fireplaceSupplyFanPct", label: "Supply Fan", unit: "%", min: 0, max: 100, step: 1, ticks: ["0%", "50%", "100%"] }
@@ -181,11 +181,15 @@ function buildCards() {
       ? `<div class="settings-note-box">${escapeHtml(def.note)}</div>`
       : "";
 
+    const subtitleHtml = def.subtitle
+      ? `<div class="card-sub">${escapeHtml(def.subtitle)}</div>`
+      : "";
+
     card.innerHTML = `
       <div class="card-head" style="margin-bottom:0">
         <div>
           <div class="card-label">${escapeHtml(def.title)}</div>
-          <div class="card-sub">${escapeHtml(def.subtitle)}</div>
+          ${subtitleHtml}
         </div>
         <span class="pill pill-muted" data-pill="${def.id}">—</span>
       </div>
