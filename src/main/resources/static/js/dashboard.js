@@ -323,12 +323,12 @@ export function renderApartment(apt, vallox, mode, co2) {
   const valloxOnline = isValloxConnected(apt, resolvedVallox);
   renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline);
 
-  const fanEl = $("vent-stat-fan");
-  if (fanEl) {
-    const fanPct = resolvedVallox?.fanSpeedPct;
-    fanEl.textContent = valloxOnline && typeof fanPct === "number" && Number.isFinite(fanPct)
-      ? `FAN:${Math.round(fanPct)}%`
-      : "FAN:—";
+  const outEl = $("vent-stat-out");
+  if (outEl) {
+    const outTemp = resolvedVallox?.outdoorAirTempC;
+    outEl.textContent = valloxOnline && typeof outTemp === "number" && Number.isFinite(outTemp)
+      ? `OUT:${outTemp.toFixed(1)}°C`
+      : "OUT:—";
   }
   const supEl = $("vent-stat-sup");
   if (supEl) {

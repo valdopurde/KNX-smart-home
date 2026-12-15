@@ -109,7 +109,7 @@ const byId = new Map([
   ["tab-dashboard", createFakeEl("section")],
   ["tab-baos", createFakeEl("section")],
   ["vent-card", createFakeEl("div")],
-  ["vent-stat-fan", createFakeEl("span")],
+  ["vent-stat-out", createFakeEl("span")],
   ["vent-stat-sup", createFakeEl("span")],
   ["vent-stat-co2", createFakeEl("span")],
   ["vent-auto-pill", createFakeEl("span")],
@@ -508,8 +508,8 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(offlineBanner.showContainer, false);
   });
 
-  it("renders VALLOX_096_MV live telemetry (FAN, SUP, CO2) and BMS post-heater state labels", () => {
-    const fanEl = byId.get("vent-stat-fan");
+  it("renders VALLOX_096_MV live telemetry (OUT, SUP, CO2) and BMS post-heater state labels", () => {
+    const outEl = byId.get("vent-stat-out");
     const supEl = byId.get("vent-stat-sup");
     const co2El = byId.get("vent-stat-co2");
     const heatPill = byId.get("vent-heating-pill");
@@ -517,11 +517,11 @@ describe("Home view Home and Away buttons", () => {
     currentState.apartment.ventilationHeating = true;
     renderApartment(
       currentState.apartment,
-      { connected: true, fanSpeedPct: 45, supplyAirTempC: 19.44 },
+      { connected: true, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
       "live",
       { co2Ppm: 618.4 }
     );
-    assert.equal(fanEl.textContent, "FAN:45%");
+    assert.equal(outEl.textContent, "OUT:11.5°C");
     assert.equal(supEl.textContent, "SUP:19.4°C");
     assert.equal(co2El.textContent, "CO2:618PPM");
     assert.equal(co2El.classList.contains("is-live"), true);
@@ -531,11 +531,11 @@ describe("Home view Home and Away buttons", () => {
     currentState.apartment.ventilationHeating = false;
     renderApartment(
       currentState.apartment,
-      { connected: false, fanSpeedPct: 45, supplyAirTempC: 19.44 },
+      { connected: false, outdoorAirTempC: 11.54, supplyAirTempC: 19.44 },
       "live",
       { co2Ppm: null }
     );
-    assert.equal(fanEl.textContent, "FAN:—");
+    assert.equal(outEl.textContent, "OUT:—");
     assert.equal(supEl.textContent, "SUP:—");
     assert.equal(co2El.textContent, "CO2:—");
     assert.equal(co2El.classList.contains("is-live"), false);
