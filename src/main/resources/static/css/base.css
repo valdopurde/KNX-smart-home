@@ -211,19 +211,15 @@ body {
 }
 
 .brand-icon {
-  min-width: 42px;
-  height: 28px;
-  padding: 0 8px;
+  width: 38px;
+  height: 38px;
   border-radius: 0;
   background: var(--accent);
   color: var(--accent-ink);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  display: grid;
+  place-items: center;
   border: 1px solid var(--accent);
+  flex-shrink: 0;
 }
 
 .brand h1 {
