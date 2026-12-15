@@ -34,6 +34,15 @@ java -jar target/knx-control.jar --demo --port 80
 
 Open `http://localhost` (or `http://server.local` / `http://192.168.0.72`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
+## Testing Conventions (Sandbox-Safe)
+
+All tests must run **in-memory with no real sockets or bound ports**, so `mvn test` / `mvn clean package` work inside restricted sandboxes (including AI agents):
+
+- **HTTP clients:** inject `ee.knx.http.InMemoryHttpClient` instead of starting an `HttpServer`.
+- **WebSocket / TCP clients:** inject a piped `TransportFactory` (`PipedInputStream` / `PipedOutputStream`) instead of loopback sockets.
+- **Web routes & SSE:** use `WebServer.createInMemory(...)`, `WebServer.dispatch(...)`, and `ee.knx.web.InMemoryHttpExchange`.
+- **Maven locks:** [`.mvn/maven.config`](.mvn/maven.config) sets `-Daether.syncContext.named.factory=noop` so builds don't write to `~/.m2/repository/.locks`.
+
 ## Deployment
 
 ```bash

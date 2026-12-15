@@ -32,19 +32,43 @@ public final class ValloxWebSocketClient implements ValloxClient {
     private static final int MAX_HANDSHAKE_HEADER_BYTES = 8_192;
     private static final String WS_ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
+    interface Transport extends AutoCloseable {
+        void connect(String host, int port, int connectTimeoutMs) throws IOException;
+
+        InputStream inputStream() throws IOException;
+
+        OutputStream outputStream() throws IOException;
+
+        void setReadTimeout(int timeoutMs) throws IOException;
+
+        @Override
+        void close() throws IOException;
+    }
+
+    @FunctionalInterface
+    interface TransportFactory {
+        Transport create() throws IOException;
+    }
+
     private final String host;
     private final int port;
+    private final TransportFactory transportFactory;
     private final Object ioLock = new Object();
     private final SecureRandom random = new SecureRandom();
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private volatile Socket activeSocket = null;
+    private volatile Transport activeTransport = null;
     private volatile boolean connected = false;
     private volatile String lastError = null;
 
     public ValloxWebSocketClient(String host, int port) {
+        this(host, port, SocketTransport::new);
+    }
+
+    ValloxWebSocketClient(String host, int port, TransportFactory transportFactory) {
         this.host = host;
         this.port = port;
+        this.transportFactory = transportFactory;
     }
 
     @Override
@@ -108,10 +132,10 @@ public final class ValloxWebSocketClient implements ValloxClient {
     public void close() {
         closed.set(true);
         connected = false;
-        Socket sock = this.activeSocket;
-        if (sock != null) {
+        Transport transport = this.activeTransport;
+        if (transport != null) {
             try {
-                sock.close();
+                transport.close();
             } catch (IOException ignored) {
             }
         }
@@ -121,30 +145,29 @@ public final class ValloxWebSocketClient implements ValloxClient {
         if (closed.get()) {
             throw new IOException("Vallox WebSocket client is closed");
         }
-        try (Socket socket = new Socket()) {
-            this.activeSocket = socket;
+        try (Transport transport = transportFactory.create()) {
+            this.activeTransport = transport;
             if (closed.get()) {
                 throw new IOException("Vallox WebSocket client is closed");
             }
-            socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+            transport.connect(host, port, CONNECT_TIMEOUT_MS);
             long deadlineNs = System.nanoTime() + MAX_MESSAGE_READ_NS;
-            updateSoTimeout(socket, deadlineNs);
-            socket.setTcpNoDelay(true);
+            updateSoTimeout(transport, deadlineNs);
 
-            InputStream in = new BufferedInputStream(socket.getInputStream(), 4096);
-            OutputStream out = socket.getOutputStream();
+            InputStream in = new BufferedInputStream(transport.inputStream(), 4096);
+            OutputStream out = transport.outputStream();
 
-            performHandshake(socket, in, out, deadlineNs);
+            performHandshake(transport, in, out, deadlineNs);
             sendMaskedFrame(out, 0x02, requestPayload);
-            byte[] response = readBinaryMessage(socket, in, out, deadlineNs);
+            byte[] response = readBinaryMessage(transport, in, out, deadlineNs);
             sendCloseQuietly(out);
             return response;
         } finally {
-            this.activeSocket = null;
+            this.activeTransport = null;
         }
     }
 
-    private void performHandshake(Socket socket, InputStream in, OutputStream out, long deadlineNs) throws IOException {
+    private void performHandshake(Transport transport, InputStream in, OutputStream out, long deadlineNs) throws IOException {
         byte[] keyBytes = new byte[16];
         random.nextBytes(keyBytes);
         String wsKey = Base64.getEncoder().encodeToString(keyBytes);
@@ -163,7 +186,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
         int matchState = 0;
         while (headerBuf.size() < MAX_HANDSHAKE_HEADER_BYTES) {
             if (in.available() == 0) {
-                updateSoTimeout(socket, deadlineNs);
+                updateSoTimeout(transport, deadlineNs);
             }
             int b = in.read();
             if (b < 0) {
@@ -249,7 +272,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
         out.flush();
     }
 
-    private byte[] readBinaryMessage(Socket socket, InputStream in, OutputStream out, long deadlineNs) throws IOException {
+    private byte[] readBinaryMessage(Transport transport, InputStream in, OutputStream out, long deadlineNs) throws IOException {
         ByteArrayOutputStream message = new ByteArrayOutputStream(ValloxProtocol.READ_TABLES_BYTE_LEN);
         boolean collecting = false;
 
@@ -257,8 +280,8 @@ public final class ValloxWebSocketClient implements ValloxClient {
             if (System.nanoTime() >= deadlineNs) {
                 throw new IOException("Timed out reading complete Vallox WebSocket message");
             }
-            int b0 = readByte(socket, in, deadlineNs);
-            int b1 = readByte(socket, in, deadlineNs);
+            int b0 = readByte(transport, in, deadlineNs);
+            int b1 = readByte(transport, in, deadlineNs);
             if ((b0 & 0x70) != 0) {
                 throw new IOException("Unsupported WebSocket RSV bits from Vallox: 0x" + Integer.toHexString(b0 & 0x70));
             }
@@ -270,11 +293,11 @@ public final class ValloxWebSocketClient implements ValloxClient {
             }
             long len = b1 & 0x7F;
             if (len == 126) {
-                len = ((readByte(socket, in, deadlineNs) & 0xFF) << 8) | (readByte(socket, in, deadlineNs) & 0xFF);
+                len = ((readByte(transport, in, deadlineNs) & 0xFF) << 8) | (readByte(transport, in, deadlineNs) & 0xFF);
             } else if (len == 127) {
                 long l = 0;
                 for (int i = 0; i < 8; i++) {
-                    l = (l << 8) | (readByte(socket, in, deadlineNs) & 0xFF);
+                    l = (l << 8) | (readByte(transport, in, deadlineNs) & 0xFF);
                 }
                 len = l;
             }
@@ -284,7 +307,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
             if (opcode >= 0x08 && (!fin || len > 125)) {
                 throw new IOException("Invalid WebSocket control frame from Vallox (opcode=" + opcode + ", fin=" + fin + ", len=" + len + ")");
             }
-            byte[] payload = readFully(socket, in, (int) len, deadlineNs);
+            byte[] payload = readFully(transport, in, (int) len, deadlineNs);
 
             if (opcode == 0x08) { // Close
                 throw new EOFException("Vallox closed WebSocket before sending reply");
@@ -326,13 +349,13 @@ public final class ValloxWebSocketClient implements ValloxClient {
         }
     }
 
-    private static void updateSoTimeout(Socket socket, long deadlineNs) throws IOException {
+    private static void updateSoTimeout(Transport transport, long deadlineNs) throws IOException {
         long remainingNs = deadlineNs - System.nanoTime();
         if (remainingNs <= 0) {
             throw new IOException("Timed out reading complete Vallox WebSocket message");
         }
         int timeoutMs = (int) Math.min(READ_TIMEOUT_MS, Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNs)));
-        socket.setSoTimeout(timeoutMs);
+        transport.setReadTimeout(timeoutMs);
     }
 
     private static String computeWebSocketAccept(String wsKey) {
@@ -345,9 +368,9 @@ public final class ValloxWebSocketClient implements ValloxClient {
         }
     }
 
-    private static int readByte(Socket socket, InputStream in, long deadlineNs) throws IOException {
+    private static int readByte(Transport transport, InputStream in, long deadlineNs) throws IOException {
         if (in.available() == 0) {
-            updateSoTimeout(socket, deadlineNs);
+            updateSoTimeout(transport, deadlineNs);
         }
         int b = in.read();
         if (b < 0) {
@@ -356,12 +379,12 @@ public final class ValloxWebSocketClient implements ValloxClient {
         return b;
     }
 
-    private static byte[] readFully(Socket socket, InputStream in, int length, long deadlineNs) throws IOException {
+    private static byte[] readFully(Transport transport, InputStream in, int length, long deadlineNs) throws IOException {
         byte[] buf = new byte[length];
         int off = 0;
         while (off < length) {
             if (in.available() == 0) {
-                updateSoTimeout(socket, deadlineNs);
+                updateSoTimeout(transport, deadlineNs);
             }
             int n = in.read(buf, off, length - off);
             if (n < 0) {
@@ -370,5 +393,35 @@ public final class ValloxWebSocketClient implements ValloxClient {
             off += n;
         }
         return buf;
+    }
+
+    private static final class SocketTransport implements Transport {
+        private final Socket socket = new Socket();
+
+        @Override
+        public void connect(String host, int port, int connectTimeoutMs) throws IOException {
+            socket.connect(new InetSocketAddress(host, port), connectTimeoutMs);
+            socket.setTcpNoDelay(true);
+        }
+
+        @Override
+        public InputStream inputStream() throws IOException {
+            return socket.getInputStream();
+        }
+
+        @Override
+        public OutputStream outputStream() throws IOException {
+            return socket.getOutputStream();
+        }
+
+        @Override
+        public void setReadTimeout(int timeoutMs) throws IOException {
+            socket.setSoTimeout(timeoutMs);
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
     }
 }

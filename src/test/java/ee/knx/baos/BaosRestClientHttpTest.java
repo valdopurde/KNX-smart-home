@@ -1,14 +1,12 @@
 package ee.knx.baos;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import ee.knx.http.InMemoryHttpClient;
+import ee.knx.http.InMemoryHttpClient.StubResponse;
 import ee.knx.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BaosRestClientHttpTest {
 
+    private static final String BASE_URL = "http://baos.test";
+
     @Test
     void authenticatesRetries401AndReadsDeviceAndDatapoints(@TempDir Path dir) throws Exception {
         Path secret = dir.resolve("secret.json");
@@ -31,64 +31,56 @@ class BaosRestClientHttpTest {
         AtomicReference<String> lastPutBody = new AtomicReference<>();
         AtomicInteger logoutCalls = new AtomicInteger();
 
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/rest/", ex -> {
-            String path = ex.getRequestURI().getPath();
-            String method = ex.getRequestMethod();
-            String reqBody = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            String auth = ex.getRequestHeaders().getFirst("Authorization");
+        InMemoryHttpClient http = new InMemoryHttpClient(req -> {
+            String path = req.uri().getPath();
+            String method = req.method();
+            String auth = req.header("Authorization");
 
             if ("/rest/login".equals(path) && "POST".equals(method)) {
                 int n = loginCalls.incrementAndGet();
-                reply(ex, 200, "\"tok-" + n + "\"");
-                return;
+                return StubResponse.json(200, "\"tok-" + n + "\"");
             }
             if ("/rest/logout".equals(path) && "POST".equals(method)) {
                 logoutCalls.incrementAndGet();
-                reply(ex, 200, "");
-                return;
+                return StubResponse.json(200, "");
             }
             // Simulate stale session on first datapoints/values call using tok-1
             if ("/rest/datapoints/values".equals(path) && "GET".equals(method)) {
                 if (valuesCalls.getAndIncrement() == 0) {
-                    reply(ex, 401, "{\"error\":\"expired\"}");
-                    return;
+                    return StubResponse.json(401, "{\"error\":\"expired\"}");
                 }
                 assertEquals("Token token=tok-2", auth);
-                reply(ex, 200, "{\"datapoints_values\":[{\"id\":4,\"value\":24.2},{\"id\":19,\"value\":true}]}");
-                return;
+                return StubResponse.json(200,
+                        "{\"datapoints_values\":[{\"id\":4,\"value\":24.2},{\"id\":19,\"value\":true}]}");
             }
             if ("/rest/datapoints/values".equals(path) && "PUT".equals(method)) {
-                lastPutBody.set(reqBody);
-                reply(ex, 200, "{}");
-                return;
+                lastPutBody.set(req.body());
+                return StubResponse.json(200, "{}");
             }
             if ("/rest/datapoints/descriptions".equals(path)) {
-                reply(ex, 200, "{\"datapoints_descriptions\":[{\"id\":5,\"datapoint_type\":\"9.001\",\"communication_flags\":{\"is_transmit\":true}}]}");
-                return;
+                return StubResponse.json(200,
+                        "{\"datapoints_descriptions\":[{\"id\":5,\"datapoint_type\":\"9.001\",\"communication_flags\":{\"is_transmit\":true}}]}");
             }
             if ("/rest/datapoints/addresses".equals(path)) {
-                reply(ex, 200, "{\"datapoints_addresses\":[{\"id\":5,\"addresses\":[\"5/1/7\"]}]}");
-                return;
+                return StubResponse.json(200,
+                        "{\"datapoints_addresses\":[{\"id\":5,\"addresses\":[\"5/1/7\"]}]}");
             }
             if ("/rest/device".equals(path)) {
-                reply(ex, 200, "{\"device\":{\"name\":\"BAOS 777\",\"build_version\":\"1.2.3\"}}");
-                return;
+                return StubResponse.json(200,
+                        "{\"device\":{\"name\":\"BAOS 777\",\"build_version\":\"1.2.3\"}}");
             }
             if ("/rest/device/datetime".equals(path)) {
-                reply(ex, 200, "{\"system_time\":\"2026-11-25 15:00:00\",\"mode\":\"NTP\",\"timezone\":\"Europe/Tallinn\"}");
-                return;
+                return StubResponse.json(200,
+                        "{\"system_time\":\"2026-11-25 15:00:00\",\"mode\":\"NTP\",\"timezone\":\"Europe/Tallinn\"}");
             }
             if ("/rest/serveritems/values".equals(path)) {
-                reply(ex, 200, "{\"serveritems_values\":[{\"name\":\"BusConnectionState\",\"value\":true},{\"name\":\"ConfiguredDatapoints\",\"value\":20},{\"name\":\"MaxDatapoints\",\"value\":250}]}");
-                return;
+                return StubResponse.json(200,
+                        "{\"serveritems_values\":[{\"name\":\"BusConnectionState\",\"value\":true},{\"name\":\"ConfiguredDatapoints\",\"value\":20},{\"name\":\"MaxDatapoints\",\"value\":250}]}");
             }
-            reply(ex, 404, "{}");
+            return StubResponse.json(404, "{}");
         });
-        server.start();
-        String base = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        try (BaosRestClient client = new BaosRestClient(base, secret)) {
+        try (BaosRestClient client = new BaosRestClient(BASE_URL, secret, http)) {
             Map<Integer, Object> vals = client.readAllValues();
             assertEquals(24.2, Json.asDouble(vals.get(4)), 0.01);
             assertEquals(Boolean.TRUE, vals.get(19));
@@ -107,8 +99,6 @@ class BaosRestClientHttpTest {
             client.writeDatapoint(5, 23.5);
             Map<String, Object> written = Json.parseObject(lastPutBody.get());
             assertEquals(3, Json.asInt(written.get("command")));
-        } finally {
-            server.stop(0);
         }
         assertEquals(1, logoutCalls.get());
     }
@@ -121,57 +111,46 @@ class BaosRestClientHttpTest {
         List<String> putPayloads = new ArrayList<>();
         AtomicInteger deletedId = new AtomicInteger(-1);
 
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/rest/", ex -> {
-            String path = ex.getRequestURI().getPath();
-            String method = ex.getRequestMethod();
-            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        InMemoryHttpClient http = new InMemoryHttpClient(req -> {
+            String path = req.uri().getPath();
+            String method = req.method();
 
             if ("/rest/login".equals(path)) {
-                reply(ex, 200, "tok-timer");
-                return;
+                return StubResponse.json(200, "tok-timer");
             }
             if ("/rest/logout".equals(path)) {
-                reply(ex, 200, "");
-                return;
+                return StubResponse.json(200, "");
             }
             if ("/rest/timers".equals(path) && "GET".equals(method)) {
-                reply(ex, 200, """
+                return StubResponse.json(200, """
                         {"timers":[
                           {"id":5,"enabled":true,"configuration":{"description":"B","trigger":{"type":"cron","parameters":{"hour":8,"minute":0,"second":0,"day_of_week":"mon"}},"job":{"parameters":{"id":5,"value":22}}}},
                           {"id":2,"enabled":false,"configuration":{"description":"A","trigger":{"type":"cron","parameters":{"hour":7,"minute":0,"second":35,"day_of_week":"mon"}},"job":{"parameters":{"id":5,"value":24}}}}
                         ]}""");
-                return;
             }
             if ("/rest/timers".equals(path) && "POST".equals(method)) {
-                reply(ex, 200, "{\"timers\":[{\"id\":9}]}");
-                return;
+                return StubResponse.json(200, "{\"timers\":[{\"id\":9}]}");
             }
             if ("/rest/timers/9".equals(path) && "GET".equals(method)) {
-                reply(ex, 200, """
+                return StubResponse.json(200, """
                         {"id":9,"enabled":false,"configuration":{
                           "description":"Created",
                           "trigger":{"type":"cron","parameters":{"hour":7,"minute":0,"second":35,"day_of_week":"mon","start_date":"2026-11-25 07:00:00","end_date":""}},
                           "job":{"type":"set_datapoint_value","parameters":{"id":5,"value":24.0}}
                         }}""");
-                return;
             }
             if ("/rest/timers".equals(path) && "PUT".equals(method)) {
-                putPayloads.add(body);
-                reply(ex, 200, "{}");
-                return;
+                putPayloads.add(req.body());
+                return StubResponse.json(200, "{}");
             }
             if ("/rest/timers/9".equals(path) && "DELETE".equals(method)) {
                 deletedId.set(9);
-                reply(ex, 200, "");
-                return;
+                return StubResponse.json(200, "");
             }
-            reply(ex, 500, "{\"error\":\"unexpected\"}");
+            return StubResponse.json(500, "{\"error\":\"unexpected\"}");
         });
-        server.start();
-        String base = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        try (BaosRestClient client = new BaosRestClient(base, secret)) {
+        try (BaosRestClient client = new BaosRestClient(BASE_URL, secret, http)) {
             List<BaosRestClient.BaosTimer> timers = client.getTimers();
             assertEquals(List.of(2, 5), timers.stream().map(BaosRestClient.BaosTimer::id).toList());
 
@@ -189,8 +168,6 @@ class BaosRestClientHttpTest {
                             .get("configuration")).get("trigger")).get("parameters"));
             assertFalse(tp.containsKey("end_date"));
             assertEquals(9, deletedId.get());
-        } finally {
-            server.stop(0);
         }
     }
 
@@ -200,55 +177,33 @@ class BaosRestClientHttpTest {
         Files.writeString(secret, "{\"username\":\"admin\",\"password\":\"pw\"}");
 
         AtomicInteger loginCalls = new AtomicInteger();
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/rest/", ex -> {
-            String path = ex.getRequestURI().getPath();
+        InMemoryHttpClient http = new InMemoryHttpClient(req -> {
+            String path = req.uri().getPath();
             if ("/rest/login".equals(path)) {
                 loginCalls.incrementAndGet();
-                reply(ex, 200, "\"tok-403\"");
-                return;
+                return StubResponse.json(200, "\"tok-403\"");
             }
             if ("/rest/logout".equals(path)) {
-                reply(ex, 200, "");
-                return;
+                return StubResponse.json(200, "");
             }
             if ("/rest/forbidden".equals(path)) {
-                reply(ex, 403, "{\"error\":\"forbidden\"}");
-                return;
+                return StubResponse.json(403, "{\"error\":\"forbidden\"}");
             }
             if ("/rest/huge".equals(path)) {
-                reply(ex, 200, "x".repeat(300 * 1024));
-                return;
+                return StubResponse.json(200, "x".repeat(300 * 1024));
             }
-            reply(ex, 404, "{}");
+            return StubResponse.json(404, "{}");
         });
-        server.start();
-        String base = "http://127.0.0.1:" + server.getAddress().getPort();
 
-        try {
-            BaosRestClient client = new BaosRestClient(base, secret);
-            try (client) {
-                IOException forbidden = assertThrows(IOException.class, () -> client.getJson("/rest/forbidden"));
-                assertTrue(forbidden.getMessage().contains("HTTP 403"));
-                assertEquals(1, loginCalls.get(), "HTTP 403 must not drop token and re-login");
+        BaosRestClient client = new BaosRestClient(BASE_URL, secret, http);
+        try (client) {
+            IOException forbidden = assertThrows(IOException.class, () -> client.getJson("/rest/forbidden"));
+            assertTrue(forbidden.getMessage().contains("HTTP 403"));
+            assertEquals(1, loginCalls.get(), "HTTP 403 must not drop token and re-login");
 
-                IOException huge = assertThrows(IOException.class, () -> client.getJson("/rest/huge"));
-                assertTrue(huge.getMessage().contains("exceeded"), huge.getMessage());
-            }
-            assertThrows(IOException.class, () -> client.getJson("/rest/device"));
-        } finally {
-            server.stop(0);
+            IOException huge = assertThrows(IOException.class, () -> client.getJson("/rest/huge"));
+            assertTrue(huge.getMessage().contains("exceeded"), huge.getMessage());
         }
-    }
-
-    private static void reply(HttpExchange ex, int status, String body) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", "application/json");
-        ex.sendResponseHeaders(status, bytes.length);
-        try (var os = ex.getResponseBody()) {
-            os.write(bytes);
-        } finally {
-            ex.close();
-        }
+        assertThrows(IOException.class, () -> client.getJson("/rest/device"));
     }
 }

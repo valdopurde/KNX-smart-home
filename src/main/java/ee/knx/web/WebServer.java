@@ -33,6 +33,14 @@ public final class WebServer implements AutoCloseable {
     private final TimerRoutes timerRoutes;
 
     public WebServer(String bindAddress, int port, ApartmentController controller, SseHub sseHub) throws IOException {
+        this(controller, sseHub, HttpServer.create(new InetSocketAddress(bindAddress, port), 0));
+    }
+
+    static WebServer createInMemory(ApartmentController controller, SseHub sseHub) throws IOException {
+        return new WebServer(controller, sseHub, null);
+    }
+
+    private WebServer(ApartmentController controller, SseHub sseHub, HttpServer server) throws IOException {
         this.controller = controller;
         this.sseHub = sseHub;
         this.staticAssets = new StaticAssetHandler();
@@ -42,12 +50,22 @@ public final class WebServer implements AutoCloseable {
         this.timerRoutes = new TimerRoutes(
                 controller.timerService(), controller.coolingTimerService(), controller.valloxTempTimerService());
 
-        this.server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
+        this.server = server;
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
-        this.server.setExecutor(executor);
+        if (this.server != null) {
+            this.server.setExecutor(executor);
+            this.server.createContext("/api/", this::handleApi);
+            this.server.createContext("/", staticAssets::handle);
+        }
+    }
 
-        server.createContext("/api/", this::handleApi);
-        server.createContext("/", staticAssets::handle);
+    void dispatch(HttpExchange ex) {
+        String path = ex.getRequestURI().getPath();
+        if (path != null && path.startsWith("/api/")) {
+            handleApi(ex);
+        } else {
+            staticAssets.handle(ex);
+        }
     }
 
     public String uiHash() {
@@ -55,13 +73,16 @@ public final class WebServer implements AutoCloseable {
     }
 
     public void start() {
+        if (server == null) {
+            return;
+        }
         server.start();
         InetSocketAddress addr = server.getAddress();
         LOG.info("KNX Control UI listening on http://" + addr.getHostString() + ":" + addr.getPort());
     }
 
     public int port() {
-        return server.getAddress().getPort();
+        return server != null ? server.getAddress().getPort() : -1;
     }
 
     private void handleApi(HttpExchange ex) {
@@ -154,7 +175,9 @@ public final class WebServer implements AutoCloseable {
 
     @Override
     public void close() {
-        server.stop(1);
+        if (server != null) {
+            server.stop(1);
+        }
         executor.shutdownNow();
     }
 }

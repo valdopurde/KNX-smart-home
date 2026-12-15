@@ -1,12 +1,9 @@
 package ee.knx.shelly;
 
-import com.sun.net.httpserver.HttpServer;
+import ee.knx.http.InMemoryHttpClient;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,20 +17,15 @@ class ShellyPlugClientTest {
         AtomicReference<Integer> statusRef = new AtomicReference<>(200);
         AtomicReference<String> requestedUri = new AtomicReference<>();
 
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/rpc/Switch.GetStatus", ex -> {
-            requestedUri.set(ex.getRequestURI().toString());
-            byte[] bytes = bodyRef.get().getBytes(StandardCharsets.UTF_8);
-            ex.getResponseHeaders().set("Content-Type", "application/json");
-            ex.sendResponseHeaders(statusRef.get(), bytes.length);
-            try (OutputStream os = ex.getResponseBody()) {
-                os.write(bytes);
-            }
+        InMemoryHttpClient http = new InMemoryHttpClient(req -> {
+            String pathAndQuery = req.uri().getRawPath()
+                    + (req.uri().getRawQuery() != null ? "?" + req.uri().getRawQuery() : "");
+            requestedUri.set(pathAndQuery);
+            return InMemoryHttpClient.StubResponse.json(statusRef.get(), bodyRef.get());
         });
-        server.start();
-        try {
-            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            ShellyPlugClient client = new ShellyPlugClient(baseUrl + "/");
+
+        String baseUrl = "http://shelly.test";
+        try (ShellyPlugClient client = new ShellyPlugClient(baseUrl + "/", http)) {
             assertEquals(baseUrl, client.baseUrl());
 
             SmartPlugClient.PlugStatus st = client.readStatus();
@@ -48,8 +40,6 @@ class ShellyPlugClientTest {
 
             statusRef.set(500);
             assertThrows(IOException.class, client::readStatus);
-        } finally {
-            server.stop(0);
         }
     }
 }
