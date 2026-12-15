@@ -52,6 +52,8 @@ function createFakeEl(tagName = "div") {
         subEls.set(".setpoint-num", createFakeEl("div"));
         subEls.set(".temps-row", createFakeEl("div"));
         subEls.set(".room-climate", createFakeEl("div"));
+        subEls.set(".air-box", createFakeEl("div"));
+        subEls.set(".floor-box", createFakeEl("div"));
         const meter = createFakeEl("div");
         meter.children = Array.from({ length: 16 }, () => createFakeEl("span"));
         subEls.set('[data-field="segMeter"]', meter);
@@ -623,11 +625,33 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:OPEN");
     assert.equal(card.querySelector(".temps-row").classList.contains("mobile-show-floor"), true);
     assert.equal(card.querySelector(".room-climate").classList.contains("mobile-show-floor"), true);
+    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), true);
+    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
 
-    // When air temp >= floor temp, mobile switches to air sensor instead of floor
+    // When air temp > floor temp, mobile switches to air sensor and floor temp is muted
     renderRooms([{ ...rooms[0], airTemp: 25.6, floorTemp: 25.0 }]);
     assert.equal(card.querySelector(".temps-row").classList.contains("mobile-show-floor"), false);
     assert.equal(card.querySelector(".room-climate").classList.contains("mobile-show-floor"), false);
+    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
+    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), true);
+
+    // Equal displayed temperatures -> neither sensor is muted
+    renderRooms([{ ...rooms[0], airTemp: 24.02, floorTemp: 24.04 }]);
+    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
+    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
+
+    // Missing one sensor -> missing box is muted while available sensor stays full contrast
+    renderRooms([{ ...rooms[0], airTemp: null, floorTemp: 25.0 }]);
+    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), true);
+    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
+
+    renderRooms([{ ...rooms[0], airTemp: 23.0, floorTemp: null }]);
+    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
+    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), true);
+
+    renderRooms([{ ...rooms[0], airTemp: null, floorTemp: null }]);
+    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
+    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
     // Idle room hides status pill; unknown state shows muted pill
     renderRooms([{ ...rooms[0], heating: false }]);
     assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "IDLE");

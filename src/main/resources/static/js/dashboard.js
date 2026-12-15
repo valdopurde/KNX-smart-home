@@ -637,11 +637,17 @@ function updateRoomCard(card, room) {
   card.querySelector('[data-field="airTemp"]').textContent = fmtTemp(room.airTemp);
   if (room.hasFloorSensor) {
     card.querySelector('[data-field="floorTemp"]').textContent = fmtTemp(room.floorTemp);
-    const hasAir = typeof room.airTemp === "number";
-    const hasFloor = typeof room.floorTemp === "number";
+    const hasAir = typeof room.airTemp === "number" && Number.isFinite(room.airTemp);
+    const hasFloor = typeof room.floorTemp === "number" && Number.isFinite(room.floorTemp);
+    const airDisplay = hasAir ? Number(room.airTemp.toFixed(1)) : null;
+    const floorDisplay = hasFloor ? Number(room.floorTemp.toFixed(1)) : null;
     const showFloor = hasFloor && (!hasAir || room.floorTemp > room.airTemp);
+    const airMuted = hasFloor && (!hasAir || airDisplay < floorDisplay);
+    const floorMuted = hasAir && (!hasFloor || floorDisplay < airDisplay);
     card.querySelector(".temps-row")?.classList.toggle("mobile-show-floor", showFloor);
     card.querySelector(".room-climate")?.classList.toggle("mobile-show-floor", showFloor);
+    card.querySelector(".air-box")?.classList.toggle("is-muted", airMuted);
+    card.querySelector(".floor-box")?.classList.toggle("is-muted", floorMuted);
   }
 
   const pending = pendingSetpoints.get(room.id);
