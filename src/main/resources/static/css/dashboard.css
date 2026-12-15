@@ -76,6 +76,10 @@
   margin-top: 2px;
 }
 
+.alert-banner-sub-mobile {
+  display: none;
+}
+
 .alert-banner-btn {
   flex-shrink: 0;
   white-space: nowrap;
@@ -932,6 +936,15 @@
     flex-wrap: wrap;
     padding: 10px 12px;
     gap: 10px;
+  }
+  .alert-banner-sub-desktop {
+    display: none;
+  }
+  .alert-banner-sub-mobile {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .alert-banner-btn {
