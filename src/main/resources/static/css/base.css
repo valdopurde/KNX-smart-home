@@ -289,17 +289,18 @@ body {
 .conn-pill-desktop {
   padding: 2px 0;
   font-size: 0.74rem;
+  font-weight: 400;
   letter-spacing: 0.04em;
 }
 
 .conn-pill-desktop .conn-name {
   color: var(--text-muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .conn-pill-desktop .conn-val {
   color: currentColor;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .conn-dot-mobile {
