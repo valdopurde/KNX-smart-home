@@ -504,8 +504,7 @@ function renderMonthlyCostChart(tunnel, vallox) {
     const clipId = `cost-bar-clip-${i}`;
     let barRects = "";
     if (totalH > 0.4) {
-      const r = Math.min(5, totalH / 2, barW / 2);
-      barRects += `<clipPath id="${clipId}"><rect x="${barX.toFixed(1)}" y="${totalTopY.toFixed(1)}" width="${barW.toFixed(1)}" height="${(totalH + r).toFixed(1)}" rx="${r.toFixed(1)}" /></clipPath>`;
+      barRects += `<clipPath id="${clipId}"><rect x="${barX.toFixed(1)}" y="${totalTopY.toFixed(1)}" width="${barW.toFixed(1)}" height="${totalH.toFixed(1)}" /></clipPath>`;
       barRects += `<g clip-path="url(#${clipId})">`;
       if (knxH > 0.2) {
         barRects += `<rect class="cost-bar-knx" x="${barX.toFixed(1)}" y="${knxTopY.toFixed(1)}" width="${barW.toFixed(1)}" height="${knxH.toFixed(1)}" />`;
@@ -524,7 +523,7 @@ function renderMonthlyCostChart(tunnel, vallox) {
 
     barsSvg += `
       <g class="cost-bar-group" tabindex="0" role="img" data-tooltip="${escapeHtml(m.tooltip)}" aria-label="${escapeHtml(ariaLabel)}">
-        <rect class="cost-bar-hit" x="${slotX.toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH + padB - 4}" rx="6" />
+        <rect class="cost-bar-hit" x="${slotX.toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH + padB - 4}" />
         ${barRects}
         <text class="${valCls}" x="${centerX.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle">${escapeHtml(valLabel)}</text>
         <text class="${monthCls}" x="${centerX.toFixed(1)}" y="${(baseY + 20).toFixed(1)}" text-anchor="middle">${escapeHtml(m.label)}</text>

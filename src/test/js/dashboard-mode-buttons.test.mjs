@@ -52,6 +52,9 @@ function createFakeEl(tagName = "div") {
         subEls.set(".setpoint-num", createFakeEl("div"));
         subEls.set(".temps-row", createFakeEl("div"));
         subEls.set(".room-climate", createFakeEl("div"));
+        const meter = createFakeEl("div");
+        meter.children = Array.from({ length: 16 }, () => createFakeEl("span"));
+        subEls.set('[data-field="segMeter"]', meter);
       }
     },
     setAttribute(k, v) { attrs.set(k, String(v)); },
@@ -70,6 +73,12 @@ function createFakeEl(tagName = "div") {
       const list = listeners.get("click") || [];
       for (const fn of list) {
         await fn({ target: el });
+      }
+    },
+    dispatch(type) {
+      const list = listeners.get(type) || [];
+      for (const fn of list) {
+        fn({ target: el });
       }
     },
     appendChild(child) {
@@ -100,6 +109,9 @@ const byId = new Map([
   ["tab-dashboard", createFakeEl("section")],
   ["tab-baos", createFakeEl("section")],
   ["vent-card", createFakeEl("div")],
+  ["vent-stat-fan", createFakeEl("span")],
+  ["vent-stat-sup", createFakeEl("span")],
+  ["vent-stat-co2", createFakeEl("span")],
   ["vent-auto-pill", createFakeEl("span")],
   ["vent-heating-pill", createFakeEl("span")],
   ["vent-mode-segmented", createFakeEl("div")],
@@ -155,7 +167,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { formatValloxBanners, initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { calcSegmentFillCount, formatValloxBanners, initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
@@ -494,5 +506,89 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(offlineBanner.showFilter, false);
     assert.equal(offlineBanner.showFault, false);
     assert.equal(offlineBanner.showContainer, false);
+  });
+
+  it("renders VALLOX_096_MV live telemetry (FAN, SUP, CO2) and BMS post-heater state labels", () => {
+    const fanEl = byId.get("vent-stat-fan");
+    const supEl = byId.get("vent-stat-sup");
+    const co2El = byId.get("vent-stat-co2");
+    const heatPill = byId.get("vent-heating-pill");
+
+    currentState.apartment.ventilationHeating = true;
+    renderApartment(
+      currentState.apartment,
+      { connected: true, fanSpeedPct: 45, supplyAirTempC: 19.44 },
+      "live",
+      { co2Ppm: 618.4 }
+    );
+    assert.equal(fanEl.textContent, "FAN:45%");
+    assert.equal(supEl.textContent, "SUP:19.4°C");
+    assert.equal(co2El.textContent, "CO2:618PPM");
+    assert.equal(co2El.classList.contains("is-live"), true);
+    assert.equal(heatPill.textContent, "POST_HEAT: ON");
+    assert.equal(heatPill.className, "pill pill-heat");
+
+    currentState.apartment.ventilationHeating = false;
+    renderApartment(
+      currentState.apartment,
+      { connected: false, fanSpeedPct: 45, supplyAirTempC: 19.44 },
+      "live",
+      { co2Ppm: null }
+    );
+    assert.equal(fanEl.textContent, "FAN:—");
+    assert.equal(supEl.textContent, "SUP:—");
+    assert.equal(co2El.textContent, "CO2:—");
+    assert.equal(co2El.classList.contains("is-live"), false);
+    assert.equal(heatPill.textContent, "POST_HEAT: IDLE");
+    assert.equal(heatPill.className, "pill pill-idle");
+  });
+
+  it("renders BMS valve state names and 16-segment temperature bar without bus addresses", () => {
+    assert.equal(calcSegmentFillCount(18.0), 0);
+    assert.equal(calcSegmentFillCount(22.0), 8);
+    assert.equal(calcSegmentFillCount(23.5), 11);
+    assert.equal(calcSegmentFillCount(26.0), 16);
+
+    const rooms = [
+      {
+        id: "vannituba",
+        name: "Vannituba",
+        hasFloorSensor: true,
+        home: true,
+        heating: true,
+        airTemp: 23.1,
+        floorTemp: 25.4,
+        setpoint: 23.5,
+        gas: { airTemp: "5/1/9", floorTemp: "5/1/6" }
+      }
+    ];
+    currentState.rooms = rooms;
+    renderRooms(rooms);
+
+    const card = byId.get("rooms-grid").querySelector('[data-room="vannituba"]');
+    assert.equal(card.innerHTML.includes("5/1/9"), false);
+    assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:OPEN");
+    assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-heat");
+
+    const meter = card.querySelector('[data-field="segMeter"]');
+    assert.equal(meter.getAttribute("data-filled"), "11");
+    assert.equal(meter.classList.contains("is-heat"), true);
+    assert.equal(meter.children.filter((c) => c.classList.contains("is-lit")).length, 11);
+
+    // Stepping +0.5 immediately updates the 16-segment bar to 12 lit cells (24.0 °C)
+    card.querySelector('[data-action="step-up"]').click();
+    assert.equal(card.querySelector('[data-field="setpoint"]').textContent, "24.0");
+    assert.equal(meter.getAttribute("data-filled"), "12");
+    assert.equal(meter.children.filter((c) => c.classList.contains("is-lit")).length, 12);
+
+    // Dragging the overlaid slider updates the 16-segment bar live (cancelling the stepper debounce cleanly)
+    const slider = card.querySelector('[data-field="slider"]');
+    slider.value = "20.0";
+    slider.dispatch("pointerdown");
+    slider.dispatch("input");
+    assert.equal(card.querySelector('[data-field="setpoint"]').textContent, "20.0");
+    assert.equal(meter.getAttribute("data-filled"), "4");
+    assert.equal(meter.children.filter((c) => c.classList.contains("is-lit")).length, 4);
+    slider.dispatch("blur");
   });
 });

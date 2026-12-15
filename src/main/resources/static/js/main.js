@@ -36,6 +36,20 @@ function generateClientId() {
   return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function setConnBadge(el, label, ok) {
+  if (!el) return;
+  el.className = `pill ${ok ? "pill-ok" : "pill-err"} conn-pill-desktop`;
+  el.textContent = "";
+  const name = document.createElement("span");
+  name.className = "conn-name";
+  name.textContent = `${label}:`;
+  const val = document.createElement("span");
+  val.className = "conn-val";
+  val.textContent = ok ? "OK" : "ERR";
+  el.appendChild(name);
+  el.appendChild(val);
+}
+
 function updateConnectionBadges() {
   const baos = state?.connections?.baosRest || {};
   const tunnel = state?.connections?.knxTunnel || {};
@@ -46,11 +60,11 @@ function updateConnectionBadges() {
   const valloxOk = !sseLost && Boolean(vallox.connected);
   const shellyOk = !sseLost && Boolean(shelly.connected);
   const allOk = baosOk && knxOk && valloxOk && shellyOk;
-  setPill($("badge-baos"), (baosOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", "BAOS", { withDot: true });
-  setPill($("badge-knx"), (knxOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", "KNX", { withDot: true });
-  setPill($("badge-vallox"), (valloxOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", "Vallox", { withDot: true });
+  setConnBadge($("badge-baos"), "BAOS", baosOk);
+  setConnBadge($("badge-knx"), "KNX", knxOk);
+  setConnBadge($("badge-vallox"), "VALLOX", valloxOk);
   if ($("badge-shelly")) {
-    setPill($("badge-shelly"), (shellyOk ? "pill-ok" : "pill-err") + " conn-pill-desktop", "Shelly", { withDot: true });
+    setConnBadge($("badge-shelly"), "SHELLY", shellyOk);
   }
   const mobileBadge = $("badge-conn-mobile");
   if (mobileBadge) {
@@ -92,7 +106,7 @@ function renderState(nextState) {
   $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
 
-  renderApartment(mergedState.apartment || {}, vallox, mergedState.mode);
+  renderApartment(mergedState.apartment || {}, vallox, mergedState.mode, co2);
   renderRooms(mergedState.rooms || []);
   renderScheduleChartFromState(mergedState);
   renderTimersFromState(mergedState);

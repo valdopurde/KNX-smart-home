@@ -16,25 +16,19 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9.5z" />
-            <path d="M9 21v-6h6v6" />
-          </svg>
-        </div>
+        <div class="brand-icon" aria-hidden="true">KNX</div>
         <div>
           <h1 id="app-title">KNX Apartment</h1>
-          <div class="subtitle">Tark kodu · v1.10</div>
+          <div class="subtitle">Tark kodu // BMS · v1.10</div>
         </div>
       </div>
 
       <div class="status-strip">
         <span id="badge-demo" class="pill pill-demo hidden">DEMO</span>
-        <span id="badge-baos" class="pill pill-muted conn-pill-desktop"><span class="dot"></span>BAOS</span>
-        <span id="badge-knx" class="pill pill-muted conn-pill-desktop"><span class="dot"></span>KNX</span>
-        <span id="badge-vallox" class="pill pill-muted conn-pill-desktop"><span class="dot"></span>Vallox</span>
-        <span id="badge-shelly" class="pill pill-muted conn-pill-desktop"><span class="dot"></span>Shelly</span>
+        <span id="badge-baos" class="pill pill-muted conn-pill-desktop"><span class="conn-name">BAOS:</span><span class="conn-val">—</span></span>
+        <span id="badge-knx" class="pill pill-muted conn-pill-desktop"><span class="conn-name">KNX:</span><span class="conn-val">—</span></span>
+        <span id="badge-vallox" class="pill pill-muted conn-pill-desktop"><span class="conn-name">VALLOX:</span><span class="conn-val">—</span></span>
+        <span id="badge-shelly" class="pill pill-muted conn-pill-desktop"><span class="conn-name">SHELLY:</span><span class="conn-val">—</span></span>
         <span id="badge-conn-mobile" class="pill pill-muted conn-dot-mobile" aria-label="Connection status"><span
             class="dot"></span></span>
         <button id="btn-refresh" class="icon-btn icon-only-btn" title="Refresh all values from BAOS &amp; Vallox"
@@ -104,13 +98,18 @@
         <div class="master-grid">
           <!-- Ventilation -->
           <div id="vent-card" class="card master-card">
-            <div class="card-head">
-              <div>
-                <div class="card-label">Ventilatsioon</div>
+            <div class="card-head vent-card-head">
+              <div class="vent-head-info">
+                <div class="card-label">VALLOX_096_MV</div>
+                <div id="vent-telemetry" class="vent-telemetry" aria-label="Vallox live telemetry">
+                  <span id="vent-stat-fan" class="vent-stat">FAN:—</span>
+                  <span id="vent-stat-sup" class="vent-stat">SUP:—</span>
+                  <span id="vent-stat-co2" class="vent-stat vent-stat-co2">CO2:—</span>
+                </div>
               </div>
               <div class="vent-head-pills">
                 <span id="vent-auto-pill" class="pill pill-auto hidden">Auto</span>
-                <span id="vent-heating-pill" class="pill pill-idle">—</span>
+                <span id="vent-heating-pill" class="pill pill-idle">POST_HEAT: —</span>
               </div>
             </div>
             <div id="vent-mode-segmented" class="segmented segmented-5" role="group" aria-label="Ventilation mode">

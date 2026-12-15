@@ -390,8 +390,8 @@ function renderStripedBandsSvg(parts, windows, patternId, color, padT, plotH, xO
     const x1 = xOf(w.start);
     const x2 = xOf(w.end);
     const rectW = Math.max(4, x2 - x1);
-    parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="url(#${patternId})" rx="2"/>`);
-    parts.push(`<rect x="${x1.toFixed(1)}" y="${bottomBarY}" width="${rectW.toFixed(1)}" height="3.5" fill="${color}" rx="1.5"/>`);
+    parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="url(#${patternId})"/>`);
+    parts.push(`<rect x="${x1.toFixed(1)}" y="${bottomBarY}" width="${rectW.toFixed(1)}" height="3.5" fill="${color}"/>`);
     parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${color}" stroke-width="1" opacity="0.55"/>`);
     parts.push(`<line x1="${(x1 + rectW).toFixed(1)}" y1="${padT}" x2="${(x1 + rectW).toFixed(1)}" y2="${padT + plotH}" stroke="${color}" stroke-width="1" opacity="0.55"/>`);
   }
@@ -420,8 +420,8 @@ function renderSeriesSvg(
       const x1 = xOf(cw.start);
       const x2 = xOf(cw.end);
       const rectW = Math.max(4, x2 - x1);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.14" rx="3"/>`);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}" rx="2"/>`);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.14"/>`);
+      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}"/>`);
       parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${COOLING_COLOR}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>`);
     }
   }

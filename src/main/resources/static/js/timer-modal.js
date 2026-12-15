@@ -225,7 +225,7 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
     if (dp.kind === "cooling") {
       staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono" style="color:var(--cool);font-size:0.78rem">A_CYC_EXTRA_TIMER</span>`;
     } else if (dp.kind === "valloxTemp") {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:#a78bfa;font-size:0.78rem">20508 / 20502</span>`;
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--boost);font-size:0.78rem">20508 / 20502</span>`;
     } else {
       staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--text-muted);font-size:0.78rem">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
     }

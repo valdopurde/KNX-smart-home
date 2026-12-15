@@ -3,6 +3,7 @@ import { $, activateTab, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEM
 
 const STEPPER_DEBOUNCE_MS = 700;
 const COMMIT_GRACE_MS = 1200;
+const SEG_METER_COUNT = 16;
 const activeSliders = new Set();
 const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: number | null, reqId: number, committed?: boolean }
 const roomModeInFlight = new Set();
@@ -286,7 +287,32 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
   }
 }
 
-export function renderApartment(apt, vallox, mode) {
+export function calcSegmentFillCount(value, min = TEMP_MIN, max = TEMP_MAX, count = SEG_METER_COUNT) {
+  if (typeof value !== "number" || !Number.isFinite(value) || max <= min || count <= 0) return 0;
+  return Math.max(0, Math.min(count, Math.round(((value - min) / (max - min)) * count)));
+}
+
+function renderSegMeterCells(count = SEG_METER_COUNT) {
+  let html = "";
+  for (let i = 0; i < count; i++) {
+    html += `<span class="seg-meter-cell" data-seg-idx="${i}"></span>`;
+  }
+  return html;
+}
+
+function updateSegMeter(card, value, isHeating) {
+  const meter = card?.querySelector?.('[data-field="segMeter"]');
+  if (!meter) return;
+  const filled = calcSegmentFillCount(value);
+  meter.classList.toggle("is-heat", Boolean(isHeating));
+  meter.setAttribute("data-filled", String(filled));
+  const cells = meter.children || [];
+  for (let i = 0; i < cells.length; i++) {
+    cells[i].classList.toggle("is-lit", i < filled);
+  }
+}
+
+export function renderApartment(apt, vallox, mode, co2) {
   if (apt.title) {
     $("app-title").textContent = apt.title;
     document.title = apt.title;
@@ -294,8 +320,31 @@ export function renderApartment(apt, vallox, mode) {
 
   const resolvedVallox = vallox !== undefined ? vallox : getStateRef()?.connections?.vallox;
   const resolvedMode = mode !== undefined ? mode : getStateRef()?.mode;
+  const resolvedCo2 = co2 !== undefined ? co2 : getStateRef()?.connections?.co2;
   const valloxOnline = isValloxConnected(apt, resolvedVallox);
   renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline);
+
+  const fanEl = $("vent-stat-fan");
+  if (fanEl) {
+    const fanPct = resolvedVallox?.fanSpeedPct;
+    fanEl.textContent = valloxOnline && typeof fanPct === "number" && Number.isFinite(fanPct)
+      ? `FAN:${Math.round(fanPct)}%`
+      : "FAN:—";
+  }
+  const supEl = $("vent-stat-sup");
+  if (supEl) {
+    const supTemp = resolvedVallox?.supplyAirTempC;
+    supEl.textContent = valloxOnline && typeof supTemp === "number" && Number.isFinite(supTemp)
+      ? `SUP:${supTemp.toFixed(1)}°C`
+      : "SUP:—";
+  }
+  const co2El = $("vent-stat-co2");
+  if (co2El) {
+    const ppm = resolvedCo2?.co2Ppm;
+    const hasCo2 = typeof ppm === "number" && Number.isFinite(ppm);
+    co2El.textContent = hasCo2 ? `CO2:${Math.round(ppm)}PPM` : "CO2:—";
+    co2El.classList.toggle("is-live", hasCo2);
+  }
 
   const cooling = apt.cooling || {
     state: "DISABLED",
@@ -325,11 +374,11 @@ export function renderApartment(apt, vallox, mode) {
   const ventHeatPill = $("vent-heating-pill");
   if (ventHeatPill) {
     if (apt.ventilationHeating === true) {
-      setPill(ventHeatPill, "pill-heat", "♨️ Heating ON");
+      setPill(ventHeatPill, "pill-heat", "POST_HEAT: ON");
     } else if (apt.ventilationHeating === false) {
-      setPill(ventHeatPill, "pill-idle", "Idle");
+      setPill(ventHeatPill, "pill-idle", "POST_HEAT: IDLE");
     } else {
-      setPill(ventHeatPill, "pill-muted", "Heater —");
+      setPill(ventHeatPill, "pill-muted", "POST_HEAT: —");
     }
   }
 
@@ -412,13 +461,13 @@ function createRoomCard(room) {
 
   const floorHtml = room.hasFloorSensor ? `
     <div class="temp-box floor-box">
-      <div class="temp-label"><span>Floor</span></div>
+      <div class="temp-label"><span>FLR_T</span></div>
       <div class="temp-val"><span data-field="floorTemp">—</span><span class="unit">°C</span></div>
     </div>
   ` : "";
 
   card.innerHTML = `
-    <div class="card-head" style="margin-bottom:0">
+    <div class="card-head room-card-head">
       <div>
         <div class="room-title">
           <h3 data-field="roomName">${escapeHtml(room.name)}</h3>
@@ -427,15 +476,10 @@ function createRoomCard(room) {
       <span data-field="heatingPill" class="pill pill-idle">—</span>
     </div>
 
-    <div class="segmented" role="group" aria-label="${escapeHtml(room.name)} Away or Home">
-      <button class="seg-btn" data-action="home" type="button">Home</button>
-      <button class="seg-btn" data-action="away" type="button">Away</button>
-    </div>
-
     <div class="room-climate">
       <div class="temps-row ${room.hasFloorSensor ? "dual" : ""}">
         <div class="temp-box air-box">
-          <div class="temp-label"><span>Air</span></div>
+          <div class="temp-label"><span>AIR_T</span></div>
           <div class="temp-val"><span data-field="airTemp">—</span><span class="unit">°C</span></div>
         </div>
         ${floorHtml}
@@ -443,19 +487,21 @@ function createRoomCard(room) {
 
       <div class="setpoint-box">
         <div class="setpoint-head">
-          <span class="temp-label">Target</span>
+          <span class="temp-label">SETPOINT</span>
+          <div class="setpoint-num"><span data-field="setpoint">—</span>°C</div>
         </div>
-        <div class="setpoint-controls">
-          <button class="step-btn" data-action="step-down" aria-label="Decrease setpoint">−</button>
-          <div class="setpoint-display">
-            <span class="temp-label setpoint-mobile-label">Target</span>
-            <div class="setpoint-num"><span data-field="setpoint">—</span> °C</div>
-          </div>
-          <button class="step-btn" data-action="step-up" aria-label="Increase setpoint">+</button>
+        <div class="seg-meter-wrap">
+          <div class="seg-meter" data-field="segMeter" aria-hidden="true">${renderSegMeterCells(SEG_METER_COUNT)}</div>
+          <input class="seg-meter-input" type="range" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
         </div>
-        <input class="sp-slider" type="range" min="${TEMP_MIN}" max="${TEMP_MAX}" step="0.5" value="21" data-field="slider" aria-label="${escapeHtml(room.name)} temperature setpoint">
-        <div class="slider-ticks"><span>18°</span><span>22°</span><span>26°</span></div>
       </div>
+    </div>
+
+    <div class="room-actions-row" role="group" aria-label="${escapeHtml(room.name)} controls">
+      <button class="room-act-btn" data-action="step-down" type="button" aria-label="Decrease setpoint">−0.5</button>
+      <button class="room-act-btn" data-action="step-up" type="button" aria-label="Increase setpoint">+0.5</button>
+      <button class="seg-btn" data-action="home" type="button">Home</button>
+      <button class="seg-btn" data-action="away" type="button">Away</button>
     </div>
   `;
 
@@ -517,7 +563,9 @@ function createRoomCard(room) {
   slider.addEventListener("input", () => {
     clearReleaseTimer();
     activeSliders.add(room.id);
-    card.querySelector('[data-field="setpoint"]').textContent = Number(slider.value).toFixed(1);
+    const val = Number(slider.value);
+    card.querySelector('[data-field="setpoint"]').textContent = val.toFixed(1);
+    updateSegMeter(card, val, card.classList.contains("heating-on"));
   });
   slider.addEventListener("change", () => {
     clearReleaseTimer();
@@ -548,11 +596,11 @@ function updateRoomCard(card, room) {
 
   const heatPill = card.querySelector('[data-field="heatingPill"]');
   if (room.heating === true) {
-    setPill(heatPill, "pill-heat", "♨️ Heating ON");
+    setPill(heatPill, "pill-heat", "VALVE:OPEN");
   } else if (room.heating === false) {
-    setPill(heatPill, "pill-idle", "Idle");
+    setPill(heatPill, "pill-idle", "IDLE");
   } else {
-    setPill(heatPill, "pill-muted", "Valve —");
+    setPill(heatPill, "pill-muted", "VALVE:—");
   }
 
   const homeBtn = card.querySelector('[data-action="home"]');
@@ -579,9 +627,16 @@ function updateRoomCard(card, room) {
     card.querySelector('[data-field="setpoint"]').textContent = fmtTemp(room.setpoint);
     card.querySelector(".setpoint-num")?.classList.remove("is-pending");
     if (typeof room.setpoint === "number") {
+      const clamped = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
       const slider = card.querySelector('[data-field="slider"]');
-      slider.value = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
+      if (slider) slider.value = clamped;
+      updateSegMeter(card, clamped, isHeating);
+    } else {
+      updateSegMeter(card, null, isHeating);
     }
+  } else {
+    const meterVal = pending?.value ?? Number(card.querySelector('[data-field="slider"]')?.value);
+    updateSegMeter(card, meterVal, isHeating);
   }
 }
 
@@ -626,7 +681,9 @@ async function sendRoomSetpoint(roomId, value, reqId) {
     if (card && room && (!cur || cur.reqId === reqId)) {
       card.querySelector('[data-field="setpoint"]').textContent = fmtTemp(room.setpoint);
       if (typeof room.setpoint === "number") {
-        card.querySelector('[data-field="slider"]').value = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
+        const clamped = Math.min(TEMP_MAX, Math.max(TEMP_MIN, room.setpoint));
+        card.querySelector('[data-field="slider"]').value = clamped;
+        updateSegMeter(card, clamped, room.heating === true);
       }
     }
   } finally {
@@ -671,6 +728,7 @@ function stepSetpoint(roomId, delta) {
     card.querySelector(".setpoint-num")?.classList.add("is-pending");
     const slider = card.querySelector('[data-field="slider"]');
     if (slider) slider.value = String(next);
+    updateSegMeter(card, next, card.classList.contains("heating-on"));
   }
 
   const reqId = ++nextSetpointReqId;
