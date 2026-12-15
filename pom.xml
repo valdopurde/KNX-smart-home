@@ -94,6 +94,7 @@
                     </rulesets>
                     <targetJdk>${maven.compiler.release}</targetJdk>
                     <typeResolution>false</typeResolution>
+                    <analysisCache>true</analysisCache>
                     <includeTests>true</includeTests>
                     <printFailingErrors>true</printFailingErrors>
                     <failOnViolation>true</failOnViolation>
@@ -129,6 +130,13 @@
                 <version>3.5.2</version>
                 <configuration>
                     <useManifestOnlyJar>false</useManifestOnlyJar>
+                    <properties>
+                        <configurationParameters>
+                            junit.jupiter.execution.parallel.enabled = true
+                            junit.jupiter.execution.parallel.mode.default = concurrent
+                            junit.jupiter.execution.parallel.mode.classes.default = concurrent
+                        </configurationParameters>
+                    </properties>
                 </configuration>
             </plugin>
             <plugin>

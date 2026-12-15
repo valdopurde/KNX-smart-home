@@ -27,6 +27,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -76,13 +78,55 @@ class Co2AutoControlServiceTest {
         );
     }
 
+    private static final class ThreadLocalLogCapture implements AutoCloseable {
+        private final Logger logger;
+        private final AppLog appLog = new AppLog();
+        private final Handler handler;
+
+        ThreadLocalLogCapture(Class<?> sourceClass) {
+            this.logger = Logger.getLogger(sourceClass.getName());
+            long ownerThreadId = Thread.currentThread().threadId();
+            Handler delegate = appLog.createHandler();
+            this.handler = new Handler() {
+                @Override
+                public void publish(LogRecord r) {
+                    if (Thread.currentThread().threadId() == ownerThreadId) {
+                        delegate.publish(r);
+                    }
+                }
+
+                @Override
+                public void flush() {
+                    delegate.flush();
+                }
+
+                @Override
+                public void close() {
+                    delegate.close();
+                }
+            };
+            this.logger.addHandler(this.handler);
+        }
+
+        long latestSeq() {
+            return appLog.latestSeq();
+        }
+
+        List<AppLog.AppLogRecord> recentSince(long sinceSeq) {
+            return appLog.recentSince(sinceSeq);
+        }
+
+        @Override
+        public void close() {
+            logger.removeHandler(handler);
+            handler.close();
+        }
+    }
+
     @Test
     void entryExtendAndEarlyExitWorkAcrossHomeAndAwayAndLogToServerLog() throws Exception {
-        Logger root = Logger.getLogger("");
-        var handler = AppLog.global().createHandler();
-        root.addHandler(handler);
         Path stateFile = Files.createTempFile("co2-auto-core-", ".json");
-        try {
+        try (ThreadLocalLogCapture logs = new ThreadLocalLogCapture(Co2AutoControlService.class)) {
             Files.deleteIfExists(stateFile);
             MutableClock clock = new MutableClock(Instant.parse("2026-12-11T18:00:00Z"));
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
@@ -118,12 +162,12 @@ class Co2AutoControlServiceTest {
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
 
                 // > 800 ppm enters Boost for 27 minutes
-                long appSeqBeforeEntry = AppLog.global().latestSeq();
+                long appSeqBeforeEntry = logs.latestSeq();
                 co2.setReading(815.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(27, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
-                assertTrue(AppLog.global().recentSince(appSeqBeforeEntry).stream()
+                assertTrue(logs.recentSince(appSeqBeforeEntry).stream()
                         .anyMatch(r -> r.message().contains("Home -> Boost") && r.message().contains("27 min")));
 
                 // Tick down to 5 minutes left: 5 is NOT < 5, so do not extend yet
@@ -137,14 +181,14 @@ class Co2AutoControlServiceTest {
                 assertEquals(5, vallox.readTables().boostTimerMinutes());
 
                 // Tick down 1 more minute -> 4 min left (< 5) and CO2 == 760.0 (>= 760) -> extend +25 min (4 -> 29)
-                long appSeqBeforeExtend = AppLog.global().latestSeq();
+                long appSeqBeforeExtend = logs.latestSeq();
                 vallox.tickMinute();
                 ctrl.valloxService().pollQuietly();
                 assertEquals(4, vallox.readTables().boostTimerMinutes());
                 co2.setReading(760.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(29, vallox.readTables().boostTimerMinutes());
-                assertTrue(AppLog.global().recentSince(appSeqBeforeExtend).stream()
+                assertTrue(logs.recentSince(appSeqBeforeExtend).stream()
                         .anyMatch(r -> r.message().contains("Extended Boost +25 min (4 -> 29 min")));
 
                 // Still at 760.0 ppm with 29 min left -> stays in Boost
@@ -152,12 +196,12 @@ class Co2AutoControlServiceTest {
                 assertEquals(29, vallox.readTables().boostTimerMinutes());
 
                 // CO2 drops < 760 ppm -> early exit back to Home mode
-                long appSeqBeforeExit = AppLog.global().latestSeq();
+                long appSeqBeforeExit = logs.latestSeq();
                 co2.setReading(759.4, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
-                assertTrue(AppLog.global().recentSince(appSeqBeforeExit).stream()
+                assertTrue(logs.recentSince(appSeqBeforeExit).stream()
                         .anyMatch(r -> r.message().contains("Boost -> Home")));
 
                 // Works from Away mode too (stays Away while CO2 < 480)
@@ -197,7 +241,6 @@ class Co2AutoControlServiceTest {
                 assertEquals("Auto (Paused)", autoAfterAway.get("pillLabel"));
             }
         } finally {
-            root.removeHandler(handler);
             Files.deleteIfExists(stateFile);
         }
     }
@@ -459,11 +502,8 @@ class Co2AutoControlServiceTest {
 
     @Test
     void switchesBetweenHomeAndAwayAround450And480PpmAndHandlesBoostToAway() throws Exception {
-        Logger root = Logger.getLogger("");
-        var handler = AppLog.global().createHandler();
-        root.addHandler(handler);
         Path stateFile = Files.createTempFile("co2-auto-away-", ".json");
-        try {
+        try (ThreadLocalLogCapture logs = new ThreadLocalLogCapture(Co2AutoControlService.class)) {
             Files.deleteIfExists(stateFile);
             MutableClock clock = new MutableClock(Instant.parse("2026-12-12T10:00:00Z"));
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
@@ -490,12 +530,12 @@ class Co2AutoControlServiceTest {
 
                 // < 450 ppm switches Home -> Away and updates snapshot ventilationHome == false
                 Thread.sleep(5);
-                long seqBeforeAway = AppLog.global().latestSeq();
+                long seqBeforeAway = logs.latestSeq();
                 co2.setReading(449.4, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
-                assertTrue(AppLog.global().recentSince(seqBeforeAway).stream()
+                assertTrue(logs.recentSince(seqBeforeAway).stream()
                         .anyMatch(r -> r.message().contains("Home -> Away")));
                 Map<String, Object> aptAway = Json.asObject(ctrl.snapshot().get("apartment"));
                 assertEquals(Boolean.FALSE, aptAway.get("ventilationHome"));
@@ -510,12 +550,12 @@ class Co2AutoControlServiceTest {
 
                 // Reaching 480.0 ppm switches Away -> Home and updates snapshot ventilationHome == true
                 Thread.sleep(5);
-                long seqBeforeHome = AppLog.global().latestSeq();
+                long seqBeforeHome = logs.latestSeq();
                 co2.setReading(480.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
-                assertTrue(AppLog.global().recentSince(seqBeforeHome).stream()
+                assertTrue(logs.recentSince(seqBeforeHome).stream()
                         .anyMatch(r -> r.message().contains("Away -> Home")));
                 Map<String, Object> aptHome = Json.asObject(ctrl.snapshot().get("apartment"));
                 assertEquals(Boolean.TRUE, aptHome.get("ventilationHome"));
@@ -542,16 +582,15 @@ class Co2AutoControlServiceTest {
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(27, vallox.readTables().boostTimerMinutes());
 
-                long seqBeforeBoostAway = AppLog.global().latestSeq();
+                long seqBeforeBoostAway = logs.latestSeq();
                 co2.setReading(440.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
-                assertTrue(AppLog.global().recentSince(seqBeforeBoostAway).stream()
+                assertTrue(logs.recentSince(seqBeforeBoostAway).stream()
                         .anyMatch(r -> r.message().contains("Boost -> Away")));
             }
         } finally {
-            root.removeHandler(handler);
             Files.deleteIfExists(stateFile);
             Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
         }
