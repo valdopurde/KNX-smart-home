@@ -204,7 +204,7 @@ describe("Info tab CO2 sensor card display", () => {
       error: null
     });
 
-    assert.equal(res.badgeClass, "pill-ok");
+    assert.equal(res.badgeClass, "pill-ok hidden");
     assert.equal(res.badgeText, "Connected");
     const byKey = Object.fromEntries(res.rows);
     assert.equal(byKey["Sensor"], "SCD30 /dev/i2c-1");
@@ -226,7 +226,7 @@ describe("Info tab CO2 sensor card display", () => {
       error: null
     });
 
-    assert.equal(res.badgeClass, "pill-muted");
+    assert.equal(res.badgeClass, "pill-muted hidden");
     assert.equal(res.badgeText, "Waiting");
     const byKey = Object.fromEntries(res.rows);
     assert.equal(byKey["CO₂"], "—");
@@ -775,6 +775,90 @@ describe("Vallox card filter reminder and fault diagnostics display", () => {
       assert.match(faultHtml, /Severe/);
       assert.match(faultHtml, /Active/);
       assert.match(faultHtml, /Occurrences: 3 · First: 2026-12-10 · Latest: 2026-12-12/);
+    } finally {
+      globalThis.document = prevDocument;
+    }
+  });
+});
+
+describe("Info tab card status pills visibility", () => {
+  it("hides OK/non-error status pills and Vallox mode Active pills, showing pills only on error", () => {
+    const prevDocument = globalThis.document;
+    const elements = new Map();
+    const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
+    for (const id of [
+      "info-baos-badge",
+      "info-tunnel-badge",
+      "info-vallox-badge",
+      "baos-info-dl",
+      "tunnel-info-dl",
+      "monthly-cost-chart",
+      "cost-chart-sub",
+      "info-shelly-badge",
+      "shelly-info-dl",
+      "info-co2-badge",
+      "co2-info-dl",
+      "server-info-dl",
+      "info-vallox-endpoint",
+      "vallox-general-grid",
+      "vallox-faults-section",
+      "vallox-modes-grid"
+    ]) {
+      elements.set(id, makeEl());
+    }
+    globalThis.document = { getElementById: (id) => elements.get(id) ?? null };
+    try {
+      // All healthy / active mode -> all 5 card badges hidden, no Active pill on Vallox mode cards
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        { connected: true, state: 0, profile: "Home" },
+        { connected: true, polling: false, error: null },
+        {},
+        { connected: true, error: null }
+      );
+      assert.equal(elements.get("info-vallox-badge").className, "pill pill-ok hidden");
+      assert.equal(elements.get("info-shelly-badge").className, "pill pill-ok hidden");
+      assert.equal(elements.get("info-co2-badge").className, "pill pill-ok hidden");
+      assert.equal(elements.get("info-baos-badge").className, "pill pill-ok hidden");
+      assert.equal(elements.get("info-tunnel-badge").className, "pill pill-ok hidden");
+      const modesHtml = elements.get("vallox-modes-grid").innerHTML;
+      assert.match(modesHtml, /vallox-mode-card is-active/);
+      assert.doesNotMatch(modesHtml, /class="pill /);
+      assert.doesNotMatch(modesHtml, /Active/);
+
+      // Non-error Shelly polling & CO2 waiting -> still hidden
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        { connected: true, boostActive: true, boostTimerMinutes: 15 },
+        { connected: true, polling: true, error: null },
+        {},
+        { connected: false, error: null }
+      );
+      assert.equal(elements.get("info-shelly-badge").className, "pill pill-ok hidden");
+      assert.equal(elements.get("info-co2-badge").className, "pill pill-muted hidden");
+      assert.doesNotMatch(elements.get("vallox-modes-grid").innerHTML, /class="pill /);
+
+      // Error / offline states -> all 5 card badges shown as Offline error pills
+      renderGatewayInfo(
+        { connected: false, error: "Connection refused" },
+        { connected: false, error: "Timeout" },
+        { connected: false, error: "WS closed" },
+        { connected: false, error: "HTTP 500" },
+        {},
+        { connected: false, error: "I2C read failed" }
+      );
+      for (const id of [
+        "info-vallox-badge",
+        "info-shelly-badge",
+        "info-co2-badge",
+        "info-baos-badge",
+        "info-tunnel-badge"
+      ]) {
+        assert.equal(elements.get(id).className, "pill pill-err", `${id} should be visible on error`);
+        assert.equal(elements.get(id).textContent, "Offline", `${id} should show Offline on error`);
+      }
     } finally {
       globalThis.document = prevDocument;
     }

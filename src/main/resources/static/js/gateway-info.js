@@ -558,10 +558,10 @@ export function formatCo2SensorDisplay(co2 = {}) {
     badgeClass = "pill-err";
     badgeText = "Offline";
   } else if (connected) {
-    badgeClass = "pill-ok";
+    badgeClass = "pill-ok hidden";
     badgeText = "Connected";
   } else {
-    badgeClass = "pill-muted";
+    badgeClass = "pill-muted hidden";
     badgeText = "Waiting";
   }
 
@@ -646,12 +646,12 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   if (sig === lastGatewayInfoSig) return;
   lastGatewayInfoSig = sig;
 
-  setPill($("info-baos-badge"), baos.connected ? "pill-ok" : "pill-err",
+  setPill($("info-baos-badge"), baos.connected ? "pill-ok hidden" : "pill-err",
     baos.connected ? "Connected" : "Offline");
-  setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok" : "pill-err",
+  setPill($("info-tunnel-badge"), tunnel.connected ? "pill-ok hidden" : "pill-err",
     tunnel.connected ? "Connected" : "Offline");
   if ($("info-vallox-badge")) {
-    setPill($("info-vallox-badge"), vallox.connected ? "pill-ok" : "pill-err",
+    setPill($("info-vallox-badge"), vallox.connected ? "pill-ok hidden" : "pill-err",
       vallox.connected ? "Connected" : "Offline");
   }
 
@@ -715,11 +715,11 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     if (shellyError) {
       setPill($("info-shelly-badge"), "pill-err", "Offline");
     } else if (shellyPolling) {
-      setPill($("info-shelly-badge"), "pill-ok", "Polling 1m");
+      setPill($("info-shelly-badge"), "pill-ok hidden", "Polling 1m");
     } else if (shellyConnected) {
-      setPill($("info-shelly-badge"), "pill-ok", "Connected");
+      setPill($("info-shelly-badge"), "pill-ok hidden", "Connected");
     } else {
-      setPill($("info-shelly-badge"), "pill-muted", "Idle");
+      setPill($("info-shelly-badge"), "pill-muted hidden", "Idle");
     }
   }
   if ($("shelly-info-dl")) {
@@ -851,8 +851,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     {
       title: "Home",
       active: isHomeActive,
-      badge: isHomeActive ? "Active" : null,
-      badgeCls: "pill-ok",
       extractFan: fmtPct(vallox.homeSpeedPct),
       supplyFan: fmtPct(vallox.homeSpeedPct),
       targetTemp: fmtDeg(vallox.homeTargetTempC)
@@ -860,8 +858,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     {
       title: "Away",
       active: isAwayActive,
-      badge: isAwayActive ? "Active" : null,
-      badgeCls: "pill-away",
       extractFan: fmtPct(vallox.awaySpeedPct),
       supplyFan: fmtPct(vallox.awaySpeedPct),
       targetTemp: fmtDeg(vallox.awayTargetTempC)
@@ -869,12 +865,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     {
       title: "Boost Mode",
       active: isBoost,
-      badge: isBoost
-        ? (vallox.boostIndefinite || vallox.boostTimerMinutes === 65535
-          ? "Active"
-          : `Active · ${vallox.boostTimerMinutes}m`)
-        : null,
-      badgeCls: "pill-boost",
       extractFan: fmtPct(vallox.boostSpeedPct),
       supplyFan: fmtPct(vallox.boostSpeedPct),
       targetTemp: fmtDeg(vallox.boostTargetTempC)
@@ -882,12 +872,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     {
       title: "Cooling Profile",
       active: isCooling,
-      badge: isCooling
-        ? (vallox.extraIndefinite || vallox.extraTimerMinutes === 65535
-          ? "Active"
-          : `Active · ${vallox.extraTimerMinutes}m`)
-        : null,
-      badgeCls: "pill-cool",
       extractFan: fmtPct(vallox.extraExtractFanPct),
       supplyFan: fmtPct(vallox.extraSupplyFanPct),
       targetTemp: fmtDeg(vallox.extraTargetTempC)
@@ -895,8 +879,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     {
       title: "Fireplace Mode",
       active: isFireplace,
-      badge: isFireplace ? (vallox.profile || "Active") : null,
-      badgeCls: "pill-heat",
       extractFan: fmtPct(vallox.fireplaceExtractFanPct),
       supplyFan: fmtPct(vallox.fireplaceSupplyFanPct),
       targetTemp: fpTargetLabel
@@ -908,7 +890,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
       <div class="vallox-mode-card ${m.active ? "is-active" : ""}">
         <div class="vallox-mode-head">
           <span class="vallox-mode-title">${escapeHtml(m.title)}</span>
-          ${m.badge ? `<span class="pill ${m.badgeCls}">${escapeHtml(m.badge)}</span>` : ""}
         </div>
         <dl class="vallox-mode-kv">
           <dt>Extract Fan</dt><dd>${escapeHtml(m.extractFan)}</dd>

@@ -375,7 +375,7 @@ export function renderApartment(apt, vallox, mode, co2) {
     if (apt.ventilationHeating === true) {
       setPill(ventHeatPill, "pill-heat", "HEATER: ON");
     } else if (apt.ventilationHeating === false) {
-      setPill(ventHeatPill, "pill-idle", "IDLE");
+      setPill(ventHeatPill, "pill-idle hidden", "IDLE");
     } else {
       setPill(ventHeatPill, "pill-muted", "HEATER: —");
     }
@@ -597,7 +597,7 @@ function updateRoomCard(card, room) {
   if (room.heating === true) {
     setPill(heatPill, "pill-heat", "VALVE:OPEN");
   } else if (room.heating === false) {
-    setPill(heatPill, "pill-idle", "IDLE");
+    setPill(heatPill, "pill-idle hidden", "IDLE");
   } else {
     setPill(heatPill, "pill-muted", "VALVE:—");
   }

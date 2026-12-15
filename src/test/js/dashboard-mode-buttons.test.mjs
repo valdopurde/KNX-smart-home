@@ -525,7 +525,7 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(supEl.textContent, "SUP:19.4°C");
     assert.equal(co2El.textContent, "CO2:618PPM");
     assert.equal(co2El.classList.contains("is-live"), true);
-    assert.equal(heatPill.textContent, "POST_HEAT: ON");
+    assert.equal(heatPill.textContent, "HEATER: ON");
     assert.equal(heatPill.className, "pill pill-heat");
 
     currentState.apartment.ventilationHeating = false;
@@ -539,8 +539,13 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(supEl.textContent, "SUP:—");
     assert.equal(co2El.textContent, "CO2:—");
     assert.equal(co2El.classList.contains("is-live"), false);
-    assert.equal(heatPill.textContent, "POST_HEAT: IDLE");
-    assert.equal(heatPill.className, "pill pill-idle");
+    assert.equal(heatPill.textContent, "IDLE");
+    assert.equal(heatPill.className, "pill pill-idle hidden");
+
+    currentState.apartment.ventilationHeating = null;
+    renderApartment(currentState.apartment, { connected: true }, "live", { co2Ppm: null });
+    assert.equal(heatPill.textContent, "HEATER: —");
+    assert.equal(heatPill.className, "pill pill-muted");
   });
 
   it("renders BMS valve state names and 16-segment temperature bar without bus addresses", () => {
@@ -575,6 +580,15 @@ describe("Home view Home and Away buttons", () => {
     renderRooms([{ ...rooms[0], airTemp: 25.6, floorTemp: 25.0 }]);
     assert.equal(card.querySelector(".temps-row").classList.contains("mobile-show-floor"), false);
     assert.equal(card.querySelector(".room-climate").classList.contains("mobile-show-floor"), false);
+    // Idle room hides status pill; unknown state shows muted pill
+    renderRooms([{ ...rooms[0], heating: false }]);
+    assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "IDLE");
+    assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-idle hidden");
+
+    renderRooms([{ ...rooms[0], heating: null }]);
+    assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:—");
+    assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-muted");
+
     renderRooms(rooms);
     assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-heat");
 
