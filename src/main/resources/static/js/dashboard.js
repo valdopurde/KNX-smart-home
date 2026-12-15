@@ -373,11 +373,11 @@ export function renderApartment(apt, vallox, mode, co2) {
   const ventHeatPill = $("vent-heating-pill");
   if (ventHeatPill) {
     if (apt.ventilationHeating === true) {
-      setPill(ventHeatPill, "pill-heat", "POST_HEAT: ON");
+      setPill(ventHeatPill, "pill-heat", "HEATER: ON");
     } else if (apt.ventilationHeating === false) {
-      setPill(ventHeatPill, "pill-idle", "POST_HEAT: IDLE");
+      setPill(ventHeatPill, "pill-idle", "IDLE");
     } else {
-      setPill(ventHeatPill, "pill-muted", "POST_HEAT: —");
+      setPill(ventHeatPill, "pill-muted", "HEATER: —");
     }
   }
 
