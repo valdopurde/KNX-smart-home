@@ -335,6 +335,10 @@
   align-items: center;
 }
 
+.room-card-head .pill {
+  font-weight: 400;
+}
+
 .room-title {
   display: flex;
   align-items: baseline;
