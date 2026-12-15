@@ -358,9 +358,42 @@ describe("Vallox card heat exchanger efficiency display", () => {
     });
     assert.equal(clamped.label, "50.0 %");
     assert.equal(clamped.tooltip, "Supply Efficiency: 100.0 %\nExhaust Efficiency: 0.0 %");
+    assert.equal(clamped.cls, "is-eff-low");
+    assert.equal(missing.cls, "");
+    assert.equal(tinyDelta.cls, "");
   });
 
-  it("renders Heat Exchanger Efficiency under Vallox General with tooltip in recovery and dash in bypass", () => {
+  it("assigns muted efficiency color classes at >=80 (green), 75..<80 (yellow), and <75 (red)", () => {
+    const makeSample = (pct) => formatValloxHeatExchangerEfficiency({
+      cellState: 0,
+      outdoorAirTempC: 0.0,
+      extractAirTempC: 100.0,
+      supplyCellAirTempC: pct,
+      exhaustAirTempC: 100.0 - pct
+    });
+
+    assert.equal(makeSample(91.1).cls, "is-eff-good");
+    assert.equal(makeSample(80.0).cls, "is-eff-good");
+    assert.equal(makeSample(79.96).cls, "is-eff-good"); // displays as 80.0 %
+    assert.equal(makeSample(79.9).cls, "is-eff-warn");
+    assert.equal(makeSample(77.5).cls, "is-eff-warn");
+    assert.equal(makeSample(75.0).cls, "is-eff-warn");
+    assert.equal(makeSample(74.96).cls, "is-eff-warn"); // displays as 75.0 %
+    assert.equal(makeSample(74.9).cls, "is-eff-low");
+    assert.equal(makeSample(62.0).cls, "is-eff-low");
+
+    const bypass = formatValloxHeatExchangerEfficiency({
+      cellState: 2,
+      cellStateLabel: "Bypass",
+      outdoorAirTempC: 0.0,
+      extractAirTempC: 20.0,
+      supplyCellAirTempC: 16.0,
+      exhaustAirTempC: 4.0
+    });
+    assert.equal(bypass.cls, "");
+  });
+
+  it("renders Heat Exchanger Efficiency under Vallox General with color class, tooltip in recovery, and dash in bypass", () => {
     const prevDocument = globalThis.document;
     const elements = new Map();
     const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
@@ -402,8 +435,41 @@ describe("Vallox card heat exchanger efficiency display", () => {
       );
       const recoveryHtml = elements.get("vallox-general-grid").innerHTML;
       assert.match(recoveryHtml, /Heat Exchanger Efficiency/);
+      assert.match(recoveryHtml, /<div class="vallox-stat-val is-eff-good">/);
       assert.match(recoveryHtml, /data-tooltip="Supply Efficiency: 92\.5 %\nExhaust Efficiency: 89\.7 %"/);
       assert.match(recoveryHtml, />91\.1 %<\/span>/);
+
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        {
+          connected: true,
+          profile: "Home",
+          cellState: 0,
+          cellStateLabel: "Heat recovery",
+          outdoorAirTempC: 0.0,
+          extractAirTempC: 20.0,
+          supplyCellAirTempC: 15.5,
+          exhaustAirTempC: 4.5
+        }
+      );
+      assert.match(elements.get("vallox-general-grid").innerHTML, /<div class="vallox-stat-val is-eff-warn">.*>77\.5 %<\/span>/s);
+
+      renderGatewayInfo(
+        { connected: true },
+        { connected: true },
+        {
+          connected: true,
+          profile: "Home",
+          cellState: 0,
+          cellStateLabel: "Heat recovery",
+          outdoorAirTempC: 0.0,
+          extractAirTempC: 20.0,
+          supplyCellAirTempC: 14.0,
+          exhaustAirTempC: 6.0
+        }
+      );
+      assert.match(elements.get("vallox-general-grid").innerHTML, /<div class="vallox-stat-val is-eff-low">.*>70\.0 %<\/span>/s);
 
       renderGatewayInfo(
         { connected: true },

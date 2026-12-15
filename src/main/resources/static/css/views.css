@@ -336,6 +336,18 @@
   color: var(--danger);
 }
 
+.vallox-stat-val.is-eff-good {
+  color: var(--eff-good);
+}
+
+.vallox-stat-val.is-eff-warn {
+  color: var(--eff-warn);
+}
+
+.vallox-stat-val.is-eff-low {
+  color: var(--eff-low);
+}
+
 .vallox-faults-section {
   display: flex;
   flex-direction: column;

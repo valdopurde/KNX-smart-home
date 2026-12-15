@@ -161,6 +161,7 @@ export function formatValloxHeatExchangerEfficiency(vallox = {}) {
     return {
       label: "—",
       tooltip: "",
+      cls: "",
       efficiencyPct: null,
       supplyEfficiencyPct: null,
       exhaustEfficiencyPct: null
@@ -178,6 +179,7 @@ export function formatValloxHeatExchangerEfficiency(vallox = {}) {
     return {
       label: "—",
       tooltip: "",
+      cls: "",
       efficiencyPct: null,
       supplyEfficiencyPct: null,
       exhaustEfficiencyPct: null
@@ -189,6 +191,7 @@ export function formatValloxHeatExchangerEfficiency(vallox = {}) {
     return {
       label: "—",
       tooltip: "",
+      cls: "",
       efficiencyPct: null,
       supplyEfficiencyPct: null,
       exhaustEfficiencyPct: null
@@ -199,10 +202,17 @@ export function formatValloxHeatExchangerEfficiency(vallox = {}) {
   const supplyEfficiencyPct = clampPct(((supply - outdoor) / deltaT) * 100);
   const exhaustEfficiencyPct = clampPct(((extract - exhaust) / deltaT) * 100);
   const efficiencyPct = (supplyEfficiencyPct + exhaustEfficiencyPct) / 2;
+  const roundedEfficiencyPct = Number(efficiencyPct.toFixed(1));
+  const cls = roundedEfficiencyPct >= 80
+    ? "is-eff-good"
+    : roundedEfficiencyPct >= 75
+      ? "is-eff-warn"
+      : "is-eff-low";
 
   return {
     label: `${efficiencyPct.toFixed(1)} %`,
     tooltip: `Supply Efficiency: ${supplyEfficiencyPct.toFixed(1)} %\nExhaust Efficiency: ${exhaustEfficiencyPct.toFixed(1)} %`,
+    cls,
     efficiencyPct,
     supplyEfficiencyPct,
     exhaustEfficiencyPct
@@ -788,7 +798,8 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   } = formatValloxHeatingDisplay(vallox);
   const {
     label: valloxEffLabel,
-    tooltip: valloxEffTooltip
+    tooltip: valloxEffTooltip,
+    cls: valloxEffCls
   } = formatValloxHeatExchangerEfficiency(vallox);
   const {
     label: valloxFilterLabel,
@@ -798,7 +809,7 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   const generalItems = [
     { label: "Active Profile", value: vallox.profile || "—" },
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
-    { label: "Heat Exchanger Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip },
+    { label: "Heat Exchanger Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip, cls: valloxEffCls },
     { label: "Heater Status", value: heaterText, cls: vallox.heaterOn === true ? "is-heat" : "" },
     { label: "Live Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
     { label: "Outdoor Air", value: fmtDeg(vallox.outdoorAirTempC) },

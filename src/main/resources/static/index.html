@@ -28,10 +28,14 @@
 
       <div class="status-strip">
         <span id="badge-demo" class="pill pill-demo hidden">DEMO</span>
-        <span id="badge-baos" class="pill pill-muted conn-pill-desktop"><span class="conn-name">BAOS:</span><span class="conn-val">—</span></span>
-        <span id="badge-knx" class="pill pill-muted conn-pill-desktop"><span class="conn-name">KNX:</span><span class="conn-val">—</span></span>
-        <span id="badge-vallox" class="pill pill-muted conn-pill-desktop"><span class="conn-name">VALLOX:</span><span class="conn-val">—</span></span>
-        <span id="badge-shelly" class="pill pill-muted conn-pill-desktop"><span class="conn-name">SHELLY:</span><span class="conn-val">—</span></span>
+        <span id="badge-baos" class="pill pill-muted conn-pill-desktop"><span class="conn-name">BAOS:</span><span
+            class="conn-val">—</span></span>
+        <span id="badge-knx" class="pill pill-muted conn-pill-desktop"><span class="conn-name">KNX:</span><span
+            class="conn-val">—</span></span>
+        <span id="badge-vallox" class="pill pill-muted conn-pill-desktop"><span class="conn-name">VALLOX:</span><span
+            class="conn-val">—</span></span>
+        <span id="badge-shelly" class="pill pill-muted conn-pill-desktop"><span class="conn-name">SHELLY:</span><span
+            class="conn-val">—</span></span>
         <span id="badge-conn-mobile" class="pill pill-muted conn-dot-mobile" aria-label="Connection status"><span
             class="dot"></span></span>
         <button id="btn-refresh" class="icon-btn icon-only-btn" title="Refresh all values from BAOS &amp; Vallox"
@@ -81,7 +85,8 @@
             </div>
             <div class="alert-banner-body">
               <div class="alert-banner-title">Vallox fault detected</div>
-              <div id="banner-vallox-fault-desc" class="alert-banner-sub">A ventilation unit fault is active. See Fault Diagnostics in the Info tab for details.</div>
+              <div id="banner-vallox-fault-desc" class="alert-banner-sub">A ventilation unit fault is active. See Fault
+                Diagnostics in the Info tab for details.</div>
             </div>
             <button id="btn-banner-vallox-info" class="small-btn alert-banner-btn" type="button">View Info</button>
           </div>
@@ -94,8 +99,10 @@
             </div>
             <div class="alert-banner-body">
               <div class="alert-banner-title">Vallox filter change due</div>
-              <div id="banner-vallox-filter-desc" class="alert-banner-sub alert-banner-sub-desktop">The filter change date has passed. Please replace the ventilation filters.</div>
-              <div id="banner-vallox-filter-desc-mobile" class="alert-banner-sub alert-banner-sub-mobile">Please replace the filters</div>
+              <div id="banner-vallox-filter-desc" class="alert-banner-sub alert-banner-sub-desktop">The filter change
+                date has passed. Please replace the ventilation filters.</div>
+              <div id="banner-vallox-filter-desc-mobile" class="alert-banner-sub alert-banner-sub-mobile">Please replace
+                the filters</div>
             </div>
           </div>
         </div>
@@ -180,7 +187,8 @@
             <div class="card-head" style="margin-bottom:0">
               <div>
                 <div class="card-label">Automatic CO₂ Mode Control</div>
-                <div class="card-sub">Automatically switches between Away, Home, and Boost on 1-minute CO₂ readings</div>
+                <div class="card-sub">Switches between Away, Home, and Boost based on CO₂
+                </div>
               </div>
               <div class="settings-auto-controls">
                 <span id="settings-co2-auto-pill" class="pill pill-muted">Off</span>
@@ -195,7 +203,7 @@
             <div class="card-head" style="margin-bottom:0">
               <div>
                 <div class="card-label">Automatic Fireplace mode</div>
-                <div class="card-sub">Accepts or ignores Fireplace API commands (API on only when outdoor temp &gt; 0 °C)</div>
+                <div class="card-sub">Accepts Fireplace API commands when temp &gt; 0 °C</div>
               </div>
               <div class="settings-auto-controls">
                 <span id="settings-fireplace-auto-pill" class="pill pill-fireplace">On</span>
