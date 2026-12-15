@@ -600,11 +600,9 @@
 
 .sp-slider::-webkit-slider-runnable-track {
   height: 8px;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--border-strong) 0 6px,
-    var(--bg-subtle) 6px 8px
-  );
+  background: repeating-linear-gradient(90deg,
+      var(--border-strong) 0 6px,
+      var(--bg-subtle) 6px 8px);
   border: 1px solid var(--border);
 }
 
@@ -622,11 +620,9 @@
 
 .sp-slider::-moz-range-track {
   height: 8px;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--border-strong) 0 6px,
-    var(--bg-subtle) 6px 8px
-  );
+  background: repeating-linear-gradient(90deg,
+      var(--border-strong) 0 6px,
+      var(--bg-subtle) 6px 8px);
   border: 1px solid var(--border);
   border-radius: 0;
 }
@@ -651,10 +647,12 @@
 /* On touch devices: keep the visual 16-segment bar visible but prevent accidental drag-on-scroll;
    hide generic range sliders in Settings to save vertical space. */
 @media (pointer: coarse) {
+
   .sp-slider,
   .slider-ticks {
     display: none;
   }
+
   .seg-meter-input {
     pointer-events: none;
   }
@@ -724,11 +722,9 @@
   height: 9px;
   border-radius: 0;
   border: 1px solid var(--cool-border);
-  background: repeating-linear-gradient(
-    -45deg,
-    rgba(79, 195, 217, 0.75) 0 2px,
-    rgba(79, 195, 217, 0.14) 2px 5px
-  );
+  background: repeating-linear-gradient(-45deg,
+      rgba(79, 195, 217, 0.75) 0 2px,
+      rgba(79, 195, 217, 0.14) 2px 5px);
   flex-shrink: 0;
 }
 
@@ -737,11 +733,9 @@
   height: 9px;
   border-radius: 0;
   border: 1px solid var(--danger-border);
-  background: repeating-linear-gradient(
-    -45deg,
-    rgba(240, 86, 86, 0.78) 0 2px,
-    rgba(240, 86, 86, 0.14) 2px 5px
-  );
+  background: repeating-linear-gradient(-45deg,
+      rgba(240, 86, 86, 0.78) 0 2px,
+      rgba(240, 86, 86, 0.14) 2px 5px);
   flex-shrink: 0;
 }
 
@@ -939,28 +933,105 @@
     padding: 10px 12px;
     gap: 10px;
   }
+
   .alert-banner-btn {
     margin-left: auto;
+  }
+
+  .master-grid {
+    margin-bottom: 16px;
   }
   .segmented.segmented-5 {
     grid-template-columns: 1fr 1fr;
   }
+
   .segmented.segmented-5 #btn-vent-fireplace {
     grid-column: 1 / -1;
   }
-  .temp-val {
-    font-size: 1.5rem;
+
+  .rooms-grid {
+    gap: 8px;
   }
-  .temp-val .unit {
-    font-size: 0.95rem;
+
+  .room-card {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .room-title h3 {
+    font-size: 0.88rem;
+  }
+  .room-climate {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+  }
+  .room-climate.mobile-show-floor {
+    border-color: var(--heat-border);
+  }
+  .room-climate .temps-row {
+    background: transparent;
+    border: none;
+    border-right: 1px solid var(--border);
+    padding: 0 12px 0 0;
+    gap: 0;
+  }
+  .temps-row.dual:not(.mobile-show-floor) .floor-box {
+    display: none;
+  }
+  .temps-row.dual.mobile-show-floor .air-box {
+    display: none;
+  }
+  .room-climate .temp-box.floor-box {
+    text-align: left;
+  }
+  .room-climate .floor-box .temp-label {
+    justify-content: flex-start;
+  }
+  .room-climate .temp-label {
+    font-size: 0.64rem;
+    line-height: 1.1;
+  }
+  .room-climate .temp-val {
+    margin-top: 2px;
+    font-size: 1.38rem;
+    line-height: 1.05;
+  }
+  .room-climate .temp-val .unit {
+    font-size: 0.88rem;
+  }
+  .room-climate .setpoint-box {
+    gap: 5px;
+    min-width: 0;
+  }
+  .room-climate .setpoint-num {
+    font-size: 0.82rem;
+    line-height: 1.1;
+  }
+  .room-climate .seg-meter-wrap {
+    height: 10px;
+  }
+  .room-climate .seg-meter {
+    height: 7px;
+  }
+  .room-actions-row {
+    gap: 5px;
   }
   .room-act-btn,
   .room-actions-row .seg-btn {
-    min-height: 38px;
+    padding: 6px 4px;
+    min-height: 34px;
+    font-size: 0.72rem;
   }
+
   .schedule-chart-wrap {
     height: 220px;
   }
+
   .schedule-day-btn {
     padding: 4px 6px;
     font-size: 0.68rem;

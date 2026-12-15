@@ -568,6 +568,14 @@ describe("Home view Home and Away buttons", () => {
     const card = byId.get("rooms-grid").querySelector('[data-room="vannituba"]');
     assert.equal(card.innerHTML.includes("5/1/9"), false);
     assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:OPEN");
+    assert.equal(card.querySelector(".temps-row").classList.contains("mobile-show-floor"), true);
+    assert.equal(card.querySelector(".room-climate").classList.contains("mobile-show-floor"), true);
+
+    // When air temp >= floor temp, mobile switches to air sensor instead of floor
+    renderRooms([{ ...rooms[0], airTemp: 25.6, floorTemp: 25.0 }]);
+    assert.equal(card.querySelector(".temps-row").classList.contains("mobile-show-floor"), false);
+    assert.equal(card.querySelector(".room-climate").classList.contains("mobile-show-floor"), false);
+    renderRooms(rooms);
     assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-heat");
 
     const meter = card.querySelector('[data-field="segMeter"]');
