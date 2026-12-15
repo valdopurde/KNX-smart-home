@@ -314,7 +314,6 @@ function updateSegMeter(card, value, isHeating) {
 
 export function renderApartment(apt, vallox, mode, co2) {
   if (apt.title) {
-    $("app-title").textContent = apt.title;
     document.title = apt.title;
   }
 
