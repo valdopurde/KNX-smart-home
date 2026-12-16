@@ -177,7 +177,7 @@ globalThis.fetch = async (url, opts = {}) => {
 
 let currentState = null;
 const { calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
-const { renderMechTitleHtml } = await import("../../main/resources/static/js/mech-font.js");
+const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/mech-font.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
@@ -630,16 +630,40 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(ventTitle.getAttribute("data-mech-text"), "VALLOX 096 MV");
     assert.equal(ventTitle.innerHTML.includes("_"), false);
     assert.ok(ventTitle.innerHTML.includes("mech-glyph"));
-    assert.ok(ventTitle.innerHTML.includes("mech-space"));
+    assert.ok(ventTitle.innerHTML.includes("mech-word"));
     assert.ok(ventTitle.innerHTML.includes("mech-cut"));
 
     const roomTitle = card.querySelector('[data-field="roomName"]');
     assert.equal(roomTitle.getAttribute("aria-label"), "Vannituba");
     assert.equal(roomTitle.getAttribute("data-mech-text"), "Vannituba");
     assert.ok(roomTitle.innerHTML.includes("mech-glyph"));
-    assert.equal(renderMechTitleHtml("VALLOX 096 MV").includes("mech-fallback"), false);
-    assert.equal(renderMechTitleHtml("Magamistuba").includes("mech-fallback"), false);
-    assert.equal(renderMechTitleHtml("Elutuba").includes("mech-fallback"), false);
+    for (const title of [
+      "VALLOX 096 MV",
+      "Magamistuba",
+      "Elutuba",
+      "Scheduled Timers",
+      "Live KNX Bus Telegrams",
+      "Live Vallox WebSocket Events",
+      "Live CO₂ Sensor Readings",
+      "Application Server Logs",
+      "Vallox 096 MV L",
+      "Shelly Smart Plug",
+      "CO₂ Sensor",
+      "BAOS 777 REST Gateway",
+      "KNXnet/IP Tunnelling",
+      "Server",
+      "Estimated Monthly Heating Cost"
+    ]) {
+      assert.equal(renderMechTitleHtml(title).includes("mech-fallback"), false, `Unexpected fallback glyph in "${title}"`);
+    }
+
+    const fakeTitleEl = createFakeEl("div");
+    fakeTitleEl.textContent = "CO₂ Sensor";
+    initMechTitles({ querySelectorAll: () => [fakeTitleEl] });
+    assert.equal(fakeTitleEl.getAttribute("aria-label"), "CO₂ Sensor");
+    assert.equal(fakeTitleEl.getAttribute("data-mech-text"), "CO₂ Sensor");
+    assert.ok(fakeTitleEl.innerHTML.includes("mech-word"));
+    assert.equal(fakeTitleEl.innerHTML.includes("mech-fallback"), false);
 
     const airLcd = card.querySelector('[data-field="airTemp"]');
     const floorLcd = card.querySelector('[data-field="floorTemp"]');

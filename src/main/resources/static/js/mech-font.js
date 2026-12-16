@@ -40,6 +40,7 @@ const MECH_GLYPHS = {
   "7": { w: 16, d: "M0.5,1 H15.5 V4.2 L7.8,15 H4.2 L11.5,4.2 H0.5 Z" },
   "8": { w: 16, d: "M2.8,1 H13.2 L15.5,3.5 V6.2 L13.5,7.8 L15.5,9.5 V12.5 L13.2,15 H2.8 L0.5,12.5 V9.5 L2.5,7.8 L0.5,6.2 V3.5 Z M3.5,4.2 V6.6 H12.5 V4.2 Z M3.5,9.4 V11.8 H12.5 V9.4 Z" },
   "9": { w: 16, d: "M2.8,1 H13.2 L15.5,3.6 V12.2 L13,15 H1.2 V11.8 H12.4 V9.4 H2.8 L0.5,7.2 V3.6 Z M3.4,4.2 V6.6 H12.5 V4.2 Z" },
+  "₂": { w: 11, d: "M0.5,6.5 H8.8 L10.5,8.2 V10.8 L8.8,12.2 H2.8 V13.4 H10.5 V15.5 H0.5 V11.4 L2.2,10.1 H8.1 V8.6 H0.5 Z" },
   "Ä": { w: 18, d: "M0.5,15 L3,3.8 H15 L17.5,15 H14.8 L13,6.6 H5 L3.2,15 Z", accent: "M5,0.6 H8 V2.6 H5 Z M10,0.6 H13 V2.6 H10 Z M6.2,10.2 H11.8 V12.6 H6.2 Z" },
   "Ö": { w: 17, d: "M3,3.8 H14 L16.5,6 V12.6 L14,15 H3 L0.5,12.6 V6 Z M3.5,6.6 V12.2 H13.5 V6.6 Z", accent: "M4.5,0.6 H7.5 V2.6 H4.5 Z M9.5,0.6 H12.5 V2.6 H9.5 Z" },
   "Ü": { w: 17, d: "M0.5,3.8 H3.4 V12 H13.6 V3.8 H16.5 V12.6 L14,15 H3 L0.5,12.6 Z", accent: "M4.5,0.6 H7.5 V2.6 H4.5 Z M9.5,0.6 H12.5 V2.6 H9.5 Z" },
@@ -50,31 +51,37 @@ const MECH_GLYPHS = {
 };
 
 export function renderMechTitleHtml(text) {
-  const upper = String(text ?? "").toUpperCase();
-  let html = "";
-  for (const ch of upper) {
-    if (ch === " ") {
-      html += `<span class="mech-space" aria-hidden="true"></span>`;
-      continue;
+  const words = String(text ?? "").trim().toUpperCase().split(/\s+/).filter(Boolean);
+  return words.map((word) => {
+    let glyphs = "";
+    for (const ch of word) {
+      const g = MECH_GLYPHS[ch];
+      if (!g) {
+        glyphs += `<span class="mech-fallback" aria-hidden="true">${escapeHtml(ch)}</span>`;
+        continue;
+      }
+      glyphs += `<svg class="mech-glyph" viewBox="0 0 ${g.w} 16" aria-hidden="true">`
+        + `<path fill-rule="evenodd" d="${g.d}"/>`
+        + (g.accent ? `<path class="mech-cut" d="${g.accent}"/>` : "")
+        + `</svg>`;
     }
-    const g = MECH_GLYPHS[ch];
-    if (!g) {
-      html += `<span class="mech-fallback" aria-hidden="true">${escapeHtml(ch)}</span>`;
-      continue;
-    }
-    html += `<svg class="mech-glyph" viewBox="0 0 ${g.w} 16" aria-hidden="true">`
-      + `<path fill-rule="evenodd" d="${g.d}"/>`
-      + (g.accent ? `<path class="mech-cut" d="${g.accent}"/>` : "")
-      + `</svg>`;
-  }
-  return html;
+    return `<span class="mech-word" aria-hidden="true">${glyphs}</span>`;
+  }).join("");
 }
 
 export function updateMechTitle(el, text) {
   if (!el) return;
-  const label = String(text ?? "");
+  const label = String(text ?? "").trim();
   if (el.getAttribute("data-mech-text") === label) return;
   el.setAttribute("data-mech-text", label);
   el.setAttribute("aria-label", label);
   el.innerHTML = renderMechTitleHtml(label);
+}
+
+export function initMechTitles(root = document) {
+  if (!root?.querySelectorAll) return;
+  for (const el of root.querySelectorAll("[data-mech-title]")) {
+    const label = el.getAttribute("data-mech-title") || el.textContent || "";
+    updateMechTitle(el, label);
+  }
 }

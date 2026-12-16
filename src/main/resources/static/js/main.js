@@ -1,5 +1,6 @@
 import { apiGet, apiPost, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.js";
 import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, initUiUpdateModal, setPill, toast } from "./ui.js";
+import { initMechTitles } from "./mech-font.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
 import { applyRoomTempLogUpdate } from "./schedule-data.js";
@@ -149,6 +150,7 @@ initThemeAndTabs({
   }
 });
 initFloatingTooltips();
+initMechTitles();
 initDashboard(getState);
 initScheduleChart(getState);
 initSettings(getState, (updatedValloxFields) => {
