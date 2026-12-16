@@ -292,6 +292,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.05em;
   white-space: nowrap;
+  color: var(--mech-title);
 }
 
 .subtitle {
@@ -303,7 +304,7 @@ body {
 }
 
 .subtitle-sep {
-  color: var(--accent);
+  color: var(--mech-title-cut);
   font-weight: 700;
 }
 

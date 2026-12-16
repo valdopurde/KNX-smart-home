@@ -1041,7 +1041,7 @@
   border-radius: 0;
   border: 1px solid var(--border);
   background: var(--bg-subtle);
-  color: var(--text);
+  color: var(--mech-title);
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -1055,6 +1055,7 @@
 }
 
 .legend-chip.off {
+  color: var(--text);
   opacity: 0.38;
 }
 
