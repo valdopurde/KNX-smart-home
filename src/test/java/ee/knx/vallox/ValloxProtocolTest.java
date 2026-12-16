@@ -47,6 +47,7 @@ class ValloxProtocolTest {
         assertEquals(209, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_HOME_SPEED_SETTING));
         assertEquals(215, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_BOOST_SPEED_SETTING));
         assertEquals(247, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FIREPLACE_TIME));
+        assertEquals(251, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_SUPPLY_HEATING_ADJUST_MODE));
         assertEquals(270, ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED));
 
         ByteBuffer buf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
@@ -264,6 +265,7 @@ class ValloxProtocolTest {
                 fanSpeedPct, 22.0, 12.0, outdoorC, supplyCellC, supplyC, 45,
                 50, 15, 74, 18.0, 18.0, 15.0, 5.0,
                 48, 48, true, 0, 70, 15, ioHeater,
+                ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY,
                 57, 90, ValloxProtocol.FILTER_REMINDER_ENABLED,
                 LocalDate.of(2026, 11, 9), LocalDate.of(2026, 12, 12),
                 false, 0, List.of(), now);
@@ -384,6 +386,38 @@ class ValloxProtocolTest {
         assertEquals(0, solvedOnly.activeFaultCount());
         assertFalse(solvedOnly.hasActiveFault());
         assertEquals(2, solvedOnly.faults().size());
+    }
+
+    @Test
+    void decodesSupplyHeatingAdjustModeRegister() throws Exception {
+        short[] words = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
+
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_SUPPLY_HEATING_ADJUST_MODE)] =
+                ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY;
+        ValloxProtocol.ValloxData supply = decodeWords(words);
+        assertEquals(0, supply.supplyHeatingAdjustMode());
+        assertTrue(supply.isSupplyHeatingAdjustSupplyAir());
+        assertEquals("Supply air", supply.supplyHeatingAdjustModeLabel());
+
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_SUPPLY_HEATING_ADJUST_MODE)] =
+                ValloxProtocol.SUPPLY_HEATING_ADJUST_EXTRACT;
+        ValloxProtocol.ValloxData extract = decodeWords(words);
+        assertEquals(1, extract.supplyHeatingAdjustMode());
+        assertFalse(extract.isSupplyHeatingAdjustSupplyAir());
+        assertEquals("Extract air", extract.supplyHeatingAdjustModeLabel());
+
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_SUPPLY_HEATING_ADJUST_MODE)] =
+                ValloxProtocol.SUPPLY_HEATING_ADJUST_COOLING;
+        ValloxProtocol.ValloxData cooling = decodeWords(words);
+        assertEquals(2, cooling.supplyHeatingAdjustMode());
+        assertFalse(cooling.isSupplyHeatingAdjustSupplyAir());
+        assertEquals("Cooling", cooling.supplyHeatingAdjustModeLabel());
+
+        words[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_SUPPLY_HEATING_ADJUST_MODE)] = 3;
+        ValloxProtocol.ValloxData other = decodeWords(words);
+        assertEquals(3, other.supplyHeatingAdjustMode());
+        assertFalse(other.isSupplyHeatingAdjustSupplyAir());
+        assertEquals("Mode 3", other.supplyHeatingAdjustModeLabel());
     }
 
     private static ValloxProtocol.ValloxData decodeWords(short[] words) throws IOException {

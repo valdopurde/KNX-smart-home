@@ -55,6 +55,8 @@ final class ValloxSnapshot {
                 vallox.put("ioHeater", vd.ioHeater());
                 vallox.put("heaterOn", vd.isHeaterOn());
                 vallox.put("estimatedHeaterWatts", vd.estimatedHeaterWatts());
+                vallox.put("supplyHeatingAdjustMode", vd.supplyHeatingAdjustMode());
+                vallox.put("supplyHeatingAdjustModeLabel", vd.supplyHeatingAdjustModeLabel());
                 vallox.put("fanSpeedPct", vd.fanSpeedPct());
                 vallox.put("extractAirTempC", vd.extractAirTempC());
                 vallox.put("exhaustAirTempC", vd.exhaustAirTempC());

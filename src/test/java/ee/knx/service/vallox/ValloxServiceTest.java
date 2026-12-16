@@ -416,6 +416,13 @@ class ValloxServiceTest {
             assertTrue(svc.latestData().hasActiveFault());
             assertEquals(1, svc.latestData().activeFaultCount());
             assertEquals(afterInitial + 2, changes.get());
+
+            // Supply heating adjustment mode changes away from Supply air -> triggers broadcast
+            vallox.setSupplyHeatingAdjustMode(ValloxProtocol.SUPPLY_HEATING_ADJUST_EXTRACT);
+            svc.pollQuietly();
+            assertFalse(svc.latestData().isSupplyHeatingAdjustSupplyAir());
+            assertEquals("Extract air", svc.latestData().supplyHeatingAdjustModeLabel());
+            assertEquals(afterInitial + 3, changes.get());
         }
     }
 

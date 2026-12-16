@@ -276,6 +276,13 @@ export function formatValloxBanners(vallox = {}, mode = "live", valloxOnline = t
   const isDemo = mode === "demo";
   const showFault = online && Boolean(data.hasActiveFault);
   const showFilter = isDemo || (online && Boolean(data.filterChangeDue));
+  const adjustMode = typeof data.supplyHeatingAdjustMode === "number" && Number.isFinite(data.supplyHeatingAdjustMode)
+    ? data.supplyHeatingAdjustMode
+    : null;
+  const showAdjust = online && adjustMode != null && adjustMode !== 0;
+  const adjustLabel = typeof data.supplyHeatingAdjustModeLabel === "string" && data.supplyHeatingAdjustModeLabel.trim()
+    ? data.supplyHeatingAdjustModeLabel.trim()
+    : (adjustMode === 1 ? "Extract air" : (adjustMode === 2 ? "Cooling" : (adjustMode != null ? `Mode ${adjustMode}` : "Unknown")));
   const nextDate = typeof data.filterNextChangeDate === "string" && data.filterNextChangeDate.trim()
     ? data.filterNextChangeDate.trim()
     : null;
@@ -283,12 +290,17 @@ export function formatValloxBanners(vallox = {}, mode = "live", valloxOnline = t
     ? `Filter change date (${nextDate}) has passed. Please replace the ventilation filters.`
     : "The filter change date has passed. Please replace the ventilation filters.";
   const faultDescription = "A ventilation unit fault is active. See Fault Diagnostics in the Info tab for details.";
+  const adjustDescription = `Heating adjustment is set to ${adjustLabel} instead of Supply air. Switch it back to Supply air on Vallox.`;
+  const adjustMobileDescription = `Set to ${adjustLabel} (expected Supply air)`;
   return {
     showFault,
     showFilter,
-    showContainer: showFault || showFilter,
+    showAdjust,
+    showContainer: showFault || showFilter || showAdjust,
     faultDescription,
-    filterDescription
+    filterDescription,
+    adjustDescription,
+    adjustMobileDescription
   };
 }
 
@@ -296,7 +308,8 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
   const container = $("home-alert-banners");
   const faultBanner = $("banner-vallox-fault");
   const filterBanner = $("banner-vallox-filter");
-  if (!container && !faultBanner && !filterBanner) return;
+  const adjustBanner = $("banner-vallox-adjust");
+  if (!container && !faultBanner && !filterBanner && !adjustBanner) return;
 
   const info = formatValloxBanners(vallox, mode, valloxOnline);
   if (faultBanner) {
@@ -311,6 +324,17 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
     const filterDesc = $("banner-vallox-filter-desc");
     if (filterDesc) {
       filterDesc.textContent = info.filterDescription;
+    }
+  }
+  if (adjustBanner) {
+    adjustBanner.classList.toggle("hidden", !info.showAdjust);
+    const adjustDesc = $("banner-vallox-adjust-desc");
+    if (adjustDesc) {
+      adjustDesc.textContent = info.adjustDescription;
+    }
+    const adjustMobileDesc = $("banner-vallox-adjust-desc-mobile");
+    if (adjustMobileDesc) {
+      adjustMobileDesc.textContent = info.adjustMobileDescription;
     }
   }
   if (container) {

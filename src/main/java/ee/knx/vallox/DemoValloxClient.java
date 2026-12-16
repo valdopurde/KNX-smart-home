@@ -38,6 +38,7 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile Double supplyCellAirTempOverrideC = null;
     private volatile Double supplyAirTempOverrideC = null;
     private volatile int ioHeater = 0;
+    private volatile int supplyHeatingAdjustMode = ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY;
     private volatile int filterChangeIntervalDays = 180;
     private volatile int filterReminderDisabled = ValloxProtocol.FILTER_REMINDER_ENABLED;
     private volatile LocalDate filterChangedDate = LocalDate.now().minusDays(195);
@@ -46,6 +47,7 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile boolean limpMode = false;
     private volatile List<ValloxProtocol.ValloxFault> faults = List.of();
     private boolean fireplaceDemoHeaterActive = false;
+    private boolean fireplaceDemoAdjustActive = false;
     private volatile Consumer<Boolean> onFireplaceActiveChanged = null;
 
     public DemoValloxClient(String host, int port) {
@@ -99,6 +101,7 @@ public final class DemoValloxClient implements ValloxClient {
                 fireplaceSupplyFanPct,
                 fireplaceTimeMinutes,
                 effectiveHeater,
+                supplyHeatingAdjustMode,
                 remainingFilterDays,
                 filterChangeIntervalDays,
                 filterReminderDisabled,
@@ -116,6 +119,7 @@ public final class DemoValloxClient implements ValloxClient {
         Boolean fireplaceTransition = null;
         synchronized (this) {
             boolean wasFireplaceActive = this.fireplaceTimerMinutes > 0;
+            boolean explicitAdjustWrite = false;
             for (Map.Entry<Integer, Integer> entry : registerValues.entrySet()) {
                 int addr = entry.getKey();
                 int val = entry.getValue();
@@ -158,12 +162,25 @@ public final class DemoValloxClient implements ValloxClient {
                     this.fireplaceSupplyFanPct = val;
                 } else if (addr == ValloxProtocol.A_CYC_FIREPLACE_TIME) {
                     this.fireplaceTimeMinutes = Math.max(1, val);
+                } else if (addr == ValloxProtocol.A_CYC_SUPPLY_HEATING_ADJUST_MODE) {
+                    this.supplyHeatingAdjustMode = val;
+                    this.fireplaceDemoAdjustActive = false;
+                    explicitAdjustWrite = true;
                 }
             }
             boolean isFireplaceActive = this.fireplaceTimerMinutes > 0;
+            if (!wasFireplaceActive && isFireplaceActive && !explicitAdjustWrite
+                    && this.supplyHeatingAdjustMode == ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY) {
+                this.supplyHeatingAdjustMode = ValloxProtocol.SUPPLY_HEATING_ADJUST_EXTRACT;
+                this.fireplaceDemoAdjustActive = true;
+            }
             if (!isFireplaceActive && this.fireplaceDemoHeaterActive) {
                 this.ioHeater = 0;
                 this.fireplaceDemoHeaterActive = false;
+            }
+            if (!isFireplaceActive && this.fireplaceDemoAdjustActive && !explicitAdjustWrite) {
+                this.supplyHeatingAdjustMode = ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY;
+                this.fireplaceDemoAdjustActive = false;
             }
             if (wasFireplaceActive != isFireplaceActive) {
                 fireplaceTransition = isFireplaceActive;
@@ -196,6 +213,10 @@ public final class DemoValloxClient implements ValloxClient {
             if (!isFireplaceActive && this.fireplaceDemoHeaterActive) {
                 this.ioHeater = 0;
                 this.fireplaceDemoHeaterActive = false;
+            }
+            if (!isFireplaceActive && this.fireplaceDemoAdjustActive) {
+                this.supplyHeatingAdjustMode = ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY;
+                this.fireplaceDemoAdjustActive = false;
             }
             if (wasFireplaceActive != isFireplaceActive) {
                 fireplaceTransition = isFireplaceActive;
@@ -252,6 +273,11 @@ public final class DemoValloxClient implements ValloxClient {
     public synchronized void setIoHeater(int ioHeater) {
         this.ioHeater = Math.max(0, ioHeater);
         this.fireplaceDemoHeaterActive = false;
+    }
+
+    public synchronized void setSupplyHeatingAdjustMode(int mode) {
+        this.supplyHeatingAdjustMode = Math.max(0, mode);
+        this.fireplaceDemoAdjustActive = false;
     }
 
     public synchronized void setFilterState(

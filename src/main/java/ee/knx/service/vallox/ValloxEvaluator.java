@@ -350,6 +350,7 @@ final class ValloxEvaluator {
                 || a.cellState() != b.cellState()
                 || a.fanSpeedPct() != b.fanSpeedPct()
                 || a.ioHeater() != b.ioHeater()
+                || a.supplyHeatingAdjustMode() != b.supplyHeatingAdjustMode()
                 || Double.compare(a.outdoorAirTempC(), b.outdoorAirTempC()) != 0
                 || Double.compare(a.supplyAirTempC(), b.supplyAirTempC()) != 0
                 || Double.compare(a.supplyCellAirTempC(), b.supplyCellAirTempC()) != 0

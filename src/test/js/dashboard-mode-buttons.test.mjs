@@ -113,6 +113,9 @@ const byId = new Map([
   ["btn-banner-vallox-info", createFakeEl("button")],
   ["banner-vallox-filter", createFakeEl("div")],
   ["banner-vallox-filter-desc", createFakeEl("div")],
+  ["banner-vallox-adjust", createFakeEl("div")],
+  ["banner-vallox-adjust-desc", createFakeEl("div")],
+  ["banner-vallox-adjust-desc-mobile", createFakeEl("div")],
   ["tab-dashboard", createFakeEl("section")],
   ["tab-baos", createFakeEl("section")],
   ["vent-card", createFakeEl("div")],
@@ -503,13 +506,69 @@ describe("Home view Home and Away buttons", () => {
 
     // 4. Live mode while Vallox is offline -> banners hidden
     const offlineBanner = formatValloxBanners(
-      { connected: false, filterChangeDue: true, hasActiveFault: true },
+      { connected: false, filterChangeDue: true, hasActiveFault: true, supplyHeatingAdjustMode: 1 },
       "live",
       false
     );
     assert.equal(offlineBanner.showFilter, false);
     assert.equal(offlineBanner.showFault, false);
+    assert.equal(offlineBanner.showAdjust, false);
     assert.equal(offlineBanner.showContainer, false);
+  });
+
+  it("shows Heating Adjustment warning banner only when Vallox is online and mode is not Supply air", () => {
+    const container = byId.get("home-alert-banners");
+    const adjustBanner = byId.get("banner-vallox-adjust");
+    const adjustDesc = byId.get("banner-vallox-adjust-desc");
+    const adjustMobileDesc = byId.get("banner-vallox-adjust-desc-mobile");
+
+    // 1. Supply air (0) -> hidden
+    renderApartment(
+      currentState.apartment,
+      {
+        connected: true,
+        filterChangeDue: false,
+        hasActiveFault: false,
+        supplyHeatingAdjustMode: 0,
+        supplyHeatingAdjustModeLabel: "Supply air"
+      },
+      "live"
+    );
+    assert.equal(container.classList.contains("hidden"), true);
+    assert.equal(adjustBanner.classList.contains("hidden"), true);
+
+    // 2. Extract air (1) -> visible with Extract air text
+    renderApartment(
+      currentState.apartment,
+      {
+        connected: true,
+        filterChangeDue: false,
+        hasActiveFault: false,
+        supplyHeatingAdjustMode: 1,
+        supplyHeatingAdjustModeLabel: "Extract air"
+      },
+      "live"
+    );
+    assert.equal(container.classList.contains("hidden"), false);
+    assert.equal(adjustBanner.classList.contains("hidden"), false);
+    assert.match(adjustDesc.textContent, /Extract air/);
+    assert.match(adjustMobileDesc.textContent, /Extract air/);
+
+    // 3. Cooling (2) without explicit label -> falls back to Cooling
+    renderApartment(
+      currentState.apartment,
+      {
+        connected: true,
+        filterChangeDue: false,
+        hasActiveFault: false,
+        supplyHeatingAdjustMode: 2
+      },
+      "live"
+    );
+    assert.equal(container.classList.contains("hidden"), false);
+    assert.equal(adjustBanner.classList.contains("hidden"), false);
+    assert.match(adjustDesc.textContent, /Cooling/);
+    assert.match(adjustMobileDesc.textContent, /Cooling/);
   });
 
   it("renders VALLOX_096_MV live telemetry (3-slot fan meter, OUT, SUP, CO2) and BMS post-heater state labels", () => {

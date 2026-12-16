@@ -62,6 +62,7 @@ public final class ValloxProtocol {
     public static final int A_CYC_FILTER_CHANGED_DAY = 20546;
     public static final int A_CYC_FILTER_CHANGED_MONTH = 20547;
     public static final int A_CYC_FILTER_CHANGED_YEAR = 20548; // Two-digit year (years since 2000)
+    public static final int A_CYC_SUPPLY_HEATING_ADJUST_MODE = 20549; // 0=Supply air, 1=Extract air, 2=Cooling
     public static final int A_CYC_EXTRA_TIMER_ENABLED = 21772;
 
     public static final int A_CYC_TOTAL_FAULT_COUNT = 36865; // Number of stored fault entries (0..33)
@@ -90,6 +91,10 @@ public final class ValloxProtocol {
     public static final int CELL_COOL_RECOVERY = 1;
     public static final int CELL_BYPASS = 2;
     public static final int CELL_DEFROSTING = 3;
+
+    public static final int SUPPLY_HEATING_ADJUST_SUPPLY = 0;
+    public static final int SUPPLY_HEATING_ADJUST_EXTRACT = 1;
+    public static final int SUPPLY_HEATING_ADJUST_COOLING = 2;
 
     // Vallox 096 MV L post-heater power estimation constants:
     // P = rho * cp * Q_supply * (T_supply - T_supply_cell), clamped to 0..900 W
@@ -174,6 +179,7 @@ public final class ValloxProtocol {
             int fireplaceSupplyFanPct,
             int fireplaceTimeMinutes,
             int ioHeater,
+            int supplyHeatingAdjustMode,
             int remainingFilterDays,
             int filterChangeIntervalDays,
             int filterReminderDisabled,
@@ -243,6 +249,14 @@ public final class ValloxProtocol {
 
         public boolean isHeaterOn() {
             return ioHeater > 0;
+        }
+
+        public boolean isSupplyHeatingAdjustSupplyAir() {
+            return supplyHeatingAdjustMode == SUPPLY_HEATING_ADJUST_SUPPLY;
+        }
+
+        public String supplyHeatingAdjustModeLabel() {
+            return ValloxProtocol.supplyHeatingAdjustModeLabel(supplyHeatingAdjustMode);
         }
 
         public boolean isFireplaceActive() {
@@ -453,6 +467,7 @@ public final class ValloxProtocol {
                 readReg(words, A_CYC_FIREPLACE_SUPP_FAN),
                 readReg(words, A_CYC_FIREPLACE_TIME),
                 readReg(words, A_CYC_IO_HEATER),
+                readReg(words, A_CYC_SUPPLY_HEATING_ADJUST_MODE),
                 readReg(words, A_CYC_REMAINING_TIME_FOR_FILTER),
                 readReg(words, A_CYC_FILTER_CHANGE_INTERVAL),
                 readReg(words, A_CYC_FILTER_REMINDER_DISABLED),
@@ -541,6 +556,15 @@ public final class ValloxProtocol {
             case CELL_BYPASS -> "Bypass";
             case CELL_DEFROSTING -> "Defrosting";
             default -> "State " + cellState;
+        };
+    }
+
+    public static String supplyHeatingAdjustModeLabel(int mode) {
+        return switch (mode) {
+            case SUPPLY_HEATING_ADJUST_SUPPLY -> "Supply air";
+            case SUPPLY_HEATING_ADJUST_EXTRACT -> "Extract air";
+            case SUPPLY_HEATING_ADJUST_COOLING -> "Cooling";
+            default -> "Mode " + mode;
         };
     }
 

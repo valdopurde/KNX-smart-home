@@ -12,6 +12,7 @@ import ee.knx.service.knx.KnxWriteRouter;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.util.SystemMetricsReader;
+import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 
@@ -489,12 +490,19 @@ class ApartmentControllerTest {
             ctrl.setDemoFireplaceHeatingDelayMs(80L);
             ctrl.start();
 
-            // Initially idle (not heating)
+            // Initially idle (not heating, heating adjustment on Supply air)
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+            Map<String, Object> initialVx = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
+            assertEquals(ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY, Json.asInt(initialVx.get("supplyHeatingAdjustMode")));
+            assertEquals("Supply air", initialVx.get("supplyHeatingAdjustModeLabel"));
 
-            // Switch to Fireplace via UI -> initially not heating, then enters heating after delay
+            // Switch to Fireplace via UI -> immediately triggers Extract air adjustment mode (banner),
+            // initially not heating, then enters heating after delay
             ctrl.valloxService().startFireplace();
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
+            Map<String, Object> fpVx = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
+            assertEquals(ValloxProtocol.SUPPLY_HEATING_ADJUST_EXTRACT, Json.asInt(fpVx.get("supplyHeatingAdjustMode")));
+            assertEquals("Extract air", fpVx.get("supplyHeatingAdjustModeLabel"));
 
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
             while (!Boolean.TRUE.equals(Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"))
@@ -507,11 +515,13 @@ class ApartmentControllerTest {
             assertEquals(Boolean.TRUE, Json.asObject(
                     Json.asObject(heatingSnap.get("connections")).get("vallox")).get("heaterOn"));
 
-            // Leaving Fireplace back to Home immediately clears demo heating
+            // Leaving Fireplace back to Home immediately clears demo heating and restores Supply air adjustment
             ctrl.writeRouter().setVentilation(true);
             assertEquals(Boolean.FALSE, Json.asObject(ctrl.snapshot().get("apartment")).get("ventilationHeating"));
-            assertEquals(Boolean.FALSE, Json.asObject(
-                    Json.asObject(ctrl.snapshot().get("connections")).get("vallox")).get("heaterOn"));
+            Map<String, Object> restoredVx = Json.asObject(Json.asObject(ctrl.snapshot().get("connections")).get("vallox"));
+            assertEquals(Boolean.FALSE, restoredVx.get("heaterOn"));
+            assertEquals(ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY, Json.asInt(restoredVx.get("supplyHeatingAdjustMode")));
+            assertEquals("Supply air", restoredVx.get("supplyHeatingAdjustModeLabel"));
         }
     }
 
@@ -893,6 +903,7 @@ class ApartmentControllerTest {
     @Test
     void snapshotIncludesValloxFilterReminderAndFaultDiagnostics() {
         ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
+        vallox.setSupplyHeatingAdjustMode(ee.knx.vallox.ValloxProtocol.SUPPLY_HEATING_ADJUST_EXTRACT);
         vallox.setLimpMode(true);
         vallox.setFaults(List.of(new ee.knx.vallox.ValloxProtocol.ValloxFault(
                 0, 2, ee.knx.vallox.ValloxProtocol.FAULT_SEVERITY_SEVERE,
@@ -915,6 +926,8 @@ class ApartmentControllerTest {
             Map<String, Object> vx = Json.asObject(conn.get("vallox"));
 
             assertEquals(Boolean.TRUE, vx.get("filterChangeDue"));
+            assertEquals(1, Json.asInt(vx.get("supplyHeatingAdjustMode")));
+            assertEquals("Extract air", vx.get("supplyHeatingAdjustModeLabel"));
             assertNotNull(vx.get("filterChangedDate"));
             assertNotNull(vx.get("filterNextChangeDate"));
             assertEquals(0, Json.asInt(vx.get("remainingFilterDays")));
