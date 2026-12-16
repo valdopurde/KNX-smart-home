@@ -100,6 +100,8 @@
   --lcd-glow: rgba(130, 224, 192, 0.25);
   --lcd-divider: rgba(184, 228, 212, 0.12);
   --lcd-sheen-bot: rgba(255, 255, 255, 0.06);
+  --mech-title: #b5b9b0;
+  --mech-title-cut: #c78323;
   --shadow: none;
   --radius: 0px;
 }
@@ -205,6 +207,8 @@
   --lcd-glow: transparent;
   --lcd-divider: rgba(20, 34, 30, 0.14);
   --lcd-sheen-bot: rgba(255, 255, 255, 0.45);
+  --mech-title: #363b37;
+  --mech-title-cut: #9c560a;
   --shadow: none;
 }
 

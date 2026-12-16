@@ -1,4 +1,5 @@
 import { apiPost } from "./api.js";
+import { renderMechTitleHtml, updateMechTitle } from "./mech-font.js";
 import { $, activateTab, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
 
 const STEPPER_DEBOUNCE_MS = 700;
@@ -137,6 +138,7 @@ function renderVentActionBtn(btn, { isRunning, isPressableWhileRunning = false, 
 
 export function initDashboard(getState) {
   getStateRef = getState;
+  updateMechTitle($("vent-card-title"), "VALLOX 096 MV");
 
   $("btn-banner-vallox-info")?.addEventListener("click", () => {
     activateTab("baos");
@@ -569,7 +571,7 @@ function createRoomCard(room) {
     <div class="card-head room-card-head">
       <div>
         <div class="room-title">
-          <h3 data-field="roomName">${escapeHtml(room.name)}</h3>
+          <h3 class="mech-title" data-field="roomName" data-mech-text="${escapeHtml(room.name)}" aria-label="${escapeHtml(room.name)}">${renderMechTitleHtml(room.name)}</h3>
         </div>
       </div>
       <span data-field="heatingPill" class="pill pill-idle">—</span>
@@ -695,7 +697,7 @@ function createRoomCard(room) {
 }
 
 function updateRoomCard(card, room) {
-  card.querySelector('[data-field="roomName"]').textContent = room.name;
+  updateMechTitle(card.querySelector('[data-field="roomName"]'), room.name);
 
   const isHeating = room.heating === true;
   card.classList.toggle("heating-on", isHeating);

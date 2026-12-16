@@ -34,6 +34,7 @@ final class StaticAssetHandler {
             "/js/dashboard.js",
             "/js/gateway-info.js",
             "/js/main.js",
+            "/js/mech-font.js",
             "/js/schedule-chart.js",
             "/js/schedule-data.js",
             "/js/settings.js",

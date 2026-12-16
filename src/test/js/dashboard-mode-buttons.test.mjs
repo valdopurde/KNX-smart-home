@@ -116,6 +116,7 @@ const byId = new Map([
   ["tab-dashboard", createFakeEl("section")],
   ["tab-baos", createFakeEl("section")],
   ["vent-card", createFakeEl("div")],
+  ["vent-card-title", createFakeEl("div")],
   ["vent-stat-fan", createFakeFanMeter()],
   ["vent-stat-out", createFakeEl("span")],
   ["vent-stat-sup", createFakeEl("span")],
@@ -176,6 +177,7 @@ globalThis.fetch = async (url, opts = {}) => {
 
 let currentState = null;
 const { calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { renderMechTitleHtml } = await import("../../main/resources/static/js/mech-font.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
@@ -621,6 +623,23 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(card.innerHTML.includes("+0.5"), false);
     assert.ok(card.innerHTML.includes('class="room-jog-well"'));
     assert.ok(card.innerHTML.includes('class="room-mode-breaker"'));
+
+    // Crazy 5 vector font rendered on both Vallox card (without underscores) and room cards
+    const ventTitle = byId.get("vent-card-title");
+    assert.equal(ventTitle.getAttribute("aria-label"), "VALLOX 096 MV");
+    assert.equal(ventTitle.getAttribute("data-mech-text"), "VALLOX 096 MV");
+    assert.equal(ventTitle.innerHTML.includes("_"), false);
+    assert.ok(ventTitle.innerHTML.includes("mech-glyph"));
+    assert.ok(ventTitle.innerHTML.includes("mech-space"));
+    assert.ok(ventTitle.innerHTML.includes("mech-cut"));
+
+    const roomTitle = card.querySelector('[data-field="roomName"]');
+    assert.equal(roomTitle.getAttribute("aria-label"), "Vannituba");
+    assert.equal(roomTitle.getAttribute("data-mech-text"), "Vannituba");
+    assert.ok(roomTitle.innerHTML.includes("mech-glyph"));
+    assert.equal(renderMechTitleHtml("VALLOX 096 MV").includes("mech-fallback"), false);
+    assert.equal(renderMechTitleHtml("Magamistuba").includes("mech-fallback"), false);
+    assert.equal(renderMechTitleHtml("Elutuba").includes("mech-fallback"), false);
 
     const airLcd = card.querySelector('[data-field="airTemp"]');
     const floorLcd = card.querySelector('[data-field="floorTemp"]');

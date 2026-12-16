@@ -360,7 +360,7 @@
 
 .room-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 
@@ -370,6 +370,44 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+}
+
+/* Split-Blade Robotics Wide Tech (Crazy 5) vector titles for Rooms & Vallox */
+.mech-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2.5px;
+  color: var(--mech-title);
+  line-height: 1;
+}
+
+.mech-glyph {
+  display: block;
+  height: 14px;
+  width: auto;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.mech-glyph path {
+  fill: currentColor;
+}
+
+.mech-glyph .mech-cut {
+  fill: var(--mech-title-cut);
+}
+
+.mech-space {
+  display: inline-block;
+  width: 7px;
+  flex-shrink: 0;
+}
+
+.mech-fallback {
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .room-climate {
@@ -1191,6 +1229,15 @@
 
   .room-title h3 {
     font-size: 0.88rem;
+  }
+  .mech-title {
+    gap: 2px;
+  }
+  .mech-glyph {
+    height: 12px;
+  }
+  .mech-space {
+    width: 6px;
   }
   .room-climate {
     display: grid;
