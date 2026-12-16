@@ -34,7 +34,6 @@ function createFakeEl(tagName = "div") {
 
 const byId = new Map([
   ["toggle-fireplace-auto", createFakeEl("input")],
-  ["settings-fireplace-auto-pill", createFakeEl("span")],
   ["toast-container", createFakeEl("div")]
 ]);
 
@@ -95,23 +94,17 @@ describe("Settings Automatic Fireplace mode toggle", () => {
     globalThis.fetch = realFetch;
   });
 
-  it("renders On and Off pill states and syncs toggle", () => {
+  it("syncs toggle checked state without status pills", () => {
     const toggle = byId.get("toggle-fireplace-auto");
-    const pill = byId.get("settings-fireplace-auto-pill");
 
     assert.equal(toggle.checked, true);
-    assert.equal(pill.textContent, "On");
-    assert.equal(pill.className, "pill pill-fireplace");
 
     renderSettings({}, {}, { enabled: false });
     assert.equal(toggle.checked, false);
-    assert.equal(pill.textContent, "Off");
-    assert.equal(pill.className, "pill pill-muted");
   });
 
   it("posts /api/apartment/fireplace-auto when toggled off and on", async () => {
     const toggle = byId.get("toggle-fireplace-auto");
-    const pill = byId.get("settings-fireplace-auto-pill");
 
     nextResponse = { ok: true, enabled: false };
     toggle.checked = false;
@@ -124,8 +117,7 @@ describe("Settings Automatic Fireplace mode toggle", () => {
       body: { enabled: false }
     });
     assert.deepEqual(callbackPayload, nextResponse);
-    assert.equal(pill.textContent, "Off");
-    assert.equal(pill.className, "pill pill-muted");
+    assert.equal(toggle.checked, false);
     assert.equal(toggle.disabled, false);
 
     nextResponse = { ok: true, enabled: true };
@@ -138,13 +130,11 @@ describe("Settings Automatic Fireplace mode toggle", () => {
       method: "POST",
       body: { enabled: true }
     });
-    assert.equal(pill.textContent, "On");
-    assert.equal(pill.className, "pill pill-fireplace");
+    assert.equal(toggle.checked, true);
   });
 
   it("reverts toggle state if saving fails", async () => {
     const toggle = byId.get("toggle-fireplace-auto");
-    const pill = byId.get("settings-fireplace-auto-pill");
 
     failNextFetch = true;
     toggle.checked = false;
@@ -153,7 +143,6 @@ describe("Settings Automatic Fireplace mode toggle", () => {
     assert.equal(fetchCalls.length, 1);
     assert.equal(callbackPayload, null);
     assert.equal(toggle.checked, true);
-    assert.equal(pill.textContent, "On");
     assert.equal(toggle.disabled, false);
   });
 });

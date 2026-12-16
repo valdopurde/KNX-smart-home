@@ -153,24 +153,6 @@
   flex-shrink: 0;
 }
 
-.switch-auto input:checked + .switch-track {
-  background: var(--auto-soft);
-  border-color: var(--auto);
-}
-
-.switch-auto input:checked + .switch-track::before {
-  background: var(--auto);
-}
-
-.switch-fireplace input:checked + .switch-track {
-  background: var(--fireplace-soft);
-  border-color: var(--fireplace);
-}
-
-.switch-fireplace input:checked + .switch-track::before {
-  background: var(--fireplace);
-}
-
 .settings-mode-card {
   display: flex;
   flex-direction: column;
@@ -500,56 +482,135 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Industrial sharp rocker/slide toggle switch (no rounded pill) */
+/* Compact DIN-rail breaker toggle switch (Variant 1 — Settings & Timers) */
 .switch {
+  --sw-col: var(--home);
+  --sw-soft: var(--home-soft);
+  --sw-border: var(--home-border);
   position: relative;
-  display: inline-block;
-  width: 40px;
-  height: 22px;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  width: 64px;
+  height: 24px;
+  padding: 2px;
+  background: var(--mech-well);
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  box-shadow: inset 0 2px 4px var(--mech-shadow);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
   vertical-align: middle;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.14s;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .switch:hover {
+    border-color: var(--text);
+  }
+}
+
+.switch:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.switch-track {
   position: absolute;
   inset: 0;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-strong);
-  border-radius: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  z-index: 4;
   cursor: pointer;
-  transition: background 0.14s, border-color 0.14s;
 }
 
-.switch-track::before {
-  content: "";
+.switch input:disabled {
+  cursor: not-allowed;
+}
+
+.switch-flag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  z-index: 1;
+}
+
+.switch-flag-on {
+  color: var(--sw-col);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--sw-soft) 0 3px,
+    transparent 3px 6px
+  );
+  border-right: 1px solid var(--sw-border);
+}
+
+.switch-flag-off {
+  color: var(--text-muted);
+  background: var(--mech-well);
+}
+
+.switch-handle {
   position: absolute;
-  width: 14px;
-  height: 14px;
-  left: 3px;
-  top: 3px;
-  border-radius: 0;
-  background: var(--text-muted);
-  transition: transform 0.14s, background 0.14s;
+  z-index: 2;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--mech-cap-hi),
+    inset 0 -1px 0 var(--mech-cap-lo),
+    0 1px 3px var(--mech-shadow);
+  transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
 }
 
-.switch input:checked + .switch-track {
-  background: var(--home-soft);
-  border-color: var(--home);
+.switch-grip {
+  width: 1.5px;
+  height: 54%;
+  background: var(--mech-rib-dark);
+  box-shadow: 1px 0 0 var(--mech-rib-light);
 }
 
-.switch input:checked + .switch-track::before {
-  transform: translateX(18px);
-  background: var(--home);
+.switch input:checked ~ .switch-handle {
+  transform: translateX(100%);
 }
 
-.switch input:focus-visible + .switch-track {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.switch.switch-auto {
+  --sw-col: var(--auto);
+  --sw-soft: var(--auto-soft);
+  --sw-border: var(--auto-border);
+}
+
+.switch.switch-auto.is-paused {
+  border-style: dashed;
+}
+
+.switch.switch-auto.is-paused .switch-flag-on {
+  opacity: 0.72;
+}
+
+.switch.switch-fireplace {
+  --sw-col: var(--fireplace);
+  --sw-soft: var(--fireplace-soft);
+  --sw-border: var(--fireplace-border);
 }
 
 .timers-table {
@@ -664,6 +725,12 @@
 .timer-row td:first-child {
   padding-left: 14px;
   box-shadow: inset 3px 0 0 var(--room-color);
+}
+
+.timer-row .switch {
+  --sw-col: var(--room-color);
+  --sw-soft: var(--room-soft);
+  --sw-border: var(--room-border);
 }
 
 .timer-row-group-end td {

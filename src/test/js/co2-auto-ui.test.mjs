@@ -1,8 +1,24 @@
 import { describe, it, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 
+function createClassList() {
+  const set = new Set();
+  return {
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return Boolean(force);
+    },
+    contains(c) { return set.has(c); }
+  };
+}
+
 function createFakeEl(tagName = "div") {
   const listeners = new Map();
+  const attrs = new Map();
   let _className = "";
   const el = {
     tagName: tagName.toUpperCase(),
@@ -10,8 +26,12 @@ function createFakeEl(tagName = "div") {
     disabled: false,
     textContent: "",
     children: [],
+    classList: createClassList(),
     get className() { return _className; },
     set className(v) { _className = String(v); },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
     addEventListener(type, fn) {
       const list = listeners.get(type) || [];
       list.push(fn);
@@ -34,7 +54,7 @@ function createFakeEl(tagName = "div") {
 
 const byId = new Map([
   ["toggle-co2-auto", createFakeEl("input")],
-  ["settings-co2-auto-pill", createFakeEl("span")],
+  ["switch-co2-auto", createFakeEl("label")],
   ["toast-container", createFakeEl("div")]
 ]);
 
@@ -79,28 +99,28 @@ describe("Settings Automatic CO2 Mode Control toggle", () => {
     globalThis.fetch = realFetch;
   });
 
-  it("renders Off, Auto, and Auto (Paused) pill states and syncs toggle", () => {
+  it("syncs toggle checked and paused state without status pills", () => {
     const toggle = byId.get("toggle-co2-auto");
-    const pill = byId.get("settings-co2-auto-pill");
+    const sw = byId.get("switch-co2-auto");
 
     assert.equal(toggle.checked, false);
-    assert.equal(pill.textContent, "Off");
-    assert.equal(pill.className, "pill pill-muted");
+    assert.equal(sw.classList.contains("is-paused"), false);
+    assert.equal(sw.getAttribute("title"), null);
 
     renderSettings({}, { enabled: true, paused: false, pillLabel: "Auto" });
     assert.equal(toggle.checked, true);
-    assert.equal(pill.textContent, "Auto");
-    assert.equal(pill.className, "pill pill-auto");
+    assert.equal(sw.classList.contains("is-paused"), false);
+    assert.equal(sw.getAttribute("title"), null);
 
     renderSettings({}, { enabled: true, paused: true, pauseReason: "manual", pillLabel: "Auto (Paused)" });
     assert.equal(toggle.checked, true);
-    assert.equal(pill.textContent, "Auto (Paused)");
-    assert.equal(pill.className, "pill pill-auto pill-auto-paused");
+    assert.equal(sw.classList.contains("is-paused"), true);
+    assert.equal(sw.getAttribute("title"), "Auto (Paused)");
   });
 
   it("posts /api/apartment/co2-auto when toggled on and off", async () => {
     const toggle = byId.get("toggle-co2-auto");
-    const pill = byId.get("settings-co2-auto-pill");
+    const sw = byId.get("switch-co2-auto");
 
     nextResponse = { ok: true, enabled: true, paused: false, pillLabel: "Auto" };
     toggle.checked = true;
@@ -113,7 +133,8 @@ describe("Settings Automatic CO2 Mode Control toggle", () => {
       body: { enabled: true }
     });
     assert.deepEqual(callbackPayload, nextResponse);
-    assert.equal(pill.textContent, "Auto");
+    assert.equal(toggle.checked, true);
+    assert.equal(sw.classList.contains("is-paused"), false);
     assert.equal(toggle.disabled, false);
 
     nextResponse = { ok: true, enabled: false, paused: false, pillLabel: null };
@@ -126,6 +147,6 @@ describe("Settings Automatic CO2 Mode Control toggle", () => {
       method: "POST",
       body: { enabled: false }
     });
-    assert.equal(pill.textContent, "Off");
+    assert.equal(toggle.checked, false);
   });
 });

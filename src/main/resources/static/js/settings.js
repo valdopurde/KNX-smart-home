@@ -1,5 +1,5 @@
 import { apiPost } from "./api.js";
-import { $, escapeHtml, setPill, toast } from "./ui.js";
+import { $, escapeHtml, toast } from "./ui.js";
 
 export const MODE_DEFS = [
   {
@@ -369,14 +369,13 @@ function renderCo2AutoCard(co2Auto = {}) {
     toggle.checked = enabled;
     toggle.disabled = false;
   }
-  const pill = $("settings-co2-auto-pill");
-  if (pill) {
-    if (!enabled) {
-      setPill(pill, "pill-muted", "Off");
-    } else if (paused) {
-      setPill(pill, "pill-auto pill-auto-paused", co2Auto.pillLabel || "Auto (Paused)");
+  const sw = $("switch-co2-auto");
+  if (sw) {
+    sw.classList?.toggle("is-paused", paused);
+    if (paused) {
+      sw.setAttribute?.("title", co2Auto.pillLabel || "Auto (Paused)");
     } else {
-      setPill(pill, "pill-auto", co2Auto.pillLabel || "Auto");
+      sw.removeAttribute?.("title");
     }
   }
 }
@@ -412,10 +411,6 @@ function renderFireplaceAutoCard(fireplaceAuto = {}) {
   if (toggle && !fireplaceAutoSaving) {
     toggle.checked = enabled;
     toggle.disabled = false;
-  }
-  const pill = $("settings-fireplace-auto-pill");
-  if (pill) {
-    setPill(pill, enabled ? "pill-fireplace" : "pill-muted", enabled ? "On" : "Off");
   }
 }
 

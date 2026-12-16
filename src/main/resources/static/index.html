@@ -220,10 +220,14 @@
                 </div>
               </div>
               <div class="settings-auto-controls">
-                <span id="settings-co2-auto-pill" class="pill pill-muted">Off</span>
-                <label class="switch switch-auto" aria-label="Toggle automatic CO₂ mode control">
+                <label id="switch-co2-auto" class="switch switch-auto" aria-label="Toggle automatic CO₂ mode control">
                   <input id="toggle-co2-auto" type="checkbox">
-                  <span class="switch-track"></span>
+                  <span class="switch-flag switch-flag-on" aria-hidden="true">ON</span>
+                  <span class="switch-flag switch-flag-off" aria-hidden="true">OFF</span>
+                  <span class="switch-handle" aria-hidden="true">
+                    <span class="switch-grip"></span>
+                    <span class="switch-grip"></span>
+                  </span>
                 </label>
               </div>
             </div>
@@ -235,10 +239,14 @@
                 <div class="card-sub">Accepts Fireplace API commands when temp &gt; 0 °C</div>
               </div>
               <div class="settings-auto-controls">
-                <span id="settings-fireplace-auto-pill" class="pill pill-fireplace">On</span>
-                <label class="switch switch-fireplace" aria-label="Toggle automatic Fireplace mode">
+                <label id="switch-fireplace-auto" class="switch switch-fireplace" aria-label="Toggle automatic Fireplace mode">
                   <input id="toggle-fireplace-auto" type="checkbox" checked>
-                  <span class="switch-track"></span>
+                  <span class="switch-flag switch-flag-on" aria-hidden="true">ON</span>
+                  <span class="switch-flag switch-flag-off" aria-hidden="true">OFF</span>
+                  <span class="switch-handle" aria-hidden="true">
+                    <span class="switch-grip"></span>
+                    <span class="switch-grip"></span>
+                  </span>
                 </label>
               </div>
             </div>

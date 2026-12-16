@@ -132,7 +132,12 @@ export function renderTimers(
         <td>
           <label class="switch" title="${t.enabled ? "Disable timer" : "Enable timer"}">
             <input type="checkbox" ${t.enabled ? "checked" : ""} aria-label="Toggle timer ${escapeHtml(t.description || t.id)}">
-            <span class="switch-track"></span>
+            <span class="switch-flag switch-flag-on" aria-hidden="true">ON</span>
+            <span class="switch-flag switch-flag-off" aria-hidden="true">OFF</span>
+            <span class="switch-handle" aria-hidden="true">
+              <span class="switch-grip"></span>
+              <span class="switch-grip"></span>
+            </span>
           </label>
         </td>
         <td><strong>${escapeHtml(t.description || "Timer #" + t.id)}</strong></td>
