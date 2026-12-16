@@ -869,10 +869,6 @@
   .room-mode-breaker:hover {
     border-color: var(--text);
   }
-
-  .room-mode-breaker[data-state="home"]:hover {
-    border-color: var(--home);
-  }
 }
 
 .breaker-flag {
@@ -930,7 +926,6 @@
 
 .room-mode-breaker[data-state="home"] .breaker-handle {
   transform: translateX(100%);
-  border-color: var(--home-border);
 }
 
 .room-mode-breaker[data-state="away"] .breaker-handle {
