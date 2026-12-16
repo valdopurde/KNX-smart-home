@@ -279,9 +279,10 @@ public final class ValloxProtocol {
          * Effective fan percentage (0..100%) for logging and charting:
          * <ul>
          *   <li>Extra (Cooling): rounded average of supply and extract fan percentages.</li>
+         *   <li>Boost: configured {@code boostSpeedPct} (falling back to {@code A_CYC_FAN_SPEED} if unset).</li>
          *   <li>Fireplace: {@code (supply - extract) * 1.3} clamped to {@code 0..100} to account for
          *       the stovetop hood running alongside Fireplace mode.</li>
-         *   <li>Home / Away / Boost: live {@code A_CYC_FAN_SPEED} percentage (both fans share speed).</li>
+         *   <li>Home / Away: live {@code A_CYC_FAN_SPEED} percentage (both fans share speed).</li>
          * </ul>
          */
         public int averageFanPct() {
@@ -289,7 +290,7 @@ public final class ValloxProtocol {
             if (extraTimerMinutes > 0) {
                 pct = (int) Math.round((extraExtractFanPct + extraSupplyFanPct) / 2.0);
             } else if (boostTimerMinutes > 0) {
-                pct = fanSpeedPct;
+                pct = boostSpeedPct > 0 ? boostSpeedPct : fanSpeedPct;
             } else if (fireplaceTimerMinutes > 0) {
                 pct = (int) Math.round((fireplaceSupplyFanPct - fireplaceExtractFanPct) * 1.3);
             } else {
@@ -307,7 +308,7 @@ public final class ValloxProtocol {
             if (extraTimerMinutes > 0) {
                 pct = extraSupplyFanPct;
             } else if (boostTimerMinutes > 0) {
-                pct = fanSpeedPct;
+                pct = boostSpeedPct > 0 ? boostSpeedPct : fanSpeedPct;
             } else if (fireplaceTimerMinutes > 0) {
                 pct = fireplaceSupplyFanPct;
             } else {

@@ -176,7 +176,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { calcEffectiveVentFanPct, calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
 const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/mech-font.js");
 initDashboard(() => currentState);
 
@@ -591,6 +591,99 @@ describe("Home view Home and Away buttons", () => {
     assert.deepEqual(activeFanFlags(), [false, false, false]);
     assert.equal(heatPill.textContent, "HEATER: —");
     assert.equal(heatPill.className, "pill pill-muted");
+  });
+
+  it("computes Home view vent fan level from the active Vallox mode speed (including Boost and Fireplace stovetop calc)", () => {
+    const fanEl = byId.get("vent-stat-fan");
+    const activeFanFlags = () => fanEl.children.map((icon) => icon.classList.contains("is-active"));
+
+    const baseVallox = {
+      connected: true,
+      state: 0,
+      extraTimerMinutes: 0,
+      boostTimerMinutes: 0,
+      boostActive: false,
+      fireplaceTimerMinutes: 0,
+      fireplaceActive: false,
+      fanSpeedPct: 48,
+      homeSpeedPct: 48,
+      awaySpeedPct: 15,
+      boostSpeedPct: 60,
+      extraExtractFanPct: 54,
+      extraSupplyFanPct: 46,
+      fireplaceExtractFanPct: 0,
+      fireplaceSupplyFanPct: 60
+    };
+
+    // Home mode (48%) -> 2 fans even if live fanSpeedPct lags at Away's 15%
+    assert.equal(calcEffectiveVentFanPct({ ...baseVallox, fanSpeedPct: 15 }, currentState.apartment), 48);
+    renderApartment(currentState.apartment, { ...baseVallox, fanSpeedPct: 15 }, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "2");
+    assert.deepEqual(activeFanFlags(), [true, true, false]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 48%");
+
+    // Away mode (15%) -> 1 fan even if live fanSpeedPct lags at Home's 48%
+    assert.equal(calcEffectiveVentFanPct({ ...baseVallox, state: 1, fanSpeedPct: 48 }, currentState.apartment), 15);
+    renderApartment(currentState.apartment, { ...baseVallox, state: 1, fanSpeedPct: 48 }, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "1");
+    assert.deepEqual(activeFanFlags(), [true, false, false]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 15%");
+
+    // Boost mode (60%) -> 3 fans even if live fanSpeedPct lags at Home's 48%
+    const boostVallox = { ...baseVallox, boostTimerMinutes: 25, boostActive: true, boostSpeedPct: 60, fanSpeedPct: 48 };
+    assert.equal(calcEffectiveVentFanPct(boostVallox, currentState.apartment), 60);
+    renderApartment(currentState.apartment, boostVallox, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "3");
+    assert.deepEqual(activeFanFlags(), [true, true, true]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 60%");
+
+    // Cooling (EXTRA) mode: average of supply & extract
+    const coolVallox = { ...baseVallox, extraTimerMinutes: 25, extraSupplyFanPct: 62, extraExtractFanPct: 58, fanSpeedPct: 48 };
+    assert.equal(calcEffectiveVentFanPct(coolVallox, currentState.apartment), 60);
+    renderApartment(currentState.apartment, coolVallox, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "3");
+    assert.deepEqual(activeFanFlags(), [true, true, true]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 60%");
+
+    // Fireplace mode: (supply - extract) * 1.3 clamped 0..100 (stovetop fan adjustment)
+    // (60 - 0) * 1.3 = 78% -> 3 fans
+    const fpHigh = { ...baseVallox, fireplaceTimerMinutes: 15, fireplaceActive: true, fireplaceSupplyFanPct: 60, fireplaceExtractFanPct: 0, fanSpeedPct: 30 };
+    assert.equal(calcEffectiveVentFanPct(fpHigh, currentState.apartment), 78);
+    renderApartment(currentState.apartment, fpHigh, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "3");
+    assert.deepEqual(activeFanFlags(), [true, true, true]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 78%");
+
+    // (70 - 40) * 1.3 = 39% -> 1 fan (even if fanSpeedPct is 55%)
+    const fpLow = { ...baseVallox, fireplaceTimerMinutes: 15, fireplaceActive: true, fireplaceSupplyFanPct: 70, fireplaceExtractFanPct: 40, fanSpeedPct: 55 };
+    assert.equal(calcEffectiveVentFanPct(fpLow, currentState.apartment), 39);
+    renderApartment(currentState.apartment, fpLow, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "1");
+    assert.deepEqual(activeFanFlags(), [true, false, false]);
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 39%");
+
+    // Overflow capped at 100%: (90 - 0) * 1.3 = 117 -> 100% -> 3 fans
+    const fpCap = { ...baseVallox, fireplaceTimerMinutes: 15, fireplaceActive: true, fireplaceSupplyFanPct: 90, fireplaceExtractFanPct: 0 };
+    assert.equal(calcEffectiveVentFanPct(fpCap, currentState.apartment), 100);
+    renderApartment(currentState.apartment, fpCap, "live");
+    assert.equal(fanEl.getAttribute("data-level"), "3");
+    assert.equal(fanEl.getAttribute("data-tooltip"), "Fan: 100%");
+
+    // Negative difference clamped at 0%: (20 - 50) * 1.3 = -39 -> 0% -> 1 fan
+    assert.equal(
+      calcEffectiveVentFanPct({ ...baseVallox, fireplaceTimerMinutes: 15, fireplaceActive: true, fireplaceSupplyFanPct: 20, fireplaceExtractFanPct: 50 }),
+      0
+    );
+
+    // Mode precedence: Cooling > Boost > Fireplace
+    assert.equal(
+      calcEffectiveVentFanPct({ ...baseVallox, extraTimerMinutes: 10, boostTimerMinutes: 20, fireplaceTimerMinutes: 15 }),
+      50
+    );
+    assert.equal(
+      calcEffectiveVentFanPct({ ...baseVallox, boostTimerMinutes: 20, fireplaceTimerMinutes: 15 }),
+      60
+    );
   });
 
   it("renders BMS valve state names and 16-segment temperature bar without bus addresses", () => {

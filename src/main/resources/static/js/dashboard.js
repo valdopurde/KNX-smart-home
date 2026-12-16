@@ -318,8 +318,74 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
   }
 }
 
+function isFiniteNum(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function clampPct(value) {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+export function calcEffectiveVentFanPct(vallox, apt = null) {
+  if (!vallox || typeof vallox !== "object") {
+    return null;
+  }
+  const hasExtraTimer = isFiniteNum(vallox.extraTimerMinutes);
+  const isCooling = (hasExtraTimer && vallox.extraTimerMinutes > 0)
+    || (!hasExtraTimer && apt?.cooling?.state === "RUNNING");
+  if (isCooling) {
+    if (isFiniteNum(vallox.extraSupplyFanPct) && isFiniteNum(vallox.extraExtractFanPct)) {
+      return clampPct((vallox.extraSupplyFanPct + vallox.extraExtractFanPct) / 2);
+    }
+    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+  }
+
+  const hasBoostSignal = isFiniteNum(vallox.boostTimerMinutes) || typeof vallox.boostActive === "boolean";
+  const isBoost = (isFiniteNum(vallox.boostTimerMinutes) && vallox.boostTimerMinutes > 0)
+    || vallox.boostActive === true
+    || (!hasBoostSignal && apt?.boost?.state === "RUNNING");
+  if (isBoost) {
+    if (isFiniteNum(vallox.boostSpeedPct)) {
+      return clampPct(vallox.boostSpeedPct);
+    }
+    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+  }
+
+  const hasFireplaceSignal = isFiniteNum(vallox.fireplaceTimerMinutes) || typeof vallox.fireplaceActive === "boolean";
+  const isFireplace = (isFiniteNum(vallox.fireplaceTimerMinutes) && vallox.fireplaceTimerMinutes > 0)
+    || vallox.fireplaceActive === true
+    || (!hasFireplaceSignal && apt?.fireplace?.state === "RUNNING");
+  if (isFireplace) {
+    if (isFiniteNum(vallox.fireplaceSupplyFanPct) && isFiniteNum(vallox.fireplaceExtractFanPct)) {
+      return clampPct((vallox.fireplaceSupplyFanPct - vallox.fireplaceExtractFanPct) * 1.3);
+    }
+    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+  }
+
+  const hasState = isFiniteNum(vallox.state);
+  const isAway = (hasState && vallox.state === 1)
+    || (!hasState && apt?.ventilationHome === false);
+  if (isAway) {
+    if (isFiniteNum(vallox.awaySpeedPct)) {
+      return clampPct(vallox.awaySpeedPct);
+    }
+    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+  }
+
+  const isHome = (hasState && vallox.state === 0)
+    || (!hasState && apt?.ventilationHome === true);
+  if (isHome) {
+    if (isFiniteNum(vallox.homeSpeedPct)) {
+      return clampPct(vallox.homeSpeedPct);
+    }
+    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+  }
+
+  return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+}
+
 export function calcVentFanLevel(fanSpeedPct, valloxOnline = true) {
-  if (!valloxOnline || typeof fanSpeedPct !== "number" || !Number.isFinite(fanSpeedPct)) {
+  if (!valloxOnline || !isFiniteNum(fanSpeedPct)) {
     return 0;
   }
   if (fanSpeedPct < 40) return 1;
@@ -365,7 +431,7 @@ export function renderApartment(apt, vallox, mode, co2) {
 
   const fanEl = $("vent-stat-fan");
   if (fanEl) {
-    const fanPct = resolvedVallox?.fanSpeedPct;
+    const fanPct = calcEffectiveVentFanPct(resolvedVallox, apt);
     const fanLevel = calcVentFanLevel(fanPct, valloxOnline);
     fanEl.setAttribute("data-level", String(fanLevel));
     const icons = fanEl.children || [];

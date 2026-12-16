@@ -163,6 +163,7 @@ initSettings(getState, (updatedValloxFields) => {
       vallox: mergedVallox
     }
   };
+  renderApartment(state.apartment || {}, mergedVallox, state.mode, state.connections?.co2);
   renderSettings(
     mergedVallox,
     state.apartment?.co2Auto || {},

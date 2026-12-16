@@ -125,6 +125,18 @@ class ValloxProtocolTest {
         // Fireplace mode negative difference: (20 - 50) * 1.3 = -39 -> clamped to 0%
         assertEquals(0, decodeFireplaceFanPct(50, 20));
 
+        // Boost mode: uses boostSpeedPct even if live A_CYC_FAN_SPEED lags at Home speed
+        ByteBuffer boostBuf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
+        short[] boostWords = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
+        boostWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_STATE)] = ValloxProtocol.STATE_HOME;
+        boostWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_BOOST_TIMER)] = 25;
+        boostWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_FAN_SPEED)] = 48;
+        boostWords[ValloxProtocol.calculateOffset(ValloxProtocol.A_CYC_BOOST_SPEED_SETTING)] = 60;
+        for (short w : boostWords) boostBuf.putShort(w);
+        ValloxProtocol.ValloxData boostData = ValloxProtocol.decodeReadTablesResponse(boostBuf.array());
+        assertEquals(60, boostData.averageFanPct());
+        assertEquals(60, boostData.activeSupplyFanPct());
+
         // Home mode (including RH boost): follows live A_CYC_FAN_SPEED
         ByteBuffer homeBuf = ByteBuffer.allocate(ValloxProtocol.READ_TABLES_BYTE_LEN).order(ByteOrder.BIG_ENDIAN);
         short[] homeWords = new short[ValloxProtocol.READ_TABLES_WORD_COUNT];
