@@ -379,18 +379,29 @@
 }
 
 .room-card.room-away .room-climate {
-  opacity: 0.62;
+  opacity: 0.58;
 }
 
+/* Industrial Smoked-Glass Wall LCD Temperature Display (LCD 3) */
 .temps-row {
+  position: relative;
   display: flex;
-  align-items: baseline;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  min-height: 64px;
+  padding: 11px 13px;
+  background: linear-gradient(180deg, var(--lcd-bg-top) 0%, var(--lcd-bg-bot) 100%);
+  border: 1px solid var(--lcd-border);
   border-radius: 0;
-  padding: 10px 12px;
+  box-shadow:
+    inset 0 2px 6px var(--mech-shadow),
+    inset 0 -1px 0 var(--lcd-sheen-bot);
+  overflow: hidden;
+}
+
+.temps-row:not(.dual) {
+  align-items: center;
 }
 
 .temps-row.dual.floor-primary {
@@ -403,20 +414,98 @@
   border-radius: 0;
   padding: 0;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   transition: opacity 0.15s;
-}
-
-.temp-box.is-muted {
-  opacity: 0.62;
 }
 
 .temp-box.floor-box,
 .temps-row.dual.floor-primary .temp-box.air-box {
-  text-align: right;
+  align-items: flex-end;
+  padding-left: 12px;
+  border-left: 1px solid var(--lcd-divider);
 }
 
 .temps-row.dual.floor-primary .temp-box.floor-box {
-  text-align: left;
+  align-items: flex-start;
+  padding-left: 0;
+  border-left: none;
+}
+
+.lcd-micro-icon {
+  display: inline-flex;
+  align-items: center;
+  height: 11px;
+  color: var(--lcd-digit-sec);
+  opacity: 0.68;
+}
+
+.lcd-micro-icon svg {
+  width: 12px;
+  height: 11px;
+  display: block;
+}
+
+.lcd-digits {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  line-height: 1;
+}
+
+.lcd-digits.is-slanted {
+  transform: skewX(-6deg);
+}
+
+.lcd-digits .seg-digit,
+.lcd-digits .seg-dot {
+  display: block;
+  height: 30px;
+  width: auto;
+  overflow: visible;
+}
+
+.lcd-digits .seg-unit {
+  display: block;
+  height: 22px;
+  width: auto;
+  margin-left: 2px;
+  margin-bottom: 1px;
+}
+
+.lcd-digits .seg-ghost {
+  fill: var(--lcd-ghost);
+}
+
+.lcd-digits .seg-lit {
+  fill: var(--lcd-digit);
+  filter: drop-shadow(0 0 3px var(--lcd-glow));
+}
+
+/* Secondary readout in dual-sensor rooms */
+.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-digit,
+.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-dot,
+.temps-row.dual.floor-primary .temp-box.air-box .seg-digit,
+.temps-row.dual.floor-primary .temp-box.air-box .seg-dot {
+  height: 20px;
+}
+
+.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-unit,
+.temps-row.dual.floor-primary .temp-box.air-box .seg-unit {
+  height: 15px;
+}
+
+.temp-box.is-muted .seg-lit,
+.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-lit,
+.temps-row.dual.floor-primary .temp-box.air-box .seg-lit {
+  fill: var(--lcd-digit-sec);
+  filter: none;
+}
+
+.temp-box.is-muted {
+  opacity: 0.85;
 }
 
 .temp-label {
@@ -428,33 +517,6 @@
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
-}
-
-.floor-box .temp-label,
-.temps-row.dual.floor-primary .air-box .temp-label {
-  justify-content: flex-end;
-}
-
-.temps-row.dual.floor-primary .floor-box .temp-label {
-  justify-content: flex-start;
-}
-
-.temp-val {
-  margin-top: 3px;
-  font-size: 1.65rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  white-space: nowrap;
-}
-
-.temp-val .unit {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: inherit;
-  opacity: 0.85;
-  margin-left: 1px;
 }
 
 .setpoint-box {
@@ -536,54 +598,168 @@
   cursor: pointer;
 }
 
-/* 4-column industrial room action bar: -0.5 | +0.5 | HOME | AWAY */
+/* Bottom room control bar: Recessed Dual Jog Well [ - | + ] + DIN-Rail Breaker Switch */
 .room-actions-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin-top: auto;
 }
 
-.room-act-btn {
+.room-jog-well {
+  display: inline-grid;
+  grid-template-columns: 36px 36px;
+  gap: 2px;
+  padding: 3px;
+  height: 36px;
+  background: var(--mech-well);
   border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text);
-  padding: 8px 4px;
+  box-shadow: inset 0 2px 4px var(--mech-shadow);
+  flex-shrink: 0;
+}
+
+.room-jog-btn {
+  height: 100%;
+  padding: 0;
   border-radius: 0;
-  font-size: 0.74rem;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--mech-cap-hi),
+    inset 0 -1px 0 var(--mech-cap-lo);
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
+  user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition: background 0.1s, border-color 0.1s, color 0.1s;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .room-act-btn:hover {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+  .room-jog-btn:hover {
+    border-color: var(--accent-border);
     color: var(--accent);
+    background: linear-gradient(180deg, var(--mech-cap-hover-top) 0%, var(--mech-cap-hover-bot) 100%);
   }
 }
 
-.room-act-btn:active {
+.room-jog-btn:active {
+  background: var(--mech-cap-dn);
   border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
+  color: var(--accent);
+  box-shadow: inset 0 2px 3px var(--mech-shadow);
   transition-duration: 0s;
 }
 
-.room-actions-row .seg-btn {
-  justify-content: center;
-  padding: 8px 4px;
-  font-size: 0.74rem;
+.room-jog-btn:focus-visible,
+.room-mode-breaker:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-.room-actions-row .seg-btn::after {
-  content: none;
+/* DIN-Rail Circuit Breaker Actuator (MECH 4) */
+.room-mode-breaker {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  width: 148px;
+  height: 36px;
+  padding: 3px;
+  border-radius: 0;
+  background: var(--mech-well);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 2px 4px var(--mech-shadow);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.14s;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .room-mode-breaker:hover {
+    border-color: var(--text);
+  }
+
+  .room-mode-breaker[data-state="home"]:hover {
+    border-color: var(--home);
+  }
+}
+
+.breaker-flag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  z-index: 1;
+}
+
+.breaker-flag-home {
+  color: var(--home);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--home-soft) 0 4px,
+    transparent 4px 8px
+  );
+  border-right: 1px solid var(--home-border);
+}
+
+.breaker-flag-away {
+  color: var(--text-muted);
+  background: var(--mech-well);
+}
+
+.breaker-handle {
+  position: absolute;
+  z-index: 2;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--mech-cap-hi),
+    inset 0 -2px 0 var(--mech-cap-lo),
+    0 2px 4px var(--mech-shadow);
+  transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1), border-color 0.14s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.breaker-grip {
+  width: 2px;
+  height: 54%;
+  background: var(--mech-rib-dark);
+  box-shadow: 1px 0 0 var(--mech-rib-light);
+}
+
+.room-mode-breaker[data-state="home"] .breaker-handle {
+  transform: translateX(100%);
+  border-color: var(--home-border);
+}
+
+.room-mode-breaker[data-state="away"] .breaker-handle {
+  transform: translateX(0%);
+}
+
+.room-mode-breaker[data-state="unknown"] .breaker-handle {
+  transform: translateX(50%);
+  opacity: 0.78;
 }
 
 .step-btn {
@@ -1020,16 +1196,14 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: 12px;
-    padding: 8px 10px;
+    gap: 10px;
+    padding: 6px 8px;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
   }
   .room-climate .temps-row {
-    background: transparent;
-    border: none;
-    border-right: 1px solid var(--border);
-    padding: 0 12px 0 0;
+    min-height: 0;
+    padding: 7px 10px;
     gap: 0;
   }
   .temps-row.dual.floor-primary {
@@ -1041,23 +1215,25 @@
   .temps-row.dual.floor-primary .air-box {
     display: none;
   }
-  .room-climate .temp-box.floor-box {
-    text-align: left;
+  .room-climate .lcd-micro-icon {
+    display: none;
   }
-  .room-climate .floor-box .temp-label {
-    justify-content: flex-start;
+  .room-climate .temp-box.floor-box,
+  .temps-row.dual.floor-primary .temp-box.air-box {
+    align-items: flex-start;
+    padding-left: 0;
+    border-left: none;
+  }
+  .room-climate .lcd-digits .seg-digit,
+  .room-climate .lcd-digits .seg-dot {
+    height: 24px;
+  }
+  .room-climate .lcd-digits .seg-unit {
+    height: 17px;
   }
   .room-climate .temp-label {
     font-size: 0.64rem;
     line-height: 1.1;
-  }
-  .room-climate .temp-val {
-    margin-top: 2px;
-    font-size: 1.38rem;
-    line-height: 1.05;
-  }
-  .room-climate .temp-val .unit {
-    font-size: 0.88rem;
   }
   .room-climate .setpoint-box {
     gap: 5px;
@@ -1074,13 +1250,15 @@
     height: 7px;
   }
   .room-actions-row {
-    gap: 5px;
+    gap: 8px;
   }
-  .room-act-btn,
-  .room-actions-row .seg-btn {
-    padding: 6px 4px;
-    min-height: 34px;
-    font-size: 0.72rem;
+  .room-jog-well {
+    grid-template-columns: 34px 34px;
+    height: 34px;
+  }
+  .room-mode-breaker {
+    width: 140px;
+    height: 34px;
   }
 
   .schedule-chart-wrap {

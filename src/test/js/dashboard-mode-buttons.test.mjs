@@ -41,13 +41,12 @@ function createFakeEl(tagName = "div") {
       if (el.tagName === "ARTICLE") {
         subEls.set('[data-field="roomName"]', createFakeEl("h3"));
         subEls.set('[data-field="heatingPill"]', createFakeEl("span"));
-        subEls.set('[data-action="home"]', createFakeEl("button"));
-        subEls.set('[data-action="away"]', createFakeEl("button"));
+        subEls.set('[data-action="mode-toggle"]', createFakeEl("button"));
         subEls.set('[data-action="step-down"]', createFakeEl("button"));
         subEls.set('[data-action="step-up"]', createFakeEl("button"));
         subEls.set('[data-field="slider"]', createFakeEl("input"));
-        subEls.set('[data-field="airTemp"]', createFakeEl("span"));
-        subEls.set('[data-field="floorTemp"]', createFakeEl("span"));
+        subEls.set('[data-field="airTemp"]', createFakeEl("div"));
+        subEls.set('[data-field="floorTemp"]', createFakeEl("div"));
         subEls.set('[data-field="setpoint"]', createFakeEl("span"));
         subEls.set(".setpoint-num", createFakeEl("div"));
         subEls.set(".temps-row", createFakeEl("div"));
@@ -176,7 +175,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
@@ -272,21 +271,14 @@ describe("Home view Home and Away buttons", () => {
     }
   });
 
-  it("ignores clicks on room Home when Home is active and room Away when Away is active", async () => {
+  it("toggles room Home and Away via the MECH 4 breaker switch", async () => {
     const card = byId.get("rooms-grid").querySelector('[data-room="elutuba"]');
-    const homeBtn = card.querySelector('[data-action="home"]');
-    const awayBtn = card.querySelector('[data-action="away"]');
+    const toggleBtn = card.querySelector('[data-action="mode-toggle"]');
 
-    assert.equal(homeBtn.className, "seg-btn active-home");
-    assert.equal(homeBtn.getAttribute("aria-disabled"), "true");
-    assert.equal(homeBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(awayBtn.getAttribute("aria-disabled"), "false");
-    assert.equal(awayBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(toggleBtn.getAttribute("aria-checked"), "true");
+    assert.equal(toggleBtn.getAttribute("data-state"), "home");
 
-    await homeBtn.click();
-    assert.equal(fetchCalls.length, 0);
-
-    await awayBtn.click();
+    await toggleBtn.click();
     assert.equal(fetchCalls.length, 1);
     assert.deepEqual(fetchCalls[0], {
       url: "/api/rooms/elutuba/mode",
@@ -298,16 +290,10 @@ describe("Home view Home and Away buttons", () => {
     currentState.rooms[0].home = false;
     renderRooms(currentState.rooms);
 
-    assert.equal(awayBtn.className, "seg-btn active-away");
-    assert.equal(awayBtn.getAttribute("aria-disabled"), "true");
-    assert.equal(awayBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(homeBtn.getAttribute("aria-disabled"), "false");
-    assert.equal(homeBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
+    assert.equal(toggleBtn.getAttribute("data-state"), "away");
 
-    await awayBtn.click();
-    assert.equal(fetchCalls.length, 0);
-
-    await homeBtn.click();
+    await toggleBtn.click();
     assert.equal(fetchCalls.length, 1);
     assert.deepEqual(fetchCalls[0], {
       url: "/api/rooms/elutuba/mode",
@@ -316,7 +302,7 @@ describe("Home view Home and Away buttons", () => {
     });
   });
 
-  it("allows pressing both Home and Away when state is unknown", async () => {
+  it("handles unknown Home/Away state cleanly for Ventilation buttons and room breaker switch", async () => {
     currentState.apartment.ventilationHome = null;
     currentState.rooms[0].home = null;
     renderApartment(currentState.apartment);
@@ -326,10 +312,17 @@ describe("Home view Home and Away buttons", () => {
     await byId.get("btn-vent-away").click();
 
     const card = byId.get("rooms-grid").querySelector('[data-room="elutuba"]');
-    await card.querySelector('[data-action="home"]').click();
-    await card.querySelector('[data-action="away"]').click();
+    const toggleBtn = card.querySelector('[data-action="mode-toggle"]');
+    assert.equal(toggleBtn.getAttribute("data-state"), "unknown");
+    assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
 
-    assert.equal(fetchCalls.length, 4);
+    await toggleBtn.click();
+    assert.equal(fetchCalls.length, 3);
+    assert.deepEqual(fetchCalls[2], {
+      url: "/api/rooms/elutuba/mode",
+      method: "POST",
+      body: { home: true }
+    });
   });
 
   it("renders Auto pill and modes outline when Auto CO2 is enabled, paused, or disabled", () => {
@@ -622,6 +615,22 @@ describe("Home view Home and Away buttons", () => {
 
     const card = byId.get("rooms-grid").querySelector('[data-room="vannituba"]');
     assert.equal(card.innerHTML.includes("5/1/9"), false);
+    assert.equal(card.innerHTML.includes("AIR_T"), false);
+    assert.equal(card.innerHTML.includes("FLR_T"), false);
+    assert.equal(card.innerHTML.includes("−0.5"), false);
+    assert.equal(card.innerHTML.includes("+0.5"), false);
+    assert.ok(card.innerHTML.includes('class="room-jog-well"'));
+    assert.ok(card.innerHTML.includes('class="room-mode-breaker"'));
+
+    const airLcd = card.querySelector('[data-field="airTemp"]');
+    const floorLcd = card.querySelector('[data-field="floorTemp"]');
+    assert.equal(airLcd.getAttribute("data-lcd-val"), "23.1");
+    assert.equal(airLcd.getAttribute("aria-label"), "Air temperature: 23.1 °C");
+    assert.ok(airLcd.innerHTML.includes("seg-digit"));
+    assert.ok(airLcd.innerHTML.includes("seg-unit"));
+    assert.equal(floorLcd.getAttribute("data-lcd-val"), "25.4");
+    assert.equal(floorLcd.getAttribute("aria-label"), "Floor temperature: 25.4 °C");
+    assert.ok(renderLcdTempHtml(null).includes("seg-ghost"));
     assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:OPEN");
     assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), true);
     assert.equal(card.querySelector(".room-climate").classList.contains("floor-primary"), true);

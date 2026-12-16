@@ -80,6 +80,26 @@
   --log-row-border: rgba(132, 139, 131, 0.12);
   --tooltip-bg: #0b0d0c;
   --tooltip-text: #e5e3da;
+  --mech-well: #090b0a;
+  --mech-cap-top: #343b36;
+  --mech-cap-bot: #212623;
+  --mech-cap-hover-top: #3e4741;
+  --mech-cap-hover-bot: #282e2a;
+  --mech-cap-dn: #141815;
+  --mech-cap-hi: rgba(255, 255, 255, 0.14);
+  --mech-cap-lo: rgba(0, 0, 0, 0.58);
+  --mech-rib-dark: rgba(0, 0, 0, 0.55);
+  --mech-rib-light: rgba(255, 255, 255, 0.1);
+  --mech-shadow: rgba(0, 0, 0, 0.65);
+  --lcd-bg-top: #0b1110;
+  --lcd-bg-bot: #070b0a;
+  --lcd-border: #2a3835;
+  --lcd-digit: #b8e4d4;
+  --lcd-digit-sec: #6f9c8e;
+  --lcd-ghost: rgba(184, 228, 212, 0.075);
+  --lcd-glow: rgba(130, 224, 192, 0.25);
+  --lcd-divider: rgba(184, 228, 212, 0.12);
+  --lcd-sheen-bot: rgba(255, 255, 255, 0.06);
   --shadow: none;
   --radius: 0px;
 }
@@ -165,6 +185,26 @@
   --log-row-border: rgba(220, 224, 218, 0.1);
   --tooltip-bg: #171a18;
   --tooltip-text: #eceee9;
+  --mech-well: #c1c6be;
+  --mech-cap-top: #f7f8f5;
+  --mech-cap-bot: #d5d9d1;
+  --mech-cap-hover-top: #ffffff;
+  --mech-cap-hover-bot: #dfe3dc;
+  --mech-cap-dn: #c4cac1;
+  --mech-cap-hi: rgba(255, 255, 255, 0.85);
+  --mech-cap-lo: rgba(23, 26, 24, 0.25);
+  --mech-rib-dark: rgba(23, 26, 24, 0.28);
+  --mech-rib-light: rgba(255, 255, 255, 0.72);
+  --mech-shadow: rgba(23, 26, 24, 0.28);
+  --lcd-bg-top: #c8d2cc;
+  --lcd-bg-bot: #bac6bf;
+  --lcd-border: #808d86;
+  --lcd-digit: #14221e;
+  --lcd-digit-sec: #3e544d;
+  --lcd-ghost: rgba(20, 34, 30, 0.08);
+  --lcd-glow: transparent;
+  --lcd-divider: rgba(20, 34, 30, 0.14);
+  --lcd-sheen-bot: rgba(255, 255, 255, 0.45);
   --shadow: none;
 }
 
