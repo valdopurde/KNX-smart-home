@@ -327,8 +327,150 @@
   color: var(--vent-fireplace-tint);
 }
 
-#vent-card .seg-btn:not(.active-home):not(.active-away):not(.active-boost):not(.active-cooling):not(.active-fireplace):not(.seg-btn-disabled):hover {
-  color: var(--text);
+/* Vallox 3D Extruded Mechanical Console Keys + Top LED Lens Bar (PUSH 2) */
+#vent-mode-segmented {
+  gap: 7px;
+  padding: 5px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+#vent-mode-segmented.auto-controlled {
+  border-color: var(--auto-border);
+  box-shadow: inset 3px 0 0 var(--auto);
+}
+
+#vent-mode-segmented.auto-controlled.auto-paused {
+  border: 1px dashed var(--auto-border);
+  box-shadow: none;
+}
+
+#btn-vent-home {
+  --vent-col: var(--home);
+  --vent-glow: var(--home-glow);
+}
+
+#btn-vent-away {
+  --vent-col: var(--text);
+  --vent-glow: var(--away-glow);
+}
+
+#btn-vent-boost {
+  --vent-col: var(--boost);
+  --vent-glow: var(--boost-glow);
+}
+
+#btn-vent-cooling {
+  --vent-col: var(--cool);
+  --vent-glow: var(--cool-glow);
+}
+
+#btn-vent-fireplace {
+  --vent-col: var(--fireplace);
+  --vent-glow: var(--fireplace-glow);
+}
+
+#vent-mode-segmented .seg-btn {
+  position: relative;
+  justify-content: center;
+  min-height: 38px;
+  padding: 9px 8px 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
+  border: 1px solid var(--border-strong);
+  border-bottom: 3px solid var(--mech-cap-skirt);
+  box-shadow:
+    inset 0 1px 0 var(--mech-cap-hi),
+    0 2px 0 var(--mech-well);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s, box-shadow 0.08s, border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+#vent-mode-segmented .seg-btn::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 9px;
+  right: 9px;
+  height: 3px;
+  background: var(--mech-led-off);
+  border: 1px solid var(--border);
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+
+#vent-mode-segmented .seg-btn::after {
+  content: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #vent-mode-segmented .seg-btn:not(.active-home):not(.active-away):not(.active-boost):not(.active-cooling):not(.active-fireplace):not(.seg-btn-disabled):hover {
+    background: linear-gradient(180deg, var(--mech-cap-hover-top) 0%, var(--mech-cap-hover-bot) 100%);
+    color: var(--text);
+    border-color: var(--vent-col);
+    border-bottom-color: var(--mech-cap-skirt);
+  }
+}
+
+#vent-mode-segmented .seg-btn:not(.seg-btn-disabled):active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  box-shadow: inset 0 2px 4px var(--mech-shadow);
+  transition-duration: 0s;
+}
+
+#vent-mode-segmented .seg-btn.active-home,
+#vent-mode-segmented .seg-btn.active-away,
+#vent-mode-segmented .seg-btn.active-boost,
+#vent-mode-segmented .seg-btn.active-cooling,
+#vent-mode-segmented .seg-btn.active-fireplace {
+  transform: translateY(2px);
+  background: var(--mech-cap-dn);
+  border-color: var(--vent-col);
+  border-bottom-width: 1px;
+  color: var(--vent-col);
+  box-shadow: inset 0 2px 5px var(--mech-shadow);
+}
+
+#vent-mode-segmented .seg-btn.active-home::before,
+#vent-mode-segmented .seg-btn.active-away::before,
+#vent-mode-segmented .seg-btn.active-boost::before,
+#vent-mode-segmented .seg-btn.active-cooling::before,
+#vent-mode-segmented .seg-btn.active-fireplace::before {
+  background: var(--vent-col);
+  border-color: var(--vent-col);
+  box-shadow: 0 0 8px var(--vent-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #vent-mode-segmented .seg-btn.active-boost.is-pressable:hover {
+    background: var(--boost-soft);
+  }
+
+  #vent-mode-segmented .seg-btn.active-cooling.is-pressable:hover {
+    background: var(--cool-soft);
+  }
+}
+
+#vent-mode-segmented .seg-btn.seg-btn-disabled {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  border-bottom-width: 1px;
+  box-shadow: none;
+  color: var(--text-muted);
+  opacity: 0.42;
+}
+
+#vent-mode-segmented .seg-btn.seg-btn-disabled:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+#vent-mode-segmented .seg-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  z-index: 2;
 }
 
 .rooms-grid {
@@ -1212,6 +1354,17 @@
 
   .segmented.segmented-5 {
     grid-template-columns: 1fr 1fr;
+  }
+
+  #vent-mode-segmented {
+    gap: 6px;
+    padding: 4px;
+  }
+
+  #vent-mode-segmented .seg-btn {
+    min-height: 36px;
+    padding: 8px 6px 4px;
+    font-size: 0.72rem;
   }
 
   .segmented.segmented-5 #btn-vent-fireplace {
