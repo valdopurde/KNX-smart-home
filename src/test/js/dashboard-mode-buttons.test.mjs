@@ -46,13 +46,11 @@ function createFakeEl(tagName = "div") {
         subEls.set('[data-action="step-up"]', createFakeEl("button"));
         subEls.set('[data-field="slider"]', createFakeEl("input"));
         subEls.set('[data-field="airTemp"]', createFakeEl("div"));
-        subEls.set('[data-field="floorTemp"]', createFakeEl("div"));
+        subEls.set('[data-field="presence"]', createFakeEl("div"));
         subEls.set('[data-field="setpoint"]', createFakeEl("span"));
         subEls.set(".setpoint-num", createFakeEl("div"));
         subEls.set(".temps-row", createFakeEl("div"));
         subEls.set(".room-climate", createFakeEl("div"));
-        subEls.set(".air-box", createFakeEl("div"));
-        subEls.set(".floor-box", createFakeEl("div"));
         const meter = createFakeEl("div");
         meter.children = Array.from({ length: 16 }, () => createFakeEl("span"));
         subEls.set('[data-field="segMeter"]', meter);
@@ -179,7 +177,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { calcEffectiveVentFanPct, calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { calcEffectiveVentFanPct, calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdPresenceHtml, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
 const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/mech-font.js");
 initDashboard(() => currentState);
 
@@ -276,12 +274,17 @@ describe("Home view Home and Away buttons", () => {
     }
   });
 
-  it("toggles room Home and Away via the MECH 4 breaker switch", async () => {
+  it("toggles room Home and Away via the round mode button and updates the LCD presence indicator", async () => {
     const card = byId.get("rooms-grid").querySelector('[data-room="elutuba"]');
     const toggleBtn = card.querySelector('[data-action="mode-toggle"]');
+    const presence = card.querySelector('[data-field="presence"]');
 
     assert.equal(toggleBtn.getAttribute("aria-checked"), "true");
     assert.equal(toggleBtn.getAttribute("data-state"), "home");
+    assert.equal(presence.getAttribute("data-state"), "home");
+    assert.equal(presence.getAttribute("aria-label"), "Mode: Home");
+    assert.ok(presence.innerHTML.includes('class="lcd-presence-home lcd-presence-lit"'));
+    assert.ok(presence.innerHTML.includes('class="lcd-presence-away lcd-presence-ghost"'));
 
     await toggleBtn.click();
     assert.equal(fetchCalls.length, 1);
@@ -297,6 +300,10 @@ describe("Home view Home and Away buttons", () => {
 
     assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
     assert.equal(toggleBtn.getAttribute("data-state"), "away");
+    assert.equal(presence.getAttribute("data-state"), "away");
+    assert.equal(presence.getAttribute("aria-label"), "Mode: Away");
+    assert.ok(presence.innerHTML.includes('class="lcd-presence-home lcd-presence-ghost"'));
+    assert.ok(presence.innerHTML.includes('class="lcd-presence-away lcd-presence-lit"'));
 
     await toggleBtn.click();
     assert.equal(fetchCalls.length, 1);
@@ -307,7 +314,7 @@ describe("Home view Home and Away buttons", () => {
     });
   });
 
-  it("handles unknown Home/Away state cleanly for Ventilation buttons and room breaker switch", async () => {
+  it("handles unknown Home/Away state cleanly for Ventilation buttons and room mode button", async () => {
     currentState.apartment.ventilationHome = null;
     currentState.rooms[0].home = null;
     renderApartment(currentState.apartment);
@@ -318,8 +325,13 @@ describe("Home view Home and Away buttons", () => {
 
     const card = byId.get("rooms-grid").querySelector('[data-room="elutuba"]');
     const toggleBtn = card.querySelector('[data-action="mode-toggle"]');
+    const presence = card.querySelector('[data-field="presence"]');
     assert.equal(toggleBtn.getAttribute("data-state"), "unknown");
     assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
+    assert.equal(presence.getAttribute("data-state"), "unknown");
+    assert.equal(presence.getAttribute("aria-label"), "Mode: unavailable");
+    assert.ok(presence.innerHTML.includes('class="lcd-presence-home lcd-presence-ghost"'));
+    assert.ok(presence.innerHTML.includes('class="lcd-presence-away lcd-presence-ghost"'));
 
     await toggleBtn.click();
     assert.equal(fetchCalls.length, 3);
@@ -774,15 +786,30 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(card.innerHTML.includes("−0.5"), false);
     assert.equal(card.innerHTML.includes("+0.5"), false);
     assert.ok(card.innerHTML.includes('class="room-jog-well"'));
-    assert.ok(card.innerHTML.includes('class="room-mode-breaker"'));
-    // Triangular 3D extruded jog keys render inline SVGs with no +/- text characters
+    assert.ok(card.innerHTML.includes('class="room-mode-btn"'));
+    assert.equal(card.innerHTML.includes('class="room-mode-breaker"'), false);
+    assert.equal(card.innerHTML.includes(">HOME<"), false);
+    assert.equal(card.innerHTML.includes(">AWAY<"), false);
+    // Triangular 3D extruded jog keys and matching textless round mode key render inline SVGs
     assert.ok(card.innerHTML.includes('class="jog-tri-svg"'));
     assert.ok(card.innerHTML.includes('class="jog-tri-skirt"'));
     assert.ok(card.innerHTML.includes('class="jog-tri-face"'));
+    assert.ok(card.innerHTML.includes('class="room-mode-svg"'));
+    assert.ok(card.innerHTML.includes('class="room-mode-skirt"'));
+    assert.ok(card.innerHTML.includes('class="room-mode-face"'));
     assert.equal(card.innerHTML.includes(">−<"), false);
     assert.equal(card.innerHTML.includes(">+<"), false);
-    // Compact micro DIN-rail breaker uses 2 grip ribs
-    assert.equal((card.innerHTML.match(/class="breaker-grip"/g) || []).length, 2);
+    // Secondary temperature readout is hidden on Vannituba so the LCD right area hosts the presence indicator
+    assert.equal(card.innerHTML.includes('data-field="floorTemp"'), false);
+    assert.equal(card.innerHTML.includes('class="floor-box"'), false);
+    assert.equal(card.innerHTML.includes('class="lcd-micro-icon"'), false);
+    assert.ok(card.innerHTML.includes('data-field="presence"'));
+    // Dual-mask ghost LCD keeps the open-bottom square constant and offsets the Away figure to the right
+    const homePresenceSvg = renderLcdPresenceHtml(true);
+    const awayPresenceSvg = renderLcdPresenceHtml(false);
+    assert.ok(homePresenceSvg.includes('d="M7.5,25.5 H1.5 V1.5 H25.5 V25.5 H19.5"'));
+    assert.ok(awayPresenceSvg.includes('d="M7.5,25.5 H1.5 V1.5 H25.5 V25.5 H19.5"'));
+    assert.ok(awayPresenceSvg.includes('transform="translate(27,0)"'));
 
     // Crazy 5 vector font rendered on both Vallox card (without underscores) and room cards
     const ventTitle = byId.get("vent-card-title");
@@ -825,49 +852,37 @@ describe("Home view Home and Away buttons", () => {
     assert.ok(fakeTitleEl.innerHTML.includes("mech-word"));
     assert.equal(fakeTitleEl.innerHTML.includes("mech-fallback"), false);
 
-    const airLcd = card.querySelector('[data-field="airTemp"]');
-    const floorLcd = card.querySelector('[data-field="floorTemp"]');
-    assert.equal(airLcd.getAttribute("data-lcd-val"), "23.1");
-    assert.equal(airLcd.getAttribute("aria-label"), "Air temperature: 23.1 °C");
-    assert.ok(airLcd.innerHTML.includes("seg-digit"));
-    assert.ok(airLcd.innerHTML.includes("seg-unit"));
-    assert.equal(floorLcd.getAttribute("data-lcd-val"), "25.4");
-    assert.equal(floorLcd.getAttribute("aria-label"), "Floor temperature: 25.4 °C");
+    const primaryLcd = card.querySelector('[data-field="airTemp"]');
+    // Vannituba displays only the higher sensor on the single LCD readout (floor 25.4 > air 23.1)
+    assert.equal(primaryLcd.getAttribute("data-lcd-val"), "25.4");
+    assert.equal(primaryLcd.getAttribute("aria-label"), "Floor temperature: 25.4 °C");
+    assert.ok(primaryLcd.innerHTML.includes("seg-digit"));
+    assert.ok(primaryLcd.innerHTML.includes("seg-unit"));
     assert.ok(renderLcdTempHtml(null).includes("seg-ghost"));
     assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:OPEN");
-    assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), true);
-    assert.equal(card.querySelector(".room-climate").classList.contains("floor-primary"), true);
-    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), true);
-    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
 
-    // When air temp > floor temp, air is primary (left on desktop, shown on mobile) and floor temp is muted
+    // When air temp > floor temp, single LCD shows air temp
     renderRooms([{ ...rooms[0], airTemp: 25.6, floorTemp: 25.0 }]);
-    assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), false);
-    assert.equal(card.querySelector(".room-climate").classList.contains("floor-primary"), false);
-    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
-    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), true);
+    assert.equal(primaryLcd.getAttribute("data-lcd-val"), "25.6");
+    assert.equal(primaryLcd.getAttribute("aria-label"), "Air temperature: 25.6 °C");
 
-    // Equal displayed temperatures -> air stays left and neither sensor is muted
+    // Equal displayed temperatures -> prefers air temp label
     renderRooms([{ ...rooms[0], airTemp: 24.02, floorTemp: 24.04 }]);
-    assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), false);
-    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
-    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
+    assert.equal(primaryLcd.getAttribute("data-lcd-val"), "24.0");
+    assert.equal(primaryLcd.getAttribute("aria-label"), "Air temperature: 24.0 °C");
 
-    // Missing one sensor -> available sensor is placed on the left and missing box is muted
+    // Missing one sensor -> shows the available sensor
     renderRooms([{ ...rooms[0], airTemp: null, floorTemp: 25.0 }]);
-    assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), true);
-    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), true);
-    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
+    assert.equal(primaryLcd.getAttribute("data-lcd-val"), "25.0");
+    assert.equal(primaryLcd.getAttribute("aria-label"), "Floor temperature: 25.0 °C");
 
     renderRooms([{ ...rooms[0], airTemp: 23.0, floorTemp: null }]);
-    assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), false);
-    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
-    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), true);
+    assert.equal(primaryLcd.getAttribute("data-lcd-val"), "23.0");
+    assert.equal(primaryLcd.getAttribute("aria-label"), "Air temperature: 23.0 °C");
 
     renderRooms([{ ...rooms[0], airTemp: null, floorTemp: null }]);
-    assert.equal(card.querySelector(".temps-row").classList.contains("floor-primary"), false);
-    assert.equal(card.querySelector(".air-box").classList.contains("is-muted"), false);
-    assert.equal(card.querySelector(".floor-box").classList.contains("is-muted"), false);
+    assert.equal(primaryLcd.getAttribute("data-lcd-val"), "--.-");
+    assert.equal(primaryLcd.getAttribute("aria-label"), "Air temperature: unavailable");
     // Idle room hides status pill; unknown state shows muted pill
     renderRooms([{ ...rooms[0], heating: false }]);
     assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "IDLE");

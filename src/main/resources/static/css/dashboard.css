@@ -529,8 +529,6 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   min-height: 64px;
   padding: 11px 13px;
   background: linear-gradient(180deg, var(--lcd-bg-top) 0%, var(--lcd-bg-bot) 100%);
@@ -542,8 +540,12 @@
   overflow: hidden;
 }
 
-.temps-row.dual.floor-primary {
-  flex-direction: row-reverse;
+.lcd-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
 }
 
 .temp-box {
@@ -555,40 +557,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
   transition: opacity 0.15s;
-}
-
-.temp-box.floor-box,
-.temps-row.dual.floor-primary .temp-box.air-box {
-  align-items: flex-end;
-  padding-left: 12px;
-  border-left: 1px solid var(--lcd-divider);
-}
-
-.temps-row.dual.floor-primary .temp-box.floor-box {
-  align-items: flex-start;
-  padding-left: 0;
-  border-left: none;
-}
-
-.lcd-micro-icon {
-  display: inline-flex;
-  align-items: center;
-  height: 11px;
-  color: var(--lcd-digit-sec);
-  opacity: 0.68;
-}
-
-.temps-row.dual:not(.floor-primary) .temp-box.air-box .lcd-micro-icon,
-.temps-row.dual.floor-primary .temp-box.floor-box .lcd-micro-icon {
-  display: none;
-}
-
-.lcd-micro-icon svg {
-  width: 12px;
-  height: 11px;
-  display: block;
 }
 
 .lcd-digits {
@@ -627,28 +596,37 @@
   filter: drop-shadow(0 0 3px var(--lcd-glow));
 }
 
-/* Secondary readout in dual-sensor rooms */
-.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-digit,
-.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-dot,
-.temps-row.dual.floor-primary .temp-box.air-box .seg-digit,
-.temps-row.dual.floor-primary .temp-box.air-box .seg-dot {
-  height: 20px;
+/* Dual-mask ghost LCD Home/Away indicator (upright, baseline-aligned with digits) */
+.lcd-presence {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  margin-left: auto;
+  margin-bottom: 1px;
 }
 
-.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-unit,
-.temps-row.dual.floor-primary .temp-box.air-box .seg-unit {
-  height: 15px;
+.lcd-presence-svg {
+  display: block;
+  height: 23.5px;
+  width: auto;
+  overflow: visible;
 }
 
-.temp-box.is-muted .seg-lit,
-.temps-row.dual:not(.floor-primary) .temp-box.floor-box .seg-lit,
-.temps-row.dual.floor-primary .temp-box.air-box .seg-lit {
+.lcd-presence-box {
+  fill: none;
+  stroke: var(--lcd-digit-sec);
+  stroke-width: 2.1;
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+
+.lcd-presence-lit {
   fill: var(--lcd-digit-sec);
-  filter: none;
 }
 
-.temp-box.is-muted {
-  opacity: 0.85;
+.lcd-presence-ghost {
+  fill: var(--lcd-ghost);
 }
 
 .temp-label {
@@ -741,7 +719,7 @@
   cursor: pointer;
 }
 
-/* Bottom room control bar: Freestanding 3D Extruded Triangle Keys + Micro DIN-Rail Breaker Switch */
+/* Bottom room control bar: Freestanding 3D Extruded Triangle Keys + Matching Round Mode Key */
 .room-actions-row {
   display: flex;
   align-items: center;
@@ -757,7 +735,8 @@
   flex-shrink: 0;
 }
 
-.room-jog-btn {
+.room-jog-btn,
+.room-mode-btn {
   position: relative;
   width: 30px;
   height: 28px;
@@ -768,11 +747,13 @@
   background: transparent;
   cursor: pointer;
   display: block;
+  flex-shrink: 0;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 
-.jog-tri-svg {
+.jog-tri-svg,
+.room-mode-svg {
   display: block;
   width: 100%;
   height: 100%;
@@ -787,19 +768,22 @@
   stop-color: var(--mech-cap-bot);
 }
 
-.jog-tri-skirt {
+.jog-tri-skirt,
+.room-mode-skirt {
   fill: var(--mech-cap-skirt);
   stroke: var(--mech-well);
   stroke-width: 1;
 }
 
-.jog-tri-face {
+.jog-tri-face,
+.room-mode-face {
   stroke: var(--border-strong);
   stroke-width: 1.2;
   transition: transform 0.07s, stroke 0.1s, fill 0.1s;
 }
 
-.jog-tri-hi {
+.jog-tri-hi,
+.room-mode-hi {
   stroke: var(--mech-cap-hi);
   stroke-width: 1;
   fill: none;
@@ -807,130 +791,44 @@
   transition: transform 0.07s;
 }
 
+.room-mode-cap {
+  transition: transform 0.07s;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .room-jog-btn:hover .jog-stop-top {
+  .room-jog-btn:hover .jog-stop-top,
+  .room-mode-btn:hover .jog-stop-top {
     stop-color: var(--mech-cap-hover-top);
   }
 
-  .room-jog-btn:hover .jog-stop-bot {
+  .room-jog-btn:hover .jog-stop-bot,
+  .room-mode-btn:hover .jog-stop-bot {
     stop-color: var(--mech-cap-hover-bot);
   }
 
-  .room-jog-btn:hover .jog-tri-face {
+  .room-jog-btn:hover .jog-tri-face,
+  .room-mode-btn:hover .room-mode-face {
     stroke: var(--accent);
   }
 }
 
 .room-jog-btn:active .jog-tri-face,
-.room-jog-btn:active .jog-tri-hi {
+.room-jog-btn:active .jog-tri-hi,
+.room-mode-btn:active .room-mode-cap {
   transform: translateY(2.5px);
   transition-duration: 0s;
 }
 
-.room-jog-btn:active .jog-tri-face {
+.room-jog-btn:active .jog-tri-face,
+.room-mode-btn:active .room-mode-face {
   fill: var(--mech-cap-dn);
   stroke: var(--accent);
 }
 
 .room-jog-btn:focus-visible,
-.room-mode-breaker:focus-visible {
+.room-mode-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* Micro DIN-Rail Circuit Breaker Actuator (24px height, aligned with Settings .switch) */
-.room-mode-breaker {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: stretch;
-  width: 92px;
-  height: 24px;
-  padding: 2px;
-  border-radius: 0;
-  background: var(--mech-well);
-  border: 1px solid var(--border-strong);
-  box-shadow: inset 0 2px 4px var(--mech-shadow);
-  overflow: hidden;
-  cursor: pointer;
-  user-select: none;
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  -webkit-tap-highlight-color: transparent;
-  transition: border-color 0.14s;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .room-mode-breaker:hover {
-    border-color: var(--text);
-  }
-}
-
-.breaker-flag {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.58rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  text-transform: uppercase;
-  z-index: 1;
-}
-
-.breaker-flag-home {
-  color: var(--home);
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--home-soft) 0 3px,
-    transparent 3px 6px
-  );
-  border-right: 1px solid var(--home-border);
-}
-
-.breaker-flag-away {
-  color: var(--text-muted);
-  background: var(--mech-well);
-}
-
-.breaker-handle {
-  position: absolute;
-  z-index: 2;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc(50% - 2px);
-  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
-  border: 1px solid var(--border-strong);
-  box-shadow:
-    inset 0 1px 0 var(--mech-cap-hi),
-    inset 0 -1px 0 var(--mech-cap-lo),
-    0 1px 3px var(--mech-shadow);
-  transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1), border-color 0.14s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-}
-
-.breaker-grip {
-  width: 1.5px;
-  height: 52%;
-  background: var(--mech-rib-dark);
-  box-shadow: 1px 0 0 var(--mech-rib-light);
-}
-
-.room-mode-breaker[data-state="home"] .breaker-handle {
-  transform: translateX(100%);
-}
-
-.room-mode-breaker[data-state="away"] .breaker-handle {
-  transform: translateX(0%);
-}
-
-.room-mode-breaker[data-state="unknown"] .breaker-handle {
-  transform: translateX(50%);
-  opacity: 0.78;
 }
 
 .step-btn {
@@ -1387,25 +1285,9 @@
   .room-climate .temps-row {
     min-height: 0;
     padding: 7px 10px;
-    gap: 0;
   }
-  .temps-row.dual.floor-primary {
-    flex-direction: row;
-  }
-  .temps-row.dual:not(.floor-primary) .floor-box {
-    display: none;
-  }
-  .temps-row.dual.floor-primary .air-box {
-    display: none;
-  }
-  .room-climate .lcd-micro-icon {
-    display: none;
-  }
-  .room-climate .temp-box.floor-box,
-  .temps-row.dual.floor-primary .temp-box.air-box {
-    align-items: flex-start;
-    padding-left: 0;
-    border-left: none;
+  .room-climate .lcd-row {
+    gap: 10px;
   }
   .room-climate .lcd-digits .seg-digit,
   .room-climate .lcd-digits .seg-dot {
@@ -1413,6 +1295,9 @@
   }
   .room-climate .lcd-digits .seg-unit {
     height: 17px;
+  }
+  .room-climate .lcd-presence-svg {
+    height: 18.5px;
   }
   .room-climate .temp-label {
     font-size: 0.64rem;

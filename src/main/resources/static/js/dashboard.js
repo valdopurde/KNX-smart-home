@@ -31,8 +31,9 @@ const LCD_DIGIT_MAP = {
   " ": ""
 };
 const LCD_UNIT_SVG = `<svg class="seg-unit" viewBox="0 0 32 46" aria-hidden="true"><path class="seg-lit" fill-rule="evenodd" d="M2,4 H10 V12 H2 Z M4.5,6.5 H7.5 V9.5 H4.5 Z"/><polygon class="seg-lit" points="14.5,6 28.5,6 26.2,9.5 16.8,9.5"/><polygon class="seg-lit" points="16.8,38.5 26.2,38.5 28.5,42 14.5,42"/><polygon class="seg-lit" points="13.8,7.2 16.6,10.4 16.6,22.2 14.4,23.5 12,22 12,9"/><polygon class="seg-lit" points="14.4,24.5 16.6,25.8 16.6,37.6 13.8,40.8 12,39 12,26"/></svg>`;
-const LCD_ICON_FLOOR = `<svg viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" aria-hidden="true"><path d="M1 12h14"/><path d="M4 9c0-1.5 1.5-1.5 1.5-3S4 4.5 4 3"/><path d="M8 9c0-1.5 1.5-1.5 1.5-3S8 4.5 8 3"/><path d="M12 9c0-1.5 1.5-1.5 1.5-3S12 4.5 12 3"/></svg>`;
-const LCD_ICON_AIR = `<svg viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" aria-hidden="true"><path d="M2 5h8a2 2 0 1 0-2-2"/><path d="M2 8.5h11a1.5 1.5 0 1 1-1.5 1.5"/><path d="M2 11.5h5"/></svg>`;
+const LCD_PRESENCE_BOX_PATH = "M7.5,25.5 H1.5 V1.5 H25.5 V25.5 H19.5";
+const LCD_PRESENCE_MAN_SVG = `<circle cx="13.5" cy="8.4" r="2.1"/>`
+  + `<path d="M10.8,11.6 H16.2 C16.9,11.6 17.4,12.1 17.4,12.8 V18.2 H16.0 V13.7 H15.5 V20.0 H15.3 V30.0 H14.0 V20.9 H13.0 V30.0 H11.7 V20.0 H11.5 V13.7 H11.0 V18.2 H9.6 V12.8 C9.6,12.1 10.1,11.6 10.8,11.6 Z"/>`;
 
 const activeSliders = new Set();
 const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: number | null, reqId: number, committed?: boolean }
@@ -618,17 +619,37 @@ export function renderLcdTempHtml(val) {
   return str.split("").map(renderLcdChar).join("") + LCD_UNIT_SVG;
 }
 
+export function renderLcdPresenceHtml(homeState) {
+  const homeCls = homeState === true ? "lcd-presence-lit" : "lcd-presence-ghost";
+  const awayCls = homeState === false ? "lcd-presence-lit" : "lcd-presence-ghost";
+  return `<svg class="lcd-presence-svg" viewBox="0 0 46 30.5" aria-hidden="true">`
+    + `<path class="lcd-presence-box" d="${LCD_PRESENCE_BOX_PATH}"/>`
+    + `<g class="lcd-presence-home ${homeCls}">${LCD_PRESENCE_MAN_SVG}</g>`
+    + `<g class="lcd-presence-away ${awayCls}" transform="translate(27,0)">${LCD_PRESENCE_MAN_SVG}</g>`
+    + `</svg>`;
+}
+
+function updateLcdPresence(el, homeState) {
+  if (!el) return;
+  const stateKey = homeState === true ? "home" : (homeState === false ? "away" : "unknown");
+  const label = homeState === true ? "Mode: Home" : (homeState === false ? "Mode: Away" : "Mode: unavailable");
+  el.setAttribute("aria-label", label);
+  if (el.getAttribute("data-state") === stateKey && el.innerHTML) return;
+  el.setAttribute("data-state", stateKey);
+  el.innerHTML = renderLcdPresenceHtml(homeState);
+}
+
 function updateLcdTemp(el, val, sensorLabel) {
   if (!el) return;
   const hasVal = typeof val === "number" && Number.isFinite(val);
   const key = hasVal ? val.toFixed(1) : "--.-";
+  el.setAttribute("aria-label", hasVal ? `${sensorLabel}: ${key} °C` : `${sensorLabel}: unavailable`);
   if (el.getAttribute("data-lcd-val") === key) return;
   el.setAttribute("data-lcd-val", key);
-  el.setAttribute("aria-label", hasVal ? `${sensorLabel}: ${key} °C` : `${sensorLabel}: unavailable`);
   el.innerHTML = renderLcdTempHtml(val);
 }
 
-function renderRoomModeBreaker(btn, homeState) {
+function renderRoomModeButton(btn, homeState) {
   if (!btn) return;
   if (homeState === true) {
     btn.setAttribute("aria-checked", "true");
@@ -660,23 +681,41 @@ function renderJogTriangleSvg(direction, gradId) {
     + `</svg>`;
 }
 
+function renderRoundModeSvg(gradId) {
+  return `<svg class="room-mode-svg" viewBox="0 0 30 28" aria-hidden="true">`
+    + `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">`
+    + `<stop class="jog-stop-top" offset="0%"/>`
+    + `<stop class="jog-stop-bot" offset="100%"/>`
+    + `</linearGradient></defs>`
+    + `<circle class="room-mode-skirt" cx="15" cy="15.5" r="11.5"/>`
+    + `<g class="room-mode-cap">`
+    + `<circle class="room-mode-face" fill="url(#${gradId})" cx="15" cy="13" r="11.5"/>`
+    + `<path class="room-mode-hi" d="M6.6,9.2 A9.8,9.8 0 0 1 23.4,9.2"/>`
+    + `</g>`
+    + `</svg>`;
+}
+
+function resolvePrimaryRoomTemp(room) {
+  const hasAir = typeof room.airTemp === "number" && Number.isFinite(room.airTemp);
+  if (!room.hasFloorSensor) {
+    return { value: hasAir ? room.airTemp : null, label: "Air temperature" };
+  }
+  const hasFloor = typeof room.floorTemp === "number" && Number.isFinite(room.floorTemp);
+  const airDisplay = hasAir ? Number(room.airTemp.toFixed(1)) : null;
+  const floorDisplay = hasFloor ? Number(room.floorTemp.toFixed(1)) : null;
+  const floorPrimary = hasFloor && (!hasAir || floorDisplay > airDisplay);
+  if (floorPrimary) {
+    return { value: room.floorTemp, label: "Floor temperature" };
+  }
+  return { value: hasAir ? room.airTemp : null, label: "Air temperature" };
+}
+
 function createRoomCard(room) {
   const card = document.createElement("article");
   card.className = "card room-card";
   card.dataset.room = room.id;
 
   const jogGradBase = `room-jog-cap-${++nextJogGradId}`;
-
-  const airIconHtml = room.hasFloorSensor
-    ? `<div class="lcd-micro-icon" title="Air temperature" aria-hidden="true">${LCD_ICON_AIR}</div>`
-    : "";
-
-  const floorHtml = room.hasFloorSensor ? `
-    <div class="temp-box floor-box">
-      <div class="lcd-micro-icon" title="Floor temperature" aria-hidden="true">${LCD_ICON_FLOOR}</div>
-      <div class="lcd-digits is-slanted" data-field="floorTemp" role="img" aria-label="Floor temperature: unavailable">${renderLcdTempHtml(null)}</div>
-    </div>
-  ` : "";
 
   card.innerHTML = `
     <div class="card-head room-card-head">
@@ -689,12 +728,13 @@ function createRoomCard(room) {
     </div>
 
     <div class="room-climate">
-      <div class="temps-row lcd-screen ${room.hasFloorSensor ? "dual" : ""}">
-        <div class="temp-box air-box">
-          ${airIconHtml}
-          <div class="lcd-digits is-slanted" data-field="airTemp" role="img" aria-label="Air temperature: unavailable">${renderLcdTempHtml(null)}</div>
+      <div class="temps-row lcd-screen">
+        <div class="lcd-row">
+          <div class="temp-box">
+            <div class="lcd-digits is-slanted" data-field="airTemp" role="img" aria-label="Air temperature: unavailable">${renderLcdTempHtml(null)}</div>
+          </div>
+          <div class="lcd-presence" data-field="presence" data-state="unknown" role="img" aria-label="Mode: unavailable">${renderLcdPresenceHtml(null)}</div>
         </div>
-        ${floorHtml}
       </div>
 
       <div class="setpoint-box">
@@ -714,14 +754,7 @@ function createRoomCard(room) {
         <button class="room-jog-btn" data-action="step-down" type="button" aria-label="Decrease setpoint by 0.5">${renderJogTriangleSvg("down", `${jogGradBase}-d`)}</button>
         <button class="room-jog-btn" data-action="step-up" type="button" aria-label="Increase setpoint by 0.5">${renderJogTriangleSvg("up", `${jogGradBase}-u`)}</button>
       </div>
-      <button class="room-mode-breaker" data-action="mode-toggle" data-state="unknown" type="button" role="switch" aria-checked="false" aria-label="${escapeHtml(room.name)} Home or Away">
-        <span class="breaker-flag breaker-flag-home" aria-hidden="true">HOME</span>
-        <span class="breaker-flag breaker-flag-away" aria-hidden="true">AWAY</span>
-        <span class="breaker-handle" aria-hidden="true">
-          <span class="breaker-grip"></span>
-          <span class="breaker-grip"></span>
-        </span>
-      </button>
+      <button class="room-mode-btn" data-action="mode-toggle" data-state="unknown" type="button" role="switch" aria-checked="false" aria-label="${escapeHtml(room.name)} Home or Away">${renderRoundModeSvg(`${jogGradBase}-m`)}</button>
     </div>
   `;
 
@@ -822,22 +855,11 @@ function updateRoomCard(card, room) {
     setPill(heatPill, "pill-muted", "VALVE:—");
   }
 
-  renderRoomModeBreaker(card.querySelector('[data-action="mode-toggle"]'), room.home);
+  renderRoomModeButton(card.querySelector('[data-action="mode-toggle"]'), room.home);
+  updateLcdPresence(card.querySelector('[data-field="presence"]'), room.home);
 
-  updateLcdTemp(card.querySelector('[data-field="airTemp"]'), room.airTemp, "Air temperature");
-  if (room.hasFloorSensor) {
-    updateLcdTemp(card.querySelector('[data-field="floorTemp"]'), room.floorTemp, "Floor temperature");
-    const hasAir = typeof room.airTemp === "number" && Number.isFinite(room.airTemp);
-    const hasFloor = typeof room.floorTemp === "number" && Number.isFinite(room.floorTemp);
-    const airDisplay = hasAir ? Number(room.airTemp.toFixed(1)) : null;
-    const floorDisplay = hasFloor ? Number(room.floorTemp.toFixed(1)) : null;
-    const floorPrimary = hasFloor && (!hasAir || floorDisplay > airDisplay);
-    const floorMuted = hasAir && (!hasFloor || floorDisplay < airDisplay);
-    card.querySelector(".temps-row")?.classList.toggle("floor-primary", floorPrimary);
-    card.querySelector(".room-climate")?.classList.toggle("floor-primary", floorPrimary);
-    card.querySelector(".air-box")?.classList.toggle("is-muted", floorPrimary);
-    card.querySelector(".floor-box")?.classList.toggle("is-muted", floorMuted);
-  }
+  const primaryTemp = resolvePrimaryRoomTemp(room);
+  updateLcdTemp(card.querySelector('[data-field="airTemp"]'), primaryTemp.value, primaryTemp.label);
 
   const pending = pendingSetpoints.get(room.id);
   if (pending?.committed && typeof room.setpoint === "number" && Math.abs(room.setpoint - pending.value) < 0.05) {
