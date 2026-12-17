@@ -455,6 +455,61 @@ body {
   padding: 2px 6px;
 }
 
+#badge-demo {
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 14px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: var(--accent-ink);
+  background: var(--boost);
+  border: 2px solid var(--boost);
+  box-shadow: 0 0 16px var(--boost-glow);
+}
+
+#badge-demo::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: demo-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes demo-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #badge-demo::before {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  #badge-demo {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 0.85rem;
+    letter-spacing: 0.11em;
+    gap: 6px;
+  }
+
+  #badge-demo::before {
+    width: 7px;
+    height: 7px;
+  }
+}
+
 .icon-btn,
 .small-btn {
   display: inline-flex;
