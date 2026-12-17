@@ -314,24 +314,18 @@
 }
 
 .vallox-stat-val.is-heat,
-.vallox-stat-val.is-warn {
+.vallox-stat-val.is-warn,
+.vallox-stat-val.is-eff-warn {
   color: var(--heat);
 }
 
-.vallox-stat-val.is-err {
+.vallox-stat-val.is-err,
+.vallox-stat-val.is-eff-low {
   color: var(--danger);
 }
 
 .vallox-stat-val.is-eff-good {
-  color: var(--eff-good);
-}
-
-.vallox-stat-val.is-eff-warn {
-  color: var(--eff-warn);
-}
-
-.vallox-stat-val.is-eff-low {
-  color: var(--eff-low);
+  color: var(--home);
 }
 
 .vallox-faults-section {

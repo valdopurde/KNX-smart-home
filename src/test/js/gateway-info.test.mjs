@@ -363,7 +363,7 @@ describe("Vallox card heat exchanger efficiency display", () => {
     assert.equal(tinyDelta.cls, "");
   });
 
-  it("assigns muted efficiency color classes at >=80 (green), 75..<80 (yellow), and <75 (red)", () => {
+  it("assigns efficiency color classes at >=80 (good), 75..<80 (warn), and <75 (low)", () => {
     const makeSample = (pct) => formatValloxHeatExchangerEfficiency({
       cellState: 0,
       outdoorAirTempC: 0.0,
