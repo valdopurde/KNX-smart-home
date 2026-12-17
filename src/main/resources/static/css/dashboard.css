@@ -1276,18 +1276,23 @@
   .room-climate {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 10px;
-    padding: 6px 8px;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
   }
   .room-climate .temps-row {
     min-height: 0;
-    padding: 7px 10px;
+    padding: 8px 10px;
+    border: none;
+    border-right: 1px solid var(--lcd-border);
   }
   .room-climate .lcd-row {
-    gap: 10px;
+    gap: 0;
+  }
+  .room-climate .lcd-presence {
+    display: none;
   }
   .room-climate .lcd-digits .seg-digit,
   .room-climate .lcd-digits .seg-dot {
@@ -1296,15 +1301,14 @@
   .room-climate .lcd-digits .seg-unit {
     height: 17px;
   }
-  .room-climate .lcd-presence-svg {
-    height: 18.5px;
-  }
   .room-climate .temp-label {
     font-size: 0.64rem;
     line-height: 1.1;
   }
   .room-climate .setpoint-box {
+    justify-content: center;
     gap: 5px;
+    padding: 7px 10px;
     min-width: 0;
   }
   .room-climate .setpoint-num {
