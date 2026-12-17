@@ -775,6 +775,14 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(card.innerHTML.includes("+0.5"), false);
     assert.ok(card.innerHTML.includes('class="room-jog-well"'));
     assert.ok(card.innerHTML.includes('class="room-mode-breaker"'));
+    // Triangular 3D extruded jog keys render inline SVGs with no +/- text characters
+    assert.ok(card.innerHTML.includes('class="jog-tri-svg"'));
+    assert.ok(card.innerHTML.includes('class="jog-tri-skirt"'));
+    assert.ok(card.innerHTML.includes('class="jog-tri-face"'));
+    assert.equal(card.innerHTML.includes(">−<"), false);
+    assert.equal(card.innerHTML.includes(">+<"), false);
+    // Compact micro DIN-rail breaker uses 2 grip ribs
+    assert.equal((card.innerHTML.match(/class="breaker-grip"/g) || []).length, 2);
 
     // Crazy 5 vector font rendered on both Vallox card (without underscores) and room cards
     const ventTitle = byId.get("vent-card-title");

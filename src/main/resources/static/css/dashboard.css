@@ -741,7 +741,7 @@
   cursor: pointer;
 }
 
-/* Bottom room control bar: Recessed Dual Jog Well [ - | + ] + DIN-Rail Breaker Switch */
+/* Bottom room control bar: Freestanding 3D Extruded Triangle Keys + Micro DIN-Rail Breaker Switch */
 .room-actions-row {
   display: flex;
   align-items: center;
@@ -751,53 +751,85 @@
 }
 
 .room-jog-well {
-  display: inline-grid;
-  grid-template-columns: 36px 36px;
-  gap: 2px;
-  padding: 3px;
-  height: 36px;
-  background: var(--mech-well);
-  border: 1px solid var(--border-strong);
-  box-shadow: inset 0 2px 4px var(--mech-shadow);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .room-jog-btn {
-  height: 100%;
+  position: relative;
+  width: 30px;
+  height: 28px;
   padding: 0;
+  margin: 0;
+  border: none;
   border-radius: 0;
-  font-family: var(--font-mono);
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--text);
-  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
-  border: 1px solid var(--border-strong);
-  box-shadow:
-    inset 0 1px 0 var(--mech-cap-hi),
-    inset 0 -1px 0 var(--mech-cap-lo);
+  background: transparent;
   cursor: pointer;
-  display: grid;
-  place-items: center;
+  display: block;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: background 0.1s, border-color 0.1s, color 0.1s;
+}
+
+.jog-tri-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.jog-stop-top {
+  stop-color: var(--mech-cap-top);
+}
+
+.jog-stop-bot {
+  stop-color: var(--mech-cap-bot);
+}
+
+.jog-tri-skirt {
+  fill: var(--mech-cap-skirt);
+  stroke: var(--mech-well);
+  stroke-width: 1;
+}
+
+.jog-tri-face {
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+  transition: transform 0.07s, stroke 0.1s, fill 0.1s;
+}
+
+.jog-tri-hi {
+  stroke: var(--mech-cap-hi);
+  stroke-width: 1;
+  fill: none;
+  pointer-events: none;
+  transition: transform 0.07s;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .room-jog-btn:hover {
-    border-color: var(--accent-border);
-    color: var(--accent);
-    background: linear-gradient(180deg, var(--mech-cap-hover-top) 0%, var(--mech-cap-hover-bot) 100%);
+  .room-jog-btn:hover .jog-stop-top {
+    stop-color: var(--mech-cap-hover-top);
+  }
+
+  .room-jog-btn:hover .jog-stop-bot {
+    stop-color: var(--mech-cap-hover-bot);
+  }
+
+  .room-jog-btn:hover .jog-tri-face {
+    stroke: var(--accent);
   }
 }
 
-.room-jog-btn:active {
-  background: var(--mech-cap-dn);
-  border-color: var(--accent);
-  color: var(--accent);
-  box-shadow: inset 0 2px 3px var(--mech-shadow);
+.room-jog-btn:active .jog-tri-face,
+.room-jog-btn:active .jog-tri-hi {
+  transform: translateY(2.5px);
   transition-duration: 0s;
+}
+
+.room-jog-btn:active .jog-tri-face {
+  fill: var(--mech-cap-dn);
+  stroke: var(--accent);
 }
 
 .room-jog-btn:focus-visible,
@@ -806,15 +838,15 @@
   outline-offset: 2px;
 }
 
-/* DIN-Rail Circuit Breaker Actuator (MECH 4) */
+/* Micro DIN-Rail Circuit Breaker Actuator (24px height, aligned with Settings .switch) */
 .room-mode-breaker {
   position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-items: stretch;
-  width: 148px;
-  height: 36px;
-  padding: 3px;
+  width: 92px;
+  height: 24px;
+  padding: 2px;
   border-radius: 0;
   background: var(--mech-well);
   border: 1px solid var(--border-strong);
@@ -838,9 +870,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.7rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  line-height: 1;
   text-transform: uppercase;
   z-index: 1;
 }
@@ -849,8 +882,8 @@
   color: var(--home);
   background: repeating-linear-gradient(
     -45deg,
-    var(--home-soft) 0 4px,
-    transparent 4px 8px
+    var(--home-soft) 0 3px,
+    transparent 3px 6px
   );
   border-right: 1px solid var(--home-border);
 }
@@ -863,26 +896,26 @@
 .breaker-handle {
   position: absolute;
   z-index: 2;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc(50% - 3px);
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
   background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
   border: 1px solid var(--border-strong);
   box-shadow:
     inset 0 1px 0 var(--mech-cap-hi),
-    inset 0 -2px 0 var(--mech-cap-lo),
-    0 2px 4px var(--mech-shadow);
+    inset 0 -1px 0 var(--mech-cap-lo),
+    0 1px 3px var(--mech-shadow);
   transition: transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1), border-color 0.14s;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .breaker-grip {
-  width: 2px;
-  height: 54%;
+  width: 1.5px;
+  height: 52%;
   background: var(--mech-rib-dark);
   box-shadow: 1px 0 0 var(--mech-rib-light);
 }
@@ -1401,14 +1434,6 @@
   }
   .room-actions-row {
     gap: 8px;
-  }
-  .room-jog-well {
-    grid-template-columns: 34px 34px;
-    height: 34px;
-  }
-  .room-mode-breaker {
-    width: 140px;
-    height: 34px;
   }
 
   .schedule-chart-wrap {

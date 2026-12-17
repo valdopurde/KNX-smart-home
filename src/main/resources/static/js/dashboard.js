@@ -39,6 +39,7 @@ const pendingSetpoints = new Map(); // roomId -> { value: number, timerId: numbe
 const roomModeInFlight = new Set();
 let ventActionInFlight = false;
 let nextSetpointReqId = 0;
+let nextJogGradId = 0;
 let getStateRef = () => null;
 
 function escapeSelectorVal(val) {
@@ -641,10 +642,30 @@ function renderRoomModeBreaker(btn, homeState) {
   }
 }
 
+function renderJogTriangleSvg(direction, gradId) {
+  const isDown = direction === "down";
+  const skirt = isDown ? "2,5 28,5 15,27" : "15,4.5 28,26.5 2,26.5";
+  const face = isDown ? "2,2 28,2 15,23.5" : "15,2 28,23.5 2,23.5";
+  const bevel = isDown
+    ? `<line class="jog-tri-hi" x1="3.8" y1="3.2" x2="26.2" y2="3.2"/>`
+    : `<polyline class="jog-tri-hi" points="4,22.2 15,4 26,22.2"/>`;
+  return `<svg class="jog-tri-svg" viewBox="0 0 30 28" aria-hidden="true">`
+    + `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">`
+    + `<stop class="jog-stop-top" offset="0%"/>`
+    + `<stop class="jog-stop-bot" offset="100%"/>`
+    + `</linearGradient></defs>`
+    + `<polygon class="jog-tri-skirt" points="${skirt}"/>`
+    + `<polygon class="jog-tri-face" fill="url(#${gradId})" points="${face}"/>`
+    + bevel
+    + `</svg>`;
+}
+
 function createRoomCard(room) {
   const card = document.createElement("article");
   card.className = "card room-card";
   card.dataset.room = room.id;
+
+  const jogGradBase = `room-jog-cap-${++nextJogGradId}`;
 
   const airIconHtml = room.hasFloorSensor
     ? `<div class="lcd-micro-icon" title="Air temperature" aria-hidden="true">${LCD_ICON_AIR}</div>`
@@ -690,14 +711,13 @@ function createRoomCard(room) {
 
     <div class="room-actions-row" role="group" aria-label="${escapeHtml(room.name)} controls">
       <div class="room-jog-well" role="group" aria-label="Adjust ${escapeHtml(room.name)} setpoint">
-        <button class="room-jog-btn" data-action="step-down" type="button" aria-label="Decrease setpoint by 0.5">−</button>
-        <button class="room-jog-btn" data-action="step-up" type="button" aria-label="Increase setpoint by 0.5">+</button>
+        <button class="room-jog-btn" data-action="step-down" type="button" aria-label="Decrease setpoint by 0.5">${renderJogTriangleSvg("down", `${jogGradBase}-d`)}</button>
+        <button class="room-jog-btn" data-action="step-up" type="button" aria-label="Increase setpoint by 0.5">${renderJogTriangleSvg("up", `${jogGradBase}-u`)}</button>
       </div>
       <button class="room-mode-breaker" data-action="mode-toggle" data-state="unknown" type="button" role="switch" aria-checked="false" aria-label="${escapeHtml(room.name)} Home or Away">
         <span class="breaker-flag breaker-flag-home" aria-hidden="true">HOME</span>
         <span class="breaker-flag breaker-flag-away" aria-hidden="true">AWAY</span>
         <span class="breaker-handle" aria-hidden="true">
-          <span class="breaker-grip"></span>
           <span class="breaker-grip"></span>
           <span class="breaker-grip"></span>
         </span>
