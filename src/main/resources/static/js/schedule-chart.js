@@ -349,7 +349,7 @@ function renderGridSvg(scale, series) {
     for (let t = yMin; t <= yMax; t += yStep) {
       const y = yOf(t).toFixed(1);
       parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
-      parts.push(`<text class="chart-axis-text" x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
+      parts.push(`<text class="chart-axis-text" x="${padL - 4}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
     }
   } else if (showFanAxis && yOfPct) {
     for (let pct = pctMin; pct <= pctMax; pct += pctStep) {
@@ -366,8 +366,8 @@ function renderGridSvg(scale, series) {
     parts.push(`<line class="chart-grid" x1="${padL}" y1="${(padT + plotH).toFixed(1)}" x2="${W - padR}" y2="${(padT + plotH).toFixed(1)}"/>`);
   }
 
-  const tickLen = W < 420 ? 3 : 4;
-  const labelOffset = W < 420 ? 5 : 7;
+  const tickLen = 3;
+  const labelOffset = 4;
 
   if (showFanAxis && yOfPct) {
     const axisX = fanAxisX.toFixed(1);
@@ -690,10 +690,11 @@ export function renderScheduleChart(
   const showTempAxis = series.some((s) => !s.hidden);
   const showFanAxis = hasFanPctLog && !fanPctHidden;
   const showCo2Axis = hasCo2Log && !co2Hidden;
-  const fanAxisW = W < 420 ? 36 : 42;
-  const co2AxisW = W < 420 ? 40 : 48;
-  const padL = showTempAxis ? 40 : 14;
-  const padR = (showFanAxis ? fanAxisW : 0) + (showCo2Axis ? co2AxisW : 0) || 14;
+  const sidePad = 6;
+  const fanAxisW = 32;
+  const co2AxisW = 32;
+  const padL = showTempAxis ? 26 : sidePad;
+  const padR = (showFanAxis ? fanAxisW : 0) + (showCo2Axis ? co2AxisW : 0) || sidePad;
   const padT = 20;
   const padB = 26;
   const plotW = W - padL - padR;
