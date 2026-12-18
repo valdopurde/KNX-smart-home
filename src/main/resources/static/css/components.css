@@ -88,6 +88,101 @@
   border: 1px solid var(--boost-border);
 }
 
+.pill.conn-pill-desktop {
+  padding: 2px 0;
+  font-size: 0.74rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.pill.conn-pill-desktop .conn-name {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.pill.conn-pill-desktop .conn-val {
+  color: currentColor;
+  font-weight: 400;
+}
+
+.pill.conn-dot-mobile {
+  display: none;
+}
+
+#badge-demo {
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 14px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: var(--accent-ink);
+  background: var(--boost);
+  border: 2px solid var(--boost);
+  box-shadow: 0 0 16px var(--boost-glow);
+}
+
+#badge-demo::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: demo-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes demo-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #badge-demo::before {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .pill.conn-pill-desktop {
+    display: none;
+  }
+
+  .pill.conn-dot-mobile {
+    display: inline-flex;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+  }
+
+  .pill.conn-dot-mobile .dot {
+    width: 8px;
+    height: 8px;
+  }
+
+  #badge-demo {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 0.85rem;
+    letter-spacing: 0.11em;
+    gap: 6px;
+  }
+
+  #badge-demo::before {
+    width: 7px;
+    height: 7px;
+  }
+}
+
 /* Buttons */
 .icon-btn,
 .small-btn {
