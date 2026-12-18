@@ -76,7 +76,7 @@ export function renderTimers(
   if (!tbody) return;
   tbody.innerHTML = "";
   if (!combined.length) {
-    tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted)">No timers configured yet. Click "+ Add Timer" to create one.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="text-muted">No timers configured yet. Click "+ Add Timer" to create one.</td></tr>`;
     return;
   }
 

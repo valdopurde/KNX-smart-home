@@ -153,7 +153,7 @@ function buildCards() {
       <div class="settings-control-box" data-field-box="${f.key}">
         <div class="settings-control-head">
           <span class="temp-label">${escapeHtml(f.label)}</span>
-          <span class="mono" style="font-size:0.74rem;color:var(--text-muted)" data-live="${f.key}">Live: —</span>
+          <span class="mono settings-control-live" data-live="${f.key}">Live: —</span>
         </div>
         <div class="settings-control-row">
           <button type="button" class="step-btn step-btn-sm" data-step="${f.key}" data-delta="-${f.step}"
@@ -168,24 +168,14 @@ function buildCards() {
       </div>
     `).join("");
 
-    const noteHtml = def.note
-      ? `<div class="settings-note-box">${escapeHtml(def.note)}</div>`
-      : "";
-
-    const subtitleHtml = def.subtitle
-      ? `<div class="card-sub">${escapeHtml(def.subtitle)}</div>`
-      : "";
-
     card.innerHTML = `
-      <div class="card-head" style="margin-bottom:0">
+      <div class="card-head card-head-flush">
         <div>
           <div class="card-label">${escapeHtml(def.title)}</div>
-          ${subtitleHtml}
         </div>
       </div>
       <div class="settings-field-list">
         ${fieldsHtml}
-        ${noteHtml}
       </div>
       <div class="settings-actions">
         <span class="card-sub">Writes only changed registers.</span>

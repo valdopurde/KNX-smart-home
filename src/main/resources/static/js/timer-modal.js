@@ -216,18 +216,18 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
   const selectEl = $("timer-dp-select");
 
   if (dps.length === 0) {
-    staticEl.innerHTML = `<span style="color:var(--text-muted)">No datapoints available</span>`;
+    staticEl.innerHTML = `<span class="text-muted">No datapoints available</span>`;
     staticEl.classList.remove("hidden");
     selectEl.classList.add("hidden");
     selectEl.innerHTML = "";
   } else if (dps.length === 1) {
     const dp = dps[0];
     if (dp.kind === "cooling") {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono" style="color:var(--cool);font-size:0.78rem">A_CYC_EXTRA_TIMER</span>`;
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono static-field-meta is-cool">A_CYC_EXTRA_TIMER</span>`;
     } else if (dp.kind === "valloxTemp") {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--boost);font-size:0.78rem">20508 / 20502</span>`;
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta is-boost">20508 / 20502</span>`;
     } else {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono" style="color:var(--text-muted);font-size:0.78rem">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
+      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta text-muted">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
     }
     staticEl.classList.remove("hidden");
     selectEl.classList.add("hidden");

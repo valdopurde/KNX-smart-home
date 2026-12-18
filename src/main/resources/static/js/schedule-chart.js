@@ -39,13 +39,13 @@ import {
 const ACTUAL_TEMPS_ID = "actual-temps";
 const ACTUAL_COOLING_ID = "actual-cooling";
 const VALLOX_HEATING_ID = "vallox-heating";
-const VALLOX_TARGET_COLOR = "#10b981";
-const COOLING_COLOR = "#06b6d4";
-const ACTUAL_COOLING_COLOR = "#38bdf8";
-const VALLOX_HEATING_COLOR = "#ef4444";
-const FAN_PCT_COLOR = "#3b82f6";
+const VALLOX_TARGET_COLOR = "var(--chart-vallox-target)";
+const COOLING_COLOR = "var(--chart-cooling)";
+const ACTUAL_COOLING_COLOR = "var(--chart-actual-cooling)";
+const VALLOX_HEATING_COLOR = "var(--chart-vallox-heating)";
+const FAN_PCT_COLOR = "var(--chart-fan)";
 const CO2_PPM_COLOR = "var(--co2-chart)";
-const HEAT_RECOVERY_COLOR = "#94a3b8";
+const HEAT_RECOVERY_COLOR = "var(--chart-heat-recovery)";
 
 let lastObservedTodayKey = JS_DAY_TO_KEY[new Date().getDay()];
 let selectedScheduleDay = lastObservedTodayKey;

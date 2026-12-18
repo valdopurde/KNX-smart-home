@@ -88,7 +88,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
   - `js/gateway-info.js` — BAOS, Vallox, CO₂, Shelly, and Pi system metrics info cards.
   - `js/settings.js` — Vallox mode settings & automation toggles.
   - `js/bus-monitor.js` — live KNX telegrams, Vallox events, CO₂ events, and server logs.
-- **Styles:** `css/base.css`, `css/dashboard.css`, `css/views.css`.
+- **Styles:** `css/tokens.css`, `css/base.css`, `css/components.css`, `css/dashboard.css`, `css/schedule.css`, `css/views.css`, `css/info.css`.
 - **Static Asset Allowlist:** Any new static file under `static/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.
 
 ## Where to Hook In a New Feature

@@ -24,7 +24,7 @@ export const TIMER_KINDS = {
     isAppTimer: false,
     formatTarget: (t) => (t.roomName ? `${t.roomName} · ${t.targetLabel}` : (t.targetLabel || "—")),
     formatTargetLabel: (t) => t.targetLabel || "—",
-    badgeHtml: (t) => (t.targetGa ? ` <span class="mono" style="color:var(--text-muted)">(${escapeHtml(t.targetGa)})</span>` : "")
+    badgeHtml: (t) => (t.targetGa ? ` <span class="mono text-muted">(${escapeHtml(t.targetGa)})</span>` : "")
   },
   cooling: {
     collectionEndpoint: "/api/cooling-timers",
@@ -36,7 +36,7 @@ export const TIMER_KINDS = {
     isAppTimer: true,
     formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Cooling"}`,
     formatTargetLabel: (t) => t.targetLabel || "Cooling",
-    badgeHtml: () => ` <span class="pill pill-cool" style="padding:1px 7px;font-size:0.7rem">App</span>`
+    badgeHtml: () => ` <span class="pill pill-cool pill-app">App</span>`
   },
   valloxTemp: {
     collectionEndpoint: "/api/vallox-temp-timers",
@@ -48,7 +48,7 @@ export const TIMER_KINDS = {
     isAppTimer: true,
     formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Vallox Target Temp"}`,
     formatTargetLabel: (t) => t.targetLabel || "Vallox Target Temp",
-    badgeHtml: () => ` <span class="pill pill-demo" style="padding:1px 7px;font-size:0.7rem">App</span>`
+    badgeHtml: () => ` <span class="pill pill-boost pill-app pill-app-boxed">App</span>`
   }
 };
 

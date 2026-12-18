@@ -7,9 +7,13 @@
   <meta name="ui-version" content="__UI_HASH__">
   <title>KNX Apartment Control</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
   <link rel="stylesheet" href="/css/dashboard.css">
+  <link rel="stylesheet" href="/css/schedule.css">
   <link rel="stylesheet" href="/css/views.css">
+  <link rel="stylesheet" href="/css/info.css">
 </head>
 
 <body>
@@ -72,7 +76,6 @@
     <main>
       <!-- DASHBOARD TAB -->
       <section id="tab-dashboard" class="tab-panel active">
-        <h2 class="section-title hidden">Ventilation</h2>
         <div id="home-alert-banners" class="home-alert-banners hidden" aria-live="polite">
           <div id="banner-vallox-fault" class="alert-banner alert-banner-danger hidden" role="alert">
             <div class="alert-banner-icon" aria-hidden="true">
@@ -228,7 +231,7 @@
       <section id="tab-settings" class="tab-panel">
         <div class="settings-auto-grid">
           <article id="settings-co2-auto-card" class="card settings-auto-card">
-            <div class="card-head" style="margin-bottom:0">
+            <div class="card-head card-head-flush">
               <div>
                 <div class="card-label">Automatic CO₂ Mode Control</div>
                 <div class="card-sub">Switches between Away, Home, and Boost based on CO₂
@@ -248,7 +251,7 @@
             </div>
           </article>
           <article id="settings-fireplace-auto-card" class="card settings-fireplace-auto-card">
-            <div class="card-head" style="margin-bottom:0">
+            <div class="card-head card-head-flush">
               <div>
                 <div class="card-label">Automatic Fireplace mode</div>
                 <div class="card-sub">Accepts Fireplace API commands when temp &gt; 0 °C</div>
