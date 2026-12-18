@@ -140,7 +140,7 @@ function renderVentActionBtn(btn, { isRunning, isPressableWhileRunning = false, 
 
 export function initDashboard(getState) {
   getStateRef = getState;
-  updateMechTitle($("vent-card-title"), "VALLOX 096 MV");
+  updateMechTitle($("vent-card-title"), "VENTILATSIOON");
 
   $("btn-banner-vallox-info")?.addEventListener("click", () => {
     activateTab("baos");

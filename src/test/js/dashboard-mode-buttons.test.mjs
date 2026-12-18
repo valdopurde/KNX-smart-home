@@ -813,8 +813,8 @@ describe("Home view Home and Away buttons", () => {
 
     // Crazy 5 vector font rendered on both Vallox card (without underscores) and room cards
     const ventTitle = byId.get("vent-card-title");
-    assert.equal(ventTitle.getAttribute("aria-label"), "VALLOX 096 MV");
-    assert.equal(ventTitle.getAttribute("data-mech-text"), "VALLOX 096 MV");
+    assert.equal(ventTitle.getAttribute("aria-label"), "VENTILATSIOON");
+    assert.equal(ventTitle.getAttribute("data-mech-text"), "VENTILATSIOON");
     assert.equal(ventTitle.innerHTML.includes("_"), false);
     assert.ok(ventTitle.innerHTML.includes("mech-glyph"));
     assert.ok(ventTitle.innerHTML.includes("mech-word"));
@@ -825,7 +825,7 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(roomTitle.getAttribute("data-mech-text"), "Vannituba");
     assert.ok(roomTitle.innerHTML.includes("mech-glyph"));
     for (const title of [
-      "VALLOX 096 MV",
+      "VENTILATSIOON",
       "Magamistuba",
       "Elutuba",
       "Scheduled Timers",

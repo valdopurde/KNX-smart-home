@@ -228,7 +228,7 @@ function renderLegend(
   if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
     items.push({
       toggleId: ACTUAL_TEMPS_ID,
-      label: "Actual (7d)",
+      label: "Readings",
       hidden: actualHidden,
       swatchColor: null,
       dotted: true,
