@@ -75,7 +75,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
   - `Co2SensorService` — periodic SCD30 polling, reading history & CO₂ connection snapshot.
   - `Co2AutoControlService` — automatic Vallox Boost / Away control based on CO₂ ppm.
 - **History (`ee.knx.service.history`)**
-  - `RoomTemperatureLogService` — 7-day 10-minute history (`knx-temp-log.json`) for room temps, Vallox bypass/heater/fan, and CO₂ ppm, with delta revisions for SSE.
+  - `RoomTemperatureLogService` — 7-day 10-minute history (`knx-temp-log-YYYY-MM-DD.jsonl`) for room temps, Vallox bypass/heater/fan, and CO₂ ppm, with delta revisions for SSE.
   - `HeatingStatsStore` — thread-safe monthly KNX heating minutes and Vallox post-heater watt-minutes accumulator & persistence (`knx-heating-stats.json`).
 
 ## Frontend Map (`src/main/resources/static/`)

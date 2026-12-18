@@ -36,8 +36,8 @@ import java.util.regex.Pattern;
  * (10-minute accuracy) backed by append-only daily NDJSON files ({@code knx-temp-log-YYYY-MM-DD.jsonl}).
  *
  * <ul>
- *   <li>Loads cached entries from daily files (plus legacy {@code knx-temp-log.json} if present)
- *       once on startup; all runtime reads come strictly from memory.</li>
+ *   <li>Loads cached entries from daily files once on startup; all runtime reads come strictly
+ *       from memory.</li>
  *   <li>Quantizes timestamps into 10-minute UTC buckets (600s) and retains the previous 7 days.</li>
  *   <li>For Vannituba (Bathroom), logs the higher of the air sensor (5/1/9) and floor sensor (5/1/6).</li>
  *   <li>For Vallox Cell state, logs {@code cellBypass} ({@code true} = Bypass/Cooling, {@code false} = Heat Recovery).</li>
@@ -122,7 +122,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    private final Path file;
     private final Path dailyDir;
     private final String dailyPrefix;
     private final Pattern dailyFilePattern;
@@ -143,13 +142,12 @@ public final class RoomTemperatureLogService implements FlushableStore {
     private long pendingCleanupDay = Long.MIN_VALUE;
     private List<TempSample> cachedRecentSamples = null;
 
-    public RoomTemperatureLogService(Path file, boolean diskEnabled) {
-        this.file = file;
-        this.diskEnabled = diskEnabled && file != null;
-        if (file != null) {
-            Path abs = file.toAbsolutePath().normalize();
+    public RoomTemperatureLogService(Path baseFile, boolean diskEnabled) {
+        this.diskEnabled = diskEnabled && baseFile != null;
+        if (baseFile != null) {
+            Path abs = baseFile.toAbsolutePath().normalize();
             this.dailyDir = abs.getParent();
-            this.dailyPrefix = dailyFilePrefix(file);
+            this.dailyPrefix = dailyFilePrefix(baseFile);
             this.dailyFilePattern = Pattern.compile(
                     "^" + Pattern.quote(dailyPrefix) + "(\\d{4}-\\d{2}-\\d{2})\\.jsonl$");
         } else {
@@ -223,36 +221,15 @@ public final class RoomTemperatureLogService implements FlushableStore {
         hydrateFromDisk(now, false);
     }
 
-    private boolean hydrateFromDisk(Instant now, boolean mergeExisting) {
+    private void hydrateFromDisk(Instant now, boolean mergeExisting) {
         if (!diskEnabled) {
-            return true;
+            return;
         }
         long cutoff = cutoffEpochSec(now);
         long maxAllowed = alignToBucket(now.getEpochSecond()) + MAX_FUTURE_SKEW_SECONDS;
         NavigableMap<Long, TempSample> loaded = new TreeMap<>();
 
-        // 1. Read legacy single-file snapshot (knx-temp-log.json) if present for seamless migration
-        AtomicJsonFile.ReadResult legacyResult = AtomicJsonFile.readObject(file, "room temperature log");
-        if (!legacyResult.isSafeToOverwrite()) {
-            return false;
-        }
-        if (legacyResult.status() == AtomicJsonFile.ReadStatus.OK) {
-            List<Object> rawList = Json.asList(legacyResult.root().get("samples"));
-            if (rawList != null) {
-                for (Object item : rawList) {
-                    try {
-                        TempSample sample = parseSampleObject(Json.asObject(item), cutoff, maxAllowed);
-                        if (sample != null) {
-                            loaded.merge(sample.bucketEpochSec(), sample, RoomTemperatureLogService::mergeBucket);
-                        }
-                    } catch (RuntimeException ignored) {
-                        // Skip individual malformed entries rather than aborting load
-                    }
-                }
-            }
-        }
-
-        // 2. Read retained daily NDJSON files in chronological order
+        // Read retained daily NDJSON files in chronological order
         LocalDate minLoadDate = utcDateOfBucket(cutoff);
         LocalDate maxLoadDate = utcDateOfBucket(maxAllowed);
         Set<Path> tornFiles = new HashSet<>();
@@ -298,7 +275,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
             LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from "
                     + dailyFilesLoaded + " daily file(s) in " + dailyDir);
         }
-        return true;
     }
 
     private boolean readDailyFile(
@@ -567,10 +543,8 @@ public final class RoomTemperatureLogService implements FlushableStore {
                 referenceEpochSec = samples.isEmpty() ? Instant.now().getEpochSecond() : samples.lastKey();
             }
         }
-        if (!diskHydrated && !hydrateFromDisk(Instant.ofEpochSecond(referenceEpochSec), true)) {
-            LOG.warning("Skipping room temperature log save to " + dailyDir
-                    + " because existing log file could not be read");
-            return null;
+        if (!diskHydrated) {
+            hydrateFromDisk(Instant.ofEpochSecond(referenceEpochSec), true);
         }
 
         LocalDate cutoffDate = retentionCutoffDate(referenceEpochSec);

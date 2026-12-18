@@ -219,7 +219,7 @@ public record AppConfig(
     }
 
     public Path tempLogFile() {
-        return stateSiblingFile("knx-temp-log.json", "temps.json");
+        return stateSiblingFile("knx-temp-log.jsonl", "temps.jsonl");
     }
 
     public Path busStateFile() {

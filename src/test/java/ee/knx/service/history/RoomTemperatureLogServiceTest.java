@@ -289,28 +289,31 @@ class RoomTemperatureLogServiceTest {
     }
 
     @Test
-    void backsUpCorruptLogAndRejectsFarFutureTimestampsOnLoad() throws Exception {
+    void skipsMalformedDailyLinesIgnoresLegacyFileAndRejectsFarFutureTimestampsOnLoad() throws Exception {
         Path dir = Files.createTempDirectory("temp-log-corrupt-");
-        Path logFile = dir.resolve("knx-temp-log.json");
+        Path logFile = dir.resolve("knx-temp-log.jsonl");
+        Path legacyFile = dir.resolve("knx-temp-log.json");
+        Path dailyFile = RoomTemperatureLogService.dailyFileFor(logFile, LocalDate.of(2026, 11, 29));
         try {
-            // 1. Corrupt JSON is backed up to .corrupt and does not block subsequent writes
-            Files.writeString(logFile, "{corrupt json");
+            // 1. Corrupt legacy knx-temp-log.json is ignored completely (not read, not backed up)
+            //    and malformed lines in daily .jsonl files are skipped without blocking subsequent writes
+            Files.writeString(legacyFile, "{corrupt json");
+            Files.writeString(dailyFile, "{corrupt line\n");
             RoomTemperatureLogService svc = new RoomTemperatureLogService(logFile, true);
             Instant now = Instant.parse("2026-11-29T12:00:00Z");
             svc.loadFromDisk(now);
-            assertTrue(Files.exists(dir.resolve("knx-temp-log.json.corrupt")),
-                    "Corrupt room temperature log must be backed up");
+            assertEquals(0, svc.size());
+            assertFalse(Files.exists(dir.resolve("knx-temp-log.json.corrupt")),
+                    "Legacy knx-temp-log.json must be ignored rather than read or backed up");
             svc.recordSample(now, 24.1, 21.5, 20.0);
             new PeriodicDiskFlusher().flushStore("roomTempLog", svc);
 
-            // 2. Far-future timestamps (>1h ahead) are ignored when loading from disk
+            // 2. Far-future timestamps (>1h ahead) in daily .jsonl are ignored when loading from disk
             long validTs = RoomTemperatureLogService.alignToBucket(now.getEpochSecond());
             long futureTs = validTs + 7200L; // +2 hours (exceeds 1h skew limit)
-            Files.writeString(logFile, """
-                    {"samples":[
-                      {"ts":%d,"vannituba":24.1,"elutuba":21.5,"magamistuba":20.0},
-                      {"ts":%d,"vannituba":29.9,"elutuba":29.9,"magamistuba":29.9}
-                    ]}
+            Files.writeString(dailyFile, """
+                    {"ts":%d,"vannituba":24.1,"elutuba":21.5,"magamistuba":20.0}
+                    {"ts":%d,"vannituba":29.9,"elutuba":29.9,"magamistuba":29.9}
                     """.formatted(validTs, futureTs));
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(now);
@@ -579,7 +582,7 @@ class RoomTemperatureLogServiceTest {
             deleteTempLogFiles(logFile);
         }
 
-        // Verify ApartmentController logs CO2 readings from Co2SensorClient into knx-temp-log.json
+        // Verify ApartmentController logs CO2 readings from Co2SensorClient into daily room temp log
         ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
         ee.knx.co2.DemoCo2SensorClient co2 = new ee.knx.co2.DemoCo2SensorClient();
         co2.setReading(812.6, 22.1, 45.0);
@@ -786,7 +789,7 @@ class RoomTemperatureLogServiceTest {
     }
 
     @Test
-    void recoversFromTornTrailingLineAndMigratesLegacyJsonSnapshot() throws Exception {
+    void recoversFromTornTrailingLineAndIgnoresLegacyJsonSnapshot() throws Exception {
         Path dir = Files.createTempDirectory("temp-log-recovery-");
         Path legacyFile = dir.resolve("knx-temp-log.json");
         Path dailyFile = RoomTemperatureLogService.dailyFileFor(legacyFile, LocalDate.of(2026, 12, 14));
@@ -795,6 +798,7 @@ class RoomTemperatureLogServiceTest {
             long validDailyTs = Instant.parse("2026-12-14T09:00:00Z").getEpochSecond();
             long newTs = Instant.parse("2026-12-14T09:10:00Z").getEpochSecond();
 
+            // Legacy snapshot present on disk must be ignored; only daily .jsonl files are read
             Files.writeString(legacyFile,
                     "{\"samples\":[{\"ts\":" + legacyTs + ",\"elutuba\":21.1}]}");
             // Daily file ends with a power-loss torn line missing trailing newline
@@ -804,7 +808,8 @@ class RoomTemperatureLogServiceTest {
             RoomTemperatureLogService svc = new RoomTemperatureLogService(legacyFile, true);
             Instant now = Instant.parse("2026-12-14T09:15:00Z");
             svc.loadFromDisk(now);
-            assertEquals(2, svc.size(), "Must load both legacy snapshot and valid daily line while skipping torn line");
+            assertEquals(1, svc.size(), "Must load only valid daily line while ignoring legacy snapshot and torn line");
+            assertEquals(validDailyTs, ((Number) svc.recentMaps(now).get(0).get("ts")).longValue());
 
             // Appending a new bucket must insert a leading newline so it does not glue onto the torn line
             svc.recordSample(Instant.ofEpochSecond(newTs), 24.4, 21.8, 20.2);
@@ -812,8 +817,8 @@ class RoomTemperatureLogServiceTest {
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(legacyFile, true);
             reader.loadFromDisk(now);
-            assertEquals(3, reader.size(), "Appended line after torn EOF must parse cleanly on next restart");
-            assertEquals(21.8, Json.asDouble(reader.recentMaps(now).get(2).get("elutuba")), 0.01);
+            assertEquals(2, reader.size(), "Appended line after torn EOF must parse cleanly on next restart");
+            assertEquals(21.8, Json.asDouble(reader.recentMaps(now).get(1).get("elutuba")), 0.01);
         } finally {
             try (var stream = Files.list(dir)) {
                 for (Path p : stream.toList()) {

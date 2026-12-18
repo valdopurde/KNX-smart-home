@@ -11,7 +11,7 @@ A lightweight, zero-runtime-dependency Java 21 web application designed for a **
 - **Vallox 096 MV L & Shelly Plug S Gen3 integration:**
   - Minimal RFC 6455 binary WebSocket client (`ws://192.168.0.193:80/`) for live ventilation telemetry, extendable Boost and Cooling (`EXTRA`), Fireplace, and per-mode settings.
   - Shelly Plug S Gen3 HTTP RPC client (`http://192.168.0.190/rpc/Switch.GetStatus?id=0`) supervising active Fireplace sessions every minute and running passive startup / 4-hour health pings while idle.
-- **Local persistence:** Atomically persists bus-only states, app-managed Cooling / Vallox Target Temp timers, monthly KNX heating minutes, and monthly Vallox post-heater watt-minutes in `knx-state.json`, and 7-day 10-minute room temperature, Vallox bypass, post-heater (with 45s post-cooling spike suppression), effective fan `%`, and SCD30 CO₂ (`co2Ppm`) history in `knx-temp-log.json` (next to `knx-state.json`).
+- **Local persistence:** Atomically persists bus-only states, app-managed Cooling / Vallox Target Temp timers, monthly KNX heating minutes, and monthly Vallox post-heater watt-minutes in `knx-state.json`, and 7-day 10-minute room temperature, Vallox bypass, post-heater (with 45s post-cooling spike suppression), effective fan `%`, and SCD30 CO₂ (`co2Ppm`) history in daily append-only `knx-temp-log-YYYY-MM-DD.jsonl` files (next to `knx-state.json`).
 - **Live Web UI** — offline-ready ES-module HTML/CSS/JS using Server-Sent Events (`/api/events`) for slim state snapshots (20s background cadence, immediate on user actions) and temperature log deltas (auto-pausing via `POST /api/events/close` when backgrounded), plus UI build update prompts and on-demand 5-second `/api/logs` polling while the Logs tab is active.
 
 ## Build & Test
@@ -60,7 +60,7 @@ java -jar target/knx-control.jar --demo --port 80
 | `--knx-port` | `KNX_TUNNEL_PORT` | `3671` | KNXnet/IP Tunnelling UDP port |
 | `--baos-url` | `KNX_BAOS_URL` | `http://<host>` | BAOS 777 REST base URL |
 | `--secret` | `KNX_SECRET_FILE` | `./secret.json` | Credentials JSON (`username`, `password`) |
-| `--state-file` | `KNX_STATE_FILE` | `<secret-dir>/knx-state.json` | Persistent bus-only state & local timers file (`knx-temp-log.json` sits alongside it) |
+| `--state-file` | `KNX_STATE_FILE` | `<secret-dir>/knx-state.json` | Persistent bus-only state & local timers file (`knx-temp-log-YYYY-MM-DD.jsonl` files sit alongside it) |
 | `--bind` | `HTTP_BIND` | `0.0.0.0` | HTTP server bind address |
 | `--port` | `HTTP_PORT` | `80` | HTTP web UI port |
 | `--poll-seconds` | `KNX_POLL_SECONDS` | `300` | BAOS REST background refresh interval |

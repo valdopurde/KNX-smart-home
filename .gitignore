@@ -10,6 +10,8 @@ knx-temp-log.json
 knx-temp-log.json.tmp
 knx-temp-log.json.*.tmp
 .knx-temp-log.json.tmp-*.tmp
+knx-temp-log-*.jsonl
+*.temps-*.jsonl
 *.corrupt
 __pycache__/
 *.pyc
