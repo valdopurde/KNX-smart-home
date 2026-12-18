@@ -1,4 +1,4 @@
-import { ALL_DAYS, DAY_LABELS } from "./ui.js";
+import { ALL_DAYS, DAY_LABELS, JS_DAY_TO_KEY, timerRunsOnDay } from "./core/dom.js";
 
 export const VALLOX_TARGET_ID = "vallox-target";
 export const FAN_PCT_ID = "fan-pct";
@@ -18,7 +18,7 @@ export function co2PpmToY(ppm, padT, plotH, co2Min = 400, co2Max = 1000) {
 }
 export const MAX_TEMP_LOG_GAP_SEC = 1200; // split curve/band if samples are > 20 min apart
 export const TEMP_LOG_RETENTION_MS = 7 * 24 * 3600 * 1000;
-export const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+export { JS_DAY_TO_KEY };
 
 export function resolveScheduleDay(selectedDay, lastTodayKey, currentTodayKey) {
   if (currentTodayKey !== lastTodayKey) {
@@ -73,11 +73,6 @@ export function fmtMinutes(min) {
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-
-function timerRunsOnDay(t, dayKey) {
-  if (!Array.isArray(t.daysOfWeek) || t.daysOfWeek.length === 0) return true;
-  return t.daysOfWeek.some((d) => String(d).toLowerCase() === dayKey);
 }
 
 function timerSortKey(t) {

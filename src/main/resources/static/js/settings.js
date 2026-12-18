@@ -1,5 +1,5 @@
-import { apiPost } from "./api.js";
-import { $, escapeHtml, toast } from "./ui.js";
+import { apiPost } from "./core/api.js";
+import { $, escapeHtml, toast } from "./core/dom.js";
 
 export const MODE_DEFS = [
   {

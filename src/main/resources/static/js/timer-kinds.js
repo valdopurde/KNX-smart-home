@@ -1,6 +1,4 @@
-import { ALL_DAYS, DAY_LABELS, escapeHtml, resolveRoomColor } from "./ui.js";
-
-const JS_DAY_TO_KEY = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+import { ALL_DAYS, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor, timerRunsOnDay } from "./core/dom.js";
 
 export const COOLING_MIN_MINUTES = 1;
 export const COOLING_MAX_MINUTES = 59;
@@ -78,13 +76,6 @@ export function timerTimeSeconds(timer) {
   return timer.hour * 3600 + timer.minute * 60 + sec;
 }
 
-function timerRunsOnDay(timer, dayKey) {
-  if (!Array.isArray(timer?.daysOfWeek) || timer.daysOfWeek.length === 0) {
-    return !timer?.kind || timer.kind === "baos";
-  }
-  return timer.daysOfWeek.some((d) => String(d).toLowerCase() === dayKey);
-}
-
 function formatHourMinute(hour, minute) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
@@ -109,7 +100,7 @@ export function findNextTimerInGroup(timers, now = new Date()) {
       const t = timers[i];
       if (t?.enabled !== true) continue;
       if (typeof t.hour !== "number" || typeof t.minute !== "number") continue;
-      if (!timerRunsOnDay(t, dayKey)) continue;
+      if (!timerRunsOnDay(t, dayKey, { defaultAllDays: !t?.kind || t.kind === "baos" })) continue;
 
       const timerMin = t.hour * 60 + t.minute;
       if (dayOffset === 0 && timerMin <= nowMinutes) continue;

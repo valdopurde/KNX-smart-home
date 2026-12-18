@@ -1,6 +1,7 @@
-import { apiPost } from "./api.js";
-import { renderMechTitleHtml, updateMechTitle } from "./mech-font.js";
-import { $, activateTab, escapeHtml, fmtTemp, refreshActiveTooltip, setPill, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+import { apiPost } from "./core/api.js";
+import { $, activateTab, clampPct, escapeHtml, fmtTemp, isFiniteNum, setPill, TEMP_MAX, TEMP_MIN, toast } from "./core/dom.js";
+import { renderMechTitleHtml, updateMechTitle } from "./core/mech-font.js";
+import { refreshActiveTooltip } from "./core/tooltips.js";
 
 const STEPPER_DEBOUNCE_MS = 700;
 const COMMIT_GRACE_MS = 1200;
@@ -344,12 +345,8 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
   }
 }
 
-function isFiniteNum(value) {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function clampPct(value) {
-  return Math.max(0, Math.min(100, Math.round(value)));
+function clampRoundedPct(value) {
+  return clampPct(Math.round(value));
 }
 
 export function calcEffectiveVentFanPct(vallox, apt = null) {
@@ -361,9 +358,9 @@ export function calcEffectiveVentFanPct(vallox, apt = null) {
     || (!hasExtraTimer && apt?.cooling?.state === "RUNNING");
   if (isCooling) {
     if (isFiniteNum(vallox.extraSupplyFanPct) && isFiniteNum(vallox.extraExtractFanPct)) {
-      return clampPct((vallox.extraSupplyFanPct + vallox.extraExtractFanPct) / 2);
+      return clampRoundedPct((vallox.extraSupplyFanPct + vallox.extraExtractFanPct) / 2);
     }
-    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+    return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
   }
 
   const hasBoostSignal = isFiniteNum(vallox.boostTimerMinutes) || typeof vallox.boostActive === "boolean";
@@ -372,9 +369,9 @@ export function calcEffectiveVentFanPct(vallox, apt = null) {
     || (!hasBoostSignal && apt?.boost?.state === "RUNNING");
   if (isBoost) {
     if (isFiniteNum(vallox.boostSpeedPct)) {
-      return clampPct(vallox.boostSpeedPct);
+      return clampRoundedPct(vallox.boostSpeedPct);
     }
-    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+    return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
   }
 
   const hasFireplaceSignal = isFiniteNum(vallox.fireplaceTimerMinutes) || typeof vallox.fireplaceActive === "boolean";
@@ -383,9 +380,9 @@ export function calcEffectiveVentFanPct(vallox, apt = null) {
     || (!hasFireplaceSignal && apt?.fireplace?.state === "RUNNING");
   if (isFireplace) {
     if (isFiniteNum(vallox.fireplaceSupplyFanPct) && isFiniteNum(vallox.fireplaceExtractFanPct)) {
-      return clampPct((vallox.fireplaceSupplyFanPct - vallox.fireplaceExtractFanPct) * 1.3);
+      return clampRoundedPct((vallox.fireplaceSupplyFanPct - vallox.fireplaceExtractFanPct) * 1.3);
     }
-    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+    return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
   }
 
   const hasState = isFiniteNum(vallox.state);
@@ -393,21 +390,21 @@ export function calcEffectiveVentFanPct(vallox, apt = null) {
     || (!hasState && apt?.ventilationHome === false);
   if (isAway) {
     if (isFiniteNum(vallox.awaySpeedPct)) {
-      return clampPct(vallox.awaySpeedPct);
+      return clampRoundedPct(vallox.awaySpeedPct);
     }
-    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+    return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
   }
 
   const isHome = (hasState && vallox.state === 0)
     || (!hasState && apt?.ventilationHome === true);
   if (isHome) {
     if (isFiniteNum(vallox.homeSpeedPct)) {
-      return clampPct(vallox.homeSpeedPct);
+      return clampRoundedPct(vallox.homeSpeedPct);
     }
-    return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+    return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
   }
 
-  return isFiniteNum(vallox.fanSpeedPct) ? clampPct(vallox.fanSpeedPct) : null;
+  return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
 }
 
 export function calcVentFanLevel(fanSpeedPct, valloxOnline = true) {

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isSseActivityStale } from "../../main/resources/static/js/api.js";
+import { isSseActivityStale } from "../../main/resources/static/js/core/api.js";
 
 describe("SSE visible-tab watchdog staleness check", () => {
   it("returns false when neither activity nor start timestamp is recorded", () => {

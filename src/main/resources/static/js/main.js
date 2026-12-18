@@ -1,6 +1,10 @@
-import { apiGet, apiPost, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.js";
-import { $, initFloatingTooltips, initThemeAndTabs, initTouchScrollGuard, initUiUpdateModal, setPill, toast } from "./ui.js";
-import { initMechTitles } from "./mech-font.js";
+import { apiPost } from "./core/api.js";
+import { $, initThemeAndTabs, setPill, toast } from "./core/dom.js";
+import { initMechTitles } from "./core/mech-font.js";
+import { createSseLifecycle } from "./core/sse-lifecycle.js";
+import { initFloatingTooltips } from "./core/tooltips.js";
+import { initTouchScrollGuard } from "./core/touch-guard.js";
+import { initUiUpdateModal } from "./core/ui-update.js";
 import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
 import { applyRoomTempLogUpdate } from "./schedule-data.js";
@@ -9,33 +13,10 @@ import { initTimers, renderTimersFromState } from "./timers.js";
 import { renderGatewayInfo } from "./gateway-info.js";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./bus-monitor.js";
 
-const SSE_WAKE_STALE_MS = 45_000;
-const SSE_WATCHDOG_CHECK_MS = 20_000;
-const SSE_WATCHDOG_STALE_MS = 50_000;
-
 let state = null;
 let pendingRoomTempLogUpdates = [];
-let sseLost = false;
-let hasReceivedSseState = false;
 let stateVersion = 0;
-let lastSseActivityAtMs = 0;
-let sseStartedAtMs = 0;
-let esRef = null;
-let activeClientId = null;
-let initialLoadTimer = null;
-let wakeFetchInFlight = false;
 const getState = () => state;
-
-function isTabVisible() {
-  return document.visibilityState !== "hidden";
-}
-
-function generateClientId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
 
 function setConnBadge(el, label, ok) {
   if (!el) return;
@@ -52,14 +33,15 @@ function setConnBadge(el, label, ok) {
 }
 
 function updateConnectionBadges() {
+  const lost = sse.isLost();
   const baos = state?.connections?.baosRest || {};
   const tunnel = state?.connections?.knxTunnel || {};
   const vallox = state?.connections?.vallox || {};
   const shelly = state?.connections?.shelly || {};
-  const baosOk = !sseLost && Boolean(baos.connected);
-  const knxOk = !sseLost && Boolean(tunnel.connected);
-  const valloxOk = !sseLost && Boolean(vallox.connected);
-  const shellyOk = !sseLost && Boolean(shelly.connected);
+  const baosOk = !lost && Boolean(baos.connected);
+  const knxOk = !lost && Boolean(tunnel.connected);
+  const valloxOk = !lost && Boolean(vallox.connected);
+  const shellyOk = !lost && Boolean(shelly.connected);
   const allOk = baosOk && knxOk && valloxOk && shellyOk;
   setConnBadge($("badge-baos"), "BAOS", baosOk);
   setConnBadge($("badge-knx"), "KNX", knxOk);
@@ -119,27 +101,38 @@ function renderState(nextState) {
   renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
 }
 
-async function loadInitial() {
-  if (hasReceivedSseState || !isTabVisible()) {
-    return;
-  }
-  try {
-    const data = await apiGet("/api/state?slim=1");
-    // Avoid clobbering newer live state if SSE already delivered the initial snapshot
-    if (hasReceivedSseState || !isTabVisible()) {
-      return;
+const sse = createSseLifecycle({
+  getState,
+  getStateVersion: () => stateVersion,
+  onConnectionChange: updateConnectionBadges,
+  onState: renderState,
+  onRoomTempLog(data) {
+    if (state) {
+      const nextLog = applyRoomTempLogUpdate(state.roomTempLog || [], data);
+      if (nextLog !== state.roomTempLog) {
+        state = { ...state, roomTempLog: nextLog };
+        renderScheduleChartFromState(state);
+      }
+    } else {
+      pendingRoomTempLogUpdates.push(data);
     }
-    renderState(data);
-  } catch (e) {
-    if (!hasReceivedSseState && isTabVisible()) {
-      toast("Failed to load initial state: " + e.message, "err");
+  },
+  onInitialLoadError(err) {
+    toast("Failed to load initial state: " + err.message, "err");
+  },
+  onWake({ beforeRender = false } = {}) {
+    invalidateScheduleChart();
+    if (!beforeRender && state) {
+      renderScheduleChartFromState(state);
+      renderTimersFromState(state);
     }
-  }
-}
+  },
+  onVisibilityChange: setPageVisible
+});
 
 initTouchScrollGuard();
 const uiUpdate = initUiUpdateModal({
-  onBeforeReload: () => stopSse({ notifyServer: true })
+  onBeforeReload: () => sse.stop({ notifyServer: true })
 });
 initThemeAndTabs({
   onTabChange(tabName) {
@@ -228,186 +221,10 @@ refreshBtn.addEventListener("click", async () => {
 });
 
 setInterval(() => {
-  if (state && isTabVisible()) {
+  if (state && document.visibilityState !== "hidden") {
     renderScheduleChartFromState(state);
     renderTimersFromState(state);
   }
 }, 60000);
 
-function checkSseWatchdog() {
-  if (!isTabVisible()) {
-    return;
-  }
-  const closed = !esRef || esRef.readyState === EventSource.CLOSED;
-  const stale = isSseActivityStale(lastSseActivityAtMs, sseStartedAtMs, Date.now(), SSE_WATCHDOG_STALE_MS);
-  if (!closed && !stale) {
-    return;
-  }
-  sseLost = true;
-  updateConnectionBadges();
-  startSse();
-}
-
-setInterval(checkSseWatchdog, SSE_WATCHDOG_CHECK_MS);
-
-function stopSse({ notifyServer = true } = {}) {
-  if (initialLoadTimer) {
-    clearTimeout(initialLoadTimer);
-    initialLoadTimer = null;
-  }
-  const prevCid = activeClientId;
-  activeClientId = null;
-  sseStartedAtMs = 0;
-  if (esRef) {
-    esRef.onopen = null;
-    esRef.onerror = null;
-    try {
-      esRef.close();
-    } catch {
-      // ignore
-    }
-    esRef = null;
-  }
-  if (notifyServer && prevCid) {
-    notifySseDisconnect(prevCid);
-  }
-}
-
-function startSse() {
-  if (!isTabVisible()) {
-    stopSse();
-    return;
-  }
-  stopSse({ notifyServer: true });
-  const cid = generateClientId();
-  activeClientId = cid;
-  sseStartedAtMs = Date.now();
-  esRef = connectSse({
-    clientId: cid,
-    onOpen() {
-      if (activeClientId !== cid) return;
-      lastSseActivityAtMs = Date.now();
-      sseLost = false;
-      if (state) {
-        updateConnectionBadges();
-      }
-    },
-    onError() {
-      if (activeClientId !== cid) return;
-      if (!isTabVisible()) {
-        stopSse();
-        return;
-      }
-      sseLost = true;
-      updateConnectionBadges();
-    },
-    onPing() {
-      if (activeClientId !== cid) return;
-      lastSseActivityAtMs = Date.now();
-      if (sseLost) {
-        sseLost = false;
-        if (state) updateConnectionBadges();
-      }
-    },
-    onState(data) {
-      if (activeClientId !== cid) return;
-      lastSseActivityAtMs = Date.now();
-      hasReceivedSseState = true;
-      sseLost = false;
-      renderState(data);
-    },
-    onRoomTempLog(data) {
-      if (activeClientId !== cid) return;
-      lastSseActivityAtMs = Date.now();
-      if (!data) return;
-      if (state) {
-        const nextLog = applyRoomTempLogUpdate(state.roomTempLog || [], data);
-        if (nextLog !== state.roomTempLog) {
-          state = { ...state, roomTempLog: nextLog };
-          renderScheduleChartFromState(state);
-        }
-      } else {
-        pendingRoomTempLogUpdates.push(data);
-      }
-    }
-  });
-}
-
-function pauseForBackground() {
-  setPageVisible(false);
-  stopSse({ notifyServer: true });
-}
-
-async function refreshStateAfterWake() {
-  if (!isTabVisible()) {
-    pauseForBackground();
-    return;
-  }
-  setPageVisible(true);
-  invalidateScheduleChart();
-  if (state) {
-    renderScheduleChartFromState(state);
-    renderTimersFromState(state);
-  }
-  const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > SSE_WAKE_STALE_MS);
-  const needsReconnect = !esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale;
-  if (needsReconnect) {
-    startSse();
-  }
-  if ((needsReconnect || !hasReceivedSseState) && !wakeFetchInFlight) {
-    // Only fall back to a one-shot REST fetch if SSE was already lost or hasn't delivered quickly.
-    if (sseLost || !hasReceivedSseState) {
-      wakeFetchInFlight = true;
-      const versionBeforeFetch = stateVersion;
-      try {
-        const data = await apiGet("/api/state?slim=1");
-        if (!isTabVisible() || stateVersion !== versionBeforeFetch) {
-          return;
-        }
-        const nextTs = data?.timestamp ? Date.parse(data.timestamp) : Number.NaN;
-        const curTs = state?.timestamp ? Date.parse(state.timestamp) : Number.NaN;
-        if (Number.isFinite(nextTs) && Number.isFinite(curTs) && nextTs < curTs) {
-          return;
-        }
-        invalidateScheduleChart();
-        renderState(data);
-      } catch {
-        // SSE or next retry will recover when network finishes waking
-      } finally {
-        wakeFetchInFlight = false;
-      }
-    }
-  }
-}
-
-document.addEventListener("visibilitychange", () => {
-  if (isTabVisible()) {
-    refreshStateAfterWake();
-  } else {
-    pauseForBackground();
-  }
-});
-
-window.addEventListener("pagehide", () => {
-  pauseForBackground();
-});
-
-window.addEventListener("pageshow", (e) => {
-  if (e.persisted && isTabVisible()) {
-    refreshStateAfterWake();
-  }
-});
-
-window.addEventListener("online", () => {
-  if (isTabVisible()) {
-    refreshStateAfterWake();
-  }
-});
-
-if (isTabVisible()) {
-  setPageVisible(true);
-  startSse();
-  initialLoadTimer = setTimeout(loadInitial, 300);
-} else {
-  setPageVisible(false);
-}
+sse.start();

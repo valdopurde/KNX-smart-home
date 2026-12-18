@@ -1,5 +1,5 @@
-import { apiGet } from "./api.js";
-import { $, escapeHtml } from "./ui.js";
+import { apiGet } from "./core/api.js";
+import { $, escapeHtml } from "./core/dom.js";
 
 const LOGS_POLL_INTERVAL_MS = 5000;
 const safeClassToken = (v) => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");

@@ -1,4 +1,5 @@
-import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, isRecentTouchScroll, resolveRoomColor } from "./ui.js";
+import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor } from "./core/dom.js";
+import { isRecentTouchScroll } from "./core/touch-guard.js";
 import {
   areaPathFromSegments,
   booleanWindowAtMinute,
@@ -20,7 +21,6 @@ import {
   FAN_PCT_ID,
   fanPctToY,
   fmtMinutes,
-  JS_DAY_TO_KEY,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
   loggedCo2AtMinute,

@@ -37,19 +37,23 @@ final class StaticAssetHandler {
             "/css/schedule.css",
             "/css/tokens.css",
             "/css/views.css",
-            "/js/api.js",
             "/js/bus-monitor.js",
+            "/js/core/api.js",
+            "/js/core/dom.js",
+            "/js/core/mech-font.js",
+            "/js/core/sse-lifecycle.js",
+            "/js/core/tooltips.js",
+            "/js/core/touch-guard.js",
+            "/js/core/ui-update.js",
             "/js/dashboard.js",
             "/js/gateway-info.js",
             "/js/main.js",
-            "/js/mech-font.js",
             "/js/schedule-chart.js",
             "/js/schedule-data.js",
             "/js/settings.js",
             "/js/timer-kinds.js",
             "/js/timer-modal.js",
-            "/js/timers.js",
-            "/js/ui.js"
+            "/js/timers.js"
     );
 
     private record CachedAsset(byte[] bytes, String contentType, String etag) {}

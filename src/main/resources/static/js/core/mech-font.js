@@ -1,4 +1,4 @@
-import { escapeHtml } from "./ui.js";
+import { escapeHtml } from "./dom.js";
 
 // Split-Blade Robotics Wide Tech (Crazy 5) vector font for room & Vallox titles.
 // Pure inline SVG paths — zero external font dependencies, identical rendering offline.

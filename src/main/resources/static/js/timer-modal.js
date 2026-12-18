@@ -1,5 +1,5 @@
-import { apiDelete, apiPost, apiPut } from "./api.js";
-import { $, ALL_DAYS, escapeHtml, TEMP_MAX, TEMP_MIN, toast } from "./ui.js";
+import { apiDelete, apiPost, apiPut } from "./core/api.js";
+import { $, ALL_DAYS, escapeHtml, TEMP_MAX, TEMP_MIN, toast } from "./core/dom.js";
 import {
   COOLING_DEFAULT_MINUTES,
   COOLING_DP_KEY,

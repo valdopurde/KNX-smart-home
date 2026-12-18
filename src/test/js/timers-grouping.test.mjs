@@ -1,6 +1,6 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { buildRoomColorMap, resolveRoomColor, ROOM_SLOT_COUNT } from "../../main/resources/static/js/ui.js";
+import { buildRoomColorMap, resolveRoomColor, ROOM_SLOT_COUNT } from "../../main/resources/static/js/core/dom.js";
 import { findNextTimerInGroup, getTimerRoomInfo, groupTimersByRoom, TIMER_KINDS } from "../../main/resources/static/js/timer-kinds.js";
 
 describe("shared KNX room color mapping and timers grouping", () => {

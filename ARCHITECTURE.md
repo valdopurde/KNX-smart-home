@@ -80,7 +80,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 
 ## Frontend Map (`src/main/resources/static/`)
 
-- **Entry & Shell:** `index.html`, `js/main.js` (tabs, SSE lifecycle, log polling), `js/api.js` (HTTP helpers), `js/ui.js` (shared UI/formatting/tooltips).
+- **Entry & Core:** `index.html`, `js/main.js` (app bootstrap, state container, topbar badges), `js/core/api.js` (HTTP & EventSource helpers), `js/core/sse-lifecycle.js` (SSE watchdog & wake recovery), `js/core/dom.js` (DOM/formatting/theme/tabs/room colors), `js/core/tooltips.js`, `js/core/touch-guard.js`, `js/core/ui-update.js`, `js/core/mech-font.js`.
 - **Views:**
   - `js/dashboard.js` — main room cards, Vallox Cooling/Boost/Fireplace controls, mode buttons.
   - `js/timers.js`, `js/timer-modal.js`, `js/timer-kinds.js` — weekly/cooling/Vallox temp timers CRUD & grouping.
@@ -98,7 +98,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 3. **New persisted telemetry/state or user setting:**
    - **Periodic state/telemetry (Tier 1):** Implement `FlushableStore` (`isDirty()`, `prepareWrite()`, `markFlushed(token)`) in the owning domain package and register it with `diskFlusher.register(...)` in `ApartmentController`. Periodic stores never touch disk or hold file locks — `PeriodicDiskFlusher` serializes all writes under a single `ioLock`, enforced by `PersistenceGuardTest` in `mvn test`.
    - **Rare explicit user setting (Tier 2):** Add a field in `SettingsStore` (`knx-settings.json`).
-4. **New HTTP endpoint:** Add route handling to the matching handler in `ee.knx.web` (`KnxRoutes`, `ValloxRoutes`, or `TimerRoutes`) and API helper in `static/js/api.js`.
+4. **New HTTP endpoint:** Add route handling to the matching handler in `ee.knx.web` (`KnxRoutes`, `ValloxRoutes`, or `TimerRoutes`) and API helper in `static/js/core/api.js`.
 5. **New UI view or card:** Update `index.html`, the matching `static/js/*.js` module, and `StaticAssetHandler.STATIC_ALLOWLIST` if adding a new file.
 
 ## Build & Test Commands

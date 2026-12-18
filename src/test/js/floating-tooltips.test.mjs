@@ -91,7 +91,7 @@ const fakeWin = {
 globalThis.document = fakeDoc;
 globalThis.window = fakeWin;
 
-const { initFloatingTooltips } = await import("../../main/resources/static/js/ui.js");
+const { initFloatingTooltips } = await import("../../main/resources/static/js/core/tooltips.js");
 initFloatingTooltips({ longPressMs: 30 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -178,7 +178,7 @@ globalThis.fetch = async (url, opts = {}) => {
 
 let currentState = null;
 const { calcEffectiveVentFanPct, calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdPresenceHtml, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
-const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/mech-font.js");
+const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/core/mech-font.js");
 initDashboard(() => currentState);
 
 describe("Home view Home and Away buttons", () => {

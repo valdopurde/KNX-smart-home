@@ -1,4 +1,5 @@
-import { $, escapeHtml, refreshActiveTooltip, setPill } from "./ui.js";
+import { $, clampPct, escapeHtml, setPill } from "./core/dom.js";
+import { refreshActiveTooltip } from "./core/tooltips.js";
 
 let lastGatewayInfoSig = null;
 let lastTunnelInfoHtml = null;
@@ -198,7 +199,6 @@ export function formatValloxHeatExchangerEfficiency(vallox = {}) {
     };
   }
 
-  const clampPct = (v) => Math.max(0, Math.min(100, v));
   const supplyEfficiencyPct = clampPct(((supply - outdoor) / deltaT) * 100);
   const exhaustEfficiencyPct = clampPct(((extract - exhaust) / deltaT) * 100);
   const efficiencyPct = (supplyEfficiencyPct + exhaustEfficiencyPct) / 2;
