@@ -594,3 +594,170 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(co2PpmToY(200, 20, 150, 400, 1000), 170); // clamps to co2Min
   });
 });
+
+function createChartFakeEl(tagName = "div") {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  let _innerHTML = "";
+  const el = {
+    tagName: tagName.toUpperCase(),
+    dataset: {},
+    style: {},
+    clientWidth: 820,
+    clientHeight: 260,
+    classList: {
+      add(...cls) { cls.forEach((c) => classes.add(c)); },
+      remove(...cls) { cls.forEach((c) => classes.delete(c)); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+        if (force) classes.add(c); else classes.delete(c);
+        return Boolean(force);
+      },
+      contains(c) { return classes.has(c); }
+    },
+    get className() { return [...classes].join(" "); },
+    set className(v) {
+      classes.clear();
+      String(v).split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+    },
+    get children() { return children; },
+    get innerHTML() { return _innerHTML; },
+    set innerHTML(v) {
+      _innerHTML = String(v);
+      if (_innerHTML === "") children.length = 0;
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    addEventListener(type, fn) {
+      const list = listeners.get(type) || [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    click() {
+      for (const fn of listeners.get("click") || []) fn({ target: el });
+    },
+    appendChild(child) {
+      children.push(child);
+      return child;
+    },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    contains() { return false; }
+  };
+  return el;
+}
+
+describe("schedule-chart left temperature axis visibility", () => {
+  it("hides left temperature axis and collapses left padding when Vannituba, Elutuba, Magamistuba, and Vallox Target are all deselected", async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevResizeObserver = globalThis.ResizeObserver;
+
+    const svg = createChartFakeEl("svg");
+    const wrap = createChartFakeEl("div");
+    const legendEl = createChartFakeEl("div");
+    const tooltipEl = createChartFakeEl("div");
+    const byId = {
+      "schedule-chart": svg,
+      "schedule-chart-wrap": wrap,
+      "schedule-legend": legendEl,
+      "schedule-tooltip": tooltipEl
+    };
+    globalThis.document = {
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => createChartFakeEl(tag),
+      addEventListener() {}
+    };
+    globalThis.window = { addEventListener() {} };
+    globalThis.ResizeObserver = undefined;
+
+    try {
+      const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
+        await import(`../../main/resources/static/js/schedule-chart.js?temp-axis-test=${Date.now()}`);
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const state = {
+        rooms: [
+          { id: "vannituba", name: "Vannituba", home: true, setpoint: 24.0 },
+          { id: "elutuba", name: "Elutuba", home: true, setpoint: 21.5 },
+          { id: "magamistuba", name: "Magamistuba", home: true, setpoint: 20.0 }
+        ],
+        timers: [],
+        coolingTimers: [],
+        valloxTempTimers: [
+          { id: 1, enabled: true, targetTempC: 18.0, hour: 7, minute: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }
+        ],
+        connections: { vallox: { homeTargetTempC: 18.0 } },
+        roomTempLog: [
+          { ts: nowSec - 600, vannituba: 24.1, elutuba: 21.4, magamistuba: 20.1, fanPct: 48, co2Ppm: 620 },
+          { ts: nowSec, vannituba: 24.2, elutuba: 21.5, magamistuba: 20.2, fanPct: 52, co2Ppm: 680 }
+        ]
+      };
+
+      initScheduleChart(() => state);
+      invalidateScheduleChart();
+      renderScheduleChartFromState(state);
+
+      const chip = (id) => legendEl.children.find((el) => el.dataset.legendId === id);
+      const hasTempAxisLabels = () => /<text class="chart-axis-text"[^>]*>\d+°<\/text>/.test(svg.innerHTML);
+      const hasFanAxisLabels = () => /chart-axis-text-pct/.test(svg.innerHTML);
+      const hasCo2AxisLabels = () => /chart-axis-text-co2/.test(svg.innerHTML);
+      const zeroHourX = () => {
+        const m = svg.innerHTML.match(/<text class="chart-axis-text" x="([^"]+)"[^>]*>00:00<\/text>/);
+        return m ? Number(m[1]) : null;
+      };
+
+      // Initially all 4 temperature series are selected -> left temperature axis is visible with padL = 40
+      assert.equal(hasTempAxisLabels(), true);
+      assert.equal(zeroHourX(), 40);
+      assert.equal(hasFanAxisLabels(), true);
+      assert.equal(hasCo2AxisLabels(), true);
+
+      // Deselect Vannituba, Elutuba, Magamistuba -> Vallox Target still selected, so temp axis remains visible
+      chip("vannituba").click();
+      chip("elutuba").click();
+      chip("magamistuba").click();
+      assert.equal(hasTempAxisLabels(), true, "Vallox Target alone must keep temperature axis visible");
+      assert.equal(zeroHourX(), 40);
+
+      // Deselect Vallox Target -> none of the 4 temperature series are selected (even though Readings, Fan %, CO2 are still on)
+      chip("vallox-target").click();
+      assert.equal(hasTempAxisLabels(), false, "Temperature axis labels must be hidden when no temperature datapoint is selected");
+      assert.equal(zeroHourX(), 14, "Left padding must collapse to 14px when temperature axis is hidden");
+      assert.equal(hasFanAxisLabels(), true, "Fan % right axis remains visible");
+      assert.equal(hasCo2AxisLabels(), true, "CO2 right axis remains visible");
+      assert.match(svg.innerHTML, /<line class="chart-grid" x1="14"/, "Horizontal grid lines start at collapsed padL=14");
+
+      // Deselect Fan % while CO2 remains on -> horizontal grid lines still align cleanly with CO2 ticks
+      chip("fan-pct").click();
+      assert.equal(hasTempAxisLabels(), false);
+      assert.equal(hasFanAxisLabels(), false);
+      assert.equal(hasCo2AxisLabels(), true);
+      assert.equal(zeroHourX(), 14);
+      assert.match(svg.innerHTML, /<line class="chart-grid" x1="14"/);
+
+      // Deselect CO2 as well -> no axes visible, top/bottom grid borders still drawn
+      chip("co2-ppm").click();
+      assert.equal(hasTempAxisLabels(), false);
+      assert.equal(hasFanAxisLabels(), false);
+      assert.equal(hasCo2AxisLabels(), false);
+      assert.equal(zeroHourX(), 14);
+      const horizLines = svg.innerHTML.match(/<line class="chart-grid" x1="14" y1="[^"]+" x2="806"/g) || [];
+      assert.equal(horizLines.length, 2, "Top and bottom border grid lines frame plot when no Y-axis is visible");
+
+      // Re-selecting any single room (e.g. Magamistuba) restores the left temperature axis and padL = 40
+      chip("magamistuba").click();
+      assert.equal(hasTempAxisLabels(), true);
+      assert.equal(zeroHourX(), 40);
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+});

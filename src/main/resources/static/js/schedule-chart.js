@@ -317,7 +317,8 @@ function renderLegend(
 
 function renderGridSvg(scale, series) {
   const {
-    W, H, padL, padR, padT, plotH, yMin, yMax, xOf, yOf,
+    W, H, padL, padR, padT, plotH,
+    showTempAxis, yMin, yMax, xOf, yOf,
     showFanAxis, fanAxisX, pctMin, pctMax, pctStep, yOfPct,
     showCo2Axis, co2AxisX, co2Min, co2Max, co2Step, yOfCo2
   } = scale;
@@ -342,12 +343,27 @@ function renderGridSvg(scale, series) {
   }
   parts.push("</defs>");
 
-  const ySpan = yMax - yMin;
-  const yStep = ySpan > 14 ? 4 : (ySpan > 8 ? 2 : 1);
-  for (let t = yMin; t <= yMax; t += yStep) {
-    const y = yOf(t).toFixed(1);
-    parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
-    parts.push(`<text class="chart-axis-text" x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
+  if (showTempAxis) {
+    const ySpan = yMax - yMin;
+    const yStep = ySpan > 14 ? 4 : (ySpan > 8 ? 2 : 1);
+    for (let t = yMin; t <= yMax; t += yStep) {
+      const y = yOf(t).toFixed(1);
+      parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
+      parts.push(`<text class="chart-axis-text" x="${padL - 8}" y="${(Number(y) + 4).toFixed(1)}" text-anchor="end">${t}°</text>`);
+    }
+  } else if (showFanAxis && yOfPct) {
+    for (let pct = pctMin; pct <= pctMax; pct += pctStep) {
+      const y = yOfPct(pct).toFixed(1);
+      parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
+    }
+  } else if (showCo2Axis && yOfCo2) {
+    for (let ppm = co2Min; ppm <= co2Max; ppm += co2Step) {
+      const y = yOfCo2(ppm).toFixed(1);
+      parts.push(`<line class="chart-grid" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}"/>`);
+    }
+  } else {
+    parts.push(`<line class="chart-grid" x1="${padL}" y1="${padT.toFixed(1)}" x2="${W - padR}" y2="${padT.toFixed(1)}"/>`);
+    parts.push(`<line class="chart-grid" x1="${padL}" y1="${(padT + plotH).toFixed(1)}" x2="${W - padR}" y2="${(padT + plotH).toFixed(1)}"/>`);
   }
 
   const tickLen = W < 420 ? 3 : 4;
@@ -671,11 +687,12 @@ export function renderScheduleChart(
   );
 
   const visibleSeries = getVisibleSeries(series, actualHidden);
+  const showTempAxis = series.some((s) => !s.hidden);
   const showFanAxis = hasFanPctLog && !fanPctHidden;
   const showCo2Axis = hasCo2Log && !co2Hidden;
   const fanAxisW = W < 420 ? 36 : 42;
   const co2AxisW = W < 420 ? 40 : 48;
-  const padL = 40;
+  const padL = showTempAxis ? 40 : 14;
   const padR = (showFanAxis ? fanAxisW : 0) + (showCo2Axis ? co2AxisW : 0) || 14;
   const padT = 20;
   const padB = 26;
@@ -692,7 +709,8 @@ export function renderScheduleChart(
   const yOfPct = (pct) => fanPctToY(pct, padT, plotH, pctMin, pctMax);
   const yOfCo2 = (ppm) => co2PpmToY(ppm, padT, plotH, co2Min, co2Max);
   scheduleScaleCache = {
-    W, H, padL, padR, padT, padB, plotW, plotH, yMin, yMax, xOf, yOf,
+    W, H, padL, padR, padT, padB, plotW, plotH,
+    showTempAxis, yMin, yMax, xOf, yOf,
     showFanAxis, fanAxisX, pctMin, pctMax, pctStep, yOfPct,
     showCo2Axis, co2AxisX, co2Min, co2Max, co2Step, yOfCo2
   };
