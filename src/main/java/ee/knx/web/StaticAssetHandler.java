@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Loads, caches, ETag-hashes, and serves allowlisted static web UI assets from the classpath.
@@ -23,6 +25,8 @@ import java.util.logging.Logger;
 final class StaticAssetHandler {
 
     private static final Logger LOG = Logger.getLogger(StaticAssetHandler.class.getName());
+    private static final Pattern VERSIONED_ASSET_ATTR =
+            Pattern.compile("(href|src)=\"(/(?:css/[^\"?]+\\.css|js/[^\"?]+\\.js))\"");
     static final Set<String> STATIC_ALLOWLIST = Set.of(
             "/index.html",
             "/favicon.svg",
@@ -144,13 +148,14 @@ final class StaticAssetHandler {
 
     private static byte[] injectUiHashIntoIndexHtml(byte[] rawBytes, String uiHash) {
         String html = new String(rawBytes, StandardCharsets.UTF_8);
-        String rendered = html
-                .replace("__UI_HASH__", uiHash)
-                .replace("href=\"/css/base.css\"", "href=\"/css/base.css?v=" + uiHash + "\"")
-                .replace("href=\"/css/dashboard.css\"", "href=\"/css/dashboard.css?v=" + uiHash + "\"")
-                .replace("href=\"/css/views.css\"", "href=\"/css/views.css?v=" + uiHash + "\"")
-                .replace("src=\"/js/main.js\"", "src=\"/js/main.js?v=" + uiHash + "\"");
-        return rendered.getBytes(StandardCharsets.UTF_8);
+        return injectUiHashIntoIndexHtml(html, uiHash).getBytes(StandardCharsets.UTF_8);
+    }
+
+    static String injectUiHashIntoIndexHtml(String html, String uiHash) {
+        String replaced = html.replace("__UI_HASH__", uiHash);
+        String quotedHash = Matcher.quoteReplacement(uiHash);
+        return VERSIONED_ASSET_ATTR.matcher(replaced)
+                .replaceAll("$1=\"$2?v=" + quotedHash + "\"");
     }
 
     private static boolean etagMatches(String ifNoneMatch, String etag) {

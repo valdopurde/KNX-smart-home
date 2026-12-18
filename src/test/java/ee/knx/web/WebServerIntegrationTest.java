@@ -13,9 +13,15 @@ import java.io.InputStreamReader;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -91,13 +97,25 @@ class WebServerIntegrationTest {
             assertTrue(htmlResp.body().contains("/js/main.js?v=" + uiHash));
             assertFalse(htmlResp.body().contains("__UI_HASH__"));
 
-            for (String asset : List.of("/favicon.svg", "/css/base.css", "/css/dashboard.css", "/css/views.css",
-                    "/js/main.js", "/js/api.js", "/js/ui.js", "/js/mech-font.js", "/js/dashboard.js", "/js/settings.js",
-                    "/js/schedule-data.js", "/js/schedule-chart.js", "/js/timer-kinds.js", "/js/timer-modal.js",
-                    "/js/timers.js", "/js/gateway-info.js", "/js/bus-monitor.js")) {
+            for (String asset : StaticAssetHandler.STATIC_ALLOWLIST) {
                 TestResponse assetResp = get(server, asset);
                 assertEquals(200, assetResp.statusCode(), "Expected 200 for " + asset);
             }
+
+            // Every /css/*.css and /js/*.js reference in index.html must be versioned with ?v=<uiHash> and allowlisted
+            Matcher assetAttrMatcher = Pattern.compile("(?:href|src)=\"(/(?:css|js)/[^\"]+)\"").matcher(htmlResp.body());
+            int versionedRefs = 0;
+            while (assetAttrMatcher.find()) {
+                String ref = assetAttrMatcher.group(1);
+                String expectedSuffix = "?v=" + uiHash;
+                assertTrue(ref.endsWith(expectedSuffix),
+                        "Expected versioned asset reference ending in " + expectedSuffix + ", got: " + ref);
+                String rawPath = ref.substring(0, ref.length() - expectedSuffix.length());
+                assertTrue(StaticAssetHandler.STATIC_ALLOWLIST.contains(rawPath),
+                        "Asset referenced in index.html is missing from STATIC_ALLOWLIST: " + rawPath);
+                versionedRefs++;
+            }
+            assertTrue(versionedRefs >= 2, "Expected at least CSS and JS references in index.html");
 
             // Directory paths must return 404 (never directory listing or empty 200)
             for (String dirPath : List.of("/js", "/js/", "/css", "/css/")) {
@@ -142,6 +160,42 @@ class WebServerIntegrationTest {
             assertEquals(400, traversal.statusCode(),
                     "Expected 400 Bad Request for path traversal, got: " + traversal.statusCode());
         }
+    }
+
+    @Test
+    void staticAllowlistMatchesAllFilesInStaticResourcesDirectory() throws Exception {
+        Path staticRoot = Path.of("src/main/resources/static");
+        Set<String> onDisk = new TreeSet<>();
+        try (Stream<Path> walk = Files.walk(staticRoot)) {
+            walk.filter(Files::isRegularFile)
+                    .filter(p -> !p.getFileName().toString().startsWith("."))
+                    .forEach(p -> {
+                        String rel = "/" + staticRoot.relativize(p).toString().replace('\\', '/');
+                        onDisk.add(rel);
+                    });
+        }
+        assertEquals(onDisk, new TreeSet<>(StaticAssetHandler.STATIC_ALLOWLIST),
+                "StaticAssetHandler.STATIC_ALLOWLIST must stay in sync with src/main/resources/static/");
+    }
+
+    @Test
+    void injectUiHashVersionsAnyCssAndJsAssetsIncludingSubdirectories() {
+        String raw = """
+                <meta name="ui-version" content="__UI_HASH__">
+                <link rel="icon" href="/favicon.svg">
+                <link rel="stylesheet" href="/css/tokens.css">
+                <link rel="stylesheet" href="/css/components/modal.css">
+                <link rel="stylesheet" href="/css/already.css?v=old">
+                <script type="module" src="/js/core/main.js"></script>
+                """;
+        String rendered = StaticAssetHandler.injectUiHashIntoIndexHtml(raw, "0123456789abcdef");
+
+        assertTrue(rendered.contains("content=\"0123456789abcdef\""));
+        assertTrue(rendered.contains("href=\"/favicon.svg\""));
+        assertTrue(rendered.contains("href=\"/css/tokens.css?v=0123456789abcdef\""));
+        assertTrue(rendered.contains("href=\"/css/components/modal.css?v=0123456789abcdef\""));
+        assertTrue(rendered.contains("href=\"/css/already.css?v=old\""));
+        assertTrue(rendered.contains("src=\"/js/core/main.js?v=0123456789abcdef\""));
     }
 
     @Test
