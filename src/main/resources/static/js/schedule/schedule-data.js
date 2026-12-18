@@ -1,4 +1,4 @@
-import { ALL_DAYS, DAY_LABELS, JS_DAY_TO_KEY, timerRunsOnDay } from "./core/dom.js";
+import { ALL_DAYS, DAY_LABELS, JS_DAY_TO_KEY, timerRunsOnDay } from "../core/dom.js";
 
 export const VALLOX_TARGET_ID = "vallox-target";
 export const FAN_PCT_ID = "fan-pct";

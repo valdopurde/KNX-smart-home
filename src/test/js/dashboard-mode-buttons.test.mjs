@@ -177,9 +177,12 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { calcEffectiveVentFanPct, calcSegmentFillCount, calcVentFanLevel, formatValloxBanners, initDashboard, renderApartment, renderLcdPresenceHtml, renderLcdTempHtml, renderRooms } = await import("../../main/resources/static/js/dashboard.js");
+const { calcEffectiveVentFanPct, calcVentFanLevel, formatValloxBanners, initVentilation, renderApartment } = await import("../../main/resources/static/js/dashboard/ventilation.js");
+const { initRoomCards, renderRooms } = await import("../../main/resources/static/js/dashboard/room-cards.js");
+const { calcSegmentFillCount, renderLcdPresenceHtml, renderLcdTempHtml } = await import("../../main/resources/static/js/dashboard/room-svg.js");
 const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/core/mech-font.js");
-initDashboard(() => currentState);
+initVentilation(() => currentState);
+initRoomCards(() => currentState);
 
 describe("Home view Home and Away buttons", () => {
   beforeEach(() => {

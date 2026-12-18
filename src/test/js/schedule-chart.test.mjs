@@ -35,7 +35,7 @@ import {
   shouldRecomputeScheduleForTimeChange,
   stepPathFromSegments,
   valueAtMinute
-} from "../../main/resources/static/js/schedule-data.js";
+} from "../../main/resources/static/js/schedule/schedule-data.js";
 
 describe("schedule-chart pure scheduling logic", () => {
   it("returns constant line when a room has no active setpoint timers", () => {
@@ -678,7 +678,7 @@ describe("schedule-chart left temperature axis visibility", () => {
 
     try {
       const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
-        await import(`../../main/resources/static/js/schedule-chart.js?temp-axis-test=${Date.now()}`);
+        await import(`../../main/resources/static/js/schedule/schedule-chart.js?temp-axis-test=${Date.now()}`);
 
       const nowSec = Math.floor(Date.now() / 1000);
       const state = {
@@ -793,7 +793,7 @@ describe("schedule-chart left temperature axis visibility", () => {
 
     try {
       const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
-        await import(`../../main/resources/static/js/schedule-chart.js?mobile-pad-test=${Date.now()}`);
+        await import(`../../main/resources/static/js/schedule/schedule-chart.js?mobile-pad-test=${Date.now()}`);
 
       const nowSec = Math.floor(Date.now() / 1000);
       const state = {

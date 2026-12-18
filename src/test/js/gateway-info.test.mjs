@@ -5,16 +5,18 @@ import {
   VALLOX_HEATING_EUR_PER_KWH,
   buildMonthlyCostSeries,
   formatAxisEur,
-  formatCo2SensorDisplay,
   formatHeatingMinutesDisplay,
+  formatValloxHeatingDisplay
+} from "../../main/resources/static/js/views/cost-chart.js";
+import {
+  formatCo2SensorDisplay,
   formatServerDisplay,
   formatUptime,
   formatValloxFaultDiagnostics,
   formatValloxFilterDisplay,
   formatValloxHeatExchangerEfficiency,
-  formatValloxHeatingDisplay,
   renderGatewayInfo
-} from "../../main/resources/static/js/gateway-info.js";
+} from "../../main/resources/static/js/views/gateway-info.js";
 
 describe("KNX card heating hours display", () => {
   it("converts current month and previous three months from minutes to hours with estimated cost in hover tooltips", () => {

@@ -1,4 +1,4 @@
-import { ALL_DAYS, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor, timerRunsOnDay } from "./core/dom.js";
+import { ALL_DAYS, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor, timerRunsOnDay } from "../core/dom.js";
 
 export const COOLING_MIN_MINUTES = 1;
 export const COOLING_MAX_MINUTES = 59;

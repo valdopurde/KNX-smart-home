@@ -82,12 +82,10 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 
 - **Entry & Core:** `index.html`, `js/main.js` (app bootstrap, state container, topbar badges), `js/core/api.js` (HTTP & EventSource helpers), `js/core/sse-lifecycle.js` (SSE watchdog & wake recovery), `js/core/dom.js` (DOM/formatting/theme/tabs/room colors), `js/core/tooltips.js`, `js/core/touch-guard.js`, `js/core/ui-update.js`, `js/core/mech-font.js`.
 - **Views:**
-  - `js/dashboard.js` — main room cards, Vallox Cooling/Boost/Fireplace controls, mode buttons.
-  - `js/timers.js`, `js/timer-modal.js`, `js/timer-kinds.js` — weekly/cooling/Vallox temp timers CRUD & grouping.
-  - `js/schedule-chart.js`, `js/schedule-data.js` — 7-day temperature/CO₂/heating chart & schedule visualization.
-  - `js/gateway-info.js` — BAOS, Vallox, CO₂, Shelly, and Pi system metrics info cards.
-  - `js/settings.js` — Vallox mode settings & automation toggles.
-  - `js/bus-monitor.js` — live KNX telegrams, Vallox events, CO₂ events, and server logs.
+  - `js/dashboard/` — `ventilation.js` (Vallox Cooling/Boost/Fireplace controls, mode buttons, banners, telemetry), `room-cards.js` (room cards & setpoint debounce state machine), `room-svg.js` (7-segment LCD, presence & 3D jog/mode SVGs).
+  - `js/schedule/` — `schedule-data.js` (pure weekly schedule & 7-day log series/domains), `schedule-svg.js` (SVG grid/axes/series/now renderers), `schedule-tooltip.js` (hover snap, crosshair & touch scrubbing), `schedule-chart.js` (chart coordinator, day pills & legend).
+  - `js/timers/` — `timers.js`, `timer-modal.js`, `timer-kinds.js` (weekly/cooling/Vallox temp timers CRUD & grouping).
+  - `js/views/` — `gateway-info.js` (BAOS, Vallox, CO₂, Shelly & Pi metrics), `cost-chart.js` (monthly heating cost series & stacked SVG bar chart), `settings.js` (Vallox mode settings & automation toggles), `bus-monitor.js` (live KNX, Vallox, CO₂ & server logs).
 - **Styles:** `css/tokens.css`, `css/base.css`, `css/components.css`, `css/dashboard.css`, `css/schedule.css`, `css/views.css`, `css/info.css`.
 - **Static Asset Allowlist:** Any new static file under `static/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.
 
@@ -99,7 +97,7 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
    - **Periodic state/telemetry (Tier 1):** Implement `FlushableStore` (`isDirty()`, `prepareWrite()`, `markFlushed(token)`) in the owning domain package and register it with `diskFlusher.register(...)` in `ApartmentController`. Periodic stores never touch disk or hold file locks — `PeriodicDiskFlusher` serializes all writes under a single `ioLock`, enforced by `PersistenceGuardTest` in `mvn test`.
    - **Rare explicit user setting (Tier 2):** Add a field in `SettingsStore` (`knx-settings.json`).
 4. **New HTTP endpoint:** Add route handling to the matching handler in `ee.knx.web` (`KnxRoutes`, `ValloxRoutes`, or `TimerRoutes`) and API helper in `static/js/core/api.js`.
-5. **New UI view or card:** Update `index.html`, the matching `static/js/*.js` module, and `StaticAssetHandler.STATIC_ALLOWLIST` if adding a new file.
+5. **New UI view or card:** Update `index.html`, the matching `static/js/<feature>/*.js` module, and `StaticAssetHandler.STATIC_ALLOWLIST` if adding a new file.
 
 ## Build & Test Commands
 

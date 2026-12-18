@@ -78,7 +78,7 @@ globalThis.fetch = async (url, opts = {}) => {
 
 let currentState = { apartment: { co2Auto: { enabled: false, paused: false } }, connections: { vallox: {} } };
 let callbackPayload = null;
-const { initSettings, renderSettings } = await import("../../main/resources/static/js/settings.js");
+const { initSettings, renderSettings } = await import("../../main/resources/static/js/views/settings.js");
 initSettings(() => currentState, null, (res) => {
   callbackPayload = res;
   currentState = {

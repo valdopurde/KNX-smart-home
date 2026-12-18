@@ -5,13 +5,14 @@ import { createSseLifecycle } from "./core/sse-lifecycle.js";
 import { initFloatingTooltips } from "./core/tooltips.js";
 import { initTouchScrollGuard } from "./core/touch-guard.js";
 import { initUiUpdateModal } from "./core/ui-update.js";
-import { initDashboard, renderApartment, renderRooms } from "./dashboard.js";
-import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule-chart.js";
-import { applyRoomTempLogUpdate } from "./schedule-data.js";
-import { initSettings, renderSettings } from "./settings.js";
-import { initTimers, renderTimersFromState } from "./timers.js";
-import { renderGatewayInfo } from "./gateway-info.js";
-import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./bus-monitor.js";
+import { initRoomCards, renderRooms } from "./dashboard/room-cards.js";
+import { initVentilation, renderApartment } from "./dashboard/ventilation.js";
+import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule/schedule-chart.js";
+import { applyRoomTempLogUpdate } from "./schedule/schedule-data.js";
+import { initSettings, renderSettings } from "./views/settings.js";
+import { initTimers, renderTimersFromState } from "./timers/timers.js";
+import { renderGatewayInfo } from "./views/gateway-info.js";
+import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./views/bus-monitor.js";
 
 let state = null;
 let pendingRoomTempLogUpdates = [];
@@ -144,7 +145,8 @@ initThemeAndTabs({
 });
 initFloatingTooltips();
 initMechTitles();
-initDashboard(getState);
+initVentilation(getState);
+initRoomCards(getState);
 initScheduleChart(getState);
 initSettings(getState, (updatedValloxFields) => {
   if (!state?.connections?.vallox) return;
