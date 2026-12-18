@@ -78,7 +78,7 @@ export function renderLcdPresenceHtml(homeState) {
   return `<svg class="lcd-presence-svg" viewBox="0 0 46 30.5" aria-hidden="true">`
     + `<path class="lcd-presence-box" d="${LCD_PRESENCE_BOX_PATH}"/>`
     + `<g class="lcd-presence-home ${homeCls}">${LCD_PRESENCE_MAN_SVG}</g>`
-    + `<g class="lcd-presence-away ${awayCls}" transform="translate(27,0)">${LCD_PRESENCE_MAN_SVG}</g>`
+    + `<g class="lcd-presence-away ${awayCls}" transform="translate(27,-2.6)">${LCD_PRESENCE_MAN_SVG}</g>`
     + `</svg>`;
 }
 

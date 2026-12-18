@@ -812,7 +812,7 @@ describe("Home view Home and Away buttons", () => {
     const awayPresenceSvg = renderLcdPresenceHtml(false);
     assert.ok(homePresenceSvg.includes('d="M7.5,25.5 H1.5 V1.5 H25.5 V25.5 H19.5"'));
     assert.ok(awayPresenceSvg.includes('d="M7.5,25.5 H1.5 V1.5 H25.5 V25.5 H19.5"'));
-    assert.ok(awayPresenceSvg.includes('transform="translate(27,0)"'));
+    assert.ok(awayPresenceSvg.includes('transform="translate(27,-2.6)"'));
 
     // Crazy 5 vector font rendered on both Vallox card (without underscores) and room cards
     const ventTitle = byId.get("vent-card-title");
