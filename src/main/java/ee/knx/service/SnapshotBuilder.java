@@ -192,6 +192,7 @@ public final class SnapshotBuilder {
         server.put("uptimeSeconds", metrics != null ? metrics.uptimeSeconds() : null);
         server.put("freeMemoryMb", metrics != null ? metrics.freeMemoryMb() : null);
         server.put("totalMemoryMb", metrics != null ? metrics.totalMemoryMb() : null);
+        server.put("timeZone", ZoneId.systemDefault().getId());
         return server;
     }
 

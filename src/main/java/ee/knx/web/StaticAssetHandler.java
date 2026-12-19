@@ -41,6 +41,7 @@ final class StaticAssetHandler {
             "/js/core/dom.js",
             "/js/core/mech-font.js",
             "/js/core/sse-lifecycle.js",
+            "/js/core/time.js",
             "/js/core/tooltips.js",
             "/js/core/touch-guard.js",
             "/js/core/ui-update.js",

@@ -1,4 +1,5 @@
 import { $, clampPct, escapeHtml, setPill } from "../core/dom.js";
+import { formatTimeInZone } from "../core/time.js";
 import { refreshActiveTooltip } from "../core/tooltips.js";
 import {
   formatHeatingMinutesDisplay,
@@ -260,10 +261,7 @@ export function formatCo2SensorDisplay(co2 = {}) {
 
   let lastReadText = "—";
   if (co2.lastReadAt) {
-    const d = new Date(co2.lastReadAt);
-    lastReadText = Number.isNaN(d.getTime())
-      ? String(co2.lastReadAt)
-      : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    lastReadText = formatTimeInZone(co2.lastReadAt);
   }
 
   const rows = [
@@ -403,10 +401,7 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   if ($("shelly-info-dl")) {
     let lastPollText = "—";
     if (shelly.lastPollAt) {
-      const d = new Date(shelly.lastPollAt);
-      lastPollText = Number.isNaN(d.getTime())
-        ? String(shelly.lastPollAt)
-        : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      lastPollText = formatTimeInZone(shelly.lastPollAt);
     }
     let statusText;
     if (shellyPolling) {

@@ -1,5 +1,6 @@
 import { apiPost } from "../core/api.js";
 import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, toast } from "../core/dom.js";
+import { getZonedParts, resolveTimeZone } from "../core/time.js";
 import { refreshActiveTooltip } from "../core/tooltips.js";
 import { findNextTimerInGroup, groupTimersByRoom, TIMER_KINDS } from "./timer-kinds.js";
 import { initTimerModals, openDeleteTimerModal, openEditTimerModal } from "./timer-modal.js";
@@ -54,7 +55,8 @@ export function renderTimers(
   valloxTempTimers = [],
   rooms = [],
   timerTargets = [],
-  now = new Date()
+  now = new Date(),
+  timeZone
 ) {
   const combined = [
     ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" })),
@@ -63,7 +65,9 @@ export function renderTimers(
   ];
   const roomColorMap = buildRoomColorMap(rooms, timerTargets);
   const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-  const nowSig = `${safeNow.getFullYear()}-${safeNow.getMonth()}-${safeNow.getDate()}-${safeNow.getHours()}:${safeNow.getMinutes()}`;
+  const tz = resolveTimeZone(timeZone);
+  const nowParts = getZonedParts(safeNow, tz);
+  const nowSig = `${tz || "local"}|${nowParts.year}-${nowParts.month}-${nowParts.day}-${nowParts.hour}:${nowParts.minute}`;
 
   const serialized = JSON.stringify({
     combined,
@@ -98,7 +102,7 @@ export function renderTimers(
     `;
     tbody.appendChild(groupRow);
 
-    const nextInfo = findNextTimerInGroup(group.timers, safeNow);
+    const nextInfo = findNextTimerInGroup(group.timers, safeNow, tz);
     const nextIndexSet = new Set(nextInfo ? nextInfo.nextIndices : []);
 
     group.timers.forEach((t, idx) => {
@@ -177,7 +181,7 @@ export function renderTimers(
   refreshActiveTooltip();
 }
 
-export function renderTimersFromState(st, now = new Date()) {
+export function renderTimersFromState(st, now = new Date(), timeZone) {
   if (!st) return;
   renderTimers(
     st.timers || [],
@@ -185,7 +189,8 @@ export function renderTimersFromState(st, now = new Date()) {
     st.valloxTempTimers || [],
     st.rooms || [],
     st.timerTargets || [],
-    now
+    now,
+    timeZone !== undefined ? timeZone : st.server?.timeZone
   );
 }
 

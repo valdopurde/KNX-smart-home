@@ -1,5 +1,13 @@
 import { apiPost } from "../core/api.js";
 import { $, escapeHtml, toast } from "../core/dom.js";
+import {
+  formatDateTimeInZone,
+  formatWallUtcMs,
+  instantToWallUtcMs,
+  parseWallDateTimeToUtcMs,
+  resolveTimeZone,
+  zonedDateTimeToEpochMs
+} from "../core/time.js";
 
 export const MODE_DEFS = [
   {
@@ -399,72 +407,53 @@ function renderFireplaceAutoCard(fireplaceAuto = {}) {
   }
 }
 
-function pad2(n) {
-  return String(n).padStart(2, "0");
+function resolveSettingsTimeZone(explicitTz) {
+  return resolveTimeZone(explicitTz !== undefined ? explicitTz : getStateRef()?.server?.timeZone);
 }
 
-function formatDateTimeInputMin(nowDate) {
-  const d = nowDate instanceof Date ? nowDate : new Date();
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-export function parseLocalDateTimeInput(raw) {
-  if (typeof raw !== "string") return NaN;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(raw.trim());
-  if (!m) return NaN;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  const hour = Number(m[4]);
-  const minute = Number(m[5]);
-  const d = new Date(year, month - 1, day, hour, minute, 0, 0);
-  if (
-    d.getFullYear() !== year
-    || d.getMonth() !== month - 1
-    || d.getDate() !== day
-    || d.getHours() !== hour
-    || d.getMinutes() !== minute
-  ) {
-    return NaN;
-  }
-  return d.getTime();
+export function parseLocalDateTimeInput(raw, timeZone) {
+  return zonedDateTimeToEpochMs(raw, resolveSettingsTimeZone(timeZone));
 }
 
 const VACATION_REFRESH_START_OFFSET_MIN = 5;
 const VACATION_REFRESH_END_DURATION_MIN = 60;
 
-export function refreshPastVacationDraftDates({ draftStart = "", draftEnd = "", now = new Date() } = {}) {
+export function refreshPastVacationDraftDates({ draftStart = "", draftEnd = "", now = new Date(), timeZone } = {}) {
+  const tz = resolveTimeZone(timeZone);
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
+  const nowWallMs = instantToWallUtcMs(nowMs, tz);
   let nextStart = draftStart || "";
   let nextEnd = draftEnd || "";
 
-  let startMs = parseLocalDateTimeInput(nextStart);
+  let startWallMs = parseWallDateTimeToUtcMs(nextStart);
   let startUpdated = false;
-  if (nextStart && (Number.isNaN(startMs) || startMs <= nowMs)) {
-    const bumpedStart = new Date(nowMs + VACATION_REFRESH_START_OFFSET_MIN * 60_000);
-    nextStart = formatDateTimeInputMin(bumpedStart);
-    startMs = parseLocalDateTimeInput(nextStart);
+  if (nextStart && (Number.isNaN(startWallMs) || startWallMs <= nowWallMs)) {
+    nextStart = formatDateTimeInZone(nowMs + VACATION_REFRESH_START_OFFSET_MIN * 60_000, tz);
+    startWallMs = parseWallDateTimeToUtcMs(nextStart);
     startUpdated = true;
   }
 
-  const endMs = parseLocalDateTimeInput(nextEnd);
-  const endIsPast = Boolean(nextEnd) && (Number.isNaN(endMs) || endMs <= nowMs);
-  const endNotAfterBumpedStart = startUpdated && Boolean(nextEnd) && !Number.isNaN(startMs) && endMs <= startMs;
+  const endWallMs = parseWallDateTimeToUtcMs(nextEnd);
+  const endIsPast = Boolean(nextEnd) && (Number.isNaN(endWallMs) || endWallMs <= nowWallMs);
+  const endNotAfterBumpedStart = startUpdated && Boolean(nextEnd) && !Number.isNaN(startWallMs) && endWallMs <= startWallMs;
   if (endIsPast || endNotAfterBumpedStart) {
-    const baseMs = !Number.isNaN(startMs)
-      ? startMs
-      : parseLocalDateTimeInput(formatDateTimeInputMin(new Date(nowMs + VACATION_REFRESH_START_OFFSET_MIN * 60_000)));
-    const bumpedEnd = new Date(baseMs);
-    bumpedEnd.setMinutes(bumpedEnd.getMinutes() + VACATION_REFRESH_END_DURATION_MIN);
-    nextEnd = formatDateTimeInputMin(bumpedEnd);
+    if (startUpdated || Number.isNaN(startWallMs)) {
+      nextEnd = formatDateTimeInZone(
+        nowMs + (VACATION_REFRESH_START_OFFSET_MIN + VACATION_REFRESH_END_DURATION_MIN) * 60_000,
+        tz
+      );
+    } else {
+      nextEnd = formatWallUtcMs(startWallMs + VACATION_REFRESH_END_DURATION_MIN * 60_000);
+    }
   }
 
   return { draftStart: nextStart, draftEnd: nextEnd };
 }
 
-export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live = {}, now = new Date() }) {
-  const nowMs = now instanceof Date ? now.getTime() : Number(now);
+export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live = {}, now = new Date(), timeZone }) {
+  const tz = resolveTimeZone(timeZone);
+  const nowWallMs = instantToWallUtcMs(now, tz);
   const liveEnabled = Boolean(live.enabled);
   const liveActive = liveEnabled && (live.phase === "active" || Boolean(live.startTriggered));
   const liveStart = live.startAt || "";
@@ -491,9 +480,9 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
         hint: "Active · Adjust end date/time and click Save to update."
       };
     }
-    const endMs = parseLocalDateTimeInput(draftEnd);
-    const startMs = parseLocalDateTimeInput(liveStart);
-    if (!draftEnd || Number.isNaN(endMs)) {
+    const endWallMs = parseWallDateTimeToUtcMs(draftEnd);
+    const startWallMs = parseWallDateTimeToUtcMs(liveStart);
+    if (!draftEnd || Number.isNaN(endWallMs)) {
       return {
         valid: false,
         dirty: true,
@@ -502,7 +491,7 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
         hint: "Select a valid end date/time."
       };
     }
-    if (endMs <= nowMs) {
+    if (endWallMs <= nowWallMs) {
       return {
         valid: false,
         dirty: true,
@@ -511,7 +500,7 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
         hint: "End date/time must be in the future."
       };
     }
-    if (!Number.isNaN(startMs) && endMs <= startMs) {
+    if (!Number.isNaN(startWallMs) && endWallMs <= startWallMs) {
       return {
         valid: false,
         dirty: true,
@@ -548,9 +537,9 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
       hint: "Select both start and end date/time, then click Save."
     };
   }
-  const startMs = parseLocalDateTimeInput(draftStart);
-  const endMs = parseLocalDateTimeInput(draftEnd);
-  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+  const startWallMs = parseWallDateTimeToUtcMs(draftStart);
+  const endWallMs = parseWallDateTimeToUtcMs(draftEnd);
+  if (Number.isNaN(startWallMs) || Number.isNaN(endWallMs)) {
     return {
       valid: false,
       dirty: true,
@@ -559,7 +548,7 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
       hint: "Enter valid start and end dates."
     };
   }
-  if (startMs <= nowMs) {
+  if (startWallMs <= nowWallMs) {
     return {
       valid: false,
       dirty: true,
@@ -568,7 +557,7 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
       hint: "Start date/time must be in the future."
     };
   }
-  if (endMs <= startMs) {
+  if (endWallMs <= startWallMs) {
     return {
       valid: false,
       dirty: true,
@@ -633,13 +622,15 @@ function renderVacationModeCard(live = {}, { syncInputs = true } = {}) {
   const liveEnabled = Boolean(live.enabled);
   const liveActive = liveEnabled && (live.phase === "active" || Boolean(live.startTriggered));
   const now = new Date();
-  const minVal = formatDateTimeInputMin(now);
+  const tz = resolveSettingsTimeZone();
+  const minVal = formatDateTimeInZone(now, tz);
   const check = validateVacationDraft({
     draftEnabled: vacationState.draftEnabled,
     draftStart: vacationState.draftStart,
     draftEnd: vacationState.draftEnd,
     live,
-    now
+    now,
+    timeZone: tz
   });
 
   if (toggle) {
@@ -704,7 +695,8 @@ function bindVacationModeCard() {
       if (!live.enabled) {
         const refreshed = refreshPastVacationDraftDates({
           draftStart: vacationState.draftStart,
-          draftEnd: vacationState.draftEnd
+          draftEnd: vacationState.draftEnd,
+          timeZone: resolveSettingsTimeZone()
         });
         vacationState.draftStart = refreshed.draftStart;
         vacationState.draftEnd = refreshed.draftEnd;
@@ -759,7 +751,8 @@ function bindVacationModeCard() {
       draftEnabled: vacationState.draftEnabled,
       draftStart: vacationState.draftStart,
       draftEnd: vacationState.draftEnd,
-      live
+      live,
+      timeZone: resolveSettingsTimeZone()
     });
     if (!check.canSave) {
       if (check.hint) toast(check.hint, "err");

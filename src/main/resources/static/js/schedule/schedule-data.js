@@ -1,4 +1,5 @@
 import { ALL_DAYS, DAY_LABELS, JS_DAY_TO_KEY, timerRunsOnDay } from "../core/dom.js";
+import { getZonedParts, resolveTimeZone, shiftCalendarDate } from "../core/time.js";
 
 export const VALLOX_TARGET_ID = "vallox-target";
 export const FAN_PCT_ID = "fan-pct";
@@ -290,7 +291,7 @@ export function coolingAtMinute(coolingWindows, min) {
   return coolingWindows.filter((w) => min >= w.start && min < w.end);
 }
 
-function collectDayLogEntries(roomTempLog, dayKey, nowMs, extractPoint) {
+function collectDayLogEntries(roomTempLog, dayKey, nowMs, extractPoint, timeZone) {
   if (!Array.isArray(roomTempLog) || !roomTempLog.length) {
     return [];
   }
@@ -298,20 +299,18 @@ function collectDayLogEntries(roomTempLog, dayKey, nowMs, extractPoint) {
   if (targetDayIdx < 0) {
     return [];
   }
-  const nowDate = new Date(nowMs);
-  const daysBack = (nowDate.getDay() - targetDayIdx + 7) % 7;
-  const targetDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - daysBack);
-  const targetY = targetDate.getFullYear();
-  const targetM = targetDate.getMonth();
-  const targetD = targetDate.getDate();
+  const tz = resolveTimeZone(timeZone);
+  const nowParts = getZonedParts(nowMs, tz);
+  const daysBack = (nowParts.dayOfWeek - targetDayIdx + 7) % 7;
+  const target = shiftCalendarDate(nowParts.year, nowParts.month, nowParts.day, -daysBack);
 
   const cutoffSec = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 1000);
   const rawPoints = [];
   for (const entry of roomTempLog) {
     if (!entry || typeof entry.ts !== "number" || entry.ts < cutoffSec) continue;
-    const d = new Date(entry.ts * 1000);
-    if (d.getFullYear() !== targetY || d.getMonth() !== targetM || d.getDate() !== targetD) continue;
-    const min = d.getHours() * 60 + d.getMinutes();
+    const p = getZonedParts(entry.ts * 1000, tz);
+    if (p.year !== target.year || p.month !== target.month || p.day !== target.day) continue;
+    const min = p.hour * 60 + p.minute;
     const pt = extractPoint(entry, min);
     if (pt) rawPoints.push(pt);
   }
@@ -331,12 +330,12 @@ function collectDayLogEntries(roomTempLog, dayKey, nowMs, extractPoint) {
   return points;
 }
 
-function buildBooleanLogSeries(roomTempLog, fieldName, valueProp, dayKey, nowMs) {
+function buildBooleanLogSeries(roomTempLog, fieldName, valueProp, dayKey, nowMs, timeZone) {
   const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
     const val = entry[fieldName];
     if (typeof val !== "boolean") return null;
     return { ts: entry.ts, min, [valueProp]: val };
-  });
+  }, timeZone);
 
   const windows = [];
   let curRun = null;
@@ -378,13 +377,13 @@ function buildBooleanLogSeries(roomTempLog, fieldName, valueProp, dayKey, nowMs)
   return { points, windows };
 }
 
-export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now()) {
-  const { points, windows } = buildBooleanLogSeries(roomTempLog, "cellBypass", "bypass", dayKey, nowMs);
+export function buildCellStateSeries(roomTempLog, dayKey, nowMs = Date.now(), timeZone) {
+  const { points, windows } = buildBooleanLogSeries(roomTempLog, "cellBypass", "bypass", dayKey, nowMs, timeZone);
   return { points, bypassWindows: windows };
 }
 
-export function buildValloxHeatingSeries(roomTempLog, dayKey, nowMs = Date.now()) {
-  const { points, windows } = buildBooleanLogSeries(roomTempLog, "valloxHeating", "heating", dayKey, nowMs);
+export function buildValloxHeatingSeries(roomTempLog, dayKey, nowMs = Date.now(), timeZone) {
+  const { points, windows } = buildBooleanLogSeries(roomTempLog, "valloxHeating", "heating", dayKey, nowMs, timeZone);
   return { points, heatingWindows: windows };
 }
 
@@ -445,24 +444,24 @@ function splitContiguousRuns(points) {
   return runs;
 }
 
-export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now()) {
+export function buildRoomTempSeries(roomTempLog, roomId, dayKey, nowMs = Date.now(), timeZone) {
   const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
     const val = entry[roomId];
     if (typeof val !== "number" || Number.isNaN(val)) return null;
     return { ts: entry.ts, min, temp: val };
-  });
+  }, timeZone);
   if (!points.length) {
     return { roomId, points: [], runs: [] };
   }
   return { roomId, points, runs: splitContiguousRuns(points) };
 }
 
-export function buildFanPctSeries(roomTempLog, dayKey, nowMs = Date.now()) {
+export function buildFanPctSeries(roomTempLog, dayKey, nowMs = Date.now(), timeZone) {
   const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
     const val = entry.fanPct;
     if (typeof val !== "number" || Number.isNaN(val) || val < 0 || val > 100) return null;
     return { ts: entry.ts, min, pct: val };
-  });
+  }, timeZone);
   if (!points.length) {
     return { points: [], runs: [] };
   }
@@ -497,12 +496,12 @@ export function computeFanPctDomain(points) {
   return { pctMin, pctMax, pctStep };
 }
 
-export function buildCo2Series(roomTempLog, dayKey, nowMs = Date.now()) {
+export function buildCo2Series(roomTempLog, dayKey, nowMs = Date.now(), timeZone) {
   const points = collectDayLogEntries(roomTempLog, dayKey, nowMs, (entry, min) => {
     const val = entry.co2Ppm;
     if (typeof val !== "number" || Number.isNaN(val) || val < 250 || val > 10000) return null;
     return { ts: entry.ts, min, ppm: val };
-  });
+  }, timeZone);
   if (!points.length) {
     return { points: [], runs: [] };
   }

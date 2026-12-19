@@ -1,4 +1,5 @@
 import { $, escapeHtml } from "../core/dom.js";
+import { getZonedParts } from "../core/time.js";
 import { refreshActiveTooltip } from "../core/tooltips.js";
 
 // Estimated floor heating cost coefficient (€ per active room-minute):
@@ -69,9 +70,9 @@ function previousThreeMonths(yearMonthStr) {
     year = Number(m[1]);
     month = Number(m[2]);
   } else {
-    const now = new Date();
-    year = now.getFullYear();
-    month = now.getMonth() + 1;
+    const now = getZonedParts();
+    year = now.year;
+    month = now.month;
   }
   const out = [];
   for (let i = 1; i <= 3; i++) {
@@ -180,8 +181,8 @@ export function buildMonthlyCostSeries(tunnel = {}, vallox = {}, maxMonths = 12)
     endIdx = Math.max(...recordedIndices);
     currentMonth = formatYearMonthFromIndex(endIdx);
   } else {
-    const now = new Date();
-    endIdx = ymIndex(now.getFullYear(), now.getMonth() + 1);
+    const now = getZonedParts();
+    endIdx = ymIndex(now.year, now.month);
     currentMonth = formatYearMonthFromIndex(endIdx);
   }
 

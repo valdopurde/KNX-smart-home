@@ -15,6 +15,7 @@ import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -590,6 +591,8 @@ class WebServerIntegrationTest {
                     assertTrue(Json.asInt(sseServer.get("uptimeSeconds")) > 0, "Demo server info must include uptimeSeconds");
                     assertTrue(Json.asInt(sseServer.get("freeMemoryMb")) > 0, "Demo server info must include freeMemoryMb");
                     assertTrue(Json.asInt(sseServer.get("totalMemoryMb")) > 0, "Demo server info must include totalMemoryMb");
+                    assertEquals(ZoneId.systemDefault().getId(), sseServer.get("timeZone"),
+                            "Initial SSE state must expose server.timeZone");
                     Map<String, Object> sseConns = Json.asObject(sseInitial.get("connections"));
                     Map<String, Object> shelly = Json.asObject(sseConns.get("shelly"));
                     assertNotNull(shelly, "Connections must include shelly smart plug info");

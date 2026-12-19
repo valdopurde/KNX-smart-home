@@ -1,4 +1,5 @@
 import { ALL_DAYS, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor, timerRunsOnDay } from "../core/dom.js";
+import { getZonedParts } from "../core/time.js";
 
 export const COOLING_MIN_MINUTES = 1;
 export const COOLING_MAX_MINUTES = 59;
@@ -80,15 +81,16 @@ function formatHourMinute(hour, minute) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-export function findNextTimerInGroup(timers, now = new Date()) {
+export function findNextTimerInGroup(timers, now = new Date(), timeZone) {
   if (!Array.isArray(timers) || !timers.length) return null;
   const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-  const todayKey = JS_DAY_TO_KEY[safeNow.getDay()];
+  const parts = getZonedParts(safeNow, timeZone);
+  const todayKey = JS_DAY_TO_KEY[parts.dayOfWeek];
   const todayAllIdx = ALL_DAYS.indexOf(todayKey);
   if (todayAllIdx < 0) return null;
 
-  const nowMinutes = safeNow.getHours() * 60 + safeNow.getMinutes();
-  const nowFormatted = formatHourMinute(safeNow.getHours(), safeNow.getMinutes());
+  const nowMinutes = parts.hour * 60 + parts.minute;
+  const nowFormatted = formatHourMinute(parts.hour, parts.minute);
 
   for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
     const dayKey = ALL_DAYS[(todayAllIdx + dayOffset) % 7];

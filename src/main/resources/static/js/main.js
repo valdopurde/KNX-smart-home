@@ -2,6 +2,7 @@ import { apiPost } from "./core/api.js";
 import { $, initThemeAndTabs, setPill, toast } from "./core/dom.js";
 import { initMechTitles } from "./core/mech-font.js";
 import { createSseLifecycle } from "./core/sse-lifecycle.js";
+import { setApartmentTimeZone } from "./core/time.js";
 import { initFloatingTooltips } from "./core/tooltips.js";
 import { initTouchScrollGuard } from "./core/touch-guard.js";
 import { initUiUpdateModal } from "./core/ui-update.js";
@@ -86,6 +87,9 @@ function renderState(nextState) {
   const co2 = mergedState.connections?.co2 || {};
   const server = mergedState.server || {};
 
+  if (server.timeZone) {
+    setApartmentTimeZone(server.timeZone);
+  }
   uiUpdate.checkServerUiHash(server.uiHash);
   $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
   updateConnectionBadges();
