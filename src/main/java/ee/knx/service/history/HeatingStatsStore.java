@@ -28,7 +28,7 @@ public final class HeatingStatsStore implements FlushableStore {
     private final NavigableMap<String, Integer> valloxHeatingWattMinutesByMonth = new TreeMap<>();
     private boolean dirty = false;
     private long revision = 0L;
-    private boolean hydrated = false;
+    private volatile boolean hydrated = false;
 
     public HeatingStatsStore(Path file, boolean enabled) {
         this.file = file;

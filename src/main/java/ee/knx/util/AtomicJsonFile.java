@@ -56,6 +56,12 @@ public final class AtomicJsonFile {
         }
     }
 
+    public record ListFilesResult(ReadStatus status, List<Path> files) {
+        public boolean isReadable() {
+            return status != ReadStatus.IO_ERROR;
+        }
+    }
+
     private AtomicJsonFile() {}
 
     /**
@@ -161,11 +167,16 @@ public final class AtomicJsonFile {
     }
 
     /**
-     * Lists direct regular files (excluding directories and symlinks) in {@code dir}.
+     * Lists direct regular files (excluding directories and symlinks) in {@code dir},
+     * distinguishing missing directories from I/O errors.
      */
-    public static List<Path> listRegularFiles(Path dir, String label) {
-        if (dir == null || !Files.isDirectory(dir)) {
-            return List.of();
+    public static ListFilesResult listRegularFilesChecked(Path dir, String label) {
+        if (dir == null || !Files.exists(dir)) {
+            return new ListFilesResult(ReadStatus.MISSING_OR_EMPTY, List.of());
+        }
+        if (!Files.isDirectory(dir)) {
+            LOG.log(Level.WARNING, "Could not list " + label + " directory " + dir + ": Not a directory");
+            return new ListFilesResult(ReadStatus.IO_ERROR, List.of());
         }
         List<Path> files = new ArrayList<>();
         try (Stream<Path> stream = Files.list(dir)) {
@@ -176,9 +187,16 @@ public final class AtomicJsonFile {
             });
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not list " + label + " directory " + dir + ": " + ex.getMessage());
-            return List.of();
+            return new ListFilesResult(ReadStatus.IO_ERROR, List.of());
         }
-        return files;
+        return new ListFilesResult(ReadStatus.OK, List.copyOf(files));
+    }
+
+    /**
+     * Lists direct regular files (excluding directories and symlinks) in {@code dir}.
+     */
+    public static List<Path> listRegularFiles(Path dir, String label) {
+        return listRegularFilesChecked(dir, label).files();
     }
 
     public static void write(Path target, String json) throws IOException {

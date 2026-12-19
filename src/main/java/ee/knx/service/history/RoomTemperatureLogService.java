@@ -122,6 +122,14 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
+    private record DailyFileListing(boolean readable, List<DailyFileEntry> entries) {}
+
+    private record HydrationResult(boolean directoryReadable, Set<Path> unreadableFiles) {
+        boolean allReadable() {
+            return directoryReadable && unreadableFiles.isEmpty();
+        }
+    }
+
     private final Path dailyDir;
     private final String dailyPrefix;
     private final Pattern dailyFilePattern;
@@ -130,7 +138,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
     private final NavigableMap<Long, StoredSample> samples = new TreeMap<>();
     private final Set<Path> filesNeedingLeadingNewline = new HashSet<>();
     private boolean hasUnpersistedBuckets = false;
-    private boolean diskHydrated = false;
+    private volatile boolean diskHydrated = false;
     private long revision = 0L;
     private long fullReloadRevision = 0L;
     private long flushTokenSeq = 0L;
@@ -221,9 +229,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
         hydrateFromDisk(now, false);
     }
 
-    private void hydrateFromDisk(Instant now, boolean mergeExisting) {
+    private HydrationResult hydrateFromDisk(Instant now, boolean mergeExisting) {
         if (!diskEnabled) {
-            return;
+            return new HydrationResult(true, Set.of());
         }
         long cutoff = cutoffEpochSec(now);
         long maxAllowed = alignToBucket(now.getEpochSecond()) + MAX_FUTURE_SKEW_SECONDS;
@@ -233,13 +241,19 @@ public final class RoomTemperatureLogService implements FlushableStore {
         LocalDate minLoadDate = utcDateOfBucket(cutoff);
         LocalDate maxLoadDate = utcDateOfBucket(maxAllowed);
         Set<Path> tornFiles = new HashSet<>();
+        Set<Path> unreadableFiles = new HashSet<>();
         int dailyFilesLoaded = 0;
-        for (DailyFileEntry entry : listDailyFiles()) {
-            if (entry.date().isBefore(minLoadDate) || entry.date().isAfter(maxLoadDate)) {
-                continue;
-            }
-            if (readDailyFile(entry.path(), cutoff, maxAllowed, loaded, tornFiles)) {
-                dailyFilesLoaded++;
+        DailyFileListing listing = listDailyFiles();
+        if (listing.readable()) {
+            for (DailyFileEntry entry : listing.entries()) {
+                if (entry.date().isBefore(minLoadDate) || entry.date().isAfter(maxLoadDate)) {
+                    continue;
+                }
+                if (readDailyFile(entry.path(), cutoff, maxAllowed, loaded, tornFiles)) {
+                    dailyFilesLoaded++;
+                } else {
+                    unreadableFiles.add(entry.path().toAbsolutePath().normalize());
+                }
             }
         }
 
@@ -247,34 +261,54 @@ public final class RoomTemperatureLogService implements FlushableStore {
             loaded.pollFirstEntry();
         }
         synchronized (dataLock) {
-            revision++;
             filesNeedingLeadingNewline.addAll(tornFiles);
             if (!mergeExisting) {
-                samples.clear();
-                for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
-                    samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision, revision));
+                if (listing.readable()) {
+                    revision++;
+                    samples.clear();
+                    for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
+                        samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision, revision));
+                    }
+                    hasUnpersistedBuckets = false;
+                    fullReloadRevision = revision;
+                    cachedRecentSamples = null;
                 }
-                hasUnpersistedBuckets = false;
-            } else {
+            } else if (!loaded.isEmpty()) {
+                long nextRev = revision + 1;
+                boolean anyChanged = false;
                 for (Map.Entry<Long, TempSample> entry : loaded.entrySet()) {
                     StoredSample inMem = samples.get(entry.getKey());
                     if (inMem == null) {
-                        samples.put(entry.getKey(), new StoredSample(entry.getValue(), revision, revision));
+                        samples.put(entry.getKey(), new StoredSample(entry.getValue(), nextRev, nextRev));
+                        anyChanged = true;
                     } else {
-                        samples.put(entry.getKey(), new StoredSample(
-                                mergeBucket(entry.getValue(), inMem.sample()), revision, inMem.persistedRev()));
+                        TempSample merged = mergeBucket(entry.getValue(), inMem.sample());
+                        if (!merged.equals(inMem.sample())) {
+                            long nextPersistedRev = inMem.isUnpersisted() ? inMem.persistedRev() : nextRev;
+                            samples.put(entry.getKey(), new StoredSample(merged, nextRev, nextPersistedRev));
+                            anyChanged = true;
+                        }
                     }
+                }
+                if (anyChanged) {
+                    revision = nextRev;
+                    fullReloadRevision = revision;
+                    cachedRecentSamples = null;
                 }
                 hasUnpersistedBuckets = hasAnyUnpersistedLocked();
             }
-            fullReloadRevision = revision;
-            cachedRecentSamples = null;
         }
-        diskHydrated = true;
+        HydrationResult result = new HydrationResult(
+                listing.readable(),
+                unreadableFiles.isEmpty() ? Set.of() : Set.copyOf(unreadableFiles));
+        if (result.allReadable()) {
+            diskHydrated = true;
+        }
         if (!loaded.isEmpty()) {
             LOG.info("Restored " + loaded.size() + " room temperature log sample(s) from "
                     + dailyFilesLoaded + " daily file(s) in " + dailyDir);
         }
+        return result;
     }
 
     private boolean readDailyFile(
@@ -328,20 +362,24 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return sample.hasAnyReading() ? sample : null;
     }
 
-    private List<DailyFileEntry> listDailyFiles() {
-        List<Path> regularFiles = AtomicJsonFile.listRegularFiles(dailyDir, "room temperature log");
-        if (regularFiles.isEmpty()) {
-            return List.of();
+    private DailyFileListing listDailyFiles() {
+        AtomicJsonFile.ListFilesResult listing =
+                AtomicJsonFile.listRegularFilesChecked(dailyDir, "room temperature log");
+        if (!listing.isReadable()) {
+            return new DailyFileListing(false, List.of());
+        }
+        if (listing.files().isEmpty()) {
+            return new DailyFileListing(true, List.of());
         }
         List<DailyFileEntry> entries = new ArrayList<>();
-        for (Path path : regularFiles) {
+        for (Path path : listing.files()) {
             LocalDate date = matchDailyFileDate(path);
             if (date != null) {
                 entries.add(new DailyFileEntry(date, path));
             }
         }
         entries.sort(Comparator.comparing(DailyFileEntry::date));
-        return entries;
+        return new DailyFileListing(true, entries);
     }
 
     private LocalDate matchDailyFileDate(Path path) {
@@ -543,9 +581,14 @@ public final class RoomTemperatureLogService implements FlushableStore {
                 referenceEpochSec = samples.isEmpty() ? Instant.now().getEpochSecond() : samples.lastKey();
             }
         }
+        HydrationResult hydration = null;
         if (!diskHydrated) {
-            hydrateFromDisk(Instant.ofEpochSecond(referenceEpochSec), true);
+            hydration = hydrateFromDisk(Instant.ofEpochSecond(referenceEpochSec), true);
+            if (!hydration.directoryReadable()) {
+                return null;
+            }
         }
+        Set<Path> unreadableFiles = hydration != null ? hydration.unreadableFiles() : Set.of();
 
         LocalDate cutoffDate = retentionCutoffDate(referenceEpochSec);
         long cutoffEpochDay = cutoffDate.toEpochDay();
@@ -568,7 +611,11 @@ public final class RoomTemperatureLogService implements FlushableStore {
                     // written strictly once.
                     continue;
                 }
-                byDate.computeIfAbsent(utcDateOfBucket(bucket), ignored -> new ArrayList<>())
+                LocalDate bucketDate = utcDateOfBucket(bucket);
+                if (!unreadableFiles.isEmpty() && unreadableFiles.contains(dailyFile(bucketDate))) {
+                    continue;
+                }
+                byDate.computeIfAbsent(bucketDate, ignored -> new ArrayList<>())
                         .add(stored.sample());
                 flushedRevs.put(bucket, stored.rev());
             }
@@ -605,19 +652,27 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
 
         List<Path> filesToDelete = List.of();
+        boolean cleanupListingReadable = true;
         if (runCleanup) {
-            List<Path> expired = new ArrayList<>();
-            for (DailyFileEntry entry : listDailyFiles()) {
-                if (entry.date().isBefore(cutoffDate) && !writtenFiles.contains(entry.path())) {
-                    expired.add(entry.path());
+            DailyFileListing cleanupListing = listDailyFiles();
+            cleanupListingReadable = cleanupListing.readable();
+            if (cleanupListingReadable) {
+                List<Path> expired = new ArrayList<>();
+                for (DailyFileEntry entry : cleanupListing.entries()) {
+                    if (entry.date().isBefore(cutoffDate) && !writtenFiles.contains(entry.path())) {
+                        expired.add(entry.path());
+                    }
                 }
+                filesToDelete = expired;
             }
-            filesToDelete = expired;
         }
 
         synchronized (dataLock) {
             if (!healedFiles.isEmpty()) {
                 pendingNewlineHealedFiles = healedFiles;
+            }
+            if (!cleanupListingReadable) {
+                pendingCleanupDay = Long.MIN_VALUE;
             }
             if (ops.isEmpty() && filesToDelete.isEmpty()) {
                 if (pendingCleanupDay != Long.MIN_VALUE) {

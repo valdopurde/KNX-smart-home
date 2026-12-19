@@ -12,10 +12,12 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.ApartmentController;
 import ee.knx.service.PeriodicDiskFlusher;
 import ee.knx.web.SseHub;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -820,6 +822,83 @@ class RoomTemperatureLogServiceTest {
             assertEquals(2, reader.size(), "Appended line after torn EOF must parse cleanly on next restart");
             assertEquals(21.8, Json.asDouble(reader.recentMaps(now).get(1).get("elutuba")), 0.01);
         } finally {
+            try (var stream = Files.list(dir)) {
+                for (Path p : stream.toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    void retriesHydrationAfterTransientIoErrorAndHealsTornFileBeforeAppending() throws Exception {
+        Path dir = Files.createTempDirectory("temp-log-io-retry-");
+        Path baseFile = dir.resolve("knx-temp-log.jsonl");
+        Path dailyFile = RoomTemperatureLogService.dailyFileFor(baseFile, LocalDate.of(2026, 12, 14));
+        try {
+            long priorTs = Instant.parse("2026-12-14T09:00:00Z").getEpochSecond();
+            long newTs = Instant.parse("2026-12-14T09:10:00Z").getEpochSecond();
+            String tornInitialContent = "{\"ts\":" + priorTs + ",\"elutuba\":21.5}\n{\"ts\":1797239400,\"elutu";
+            Files.writeString(dailyFile, tornInitialContent);
+
+            // Simulate transient IO_ERROR on the torn daily file during startup
+            Files.setPosixFilePermissions(dailyFile, PosixFilePermissions.fromString("---------"));
+            Assumptions.assumeFalse(Files.isReadable(dailyFile), "Test requires non-root POSIX permissions");
+
+            Instant now = Instant.parse("2026-12-14T09:15:00Z");
+            RoomTemperatureLogService svc = new RoomTemperatureLogService(baseFile, true);
+            svc.loadFromDisk(now);
+            assertEquals(0, svc.size());
+
+            // Recording a new bucket and flushing while the file is still unreadable must defer without corrupting
+            svc.recordSample(Instant.ofEpochSecond(newTs), 24.4, 21.8, 20.2);
+            assertTrue(svc.isDirty());
+            PeriodicDiskFlusher flusher = new PeriodicDiskFlusher();
+            flusher.flushStore("roomTempLog", svc);
+            assertTrue(svc.isDirty(), "Unreadable daily file must defer flush until hydration succeeds");
+
+            // Restore read/write permissions: next flush must retry hydration, merge prior sample,
+            // heal the missing trailing newline, and append the new bucket cleanly
+            Files.setPosixFilePermissions(dailyFile, PosixFilePermissions.fromString("rw-r--r--"));
+            assertEquals(tornInitialContent, Files.readString(dailyFile),
+                    "Torn file must not have been appended while unreadable");
+
+            flusher.flushStore("roomTempLog", svc);
+            assertFalse(svc.isDirty());
+            assertEquals(2, svc.size(), "Retry hydration must restore prior disk sample alongside in-memory sample");
+
+            RoomTemperatureLogService reader = new RoomTemperatureLogService(baseFile, true);
+            reader.loadFromDisk(now);
+            assertEquals(2, reader.size(), "Healed NDJSON file must parse both prior and newly appended samples");
+            assertEquals(21.5, Json.asDouble(reader.recentMaps(now).get(0).get("elutuba")), 0.01);
+            assertEquals(21.8, Json.asDouble(reader.recentMaps(now).get(1).get("elutuba")), 0.01);
+
+            // Also verify transient unreadable directory during startup retries cleanly once readable
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"));
+            RoomTemperatureLogService dirRetrySvc = new RoomTemperatureLogService(baseFile, true);
+            dirRetrySvc.loadFromDisk(now);
+            assertEquals(0, dirRetrySvc.size());
+            long thirdTs = Instant.parse("2026-12-14T09:20:00Z").getEpochSecond();
+            dirRetrySvc.recordSample(Instant.ofEpochSecond(thirdTs), 24.5, 21.9, 20.3);
+            flusher.flushStore("roomTempLog", dirRetrySvc);
+            assertTrue(dirRetrySvc.isDirty(), "Unreadable directory must defer flush");
+
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+            flusher.flushStore("roomTempLog", dirRetrySvc);
+            assertFalse(dirRetrySvc.isDirty());
+            assertEquals(3, dirRetrySvc.size(), "Directory recovery must hydrate all prior samples");
+        } finally {
+            try {
+                Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+            } catch (Exception ignored) {
+            }
+            try {
+                if (Files.exists(dailyFile)) {
+                    Files.setPosixFilePermissions(dailyFile, PosixFilePermissions.fromString("rw-r--r--"));
+                }
+            } catch (Exception ignored) {
+            }
             try (var stream = Files.list(dir)) {
                 for (Path p : stream.toList()) {
                     Files.deleteIfExists(p);
