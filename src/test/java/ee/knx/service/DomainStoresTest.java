@@ -195,7 +195,7 @@ class DomainStoresTest {
         assertFalse(reader.loadFireplaceAutoEnabled());
 
         reader.saveFireplaceAutoEnabled(true);
-        assertFalse(Files.readString(settingsFile).contains("\"fireplaceAutoEnabled\":false"));
+        assertTrue(Files.readString(settingsFile).contains("\"fireplaceAutoEnabled\":true"));
 
         SettingsStore reader2 = new SettingsStore(settingsFile, true);
         assertTrue(reader2.loadCo2AutoEnabled());

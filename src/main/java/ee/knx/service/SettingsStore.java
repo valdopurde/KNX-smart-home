@@ -228,9 +228,7 @@ public final class SettingsStore {
         if (co2AutoEnabled) {
             root.put("co2AutoEnabled", true);
         }
-        if (!fireplaceAutoEnabled) {
-            root.put("fireplaceAutoEnabled", false);
-        }
+        root.put("fireplaceAutoEnabled", fireplaceAutoEnabled);
         if (vacationMode != null && !vacationMode.isEmptyDefault()) {
             Map<String, Object> vm = new LinkedHashMap<>();
             vm.put("enabled", vacationMode.enabled());
