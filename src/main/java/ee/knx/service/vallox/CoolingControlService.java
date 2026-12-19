@@ -91,6 +91,9 @@ final class CoolingControlService {
                             "%s: Extend Cooling +%dmin (%dmin -> %dmin)",
                             sourceLabel, addedMinutes, prevMinutes, targetMinutes));
             gateway.recordReadEvent(updated);
+            if (ValloxEvaluator.anyRoomHeating(states)) {
+                stopCoolingIfHeatingLocked("a room entered heating mode during cooling extend");
+            }
             return true;
         });
         if (extended) {
@@ -115,7 +118,10 @@ final class CoolingControlService {
                 gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
                 return new ValloxService.TimerTriggerOutcome(false, msg);
             }
-            executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
+            boolean keptRunning = executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
+            if (!keptRunning) {
+                return new ValloxService.TimerTriggerOutcome(false, "Stopped: a room entered heating mode");
+            }
             return new ValloxService.TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
         });
         if (notifyOnChange && outcome.started()) {
@@ -125,41 +131,43 @@ final class CoolingControlService {
     }
 
     boolean enforceSafetyStopIfHeating() {
-        if (!gateway.isCoolingRunning() || !ValloxEvaluator.anyRoomHeating(states)) {
+        if (!ValloxEvaluator.anyRoomHeating(states)) {
             return false;
         }
         return stopCoolingAndRestorePreviousProfile("a room entered heating mode");
     }
 
     boolean stopCoolingAndRestorePreviousProfile(String reason) {
-        boolean stopped = gateway.inLockUnchecked(() -> {
-            ValloxProtocol.ValloxData data = gateway.latestData();
-            if (!gateway.client().isConnected() || data == null || data.extraTimerMinutes() <= 0
-                    || !ValloxEvaluator.anyRoomHeating(states)) {
-                return false;
-            }
-            boolean restoreHome = gateway.resolvePreviousProfileHome(data);
-            int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
-            String profileName = restoreHome ? "Home" : "Away";
-            Map<Integer, Integer> writes = new LinkedHashMap<>();
-            writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
-            writes.put(ValloxProtocol.A_CYC_STATE, targetState);
-            try {
-                LOG.info("Stopping Vallox Cooling (" + reason + "), restoring profile=" + profileName);
-                gateway.writeAndRefreshLocked(writes, "Safety stop (" + reason + ") -> " + profileName);
-                return true;
-            } catch (IOException ex) {
-                LOG.log(Level.WARNING, "Failed stopping Vallox extra timer: " + ex.getMessage());
-                return false;
-            }
-        });
+        boolean stopped = gateway.inLockUnchecked(() -> stopCoolingIfHeatingLocked(reason));
         if (stopped) {
             onStateChanged.run();
         }
         return stopped;
     }
 
-    private void executeStartCoolingLocked(int durationMinutes, String sourceLabel) throws IOException {
+    private boolean stopCoolingIfHeatingLocked(String reason) {
+        ValloxProtocol.ValloxData data = gateway.latestData();
+        if (!gateway.client().isConnected() || data == null || data.extraTimerMinutes() <= 0
+                || !ValloxEvaluator.anyRoomHeating(states)) {
+            return false;
+        }
+        boolean restoreHome = gateway.resolvePreviousProfileHome(data);
+        int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+        String profileName = restoreHome ? "Home" : "Away";
+        Map<Integer, Integer> writes = new LinkedHashMap<>();
+        writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
+        writes.put(ValloxProtocol.A_CYC_STATE, targetState);
+        try {
+            LOG.info("Stopping Vallox Cooling (" + reason + "), restoring profile=" + profileName);
+            gateway.writeAndRefreshLocked(writes, "Safety stop (" + reason + ") -> " + profileName);
+            return true;
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Failed stopping Vallox extra timer: " + ex.getMessage());
+            return false;
+        }
+    }
+
+    private boolean executeStartCoolingLocked(int durationMinutes, String sourceLabel) throws IOException {
         ValloxProtocol.ValloxData data = gateway.latestData();
         gateway.capturePreviousProfileIfIdleLocked(data);
 
@@ -174,6 +182,11 @@ final class CoolingControlService {
                         updated.extraSupplyFanPct(),
                         updated.extraExtractFanPct()));
         gateway.recordReadEvent(updated);
+        if (ValloxEvaluator.anyRoomHeating(states)) {
+            stopCoolingIfHeatingLocked("a room entered heating mode during cooling start");
+            return false;
+        }
+        return true;
     }
 
     private static void validateDuration(int durationMinutes) {

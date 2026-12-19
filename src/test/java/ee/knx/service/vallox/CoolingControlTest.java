@@ -10,14 +10,20 @@ import ee.knx.knx.PhysicalAddress;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.ApartmentController;
 import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -340,6 +346,148 @@ class CoolingControlTest {
         } finally {
             Files.deleteIfExists(stateFile);
             Files.deleteIfExists(stateFile.resolveSibling(stateFile.getFileName() + ".tmp"));
+        }
+    }
+
+    @Test
+    void enforcesSafetyStopWhenHeatingStartsMidCoolingActivationOrExternalPoll() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        delegate.setBaseProfileHome(false); // Previous profile is Away
+
+        AtomicReference<CountDownLatch> writeEnteredRef = new AtomicReference<>();
+        AtomicReference<CountDownLatch> releaseWriteRef = new AtomicReference<>();
+        AtomicReference<CountDownLatch> readEnteredRef = new AtomicReference<>();
+        AtomicReference<CountDownLatch> releaseReadRef = new AtomicReference<>();
+
+        ValloxClient gatedVallox = new ValloxClient() {
+            @Override public String host() { return delegate.host(); }
+            @Override public int port() { return delegate.port(); }
+            @Override public boolean isConnected() { return delegate.isConnected(); }
+            @Override public String lastError() { return delegate.lastError(); }
+
+            @Override
+            public ValloxProtocol.ValloxData readTables() throws IOException {
+                CountDownLatch entered = readEnteredRef.getAndSet(null);
+                CountDownLatch release = releaseReadRef.get();
+                if (entered != null) {
+                    entered.countDown();
+                    if (release != null) {
+                        try {
+                            release.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+                return delegate.readTables();
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                delegate.writeRegisters(registerValues);
+                CountDownLatch entered = writeEnteredRef.getAndSet(null);
+                CountDownLatch release = releaseWriteRef.get();
+                if (entered != null) {
+                    entered.countDown();
+                    if (release != null) {
+                        try {
+                            release.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+
+        try (ValloxService svc = new ValloxService(gatedVallox, states, Map.of(), () -> {})) {
+            svc.pollQuietly();
+            ValloxTestSupport.setAllRoomsEligibleForCooling(states);
+
+            // Case 1: Heating turns ON mid-startCooling() write while cached extraTimerMinutes is still 0
+            CountDownLatch writeEntered = new CountDownLatch(1);
+            CountDownLatch releaseWrite = new CountDownLatch(1);
+            writeEnteredRef.set(writeEntered);
+            releaseWriteRef.set(releaseWrite);
+
+            AtomicReference<Throwable> startErr = new AtomicReference<>();
+            Thread startThread = new Thread(() -> {
+                try {
+                    svc.startCooling();
+                } catch (Throwable t) {
+                    startErr.set(t);
+                }
+            }, "test-cooling-start");
+            startThread.start();
+            assertTrue(writeEntered.await(3, TimeUnit.SECONDS), "startCooling should hold gateway.lock during write");
+            assertFalse(svc.isCoolingActive(), "Cached extraTimerMinutes is still 0 mid-write");
+
+            // Room heating activates while startCooling holds gateway.lock
+            states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+            AtomicBoolean safetyFinished = new AtomicBoolean(false);
+            Thread safetyThread = new Thread(() -> {
+                svc.enforceSafetyStopIfHeating();
+                safetyFinished.set(true);
+            }, "test-safety-stop");
+            safetyThread.start();
+
+            long waitDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (safetyThread.getState() != Thread.State.WAITING && waitDeadlineNs - System.nanoTime() > 0L) {
+                Thread.sleep(5L);
+            }
+            assertEquals(Thread.State.WAITING, safetyThread.getState(),
+                    "enforceSafetyStopIfHeating must wait on gateway.lock rather than fast-exiting on stale 0");
+
+            releaseWrite.countDown();
+            startThread.join(3000L);
+            safetyThread.join(3000L);
+
+            assertNull(startErr.get(), "startCooling threw unexpected error: " + startErr.get());
+            assertTrue(safetyFinished.get());
+            assertEquals(0, delegate.readTables().extraTimerMinutes(),
+                    "Cooling must be stopped when heating activates mid-start");
+            assertEquals(ValloxProtocol.STATE_AWAY, delegate.readTables().state(),
+                    "Original Away profile must be restored");
+            assertEquals(ValloxService.STATE_DISABLED, svc.evaluateCooling().state());
+
+            // Case 2: Heating turns ON mid-pollQuietly() that discovers externally activated Cooling
+            states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(false, "1.1.12", "KNX_BUS");
+            delegate.writeRegisters(Map.of(ValloxProtocol.A_CYC_EXTRA_TIMER, 20));
+            assertFalse(svc.isCoolingActive(), "Cached latestData still shows Cooling inactive before poll");
+
+            CountDownLatch readEntered = new CountDownLatch(1);
+            CountDownLatch releaseRead = new CountDownLatch(1);
+            readEnteredRef.set(readEntered);
+            releaseReadRef.set(releaseRead);
+
+            Thread pollThread = new Thread(svc::pollQuietly, "test-vallox-poll");
+            pollThread.start();
+            assertTrue(readEntered.await(3, TimeUnit.SECONDS));
+
+            states.get(GroupAddressRegistry.GA_ELUTUBA_HEATING).update(true, "1.1.12", "KNX_BUS");
+            Thread safetyThread2 = new Thread(svc::enforceSafetyStopIfHeating, "test-safety-stop-2");
+            safetyThread2.start();
+
+            waitDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (safetyThread2.getState() != Thread.State.WAITING && waitDeadlineNs - System.nanoTime() > 0L) {
+                Thread.sleep(5L);
+            }
+            assertEquals(Thread.State.WAITING, safetyThread2.getState(),
+                    "enforceSafetyStopIfHeating must block on gateway.lock while poll is in flight");
+
+            releaseRead.countDown();
+            pollThread.join(3000L);
+            safetyThread2.join(3000L);
+
+            assertEquals(0, delegate.readTables().extraTimerMinutes(),
+                    "Externally started Cooling must be stopped once poll + safety stop finish");
+            assertEquals(ValloxProtocol.STATE_AWAY, delegate.readTables().state());
         }
     }
 }
