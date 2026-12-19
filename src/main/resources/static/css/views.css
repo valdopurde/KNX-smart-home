@@ -164,11 +164,6 @@
   margin-bottom: 8px;
 }
 
-.settings-control-live {
-  font-size: 0.74rem;
-  color: var(--text-muted);
-}
-
 .settings-control-row {
   display: flex;
   align-items: center;
@@ -197,6 +192,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
 }
 
 .settings-actions .action-btn:disabled,

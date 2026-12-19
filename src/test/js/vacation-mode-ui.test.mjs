@@ -103,7 +103,7 @@ let currentState = {
 };
 let callbackPayload = null;
 
-const { initSettings, renderSettings, validateVacationDraft } =
+const { initSettings, renderSettings, validateVacationDraft, refreshPastVacationDraftDates, parseLocalDateTimeInput } =
   await import("../../main/resources/static/js/views/settings.js");
 const { formatVacationBanner, renderApartment } =
   await import("../../main/resources/static/js/dashboard/ventilation.js");
@@ -344,5 +344,133 @@ describe("Vacation Mode Settings UI & Home banner", () => {
       startInput.value = "";
       startInput.min = "";
     }
+  });
+
+  it("refreshes only past previous dates to now+5min / start+1h without triggering errors", () => {
+    const now = new Date(2026, 11, 20, 10, 0, 30, 0);
+
+    // Empty previous dates stay empty
+    assert.deepEqual(
+      refreshPastVacationDraftDates({ draftStart: "", draftEnd: "", now }),
+      { draftStart: "", draftEnd: "" }
+    );
+
+    // Both dates in the past -> start = now + 5m, end = start + 1h
+    const bothPast = refreshPastVacationDraftDates({
+      draftStart: "2026-12-10T09:00",
+      draftEnd: "2026-12-15T18:00",
+      now
+    });
+    assert.deepEqual(bothPast, {
+      draftStart: "2026-12-20T10:05",
+      draftEnd: "2026-12-20T11:05"
+    });
+    const checkBothPast = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: bothPast.draftStart,
+      draftEnd: bothPast.draftEnd,
+      live: { enabled: false, startAt: "2026-12-10T09:00", endAt: "2026-12-15T18:00" },
+      now
+    });
+    assert.equal(checkBothPast.isError, false);
+    assert.equal(checkBothPast.canSave, true);
+
+    // Start in the past, end far in the future -> only start bumps to now + 5m
+    assert.deepEqual(
+      refreshPastVacationDraftDates({
+        draftStart: "2026-12-19T09:00",
+        draftEnd: "2026-12-27T18:00",
+        now
+      }),
+      {
+        draftStart: "2026-12-20T10:05",
+        draftEnd: "2026-12-27T18:00"
+      }
+    );
+
+    // Start in the past, end barely in the future (<= now + 5m) -> end also bumps to start + 1h
+    assert.deepEqual(
+      refreshPastVacationDraftDates({
+        draftStart: "2026-12-20T09:00",
+        draftEnd: "2026-12-20T10:03",
+        now
+      }),
+      {
+        draftStart: "2026-12-20T10:05",
+        draftEnd: "2026-12-20T11:05"
+      }
+    );
+
+    // Both dates already in the future -> preserved untouched
+    assert.deepEqual(
+      refreshPastVacationDraftDates({
+        draftStart: "2026-12-24T09:00",
+        draftEnd: "2026-12-28T18:00",
+        now
+      }),
+      {
+        draftStart: "2026-12-24T09:00",
+        draftEnd: "2026-12-28T18:00"
+      }
+    );
+  });
+
+  it("updates past previous dates on toggle ON in the UI and preserves already-future dates", async () => {
+    const toggle = byId.get("toggle-vacation-mode");
+    const startInput = byId.get("input-vacation-start");
+    const endInput = byId.get("input-vacation-end");
+    const saveBtn = byId.get("btn-vacation-save");
+    const hintEl = byId.get("vacation-hint");
+
+    // 1. Previous dates in the past
+    currentState.apartment.vacationMode = {
+      enabled: false,
+      startAt: "2020-01-01T09:00",
+      endAt: "2020-01-05T18:00",
+      startTriggered: false,
+      phase: "off"
+    };
+    renderSettings({}, {}, {}, currentState.apartment.vacationMode);
+    assert.equal(startInput.value, "2020-01-01T09:00");
+    assert.equal(endInput.value, "2020-01-05T18:00");
+
+    const beforeMs = Date.now();
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    const afterMs = Date.now();
+
+    assert.equal(fetchCalls.length, 0);
+    const startMs = parseLocalDateTimeInput(startInput.value);
+    const endMs = parseLocalDateTimeInput(endInput.value);
+    assert.ok(startMs > beforeMs, "Refreshed start should be in the future");
+    assert.ok(startMs <= afterMs + 5 * 60_000, "Refreshed start should be around now + 5 min");
+    assert.equal(endMs - startMs, 60 * 60_000, "Refreshed end should be 1 hour after start");
+    assert.equal(hintEl.classList.contains("vacation-hint-err"), false, "No validation error on toggle ON");
+    assert.equal(saveBtn.disabled, false, "Save should be enabled with refreshed dates");
+
+    // Toggling OFF before saving reverts to live stored dates without calling backend
+    toggle.checked = false;
+    await toggle.dispatch("change");
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(startInput.value, "2020-01-01T09:00");
+    assert.equal(endInput.value, "2020-01-05T18:00");
+
+    // 2. Previous dates still in the future -> preserved on toggle ON
+    currentState.apartment.vacationMode = {
+      enabled: false,
+      startAt: "2099-06-01T09:00",
+      endAt: "2099-06-10T18:00",
+      startTriggered: false,
+      phase: "off"
+    };
+    renderSettings({}, {}, {}, currentState.apartment.vacationMode);
+
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(startInput.value, "2099-06-01T09:00");
+    assert.equal(endInput.value, "2099-06-10T18:00");
+    assert.equal(hintEl.classList.contains("vacation-hint-err"), false);
+    assert.equal(saveBtn.disabled, false);
   });
 });

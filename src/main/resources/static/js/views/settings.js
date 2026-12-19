@@ -171,15 +171,6 @@ function formatFieldVal(field, val) {
   return field.decimals ? `${val.toFixed(field.decimals)} ${field.unit}` : `${Math.round(val)} ${field.unit}`;
 }
 
-function formatLiveFieldVal(field, vallox) {
-  const vals = getLiveNumericValues(field, vallox);
-  if (!vals.length) return "—";
-  if (vals.length === 2 && Math.round(vals[0]) !== Math.round(vals[1])) {
-    return `Ext ${Math.round(vals[0])}% / Sup ${Math.round(vals[1])}%`;
-  }
-  return formatFieldVal(field, vals[0]);
-}
-
 function fieldDiffersFromLive(field, draftVal, vallox) {
   if (typeof draftVal !== "number") return false;
   const vals = getLiveNumericValues(field, vallox);
@@ -211,7 +202,6 @@ function buildCards() {
       <div class="settings-control-box" data-field-box="${f.key}">
         <div class="settings-control-head">
           <span class="temp-label">${escapeHtml(f.label)}</span>
-          <span class="mono settings-control-live" data-live="${f.key}">Live: —</span>
         </div>
         <div class="settings-control-row">
           <button type="button" class="step-btn step-btn-sm" data-step="${f.key}" data-delta="-${f.step}"
@@ -236,7 +226,6 @@ function buildCards() {
         ${fieldsHtml}
       </div>
       <div class="settings-actions">
-        <span class="card-sub">Writes only changed registers.</span>
         <div class="settings-actions-btns">
           <button type="button" class="small-btn" data-reset="${def.id}" disabled>Reset</button>
           <button type="button" class="action-btn action-primary-sm" data-apply="${def.id}" disabled>Apply</button>
@@ -335,11 +324,9 @@ function updateModeCard(def, vallox) {
     const liveVal = getLiveCanonicalVal(f, vallox);
     const shown = typeof st.draft[f.key] === "number" ? st.draft[f.key] : liveVal;
 
-    const liveEl = card.querySelector(`[data-live="${f.key}"]`);
     const valEl = card.querySelector(`[data-val="${f.key}"]`);
     const slider = card.querySelector(`[data-slider="${f.key}"]`);
 
-    liveEl.textContent = `Live: ${formatLiveFieldVal(f, vallox)}`;
     valEl.textContent = formatFieldVal(f, shown);
     if (typeof shown === "number") {
       slider.value = String(shown);
@@ -443,6 +430,39 @@ export function parseLocalDateTimeInput(raw) {
   return d.getTime();
 }
 
+const VACATION_REFRESH_START_OFFSET_MIN = 5;
+const VACATION_REFRESH_END_DURATION_MIN = 60;
+
+export function refreshPastVacationDraftDates({ draftStart = "", draftEnd = "", now = new Date() } = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
+  let nextStart = draftStart || "";
+  let nextEnd = draftEnd || "";
+
+  let startMs = parseLocalDateTimeInput(nextStart);
+  let startUpdated = false;
+  if (nextStart && (Number.isNaN(startMs) || startMs <= nowMs)) {
+    const bumpedStart = new Date(nowMs + VACATION_REFRESH_START_OFFSET_MIN * 60_000);
+    nextStart = formatDateTimeInputMin(bumpedStart);
+    startMs = parseLocalDateTimeInput(nextStart);
+    startUpdated = true;
+  }
+
+  const endMs = parseLocalDateTimeInput(nextEnd);
+  const endIsPast = Boolean(nextEnd) && (Number.isNaN(endMs) || endMs <= nowMs);
+  const endNotAfterBumpedStart = startUpdated && Boolean(nextEnd) && !Number.isNaN(startMs) && endMs <= startMs;
+  if (endIsPast || endNotAfterBumpedStart) {
+    const baseMs = !Number.isNaN(startMs)
+      ? startMs
+      : parseLocalDateTimeInput(formatDateTimeInputMin(new Date(nowMs + VACATION_REFRESH_START_OFFSET_MIN * 60_000)));
+    const bumpedEnd = new Date(baseMs);
+    bumpedEnd.setMinutes(bumpedEnd.getMinutes() + VACATION_REFRESH_END_DURATION_MIN);
+    nextEnd = formatDateTimeInputMin(bumpedEnd);
+  }
+
+  return { draftStart: nextStart, draftEnd: nextEnd };
+}
+
 export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live = {}, now = new Date() }) {
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const liveEnabled = Boolean(live.enabled);
@@ -456,7 +476,7 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
       dirty: false,
       canSave: false,
       isError: false,
-      hint: "Turn ON to configure vacation dates."
+      hint: ""
     };
   }
 
@@ -681,6 +701,14 @@ function bindVacationModeCard() {
     if (nextChecked) {
       vacationState.draftEnabled = true;
       vacationState.editingDraft = true;
+      if (!live.enabled) {
+        const refreshed = refreshPastVacationDraftDates({
+          draftStart: vacationState.draftStart,
+          draftEnd: vacationState.draftEnd
+        });
+        vacationState.draftStart = refreshed.draftStart;
+        vacationState.draftEnd = refreshed.draftEnd;
+      }
       renderVacationModeCard(live);
       return;
     }
