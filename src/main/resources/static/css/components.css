@@ -697,6 +697,12 @@
   --sw-border: var(--fireplace-border);
 }
 
+.switch.switch-vacation {
+  --sw-col: var(--vacation);
+  --sw-soft: var(--vacation-soft);
+  --sw-border: var(--vacation-border);
+}
+
 /* Shared tables, KV lists & tooltip trigger */
 .table-wrap {
   overflow-x: auto;

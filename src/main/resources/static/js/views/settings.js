@@ -72,7 +72,18 @@ let getStateRef = () => null;
 let onAppliedRef = null;
 let onCo2AutoChangedRef = null;
 let onFireplaceAutoChangedRef = null;
+let onVacationModeChangedRef = null;
 const modeState = new Map();
+
+const vacationState = {
+  draftEnabled: false,
+  draftStart: "",
+  draftEnd: "",
+  editingDraft: false,
+  saving: false,
+  bound: false,
+  lastLiveKey: null
+};
 
 function createAutoToggleController({ toggleId, endpoint, label, onChanged, renderAfter }) {
   let saving = false;
@@ -401,12 +412,366 @@ function renderFireplaceAutoCard(fireplaceAuto = {}) {
   }
 }
 
-export function renderSettings(vallox = {}, co2Auto = {}, fireplaceAuto = {}) {
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function formatDateTimeInputMin(nowDate) {
+  const d = nowDate instanceof Date ? nowDate : new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function parseLocalDateTimeInput(raw) {
+  if (typeof raw !== "string") return NaN;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(raw.trim());
+  if (!m) return NaN;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const d = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (
+    d.getFullYear() !== year
+    || d.getMonth() !== month - 1
+    || d.getDate() !== day
+    || d.getHours() !== hour
+    || d.getMinutes() !== minute
+  ) {
+    return NaN;
+  }
+  return d.getTime();
+}
+
+export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live = {}, now = new Date() }) {
+  const nowMs = now instanceof Date ? now.getTime() : Number(now);
+  const liveEnabled = Boolean(live.enabled);
+  const liveActive = liveEnabled && (live.phase === "active" || Boolean(live.startTriggered));
+  const liveStart = live.startAt || "";
+  const liveEnd = live.endAt || "";
+
+  if (!draftEnabled) {
+    return {
+      valid: false,
+      dirty: false,
+      canSave: false,
+      isError: false,
+      hint: "Turn ON to configure vacation dates."
+    };
+  }
+
+  if (liveActive) {
+    const dirty = draftEnd !== liveEnd;
+    if (!dirty) {
+      return {
+        valid: true,
+        dirty: false,
+        canSave: false,
+        isError: false,
+        hint: "Active · Adjust end date/time and click Save to update."
+      };
+    }
+    const endMs = parseLocalDateTimeInput(draftEnd);
+    const startMs = parseLocalDateTimeInput(liveStart);
+    if (!draftEnd || Number.isNaN(endMs)) {
+      return {
+        valid: false,
+        dirty: true,
+        canSave: false,
+        isError: true,
+        hint: "Select a valid end date/time."
+      };
+    }
+    if (endMs <= nowMs) {
+      return {
+        valid: false,
+        dirty: true,
+        canSave: false,
+        isError: true,
+        hint: "End date/time must be in the future."
+      };
+    }
+    if (!Number.isNaN(startMs) && endMs <= startMs) {
+      return {
+        valid: false,
+        dirty: true,
+        canSave: false,
+        isError: true,
+        hint: "End date/time must be after start date/time."
+      };
+    }
+    return {
+      valid: true,
+      dirty: true,
+      canSave: true,
+      isError: false,
+      hint: "Click Save to update end date/time."
+    };
+  }
+
+  const dirty = !liveEnabled || draftStart !== liveStart || draftEnd !== liveEnd;
+  if (!dirty) {
+    return {
+      valid: true,
+      dirty: false,
+      canSave: false,
+      isError: false,
+      hint: "Scheduled · Edit dates and click Save to update."
+    };
+  }
+  if (!draftStart || !draftEnd) {
+    return {
+      valid: false,
+      dirty: true,
+      canSave: false,
+      isError: false,
+      hint: "Select both start and end date/time, then click Save."
+    };
+  }
+  const startMs = parseLocalDateTimeInput(draftStart);
+  const endMs = parseLocalDateTimeInput(draftEnd);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    return {
+      valid: false,
+      dirty: true,
+      canSave: false,
+      isError: true,
+      hint: "Enter valid start and end dates."
+    };
+  }
+  if (startMs <= nowMs) {
+    return {
+      valid: false,
+      dirty: true,
+      canSave: false,
+      isError: true,
+      hint: "Start date/time must be in the future."
+    };
+  }
+  if (endMs <= startMs) {
+    return {
+      valid: false,
+      dirty: true,
+      canSave: false,
+      isError: true,
+      hint: "End date/time must be after start date/time."
+    };
+  }
+  return {
+    valid: true,
+    dirty: true,
+    canSave: true,
+    isError: false,
+    hint: liveEnabled ? "Click Save to update vacation schedule." : "Click Save to activate Vacation Mode."
+  };
+}
+
+function getLiveVacationMode() {
+  return getStateRef()?.apartment?.vacationMode || {};
+}
+
+function vacationLiveKey(vm = {}) {
+  return `${Boolean(vm.enabled)}|${vm.startAt || ""}|${vm.endAt || ""}|${vm.phase || "off"}`;
+}
+
+function syncVacationFromLive(live = {}, force = false) {
+  const key = vacationLiveKey(live);
+  const liveChanged = vacationState.lastLiveKey !== key;
+  vacationState.lastLiveKey = key;
+
+  if (vacationState.saving && !force) {
+    return;
+  }
+  if (!force && vacationState.editingDraft && !liveChanged) {
+    return;
+  }
+  if (!force && vacationState.editingDraft && liveChanged && live.enabled && (live.phase === "active" || live.startTriggered)) {
+    vacationState.draftEnabled = true;
+    vacationState.draftStart = live.startAt || "";
+    return;
+  }
+
+  vacationState.draftEnabled = Boolean(live.enabled);
+  vacationState.draftStart = live.startAt || "";
+  vacationState.draftEnd = live.endAt || "";
+  vacationState.editingDraft = false;
+}
+
+function formatVacationDisplayTime(raw) {
+  return typeof raw === "string" && raw.trim() ? raw.trim().replace("T", " ") : "";
+}
+
+function renderVacationModeCard(live = {}, { syncInputs = true } = {}) {
+  const toggle = $("toggle-vacation-mode");
+  const startInput = $("input-vacation-start");
+  const endInput = $("input-vacation-end");
+  const saveBtn = $("btn-vacation-save");
+  const statusSub = $("vacation-status-sub");
+  const hintEl = $("vacation-hint");
+  if (!toggle && !startInput && !endInput && !saveBtn) return;
+
+  const liveEnabled = Boolean(live.enabled);
+  const liveActive = liveEnabled && (live.phase === "active" || Boolean(live.startTriggered));
+  const now = new Date();
+  const minVal = formatDateTimeInputMin(now);
+  const check = validateVacationDraft({
+    draftEnabled: vacationState.draftEnabled,
+    draftStart: vacationState.draftStart,
+    draftEnd: vacationState.draftEnd,
+    live,
+    now
+  });
+
+  if (toggle) {
+    toggle.checked = vacationState.draftEnabled;
+    toggle.disabled = vacationState.saving;
+  }
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  if (startInput) {
+    if (syncInputs && activeEl !== startInput && startInput.value !== vacationState.draftStart) {
+      startInput.value = vacationState.draftStart;
+    }
+    if (syncInputs && activeEl !== startInput && startInput.min !== minVal) {
+      startInput.min = minVal;
+    }
+    startInput.disabled = vacationState.saving || !vacationState.draftEnabled || liveActive;
+  }
+  if (endInput) {
+    if (syncInputs && activeEl !== endInput && endInput.value !== vacationState.draftEnd) {
+      endInput.value = vacationState.draftEnd;
+    }
+    if (syncInputs && activeEl !== endInput && endInput.min !== minVal) {
+      endInput.min = minVal;
+    }
+    endInput.disabled = vacationState.saving || !vacationState.draftEnabled;
+  }
+  if (saveBtn) {
+    saveBtn.disabled = vacationState.saving || !vacationState.draftEnabled || !check.canSave;
+    saveBtn.textContent = vacationState.saving ? "Saving…" : "Save";
+  }
+  if (statusSub) {
+    if (liveActive) {
+      statusSub.textContent = `Active · Ends ${formatVacationDisplayTime(live.endAt)}`;
+    } else if (liveEnabled && live.startAt && live.endAt) {
+      statusSub.textContent = `Scheduled · ${formatVacationDisplayTime(live.startAt)} → ${formatVacationDisplayTime(live.endAt)}`;
+    } else {
+      statusSub.textContent = "Sets Home rooms to Away and enables Auto CO₂ during the scheduled period";
+    }
+  }
+  if (hintEl) {
+    hintEl.textContent = check.hint;
+    hintEl.classList?.toggle("vacation-hint-err", Boolean(check.isError));
+  }
+}
+
+function bindVacationModeCard() {
+  if (vacationState.bound) return;
+  const toggle = $("toggle-vacation-mode");
+  const startInput = $("input-vacation-start");
+  const endInput = $("input-vacation-end");
+  const saveBtn = $("btn-vacation-save");
+  if (!toggle || !startInput || !endInput || !saveBtn) return;
+  vacationState.bound = true;
+
+  toggle.addEventListener("change", async () => {
+    if (vacationState.saving) return;
+    const live = getLiveVacationMode();
+    const nextChecked = Boolean(toggle.checked);
+
+    if (nextChecked) {
+      vacationState.draftEnabled = true;
+      vacationState.editingDraft = true;
+      renderVacationModeCard(live);
+      return;
+    }
+
+    if (!live.enabled) {
+      vacationState.draftEnabled = false;
+      vacationState.draftStart = live.startAt || "";
+      vacationState.draftEnd = live.endAt || "";
+      vacationState.editingDraft = false;
+      renderVacationModeCard(live);
+      return;
+    }
+
+    const wasActive = live.phase === "active" || Boolean(live.startTriggered);
+    vacationState.draftEnabled = false;
+    vacationState.saving = true;
+    renderVacationModeCard(live);
+    try {
+      const res = await apiPost("/api/apartment/vacation-mode", { enabled: false });
+      syncVacationFromLive(res, true);
+      onVacationModeChangedRef?.(res);
+      toast(wasActive ? "Vacation Mode disabled · Rooms restored" : "Vacation Mode disabled");
+    } catch (e) {
+      vacationState.draftEnabled = true;
+      toggle.checked = true;
+      toast(e.message, "err");
+    } finally {
+      vacationState.saving = false;
+      renderVacationModeCard(getLiveVacationMode());
+    }
+  });
+
+  const onDateChanged = () => {
+    vacationState.draftStart = startInput.value || "";
+    vacationState.draftEnd = endInput.value || "";
+    vacationState.editingDraft = true;
+    renderVacationModeCard(getLiveVacationMode(), { syncInputs: false });
+  };
+  startInput.addEventListener("input", onDateChanged);
+  startInput.addEventListener("change", onDateChanged);
+  endInput.addEventListener("input", onDateChanged);
+  endInput.addEventListener("change", onDateChanged);
+
+  saveBtn.addEventListener("click", async () => {
+    if (vacationState.saving) return;
+    const live = getLiveVacationMode();
+    const check = validateVacationDraft({
+      draftEnabled: vacationState.draftEnabled,
+      draftStart: vacationState.draftStart,
+      draftEnd: vacationState.draftEnd,
+      live
+    });
+    if (!check.canSave) {
+      if (check.hint) toast(check.hint, "err");
+      renderVacationModeCard(live);
+      return;
+    }
+
+    const payload = {
+      enabled: true,
+      startAt: (live.enabled && (live.phase === "active" || live.startTriggered))
+        ? live.startAt
+        : vacationState.draftStart,
+      endAt: vacationState.draftEnd
+    };
+
+    vacationState.saving = true;
+    renderVacationModeCard(live);
+    try {
+      const res = await apiPost("/api/apartment/vacation-mode", payload);
+      syncVacationFromLive(res, true);
+      onVacationModeChangedRef?.(res);
+      toast("Saved Vacation Mode");
+    } catch (e) {
+      toast(e.message, "err");
+    } finally {
+      vacationState.saving = false;
+      renderVacationModeCard(getLiveVacationMode());
+    }
+  });
+}
+
+export function renderSettings(vallox = {}, co2Auto = {}, fireplaceAuto = {}, vacationMode = {}) {
   buildCards();
   co2AutoToggle.bind();
   fireplaceAutoToggle.bind();
+  bindVacationModeCard();
   renderCo2AutoCard(co2Auto);
   renderFireplaceAutoCard(fireplaceAuto);
+  syncVacationFromLive(vacationMode, false);
+  renderVacationModeCard(vacationMode);
   for (const def of MODE_DEFS) {
     syncDraftFromLive(def, vallox, false);
     updateModeCard(def, vallox);
@@ -417,13 +782,16 @@ export function initSettings(
   getState,
   onApplied = null,
   onCo2AutoChanged = null,
-  onFireplaceAutoChanged = null
+  onFireplaceAutoChanged = null,
+  onVacationModeChanged = null
 ) {
   getStateRef = getState;
   onAppliedRef = onApplied;
   onCo2AutoChangedRef = onCo2AutoChanged;
   onFireplaceAutoChangedRef = onFireplaceAutoChanged;
+  onVacationModeChangedRef = onVacationModeChanged;
   buildCards();
   co2AutoToggle.bind();
   fireplaceAutoToggle.bind();
+  bindVacationModeCard();
 }

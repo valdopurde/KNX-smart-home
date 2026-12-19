@@ -44,6 +44,7 @@ import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.Objects;
@@ -140,6 +141,7 @@ public final class ApartmentController implements AutoCloseable {
     private final Co2AutoControlService co2AutoControlService;
     private final BaosPoller baosPoller;
     private final KnxWriteRouter writeRouter;
+    private final VacationModeService vacationModeService;
     private final KnxBusHandler busHandler;
     private final SideEffectExecutor sideEffects = new SideEffectExecutor();
     private final PeriodicDiskFlusher diskFlusher = new PeriodicDiskFlusher(sideEffects);
@@ -166,6 +168,7 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
     private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean vacationCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
     private volatile KnxTunnelClient knxTunnel;
     private volatile String uiHash;
@@ -228,6 +231,10 @@ public final class ApartmentController implements AutoCloseable {
                 () -> this.knxTunnel, rec -> {},
                 home -> co2AutoControlService.pauseForManualOverride(home ? "Home" : "Away"),
                 this::broadcastStateImmediate);
+        this.vacationModeService = new VacationModeService(
+                settingsStore, states, writeRouter::setRoomMode, co2AutoControlService,
+                this::broadcastStateImmediate, b.clock, ZoneId.systemDefault(),
+                config.demoMode() ? 0L : VacationModeService.DEFAULT_ROOM_WRITE_STAGGER_MS);
         this.busHandler = new KnxBusHandler(
                 states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
                 this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
@@ -248,7 +255,7 @@ public final class ApartmentController implements AutoCloseable {
         this.snapshotBuilder = new SnapshotBuilder(new SnapshotBuilder.Sources(
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
-                valloxService::isFireplaceAutoEnabled, timerService,
+                valloxService::isFireplaceAutoEnabled, vacationModeService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
                 heatingStatsStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount,
                 () -> this.uiHash, minuteSampler::cachedSystemMetrics));
@@ -263,6 +270,7 @@ public final class ApartmentController implements AutoCloseable {
     public CoolingTimerService coolingTimerService() { return coolingTimerService; }
     public ValloxTempTimerService valloxTempTimerService() { return valloxTempTimerService; }
     public KnxWriteRouter writeRouter() { return writeRouter; }
+    public VacationModeService vacationModeService() { return vacationModeService; }
 
     public void setUiHash(String uiHash) {
         this.uiHash = uiHash;
@@ -284,6 +292,7 @@ public final class ApartmentController implements AutoCloseable {
         coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
         co2AutoControlService.loadFromStore();
+        vacationModeService.loadFromStore();
         valloxService.loadFireplaceAutoSetting();
     }
 
@@ -462,6 +471,17 @@ public final class ApartmentController implements AutoCloseable {
                     LOG.log(Level.WARNING, "Vallox target temp timer scheduler error: " + ex.getMessage());
                 } finally {
                     valloxTimerCheckInFlight.set(false);
+                }
+            });
+        }
+        if (vacationCheckInFlight.compareAndSet(false, true)) {
+            Thread.ofVirtual().name("knx-vacation-mode").start(() -> {
+                try {
+                    vacationModeService.checkAndRun();
+                } catch (Exception ex) {
+                    LOG.log(Level.WARNING, "Vacation Mode scheduler error: " + ex.getMessage());
+                } finally {
+                    vacationCheckInFlight.set(false);
                 }
             });
         }

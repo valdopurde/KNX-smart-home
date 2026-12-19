@@ -752,6 +752,46 @@ class WebServerIntegrationTest {
         }
     }
 
+    @Test
+    void vacationModeEndpointValidatesSavesDisablesAndAppearsInStateSnapshot() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            WebServer server = env.server;
+
+            Map<String, Object> initial = getJson(server, "/api/state?slim=1");
+            Map<String, Object> initialApt = Json.asObject(initial.get("apartment"));
+            Map<String, Object> initialVm = Json.asObject(initialApt.get("vacationMode"));
+            assertNotNull(initialVm);
+            assertEquals(Boolean.FALSE, initialVm.get("enabled"));
+            assertEquals("off", initialVm.get("phase"));
+
+            // Missing enabled field -> 400
+            TestResponse badMissing = postJson(server, "/api/apartment/vacation-mode", "{}");
+            assertEquals(400, badMissing.statusCode());
+
+            // Past start date -> 400
+            TestResponse badPast = postJson(server, "/api/apartment/vacation-mode",
+                    "{\"enabled\":true,\"startAt\":\"2020-01-01T10:00\",\"endAt\":\"2099-01-02T10:00\"}");
+            assertEquals(400, badPast.statusCode());
+
+            // Valid future dates -> 200 scheduled
+            TestResponse saved = postJson(server, "/api/apartment/vacation-mode",
+                    "{\"enabled\":true,\"startAt\":\"2099-01-01T10:00\",\"endAt\":\"2099-01-05T18:30\"}");
+            assertEquals(200, saved.statusCode());
+            Map<String, Object> savedObj = Json.parseObject(saved.body());
+            assertEquals(Boolean.TRUE, savedObj.get("enabled"));
+            assertEquals("scheduled", savedObj.get("phase"));
+            assertEquals("2099-01-01T10:00", savedObj.get("startAt"));
+            assertEquals("2099-01-05T18:30", savedObj.get("endAt"));
+
+            // Disable -> 200 off
+            TestResponse disabled = postJson(server, "/api/apartment/vacation-mode", "{\"enabled\":false}");
+            assertEquals(200, disabled.statusCode());
+            Map<String, Object> disabledObj = Json.parseObject(disabled.body());
+            assertEquals(Boolean.FALSE, disabledObj.get("enabled"));
+            assertEquals("off", disabledObj.get("phase"));
+        }
+    }
+
     private static TestResponse send(
             WebServer server, String method, String path, Map<String, String> headers, String body) {
         InMemoryHttpExchange ex = InMemoryHttpExchange.buffered(method, path, headers, body);

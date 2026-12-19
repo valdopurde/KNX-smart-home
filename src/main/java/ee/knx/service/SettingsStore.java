@@ -7,8 +7,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -20,11 +23,37 @@ public final class SettingsStore {
 
     private static final Logger LOG = Logger.getLogger(SettingsStore.class.getName());
 
+    public record VacationModeData(
+            boolean enabled,
+            String startAt,
+            String endAt,
+            boolean startTriggered,
+            List<String> savedHomeRooms,
+            Boolean savedCo2AutoEnabled
+    ) {
+        public static final VacationModeData OFF =
+                new VacationModeData(false, null, null, false, List.of(), null);
+
+        public VacationModeData {
+            savedHomeRooms = savedHomeRooms != null ? List.copyOf(savedHomeRooms) : List.of();
+        }
+
+        boolean isEmptyDefault() {
+            return !enabled
+                    && startAt == null
+                    && endAt == null
+                    && !startTriggered
+                    && savedHomeRooms.isEmpty()
+                    && savedCo2AutoEnabled == null;
+        }
+    }
+
     private final Path file;
     private final boolean enabled;
     private final ReentrantLock fileLock = new ReentrantLock();
     private boolean co2AutoEnabled = false;
     private boolean fireplaceAutoEnabled = true;
+    private VacationModeData vacationMode = VacationModeData.OFF;
     private boolean hydrated = false;
 
     public SettingsStore(Path file, boolean enabled) {
@@ -103,6 +132,43 @@ public final class SettingsStore {
         }
     }
 
+    public VacationModeData loadVacationMode() {
+        if (!enabled) {
+            return VacationModeData.OFF;
+        }
+        fileLock.lock();
+        try {
+            return hydrateLocked() ? vacationMode : VacationModeData.OFF;
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
+    public void saveVacationMode(VacationModeData next) {
+        Objects.requireNonNull(next, "vacationMode must not be null");
+        if (!enabled) {
+            return;
+        }
+        fileLock.lock();
+        try {
+            if (!hydrateLocked()) {
+                throw new UncheckedIOException(new IOException(
+                        "Cannot persist Vacation mode setting because existing settings file "
+                                + file + " could not be read"));
+            }
+            VacationModeData prev = this.vacationMode;
+            this.vacationMode = next;
+            try {
+                writeLocked();
+            } catch (RuntimeException ex) {
+                this.vacationMode = prev;
+                throw ex;
+            }
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
     private boolean hydrateLocked() {
         if (hydrated) {
             return true;
@@ -115,9 +181,45 @@ public final class SettingsStore {
             this.co2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(result.root().get("co2AutoEnabled")));
             Boolean fp = Json.asBoolean(result.root().get("fireplaceAutoEnabled"));
             this.fireplaceAutoEnabled = fp != null ? fp : true;
+            this.vacationMode = parseVacationMode(Json.asObject(result.root().get("vacationMode")));
         }
         hydrated = true;
         return true;
+    }
+
+    private static VacationModeData parseVacationMode(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return VacationModeData.OFF;
+        }
+        boolean isEnabled = Boolean.TRUE.equals(Json.asBoolean(raw.get("enabled")));
+        String startAt = normalizeOptionalString(Json.asString(raw.get("startAt")));
+        String endAt = normalizeOptionalString(Json.asString(raw.get("endAt")));
+        boolean startTriggered = Boolean.TRUE.equals(Json.asBoolean(raw.get("startTriggered")));
+        List<String> savedHomeRooms = parseStringList(Json.asList(raw.get("savedHomeRooms")));
+        Boolean savedCo2 = Json.asBoolean(raw.get("savedCo2AutoEnabled"));
+        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedHomeRooms, savedCo2);
+    }
+
+    private static String normalizeOptionalString(String s) {
+        if (s == null) {
+            return null;
+        }
+        String trimmed = s.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static List<String> parseStringList(List<Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(raw.size());
+        for (Object item : raw) {
+            String val = normalizeOptionalString(Json.asString(item));
+            if (val != null) {
+                out.add(val);
+            }
+        }
+        return List.copyOf(out);
     }
 
     private void writeLocked() {
@@ -128,6 +230,26 @@ public final class SettingsStore {
         }
         if (!fireplaceAutoEnabled) {
             root.put("fireplaceAutoEnabled", false);
+        }
+        if (vacationMode != null && !vacationMode.isEmptyDefault()) {
+            Map<String, Object> vm = new LinkedHashMap<>();
+            vm.put("enabled", vacationMode.enabled());
+            if (vacationMode.startAt() != null) {
+                vm.put("startAt", vacationMode.startAt());
+            }
+            if (vacationMode.endAt() != null) {
+                vm.put("endAt", vacationMode.endAt());
+            }
+            if (vacationMode.startTriggered()) {
+                vm.put("startTriggered", true);
+            }
+            if (!vacationMode.savedHomeRooms().isEmpty()) {
+                vm.put("savedHomeRooms", vacationMode.savedHomeRooms());
+            }
+            if (vacationMode.savedCo2AutoEnabled() != null) {
+                vm.put("savedCo2AutoEnabled", vacationMode.savedCo2AutoEnabled());
+            }
+            root.put("vacationMode", vm);
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));

@@ -3,6 +3,7 @@ package ee.knx.web;
 import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
 import ee.knx.model.RoomId;
+import ee.knx.service.VacationModeService;
 import ee.knx.service.knx.KnxWriteRouter;
 
 import java.io.IOException;
@@ -17,10 +18,12 @@ import java.util.Map;
 final class KnxRoutes {
 
     private final KnxWriteRouter writeRouter;
+    private final VacationModeService vacationModeService;
     private final Runnable refreshAll;
 
-    KnxRoutes(KnxWriteRouter writeRouter, Runnable refreshAll) {
+    KnxRoutes(KnxWriteRouter writeRouter, VacationModeService vacationModeService, Runnable refreshAll) {
         this.writeRouter = writeRouter;
+        this.vacationModeService = vacationModeService;
         this.refreshAll = refreshAll;
     }
 
@@ -86,6 +89,18 @@ final class KnxRoutes {
                 resp.put("home", home);
                 resp.put("written", written);
                 HttpIO.sendOk(ex, 200, resp);
+                return true;
+            }
+            case "/api/apartment/vacation-mode" -> {
+                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Boolean enabled = Json.asBoolean(body.get("enabled"));
+                if (enabled == null) {
+                    HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
+                    return true;
+                }
+                String startAt = Json.asString(body.get("startAt"));
+                String endAt = Json.asString(body.get("endAt"));
+                HttpIO.sendOk(ex, 200, vacationModeService.update(enabled, startAt, endAt));
                 return true;
             }
             default -> {

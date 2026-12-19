@@ -205,6 +205,35 @@
   cursor: not-allowed;
 }
 
+.settings-vacation-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-vacation-card .card-label {
+  color: var(--vacation);
+}
+
+.vacation-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.vacation-fields .text-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vacation-fields input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+}
+
+.vacation-hint-err {
+  color: var(--danger);
+}
+
 /* Timers table */
 .ga-actions {
   display: flex;

@@ -97,7 +97,8 @@ function renderState(nextState) {
   renderSettings(
     vallox,
     mergedState.apartment?.co2Auto || {},
-    mergedState.apartment?.fireplaceAuto || {}
+    mergedState.apartment?.fireplaceAuto || {},
+    mergedState.apartment?.vacationMode || {}
   );
   renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
 }
@@ -162,7 +163,8 @@ initSettings(getState, (updatedValloxFields) => {
   renderSettings(
     mergedVallox,
     state.apartment?.co2Auto || {},
-    state.apartment?.fireplaceAuto || {}
+    state.apartment?.fireplaceAuto || {},
+    state.apartment?.vacationMode || {}
   );
   renderGatewayInfo(
     state.connections.baosRest || {},
@@ -186,7 +188,8 @@ initSettings(getState, (updatedValloxFields) => {
   renderSettings(
     state.connections?.vallox || {},
     updatedCo2Auto,
-    nextApartment.fireplaceAuto || {}
+    nextApartment.fireplaceAuto || {},
+    nextApartment.vacationMode || {}
   );
 }, (updatedFireplaceAuto) => {
   if (!state) return;
@@ -201,7 +204,25 @@ initSettings(getState, (updatedValloxFields) => {
   renderSettings(
     state.connections?.vallox || {},
     nextApartment.co2Auto || {},
-    updatedFireplaceAuto
+    updatedFireplaceAuto,
+    nextApartment.vacationMode || {}
+  );
+}, (updatedVacationMode) => {
+  if (!state) return;
+  const nextApartment = {
+    ...(state.apartment || {}),
+    vacationMode: updatedVacationMode
+  };
+  state = {
+    ...state,
+    apartment: nextApartment
+  };
+  renderApartment(nextApartment, state.connections?.vallox, state.mode, state.connections?.co2);
+  renderSettings(
+    state.connections?.vallox || {},
+    nextApartment.co2Auto || {},
+    nextApartment.fireplaceAuto || {},
+    updatedVacationMode
   );
 });
 initTimers(getState);

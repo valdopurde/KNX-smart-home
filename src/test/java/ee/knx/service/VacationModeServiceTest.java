@@ -1,0 +1,357 @@
+package ee.knx.service;
+
+import ee.knx.knx.GaValueState;
+import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.GroupAddressSpec;
+import ee.knx.model.RoomId;
+import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.vallox.ValloxService;
+import ee.knx.shelly.DemoSmartPlugClient;
+import ee.knx.vallox.DemoValloxClient;
+import ee.knx.logging.ValloxEventLog;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class VacationModeServiceTest {
+
+    private static final ZoneId TEST_ZONE = ZoneId.of("Europe/Tallinn");
+
+    private static final class MutableClock extends Clock {
+        private final AtomicReference<Instant> current;
+        private final ZoneId zone;
+
+        MutableClock(Instant initial, ZoneId zone) {
+            this(new AtomicReference<>(initial), zone);
+        }
+
+        private MutableClock(AtomicReference<Instant> current, ZoneId zone) {
+            this.current = current;
+            this.zone = zone;
+        }
+
+        void set(Instant next) {
+            current.set(next);
+        }
+
+        void advance(Duration delta) {
+            current.updateAndGet(cur -> cur.plus(delta));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId nextZone) {
+            return new MutableClock(current, nextZone);
+        }
+
+        @Override
+        public Instant instant() {
+            return current.get();
+        }
+    }
+
+    private record WriteCall(RoomId room, boolean home, long nanoTime) {}
+
+    private static final class Fixture {
+        final Path settingsFile;
+        final SettingsStore settingsStore;
+        final Map<String, GaValueState> states = new LinkedHashMap<>();
+        final MutableClock clock;
+        final Co2AutoControlService co2Auto;
+        final List<WriteCall> writes = new ArrayList<>();
+        final AtomicInteger stateChanges = new AtomicInteger(0);
+        RoomId failNextRoom = null;
+        final VacationModeService service;
+
+        Fixture(Path dir, Instant initialInstant, long staggerMs) {
+            this.settingsFile = dir.resolve("knx-settings.json");
+            this.settingsStore = new SettingsStore(settingsFile, true);
+            for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+                states.put(spec.ga(), new GaValueState());
+            }
+            this.clock = new MutableClock(initialInstant, TEST_ZONE);
+            DemoValloxClient valloxClient = new DemoValloxClient("127.0.0.1", 80);
+            ValloxService valloxService = new ValloxService(
+                    valloxClient,
+                    new DemoSmartPlugClient("http://127.0.0.1"),
+                    states,
+                    Map.of(),
+                    new ValloxEventLog(),
+                    () -> {}
+            );
+            this.co2Auto = new Co2AutoControlService(settingsStore, valloxService, () -> {}, clock);
+            this.service = new VacationModeService(
+                    settingsStore,
+                    states,
+                    this::writeRoom,
+                    co2Auto,
+                    stateChanges::incrementAndGet,
+                    clock,
+                    TEST_ZONE,
+                    staggerMs
+            );
+        }
+
+        void setRoomState(RoomId room, boolean home) {
+            states.get(GroupAddressRegistry.roomHomeGa(room)).update(home, "1.1.11", "KNX_BUS");
+        }
+
+        Boolean roomState(RoomId room) {
+            return GaValueState.boolVal(states, GroupAddressRegistry.roomHomeGa(room));
+        }
+
+        private void writeRoom(RoomId room, boolean home) throws IOException {
+            if (failNextRoom == room) {
+                failNextRoom = null;
+                throw new IOException("Simulated KNX tunnel failure for " + room.id());
+            }
+            writes.add(new WriteCall(room, home, System.nanoTime()));
+            states.get(GroupAddressRegistry.roomHomeGa(room)).update(home, "tunnel", "KNX_BUS");
+        }
+    }
+
+    @Test
+    void validatesFutureDatesAndActiveEditing(@TempDir Path dir) throws Exception {
+        // 2026-12-20T10:00:00+02:00 in Europe/Tallinn
+        Instant base = Instant.parse("2026-12-20T08:00:00Z");
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, null, "2026-12-21T10:00"));
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T10:00", "2026-12-21T10:00"),
+                "Start equal to now must be rejected");
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T09:59", "2026-12-21T10:00"),
+                "Past start must be rejected");
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T12:00", "2026-12-20T12:00"),
+                "End equal to start must be rejected");
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T12:00", "2026-12-20T11:00"),
+                "End before start must be rejected");
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T12:00:30", "2026-12-21T12:00"),
+                "Non-zero seconds must be rejected");
+
+        VacationModeService.VacationStatus scheduled =
+                fx.service.update(true, "2026-12-20T11:00", "2026-12-22T18:00");
+        assertTrue(scheduled.enabled());
+        assertEquals("scheduled", scheduled.phase());
+        assertEquals("2026-12-20T11:00", scheduled.startAt());
+        assertEquals("2026-12-22T18:00", scheduled.endAt());
+        assertFalse(scheduled.startTriggered());
+
+        // Start vacation
+        fx.clock.advance(Duration.ofHours(1));
+        assertTrue(fx.service.checkAndRun());
+        assertEquals("active", fx.service.status().phase());
+
+        // While active: changing startAt is rejected, past endAt is rejected, future endAt succeeds
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T12:00", "2026-12-23T18:00"));
+        assertThrows(IllegalArgumentException.class,
+                () -> fx.service.update(true, "2026-12-20T11:00", "2026-12-20T11:00"));
+
+        VacationModeService.VacationStatus extended =
+                fx.service.update(true, "2026-12-20T11:00", "2026-12-25T16:30");
+        assertEquals("active", extended.phase());
+        assertEquals("2026-12-20T11:00", extended.startAt());
+        assertEquals("2026-12-25T16:30", extended.endAt());
+    }
+
+    @Test
+    void switchesOnlyHomeRoomsAwayEnablesCo2AndRestoresOriginalStatesAtEnd(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, false); // Already Away — must stay untouched!
+        fx.setRoomState(RoomId.MAGAMISTUBA, true);
+        assertFalse(fx.co2Auto.isEnabled());
+
+        fx.service.update(true, "2026-12-20T10:30", "2026-12-22T18:00");
+
+        // Before start: nothing happens
+        fx.clock.advance(Duration.ofMinutes(29));
+        assertFalse(fx.service.checkAndRun());
+        assertTrue(fx.writes.isEmpty());
+
+        // At start: only Vannituba & Magamistuba switched Away, Auto CO2 turned ON
+        fx.clock.advance(Duration.ofMinutes(1));
+        assertTrue(fx.service.checkAndRun());
+        assertEquals(2, fx.writes.size());
+        assertEquals(RoomId.VANNITUBA, fx.writes.get(0).room());
+        assertFalse(fx.writes.get(0).home());
+        assertEquals(RoomId.MAGAMISTUBA, fx.writes.get(1).room());
+        assertFalse(fx.writes.get(1).home());
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
+        assertTrue(fx.co2Auto.isEnabled(), "Auto CO2 must be enabled at vacation start");
+        assertEquals("active", fx.service.status().phase());
+
+        // One-time trigger: manually turning Vannituba Home mid-vacation is NOT overwritten
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.clock.advance(Duration.ofHours(5));
+        assertFalse(fx.service.checkAndRun());
+        assertEquals(2, fx.writes.size());
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
+
+        // Put Vannituba back to Away to test full restore at end
+        fx.setRoomState(RoomId.VANNITUBA, false);
+
+        // At end: only Vannituba & Magamistuba restored Home; Elutuba stays Away; Auto CO2 restored OFF
+        fx.clock.set(Instant.parse("2026-12-22T16:00:00Z")); // 18:00 Tallinn
+        assertTrue(fx.service.checkAndRun());
+        assertEquals(4, fx.writes.size());
+        assertEquals(RoomId.VANNITUBA, fx.writes.get(2).room());
+        assertTrue(fx.writes.get(2).home());
+        assertEquals(RoomId.MAGAMISTUBA, fx.writes.get(3).room());
+        assertTrue(fx.writes.get(3).home());
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA), "Originally Away room must remain Away");
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.MAGAMISTUBA));
+        assertFalse(fx.co2Auto.isEnabled(), "Auto CO2 must be restored to OFF because it was OFF before vacation");
+
+        VacationModeService.VacationStatus ended = fx.service.status();
+        assertFalse(ended.enabled());
+        assertFalse(ended.startTriggered());
+        assertEquals("off", ended.phase());
+    }
+
+    @Test
+    void preservesAutoCo2OnIfAlreadyEnabledBeforeVacationAndRestoresOnManualDisable(@TempDir Path dir)
+            throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.co2Auto.setEnabled(true);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+
+        fx.service.update(true, "2026-12-20T10:15", "2026-12-21T10:15");
+        fx.clock.advance(Duration.ofMinutes(15));
+        assertTrue(fx.service.checkAndRun());
+        assertEquals("active", fx.service.status().phase());
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
+        assertTrue(fx.co2Auto.isEnabled());
+
+        // Manually disable while active -> restores originally-Home rooms, keeps Auto CO2 ON
+        VacationModeService.VacationStatus off = fx.service.update(false, null, null);
+        assertFalse(off.enabled());
+        assertEquals("off", off.phase());
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
+        assertTrue(fx.co2Auto.isEnabled(), "Auto CO2 was ON before vacation so it must stay ON");
+    }
+
+    @Test
+    void retriesPartialStartFailureWithoutLosingOriginalSnapshotAndSurvivesRestart(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+
+        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+
+        // Fail second room on first attempt
+        fx.failNextRoom = RoomId.ELUTUBA;
+        assertFalse(fx.service.checkAndRun());
+        assertEquals("scheduled", fx.service.status().phase(), "Must not mark active while a write failed");
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
+
+        // Inside 60s backoff window -> skipped
+        fx.clock.advance(Duration.ofSeconds(30));
+        assertFalse(fx.service.checkAndRun());
+        assertEquals(1, fx.writes.size());
+
+        // After 60s backoff -> retries only remaining room and completes
+        fx.clock.advance(Duration.ofSeconds(31));
+        assertTrue(fx.service.checkAndRun());
+        assertEquals("active", fx.service.status().phase());
+        assertEquals(2, fx.writes.size());
+        assertEquals(RoomId.ELUTUBA, fx.writes.get(1).room());
+        assertFalse(fx.writes.get(1).home());
+
+        // Simulate Pi restart while active -> loads persisted snapshot from knx-settings.json
+        Fixture restarted = new Fixture(dir, fx.clock.instant().plus(Duration.ofHours(2)), 0L);
+        restarted.setRoomState(RoomId.VANNITUBA, false);
+        restarted.setRoomState(RoomId.ELUTUBA, false);
+        restarted.setRoomState(RoomId.MAGAMISTUBA, false);
+        restarted.co2Auto.loadFromStore();
+        restarted.service.loadFromStore();
+
+        assertEquals("active", restarted.service.status().phase());
+        assertFalse(restarted.service.checkAndRun(), "Must not re-trigger start after restart");
+        assertTrue(restarted.writes.isEmpty());
+
+        // Advance past end date -> restores BOTH originally-Home rooms (even though Vannituba was Away on retry!)
+        restarted.clock.set(Instant.parse("2026-12-21T08:15:00Z")); // 10:15 Tallinn
+        assertTrue(restarted.service.checkAndRun());
+        assertEquals(Boolean.TRUE, restarted.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.TRUE, restarted.roomState(RoomId.ELUTUBA));
+        assertEquals(Boolean.FALSE, restarted.roomState(RoomId.MAGAMISTUBA));
+        assertFalse(restarted.co2Auto.isEnabled());
+        assertEquals("off", restarted.service.status().phase());
+    }
+
+    @Test
+    void expiresUnstartedWindowSilentlyIfMissedWhileOffline(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.service.update(true, "2026-12-20T11:00", "2026-12-20T12:00");
+
+        // Jump straight past endAt without ever running during the window
+        fx.clock.set(Instant.parse("2026-12-20T11:00:00Z")); // 13:00 Tallinn
+        assertTrue(fx.service.checkAndRun());
+        assertTrue(fx.writes.isEmpty());
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
+        assertFalse(fx.co2Auto.isEnabled());
+        assertEquals("off", fx.service.status().phase());
+    }
+
+    @Test
+    void staggersMultipleRoomWritesForBusReliability(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 40L);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, true);
+
+        fx.service.update(true, "2026-12-20T10:05", "2026-12-20T11:05");
+        fx.clock.advance(Duration.ofMinutes(5));
+        assertTrue(fx.service.checkAndRun());
+        assertEquals(3, fx.writes.size());
+        long gap1Ms = (fx.writes.get(1).nanoTime() - fx.writes.get(0).nanoTime()) / 1_000_000L;
+        long gap2Ms = (fx.writes.get(2).nanoTime() - fx.writes.get(1).nanoTime()) / 1_000_000L;
+        assertTrue(gap1Ms >= 30L, "Expected stagger between room 1 and 2, got " + gap1Ms + " ms");
+        assertTrue(gap2Ms >= 30L, "Expected stagger between room 2 and 3, got " + gap2Ms + " ms");
+    }
+}

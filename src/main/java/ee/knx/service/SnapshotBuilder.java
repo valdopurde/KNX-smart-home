@@ -48,6 +48,7 @@ public final class SnapshotBuilder {
             Co2SensorService co2SensorService,
             Co2AutoControlService co2AutoControlService,
             BooleanSupplier fireplaceAutoEnabledSupplier,
+            VacationModeService vacationModeService,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
@@ -232,6 +233,9 @@ public final class SnapshotBuilder {
         boolean fireplaceAutoEnabled = s.fireplaceAutoEnabledSupplier() == null
                 || s.fireplaceAutoEnabledSupplier().getAsBoolean();
         m.put("fireplaceAuto", Map.of("enabled", fireplaceAutoEnabled));
+        if (s.vacationModeService() != null) {
+            m.put("vacationMode", s.vacationModeService().status());
+        }
         m.put("ventilationHeating", ventHeating);
         return m;
     }

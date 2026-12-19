@@ -123,6 +123,19 @@
                 Supply air</div>
             </div>
           </div>
+          <div id="banner-vacation-mode" class="alert-banner alert-banner-info hidden" role="status">
+            <div class="alert-banner-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="16" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12.01" y2="8" />
+              </svg>
+            </div>
+            <div class="alert-banner-body">
+              <div class="alert-banner-title">Vacation mode</div>
+            </div>
+          </div>
         </div>
 
         <div class="master-grid">
@@ -271,6 +284,41 @@
           </article>
         </div>
         <div id="settings-modes-grid" class="settings-grid mt-16"></div>
+        <article id="settings-vacation-card" class="card settings-vacation-card mt-16">
+          <div class="card-head card-head-flush">
+            <div>
+              <div class="card-label">Vacation Mode</div>
+              <div id="vacation-status-sub" class="card-sub">Sets Home rooms to Away and enables Auto CO₂ during the scheduled period</div>
+            </div>
+            <div class="settings-auto-controls">
+              <label id="switch-vacation-mode" class="switch switch-vacation" aria-label="Toggle Vacation Mode">
+                <input id="toggle-vacation-mode" type="checkbox">
+                <span class="switch-flag switch-flag-on" aria-hidden="true">ON</span>
+                <span class="switch-flag switch-flag-off" aria-hidden="true">OFF</span>
+                <span class="switch-handle" aria-hidden="true">
+                  <span class="switch-grip"></span>
+                  <span class="switch-grip"></span>
+                </span>
+              </label>
+            </div>
+          </div>
+          <div class="vacation-fields">
+            <div class="form-group">
+              <label class="form-label" for="input-vacation-start">Start date &amp; time</label>
+              <input id="input-vacation-start" class="text-input mono" type="datetime-local" disabled>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="input-vacation-end">End date &amp; time</label>
+              <input id="input-vacation-end" class="text-input mono" type="datetime-local" disabled>
+            </div>
+          </div>
+          <div class="settings-actions">
+            <span id="vacation-hint" class="card-sub">Turn ON to configure vacation dates.</span>
+            <div class="settings-actions-btns">
+              <button id="btn-vacation-save" type="button" class="action-btn action-primary-sm" disabled>Save</button>
+            </div>
+          </div>
+        </article>
       </section>
 
       <!-- LOGS TAB -->

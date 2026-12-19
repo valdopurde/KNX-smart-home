@@ -29,6 +29,12 @@
   background: linear-gradient(90deg, var(--danger-soft), var(--bg-elev) 65%);
 }
 
+.alert-banner-info {
+  border-color: var(--vacation-border);
+  border-left-color: var(--vacation);
+  background: linear-gradient(90deg, var(--vacation-soft), var(--bg-elev) 65%);
+}
+
 .alert-banner-icon {
   width: 34px;
   height: 34px;
@@ -50,6 +56,12 @@
   border: 1px solid var(--danger-border);
 }
 
+.alert-banner-info .alert-banner-icon {
+  background: var(--vacation-soft);
+  color: var(--vacation);
+  border: 1px solid var(--vacation-border);
+}
+
 .alert-banner-body {
   min-width: 0;
   flex: 1;
@@ -68,6 +80,10 @@
 
 .alert-banner-danger .alert-banner-title {
   color: var(--danger);
+}
+
+.alert-banner-info .alert-banner-title {
+  color: var(--vacation);
 }
 
 .alert-banner-sub {

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --bg: #111312;
   --bg-elev: #171a18;
@@ -30,6 +31,9 @@
   --fireplace: #f26b3a;
   --fireplace-soft: rgba(242, 107, 58, 0.15);
   --fireplace-border: rgba(242, 107, 58, 0.6);
+  --vacation: #b8bcb4;
+  --vacation-soft: rgba(184, 188, 180, 0.1);
+  --vacation-border: rgba(184, 188, 180, 0.38);
   --vent-home-tint: #6fae80;
   --vent-boost-tint: #aa88c9;
   --vent-cool-tint: #62aab8;
@@ -127,6 +131,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #e2e4df;
   --bg-elev: #eceee9;
   --bg-subtle: #d6d9d2;
@@ -157,6 +162,9 @@
   --fireplace: #c24112;
   --fireplace-soft: rgba(194, 65, 18, 0.12);
   --fireplace-border: rgba(194, 65, 18, 0.55);
+  --vacation: #49504b;
+  --vacation-soft: rgba(73, 80, 75, 0.09);
+  --vacation-border: rgba(73, 80, 75, 0.38);
   --vent-home-tint: #2d6641;
   --vent-boost-tint: #614187;
   --vent-cool-tint: #1d6675;

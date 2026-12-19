@@ -262,14 +262,22 @@ export function formatValloxBanners(vallox = {}, mode = "live", valloxOnline = t
   };
 }
 
-function renderValloxBanners(vallox, mode, valloxOnline) {
+export function formatVacationBanner(vacationMode) {
+  const vm = vacationMode && typeof vacationMode === "object" ? vacationMode : {};
+  const show = Boolean(vm.enabled) && (vm.phase === "active" || Boolean(vm.startTriggered));
+  return { show };
+}
+
+function renderValloxBanners(vallox, mode, valloxOnline, vacationMode) {
   const container = $("home-alert-banners");
   const faultBanner = $("banner-vallox-fault");
   const filterBanner = $("banner-vallox-filter");
   const adjustBanner = $("banner-vallox-adjust");
-  if (!container && !faultBanner && !filterBanner && !adjustBanner) return;
+  const vacationBanner = $("banner-vacation-mode");
+  if (!container && !faultBanner && !filterBanner && !adjustBanner && !vacationBanner) return;
 
   const info = formatValloxBanners(vallox, mode, valloxOnline);
+  const vacInfo = formatVacationBanner(vacationMode);
   if (faultBanner) {
     faultBanner.classList.toggle("hidden", !info.showFault);
     const faultDesc = $("banner-vallox-fault-desc");
@@ -295,8 +303,11 @@ function renderValloxBanners(vallox, mode, valloxOnline) {
       adjustMobileDesc.textContent = info.adjustMobileDescription;
     }
   }
+  if (vacationBanner) {
+    vacationBanner.classList.toggle("hidden", !vacInfo.show);
+  }
   if (container) {
-    container.classList.toggle("hidden", !info.showContainer);
+    container.classList.toggle("hidden", !(info.showContainer || vacInfo.show));
   }
 }
 
@@ -376,7 +387,7 @@ export function renderApartment(apt, vallox, mode, co2) {
   const resolvedMode = mode !== undefined ? mode : getStateRef()?.mode;
   const resolvedCo2 = co2 !== undefined ? co2 : getStateRef()?.connections?.co2;
   const valloxOnline = isValloxConnected(apt, resolvedVallox);
-  renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline);
+  renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline, apt.vacationMode);
 
   const fanEl = $("vent-stat-fan");
   if (fanEl) {
