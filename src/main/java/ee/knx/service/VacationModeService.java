@@ -39,9 +39,26 @@ public final class VacationModeService {
     public static final long DEFAULT_ROOM_WRITE_STAGGER_MS = 500L;
     public static final long RETRY_BACKOFF_SECONDS = 60L;
 
-    public static final String PHASE_OFF = "off";
-    public static final String PHASE_SCHEDULED = "scheduled";
-    public static final String PHASE_ACTIVE = "active";
+    public enum Phase {
+        OFF("off"),
+        SCHEDULED("scheduled"),
+        ACTIVE("active");
+
+        private final String jsonValue;
+
+        Phase(String jsonValue) {
+            this.jsonValue = jsonValue;
+        }
+
+        public String jsonValue() {
+            return jsonValue;
+        }
+
+        @Override
+        public String toString() {
+            return jsonValue;
+        }
+    }
 
     private static final DateTimeFormatter MINUTE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
 
@@ -56,7 +73,7 @@ public final class VacationModeService {
             String startAt,
             String endAt,
             boolean startTriggered,
-            String phase
+            Phase phase
     ) {}
 
     private final SettingsStore settingsStore;
@@ -124,14 +141,14 @@ public final class VacationModeService {
             transitionLock.unlock();
         }
         if (restoredEnabled) {
-            LOG.info("Restored Vacation Mode state: " + (restoredTriggered ? PHASE_ACTIVE : PHASE_SCHEDULED)
+            LOG.info("Restored Vacation Mode state: " + (restoredTriggered ? Phase.ACTIVE : Phase.SCHEDULED)
                     + " (" + formatMinute(parsedStart) + " -> " + formatMinute(parsedEnd) + ")");
         }
     }
 
     public VacationStatus status() {
         synchronized (stateMonitor) {
-            String phase = !enabled ? PHASE_OFF : (startTriggered ? PHASE_ACTIVE : PHASE_SCHEDULED);
+            Phase phase = !enabled ? Phase.OFF : (startTriggered ? Phase.ACTIVE : Phase.SCHEDULED);
             return new VacationStatus(
                     enabled,
                     formatMinute(startAt),
@@ -375,15 +392,14 @@ public final class VacationModeService {
             Boolean nextSavedCo2
     ) {
         List<String> roomsCopy = nextSavedRooms != null ? List.copyOf(nextSavedRooms) : List.of();
-        SettingsStore.VacationModeData persisted = new SettingsStore.VacationModeData(
+        settingsStore.saveVacationMode(new SettingsStore.VacationModeData(
                 nextEnabled,
                 formatMinute(nextStart),
                 formatMinute(nextEnd),
                 nextTriggered,
                 roomsCopy,
                 nextSavedCo2
-        );
-        settingsStore.saveVacationMode(persisted);
+        ));
         synchronized (stateMonitor) {
             this.enabled = nextEnabled;
             this.startAt = nextStart;

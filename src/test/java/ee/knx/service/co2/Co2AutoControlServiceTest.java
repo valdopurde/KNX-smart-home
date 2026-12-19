@@ -273,7 +273,7 @@ class Co2AutoControlServiceTest {
                 Co2AutoControlService.AutoStatus paused = ctrl.co2AutoControlService().evaluate();
                 assertTrue(paused.enabled());
                 assertTrue(paused.paused());
-                assertEquals(Co2AutoControlService.PAUSE_REASON_MANUAL, paused.pauseReason());
+                assertEquals(Co2AutoControlService.PauseReason.MANUAL, paused.pauseReason());
                 assertEquals("Auto (Paused)", paused.pillLabel());
                 assertEquals(30, paused.manualPauseRemainingMinutes());
 
@@ -350,7 +350,7 @@ class Co2AutoControlServiceTest {
                 ctrl.valloxService().handleFireplaceApiCommand(true);
                 Co2AutoControlService.AutoStatus fpStatus = ctrl.co2AutoControlService().evaluate();
                 assertTrue(fpStatus.paused());
-                assertEquals(Co2AutoControlService.PAUSE_REASON_FIREPLACE, fpStatus.pauseReason());
+                assertEquals(Co2AutoControlService.PauseReason.FIREPLACE, fpStatus.pauseReason());
                 assertEquals("Auto (Paused)", fpStatus.pillLabel());
 
                 // High CO2 must NOT interrupt Fireplace
@@ -380,7 +380,7 @@ class Co2AutoControlServiceTest {
                 ctrl.valloxService().startCooling();
                 Co2AutoControlService.AutoStatus coolStatus = ctrl.co2AutoControlService().evaluate();
                 assertTrue(coolStatus.paused());
-                assertEquals(Co2AutoControlService.PAUSE_REASON_COOLING, coolStatus.pauseReason());
+                assertEquals(Co2AutoControlService.PauseReason.COOLING, coolStatus.pauseReason());
                 assertEquals("Auto (Paused)", coolStatus.pillLabel());
 
                 // High CO2 must NOT interrupt Cooling
@@ -479,7 +479,7 @@ class Co2AutoControlServiceTest {
                 Co2AutoControlService.AutoStatus offline = ctrl.co2AutoControlService().evaluate();
                 assertTrue(offline.enabled());
                 assertTrue(offline.paused());
-                assertEquals(Co2AutoControlService.PAUSE_REASON_OFFLINE, offline.pauseReason());
+                assertEquals(Co2AutoControlService.PauseReason.OFFLINE, offline.pauseReason());
                 assertEquals("Auto (Paused)", offline.pillLabel());
 
                 Map<String, Object> aptOffline = Json.asObject(ctrl.snapshot().get("apartment"));

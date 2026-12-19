@@ -41,10 +41,27 @@ public final class Co2AutoControlService {
     public static final int EXTEND_ADD_MINUTES = 25;
     public static final int MANUAL_OVERRIDE_PAUSE_MINUTES = 30;
 
-    public static final String PAUSE_REASON_OFFLINE = "offline";
-    public static final String PAUSE_REASON_FIREPLACE = "fireplace";
-    public static final String PAUSE_REASON_COOLING = "cooling";
-    public static final String PAUSE_REASON_MANUAL = "manual";
+    public enum PauseReason {
+        OFFLINE("offline"),
+        FIREPLACE("fireplace"),
+        COOLING("cooling"),
+        MANUAL("manual");
+
+        private final String jsonValue;
+
+        PauseReason(String jsonValue) {
+            this.jsonValue = jsonValue;
+        }
+
+        public String jsonValue() {
+            return jsonValue;
+        }
+
+        @Override
+        public String toString() {
+            return jsonValue;
+        }
+    }
 
     public static final String PILL_ACTIVE = "Auto";
     public static final String PILL_PAUSED = "Auto (Paused)";
@@ -53,7 +70,7 @@ public final class Co2AutoControlService {
     public record AutoStatus(
             boolean enabled,
             boolean paused,
-            String pauseReason,
+            PauseReason pauseReason,
             int manualPauseRemainingMinutes,
             String manualPauseUntil,
             String pillLabel
@@ -204,15 +221,15 @@ public final class Co2AutoControlService {
             manualRemainingMin = (int) Math.max(1L, (remSec + 59L) / 60L);
         }
 
-        String pauseReason = null;
+        PauseReason pauseReason = null;
         if (!valloxConnected) {
-            pauseReason = PAUSE_REASON_OFFLINE;
+            pauseReason = PauseReason.OFFLINE;
         } else if (fireplaceActive) {
-            pauseReason = PAUSE_REASON_FIREPLACE;
+            pauseReason = PauseReason.FIREPLACE;
         } else if (coolingActive) {
-            pauseReason = PAUSE_REASON_COOLING;
+            pauseReason = PauseReason.COOLING;
         } else if (manualActive) {
-            pauseReason = PAUSE_REASON_MANUAL;
+            pauseReason = PauseReason.MANUAL;
         }
         boolean paused = pauseReason != null;
         String pillLabel = paused ? PILL_PAUSED : PILL_ACTIVE;

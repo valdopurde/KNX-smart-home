@@ -155,7 +155,7 @@ class VacationModeServiceTest {
         VacationModeService.VacationStatus scheduled =
                 fx.service.update(true, "2026-12-20T11:00", "2026-12-22T18:00");
         assertTrue(scheduled.enabled());
-        assertEquals("scheduled", scheduled.phase());
+        assertEquals(VacationModeService.Phase.SCHEDULED, scheduled.phase());
         assertEquals("2026-12-20T11:00", scheduled.startAt());
         assertEquals("2026-12-22T18:00", scheduled.endAt());
         assertFalse(scheduled.startTriggered());
@@ -163,7 +163,7 @@ class VacationModeServiceTest {
         // Start vacation
         fx.clock.advance(Duration.ofHours(1));
         assertTrue(fx.service.checkAndRun());
-        assertEquals("active", fx.service.status().phase());
+        assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
 
         // While active: changing startAt is rejected, past endAt is rejected, future endAt succeeds
         assertThrows(IllegalArgumentException.class,
@@ -173,7 +173,7 @@ class VacationModeServiceTest {
 
         VacationModeService.VacationStatus extended =
                 fx.service.update(true, "2026-12-20T11:00", "2026-12-25T16:30");
-        assertEquals("active", extended.phase());
+        assertEquals(VacationModeService.Phase.ACTIVE, extended.phase());
         assertEquals("2026-12-20T11:00", extended.startAt());
         assertEquals("2026-12-25T16:30", extended.endAt());
     }
@@ -207,7 +207,7 @@ class VacationModeServiceTest {
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertTrue(fx.co2Auto.isEnabled(), "Auto CO2 must be enabled at vacation start");
-        assertEquals("active", fx.service.status().phase());
+        assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
 
         // One-time trigger: manually turning Vannituba Home mid-vacation is NOT overwritten
         fx.setRoomState(RoomId.VANNITUBA, true);
@@ -235,7 +235,7 @@ class VacationModeServiceTest {
         VacationModeService.VacationStatus ended = fx.service.status();
         assertFalse(ended.enabled());
         assertFalse(ended.startTriggered());
-        assertEquals("off", ended.phase());
+        assertEquals(VacationModeService.Phase.OFF, ended.phase());
     }
 
     @Test
@@ -252,7 +252,7 @@ class VacationModeServiceTest {
         fx.service.update(true, "2026-12-20T10:15", "2026-12-21T10:15");
         fx.clock.advance(Duration.ofMinutes(15));
         assertTrue(fx.service.checkAndRun());
-        assertEquals("active", fx.service.status().phase());
+        assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
         assertTrue(fx.co2Auto.isEnabled());
@@ -260,7 +260,7 @@ class VacationModeServiceTest {
         // Manually disable while active -> restores originally-Home rooms, keeps Auto CO2 ON
         VacationModeService.VacationStatus off = fx.service.update(false, null, null);
         assertFalse(off.enabled());
-        assertEquals("off", off.phase());
+        assertEquals(VacationModeService.Phase.OFF, off.phase());
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
@@ -282,7 +282,8 @@ class VacationModeServiceTest {
         // Fail second room on first attempt
         fx.failNextRoom = RoomId.ELUTUBA;
         assertFalse(fx.service.checkAndRun());
-        assertEquals("scheduled", fx.service.status().phase(), "Must not mark active while a write failed");
+        assertEquals(VacationModeService.Phase.SCHEDULED, fx.service.status().phase(),
+                "Must not mark active while a write failed");
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
 
@@ -294,7 +295,7 @@ class VacationModeServiceTest {
         // After 60s backoff -> retries only remaining room and completes
         fx.clock.advance(Duration.ofSeconds(31));
         assertTrue(fx.service.checkAndRun());
-        assertEquals("active", fx.service.status().phase());
+        assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
         assertEquals(2, fx.writes.size());
         assertEquals(RoomId.ELUTUBA, fx.writes.get(1).room());
         assertFalse(fx.writes.get(1).home());
@@ -307,7 +308,7 @@ class VacationModeServiceTest {
         restarted.co2Auto.loadFromStore();
         restarted.service.loadFromStore();
 
-        assertEquals("active", restarted.service.status().phase());
+        assertEquals(VacationModeService.Phase.ACTIVE, restarted.service.status().phase());
         assertFalse(restarted.service.checkAndRun(), "Must not re-trigger start after restart");
         assertTrue(restarted.writes.isEmpty());
 
@@ -318,7 +319,7 @@ class VacationModeServiceTest {
         assertEquals(Boolean.TRUE, restarted.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, restarted.roomState(RoomId.MAGAMISTUBA));
         assertFalse(restarted.co2Auto.isEnabled());
-        assertEquals("off", restarted.service.status().phase());
+        assertEquals(VacationModeService.Phase.OFF, restarted.service.status().phase());
     }
 
     @Test
@@ -334,7 +335,7 @@ class VacationModeServiceTest {
         assertTrue(fx.writes.isEmpty());
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
         assertFalse(fx.co2Auto.isEnabled());
-        assertEquals("off", fx.service.status().phase());
+        assertEquals(VacationModeService.Phase.OFF, fx.service.status().phase());
     }
 
     @Test
