@@ -2,13 +2,18 @@ package ee.knx.co2;
 
 import ee.knx.service.co2.Co2SensorService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -199,5 +204,119 @@ class Scd30SensorClientTest {
             assertEquals(1, delta.size());
             assertEquals(655.0, delta.get(0).co2Ppm(), 0.01);
         }
+    }
+
+    @Test
+    void closeTerminatesAndReapsInFlightSubprocess(@TempDir Path tempDir) throws Exception {
+        Path pidFile = tempDir.resolve("scd30-close.pid");
+        String sleepScript = """
+                import os, pathlib, time
+                pathlib.Path(%s).write_text(str(os.getpid()), encoding="utf-8")
+                time.sleep(30)
+                """.formatted(pythonStringLiteral(pidFile));
+
+        Scd30SensorClient client = new Scd30SensorClient(
+                1, 60, null, List.of("python3", "-"),
+                sleepScript.getBytes(StandardCharsets.UTF_8), 30L, 30L);
+        CompletableFuture<Throwable> readFailure = new CompletableFuture<>();
+        Thread reader = Thread.ofVirtual().name("test-scd30-close").start(() -> {
+            try {
+                client.readMeasurement();
+                readFailure.complete(null);
+            } catch (Throwable t) {
+                readFailure.complete(t);
+            }
+        });
+
+        long pid = awaitPidFile(pidFile);
+        assertTrue(isProcessAlive(pid), "Stub subprocess should be running before close()");
+
+        client.close();
+        assertFalse(isProcessAlive(pid), "Subprocess must be terminated and reaped before close() returns");
+
+        Throwable thrown = readFailure.get(3, TimeUnit.SECONDS);
+        assertInstanceOf(IOException.class, thrown);
+        assertTrue(thrown.getMessage().contains("closed"), "Unexpected error: " + thrown.getMessage());
+        reader.join(2000L);
+        assertFalse(reader.isAlive());
+
+        IOException afterClose = assertThrows(IOException.class, client::readMeasurement);
+        assertTrue(afterClose.getMessage().contains("closed"));
+    }
+
+    @Test
+    void timeoutAndInterruptTerminateAndReapSubprocess(@TempDir Path tempDir) throws Exception {
+        Path timeoutPidFile = tempDir.resolve("scd30-timeout.pid");
+        String timeoutScript = """
+                import os, pathlib, time
+                pathlib.Path(%s).write_text(str(os.getpid()), encoding="utf-8")
+                time.sleep(30)
+                """.formatted(pythonStringLiteral(timeoutPidFile));
+
+        try (Scd30SensorClient timeoutClient = new Scd30SensorClient(
+                1, 60, null, List.of("python3", "-"),
+                timeoutScript.getBytes(StandardCharsets.UTF_8), 1L, 1L)) {
+            IOException ex = assertThrows(IOException.class, timeoutClient::readMeasurement);
+            assertTrue(ex.getMessage().contains("timed out"), "Unexpected error: " + ex.getMessage());
+            long pid = awaitPidFile(timeoutPidFile);
+            assertFalse(isProcessAlive(pid), "Timed-out subprocess must be terminated and reaped before returning");
+        }
+
+        Path interruptPidFile = tempDir.resolve("scd30-interrupt.pid");
+        String interruptScript = """
+                import os, pathlib, time
+                pathlib.Path(%s).write_text(str(os.getpid()), encoding="utf-8")
+                time.sleep(30)
+                """.formatted(pythonStringLiteral(interruptPidFile));
+
+        AtomicReference<Throwable> thrownRef = new AtomicReference<>();
+        AtomicReference<Boolean> interruptedFlagRef = new AtomicReference<>(false);
+        try (Scd30SensorClient interruptClient = new Scd30SensorClient(
+                1, 60, null, List.of("python3", "-"),
+                interruptScript.getBytes(StandardCharsets.UTF_8), 30L, 30L)) {
+            Thread worker = new Thread(() -> {
+                try {
+                    interruptClient.readMeasurement();
+                } catch (Throwable t) {
+                    thrownRef.set(t);
+                    interruptedFlagRef.set(Thread.currentThread().isInterrupted());
+                }
+            }, "test-scd30-interrupt");
+            worker.start();
+
+            long pid = awaitPidFile(interruptPidFile);
+            assertTrue(isProcessAlive(pid), "Stub subprocess should be running before interrupt");
+
+            worker.interrupt();
+            worker.join(3000L);
+            assertFalse(worker.isAlive(), "Interrupted reader thread must exit promptly");
+            assertFalse(isProcessAlive(pid), "Interrupted subprocess must be terminated and reaped before returning");
+            assertInstanceOf(IOException.class, thrownRef.get());
+            assertTrue(thrownRef.get().getMessage().contains("Interrupted"),
+                    "Unexpected error: " + thrownRef.get().getMessage());
+            assertTrue(interruptedFlagRef.get(), "Interrupt status must be preserved");
+        }
+    }
+
+    private static String pythonStringLiteral(Path path) {
+        return "\"" + path.toAbsolutePath().toString().replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private static long awaitPidFile(Path pidFile) throws Exception {
+        long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadlineNs) {
+            if (Files.exists(pidFile)) {
+                String raw = Files.readString(pidFile, StandardCharsets.UTF_8).trim();
+                if (!raw.isEmpty()) {
+                    return Long.parseLong(raw);
+                }
+            }
+            Thread.sleep(20L);
+        }
+        throw new AssertionError("Timed out waiting for subprocess PID file " + pidFile);
+    }
+
+    private static boolean isProcessAlive(long pid) {
+        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     }
 }

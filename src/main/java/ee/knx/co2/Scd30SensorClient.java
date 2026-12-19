@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Reads Sensirion SCD30 CO₂ measurements over Linux I²C ({@code /dev/i2c-<bus>}) by invoking
@@ -33,6 +34,8 @@ public final class Scd30SensorClient implements Co2SensorClient {
 
     private static final String BUNDLED_SCRIPT_RESOURCE = "/scripts/scd30_read.py";
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
+    private static final long DESTROY_WAIT_SECONDS = 2L;
+    private static final long READER_JOIN_SECONDS = 1L;
 
     private final int i2cBus;
     private final int measurementIntervalSeconds;
@@ -43,6 +46,8 @@ public final class Scd30SensorClient implements Co2SensorClient {
     private final long steadyTimeoutSeconds;
     private final AtomicBoolean initialized = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final ReentrantLock processLock = new ReentrantLock();
+    private Process activeProcess;
 
     public Scd30SensorClient(int i2cBus, int measurementIntervalSeconds) {
         this(
@@ -109,20 +114,31 @@ public final class Scd30SensorClient implements Co2SensorClient {
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
         Process process;
+        processLock.lock();
         try {
-            process = pb.start();
-        } catch (IOException ex) {
-            throw new IOException("Failed to start SCD30 reader process: " + ex.getMessage(), ex);
+            if (closed.get()) {
+                throw new IOException("SCD30 sensor client is closed");
+            }
+            try {
+                process = pb.start();
+            } catch (IOException ex) {
+                throw new IOException("Failed to start SCD30 reader process: " + ex.getMessage(), ex);
+            }
+            this.activeProcess = process;
+        } finally {
+            processLock.unlock();
         }
 
-        AtomicReference<String> stdoutRef = new AtomicReference<>("");
-        AtomicReference<String> stderrRef = new AtomicReference<>("");
-        Thread outReader = Thread.ofVirtual().name("scd30-stdout").start(() ->
-                stdoutRef.set(readBoundedQuietly(process.getInputStream())));
-        Thread errReader = Thread.ofVirtual().name("scd30-stderr").start(() ->
-                stderrRef.set(readBoundedQuietly(process.getErrorStream())));
-
+        Thread outReader = null;
+        Thread errReader = null;
         try {
+            AtomicReference<String> stdoutRef = new AtomicReference<>("");
+            AtomicReference<String> stderrRef = new AtomicReference<>("");
+            outReader = Thread.ofVirtual().name("scd30-stdout").start(() ->
+                    stdoutRef.set(readBoundedQuietly(process.getInputStream())));
+            errReader = Thread.ofVirtual().name("scd30-stderr").start(() ->
+                    stderrRef.set(readBoundedQuietly(process.getErrorStream())));
+
             if (stdinScriptBytes != null) {
                 try (OutputStream os = process.getOutputStream()) {
                     os.write(stdinScriptBytes);
@@ -131,16 +147,15 @@ public final class Scd30SensorClient implements Co2SensorClient {
                     // Process may exit early before consuming stdin; exit code and stderr report the reason.
                 }
             } else {
-                try {
-                    process.getOutputStream().close();
-                } catch (IOException ignored) {
-                }
+                closeQuietly(process.getOutputStream());
             }
 
             long timeoutSec = needInit ? initTimeoutSeconds : steadyTimeoutSeconds;
             boolean finished = process.waitFor(timeoutSec, TimeUnit.SECONDS);
+            if (closed.get()) {
+                throw new IOException("SCD30 sensor client is closed");
+            }
             if (!finished) {
-                process.destroyForcibly();
                 throw new IOException("SCD30 reader timed out after " + timeoutSec + "s");
             }
             joinQuietly(outReader);
@@ -155,16 +170,27 @@ public final class Scd30SensorClient implements Co2SensorClient {
             }
 
             Co2Reading reading = parseReadingJson(stdout);
+            if (closed.get()) {
+                throw new IOException("SCD30 sensor client is closed");
+            }
             initialized.set(true);
             return reading;
         } catch (InterruptedException ie) {
-            process.destroyForcibly();
             Thread.currentThread().interrupt();
+            if (closed.get()) {
+                throw new IOException("SCD30 sensor client is closed", ie);
+            }
             throw new IOException("Interrupted while reading SCD30 sensor", ie);
         } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
+            processLock.lock();
+            try {
+                if (this.activeProcess == process) {
+                    this.activeProcess = null;
+                }
+            } finally {
+                processLock.unlock();
             }
+            terminateAndReap(process, outReader, errReader);
         }
     }
 
@@ -199,7 +225,58 @@ public final class Scd30SensorClient implements Co2SensorClient {
 
     @Override
     public void close() {
-        closed.set(true);
+        Process toStop;
+        processLock.lock();
+        try {
+            closed.set(true);
+            toStop = this.activeProcess;
+        } finally {
+            processLock.unlock();
+        }
+        if (toStop != null) {
+            toStop.destroyForcibly();
+            awaitProcessExit(toStop, DESTROY_WAIT_SECONDS);
+        }
+    }
+
+    private static void terminateAndReap(Process process, Thread outReader, Thread errReader) {
+        if (process.isAlive()) {
+            process.destroyForcibly();
+            awaitProcessExit(process, DESTROY_WAIT_SECONDS);
+        }
+        closeQuietly(process.getOutputStream());
+        joinQuietly(outReader);
+        joinQuietly(errReader);
+    }
+
+    private static void awaitProcessExit(Process process, long timeoutSeconds) {
+        long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        boolean interrupted = false;
+        try {
+            while (process.isAlive()) {
+                long remainingNs = deadlineNs - System.nanoTime();
+                if (remainingNs <= 0L) {
+                    return;
+                }
+                try {
+                    process.waitFor(remainingNs, TimeUnit.NANOSECONDS);
+                    return;
+                } catch (InterruptedException ie) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static void closeQuietly(OutputStream os) {
+        try {
+            os.close();
+        } catch (IOException ignored) {
+        }
     }
 
     private static byte[] loadBundledScript() {
@@ -223,10 +300,30 @@ public final class Scd30SensorClient implements Co2SensorClient {
     }
 
     private static void joinQuietly(Thread t) {
+        if (t == null) {
+            return;
+        }
+        long deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(READER_JOIN_SECONDS);
+        boolean interrupted = false;
         try {
-            t.join(1000L);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
+            while (t.isAlive()) {
+                long remainingNs = deadlineNs - System.nanoTime();
+                if (remainingNs <= 0L) {
+                    return;
+                }
+                long millis = remainingNs / 1_000_000L;
+                int nanos = (int) (remainingNs % 1_000_000L);
+                try {
+                    t.join(millis, nanos);
+                    return;
+                } catch (InterruptedException ie) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 }
