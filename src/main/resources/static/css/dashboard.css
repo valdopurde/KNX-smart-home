@@ -537,8 +537,40 @@
 .setpoint-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   margin-bottom: 0;
+}
+
+.setpoint-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.setpoint-icon-svg {
+  display: block;
+  height: 14px;
+  width: auto;
+  overflow: visible;
+}
+
+.setpoint-icon-stem {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linejoin: round;
+}
+
+.setpoint-icon-mercury {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.setpoint-icon-bulb,
+.setpoint-icon-pointer {
+  fill: currentColor;
 }
 
 .setpoint-num {
@@ -819,9 +851,8 @@
     height: 17px;
   }
 
-  .room-climate .temp-label {
-    font-size: 0.64rem;
-    line-height: 1.1;
+  .room-climate .setpoint-icon-svg {
+    height: 13px;
   }
 
   .room-climate .setpoint-box {

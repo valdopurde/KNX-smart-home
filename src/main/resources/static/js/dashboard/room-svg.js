@@ -34,6 +34,16 @@ const LCD_HEATING_WAVES_PATH =
   "M6,21.8 C3.2,18.2 8.8,14.6 6,11.0 C3.6,8.0 8.2,5.6 6.4,3.4"
   + " M14,21.8 C11.2,18.2 16.8,14.6 14,11.0 C11.6,8.0 16.2,5.6 14.4,3.4"
   + " M22,21.8 C19.2,18.2 24.8,14.6 22,11.0 C19.6,8.0 24.2,5.6 22.4,3.4";
+const SETPOINT_ICON_SVG = `<svg class="setpoint-icon-svg" viewBox="0 0 18 16" aria-hidden="true">`
+  + `<path class="setpoint-icon-stem" d="M4,2.6 A1.5,1.5 0 0 1 7,2.6 V9.1 A3.1,3.1 0 1 1 4,9.1 Z"/>`
+  + `<line class="setpoint-icon-mercury" x1="5.5" y1="5.8" x2="5.5" y2="11.8"/>`
+  + `<circle class="setpoint-icon-bulb" cx="5.5" cy="11.8" r="1.35"/>`
+  + `<polygon class="setpoint-icon-pointer" points="10.1,5.8 15.2,3.1 15.2,8.5"/>`
+  + `</svg>`;
+
+export function renderSetpointIconSvg() {
+  return SETPOINT_ICON_SVG;
+}
 
 export function calcSegmentFillCount(value, min = TEMP_MIN, max = TEMP_MAX, count = SEG_METER_COUNT) {
   if (typeof value !== "number" || !Number.isFinite(value) || max <= min || count <= 0) return 0;

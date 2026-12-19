@@ -178,7 +178,7 @@ globalThis.fetch = async (url, opts = {}) => {
 let currentState = null;
 const { calcEffectiveVentFanPct, calcVentFanLevel, formatValloxBanners, initVentilation, renderApartment } = await import("../../main/resources/static/js/dashboard/ventilation.js");
 const { initRoomCards, renderRooms } = await import("../../main/resources/static/js/dashboard/room-cards.js");
-const { calcSegmentFillCount, renderLcdHeatingHtml, renderLcdPresenceHtml, renderLcdTempHtml } = await import("../../main/resources/static/js/dashboard/room-svg.js");
+const { calcSegmentFillCount, renderLcdHeatingHtml, renderLcdPresenceHtml, renderLcdTempHtml, renderSetpointIconSvg } = await import("../../main/resources/static/js/dashboard/room-svg.js");
 const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/core/mech-font.js");
 initVentilation(() => currentState);
 initRoomCards(() => currentState);
@@ -801,6 +801,16 @@ describe("Home view Home and Away buttons", () => {
     assert.ok(card.innerHTML.includes('class="room-mode-face"'));
     assert.equal(card.innerHTML.includes(">−<"), false);
     assert.equal(card.innerHTML.includes(">+<"), false);
+    assert.equal(card.innerHTML.includes(">SETPOINT<"), false);
+    assert.ok(card.innerHTML.includes('class="setpoint-icon"'));
+    assert.ok(card.innerHTML.includes('aria-label="Setpoint"'));
+    assert.ok(card.innerHTML.includes('data-tooltip="Setpoint"'));
+    const setpointIconSvg = renderSetpointIconSvg();
+    assert.ok(setpointIconSvg.includes('class="setpoint-icon-svg"'));
+    assert.ok(setpointIconSvg.includes('class="setpoint-icon-stem"'));
+    assert.ok(setpointIconSvg.includes('class="setpoint-icon-mercury"'));
+    assert.ok(setpointIconSvg.includes('class="setpoint-icon-bulb"'));
+    assert.ok(setpointIconSvg.includes('class="setpoint-icon-pointer"'));
     // Secondary temperature readout is hidden on Vannituba so the LCD right area hosts the presence indicator
     assert.equal(card.innerHTML.includes('data-field="floorTemp"'), false);
     assert.equal(card.innerHTML.includes('class="floor-box"'), false);

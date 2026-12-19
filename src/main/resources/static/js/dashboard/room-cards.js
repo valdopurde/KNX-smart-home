@@ -8,6 +8,7 @@ import {
   renderLcdTempHtml,
   renderRoundModeSvg,
   renderSegMeterCells,
+  renderSetpointIconSvg,
   SEG_METER_COUNT,
   updateLcdHeating,
   updateLcdPresence,
@@ -96,7 +97,7 @@ function createRoomCard(room) {
 
       <div class="setpoint-box">
         <div class="setpoint-head">
-          <span class="temp-label">SETPOINT</span>
+          <span class="setpoint-icon" role="img" aria-label="Setpoint" data-tooltip="Setpoint">${renderSetpointIconSvg()}</span>
           <div class="setpoint-num"><span data-field="setpoint">—</span>°C</div>
         </div>
         <div class="seg-meter-wrap">
