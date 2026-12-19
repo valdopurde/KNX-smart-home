@@ -206,4 +206,33 @@ class BaosRestClientHttpTest {
         }
         assertThrows(IOException.class, () -> client.getJson("/rest/device"));
     }
+
+    @Test
+    void handlesJsonNull2xxResponseWithoutNullPointerException(@TempDir Path dir) throws Exception {
+        Path secret = dir.resolve("secret.json");
+        Files.writeString(secret, "{\"username\":\"admin\",\"password\":\"pw\"}");
+
+        InMemoryHttpClient http = new InMemoryHttpClient(req -> {
+            String path = req.uri().getPath();
+            if ("/rest/login".equals(path)) {
+                return StubResponse.json(200, "\"tok-null\"");
+            }
+            if ("/rest/logout".equals(path)) {
+                return StubResponse.json(200, "");
+            }
+            if ("/rest/datapoints/values".equals(path) && "PUT".equals(req.method())) {
+                return StubResponse.json(200, "null");
+            }
+            if ("/rest/nullable".equals(path)) {
+                return StubResponse.json(200, "null");
+            }
+            return StubResponse.json(404, "{}");
+        });
+
+        try (BaosRestClient client = new BaosRestClient(BASE_URL, secret, http)) {
+            assertEquals(Map.of(), client.getJson("/rest/nullable"));
+            assertTrue(client.isConnected());
+            assertDoesNotThrow(() -> client.writeDatapoint(5, 22.0));
+        }
+    }
 }

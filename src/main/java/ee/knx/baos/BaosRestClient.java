@@ -381,6 +381,9 @@ public final class BaosRestClient implements AutoCloseable {
             }
             this.connected = true;
             this.lastError = null;
+            if (parsed == null) {
+                return Map.of();
+            }
             if (parsed instanceof Map<?, ?>) {
                 return Json.asObject(parsed);
             }
