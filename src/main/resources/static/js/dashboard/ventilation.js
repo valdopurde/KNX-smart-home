@@ -458,10 +458,6 @@ export function renderApartment(apt, vallox, mode, co2) {
   const isBoostRunning = valloxOnline && !isCoolingRunning && boost.state === "RUNNING";
   const isFireplaceRunning = valloxOnline && !isCoolingRunning && !isBoostRunning && fireplace.state === "RUNNING";
 
-  const ventCard = $("vent-card");
-  if (ventCard) {
-    ventCard.classList.toggle("heating-on", apt.ventilationHeating === true);
-  }
   const ventHeatPill = $("vent-heating-pill");
   if (ventHeatPill) {
     if (apt.ventilationHeating === true) {

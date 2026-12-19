@@ -619,6 +619,7 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(co2El.classList.contains("is-auto"), false);
     assert.equal(heatPill.textContent, "HEATER: ON");
     assert.equal(heatPill.className, "pill pill-heat");
+    assert.equal(byId.get("vent-card").classList.contains("heating-on"), false);
 
     renderApartment(
       currentState.apartment,

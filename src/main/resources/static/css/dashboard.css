@@ -120,14 +120,6 @@
   margin-bottom: 22px;
 }
 
-.master-card {
-  transition: border-color 0.15s;
-}
-
-.master-card.heating-on {
-  border-color: var(--heat-border);
-}
-
 .vent-card-head {
   flex-wrap: wrap;
   align-items: center;
