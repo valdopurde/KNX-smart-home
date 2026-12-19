@@ -2,6 +2,7 @@ package ee.knx.baos;
 
 import ee.knx.json.Json;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -179,6 +180,11 @@ public final class BaosTimerCodec {
         return payload;
     }
 
+    static LocalDateTime defaultPastStartDateTime() {
+        // Use a past start_date to avoid timezone/clock skew against BAOS manual time (e.g. Europe/Berlin vs Tallinn).
+        return LocalDate.now().minusDays(1).atStartOfDay();
+    }
+
     public static Map<String, Object> buildUpdateWeeklyTimerPayload(
             int timerId,
             boolean enabled,
@@ -193,7 +199,7 @@ public final class BaosTimerCodec {
     ) {
         String effectiveStart = (startDate != null && !startDate.isBlank())
                 ? startDate
-                : LocalDateTime.now().format(ISO_9075);
+                : defaultPastStartDateTime().format(ISO_9075);
 
         Map<String, Object> configuration = buildCronConfiguration(
                 description, dpId, targetValue, daysOfWeek, hour, minute, second, effectiveStart);

@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -265,10 +264,9 @@ public final class BaosRestClient implements AutoCloseable {
             String description, int dpId, Object targetValue, List<String> daysOfWeek,
             int hour, int minute, int second
     ) throws IOException {
-        // Use a past start_date to avoid timezone/clock skew against BAOS manual time (e.g. Europe/Berlin vs Tallinn).
         Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
                 description, dpId, targetValue, daysOfWeek, hour, minute, second,
-                LocalDate.now().minusDays(1).atStartOfDay());
+                BaosTimerCodec.defaultPastStartDateTime());
         Map<String, Object> resp = postJson("/rest/timers", payload);
         List<Object> created = Json.asList(resp.get("timers"));
         if (created != null && !created.isEmpty()) {

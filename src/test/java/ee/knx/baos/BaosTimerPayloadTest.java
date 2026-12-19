@@ -3,7 +3,9 @@ package ee.knx.baos;
 import ee.knx.json.Json;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
@@ -196,6 +198,12 @@ class BaosTimerPayloadTest {
         String startDate = Json.asString(updatedTp.get("start_date"));
         assertNotNull(startDate);
         assertFalse(startDate.isBlank());
+        LocalDateTime parsedStart = LocalDateTime.parse(startDate, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        assertTrue(!parsedStart.isAfter(LocalDate.now().atStartOfDay()),
+                "Fallback start_date must be in the past to avoid BAOS timezone skew, got: " + startDate);
+        assertEquals(0, parsedStart.getHour());
+        assertEquals(0, parsedStart.getMinute());
+        assertEquals(0, parsedStart.getSecond());
         assertEquals(5, Json.asInt(updatedTp.get("second")));
     }
 
