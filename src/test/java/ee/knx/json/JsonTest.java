@@ -127,6 +127,16 @@ class JsonTest {
 
     private record PlainRecord(String x) {}
 
+    @JsonObject
+    private record NonNullListDto(List<String> daysOfWeek) {
+        NonNullListDto {
+            daysOfWeek = daysOfWeek != null ? List.copyOf(daysOfWeek) : List.of();
+        }
+    }
+
+    @JsonObject
+    private record FloatAndIntMapDto(float level, Map<Integer, String> labels) {}
+
     @Test
     void serializesAndDeserializesJsonObjectRecords() {
         SimpleDto dto = new SimpleDto("living", 3, true, null, List.of("mon", "tue"), "secret");
@@ -193,6 +203,27 @@ class JsonTest {
         // Misconfigured annotations fail fast
         assertThrows(IllegalStateException.class, () -> Json.stringify(new DuplicateKeyDto("a", "b")));
         assertThrows(IllegalStateException.class, () -> Json.stringify(new BadMethodDto("a")));
+
+        // Null list element triggering List.copyOf NPE in compact ctor wraps as IllegalArgumentException
+        assertThrows(IllegalArgumentException.class,
+                () -> Json.parse("{\"daysOfWeek\":[null]}", NonNullListDto.class));
+
+        // Float narrowing rejects finite doubles that overflow to Infinity
+        assertThrows(IllegalArgumentException.class,
+                () -> Json.parse("{\"level\":1e40,\"labels\":{}}", FloatAndIntMapDto.class));
+        assertThrows(IllegalArgumentException.class,
+                () -> Json.parse("{\"level\":-1e40,\"labels\":{}}", FloatAndIntMapDto.class));
+
+        // Typed Map<Integer, String> converts keys accurately and rejects invalid keys
+        FloatAndIntMapDto typedMap = Json.parse(
+                "{\"level\":12.5,\"labels\":{\"1\":\"one\",\"2\":\"two\"}}", FloatAndIntMapDto.class);
+        assertEquals(12.5f, typedMap.level(), 0.001f);
+        assertEquals("one", typedMap.labels().get(1));
+        assertEquals("two", typedMap.labels().get(2));
+        Map<String, Object> serializedMap = Json.toMap(typedMap);
+        assertEquals("one", Json.asObject(serializedMap.get("labels")).get("1"));
+        assertThrows(IllegalArgumentException.class,
+                () -> Json.parse("{\"level\":1.0,\"labels\":{\"notAnInt\":\"x\"}}", FloatAndIntMapDto.class));
     }
 
     @Test

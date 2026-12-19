@@ -35,12 +35,15 @@ class Scd30SensorClientTest {
         assertNull(multiline.tempC());
         assertNull(multiline.rhPct());
 
-        // Rejects empty, malformed, zero, or out-of-range readings
+        // Rejects empty, malformed, zero, non-numeric, or out-of-range readings as IOException
         assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson(""));
         assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{not-json"));
         assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":0.0}"));
         assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":15000.0}"));
         assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"tempC\":21.5}"));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":\"bad\"}"));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":500.0,\"tempC\":\"NaN\"}"));
+        assertThrows(IOException.class, () -> Scd30SensorClient.parseReadingJson("{\"co2Ppm\":500.0,\"rhPct\":[]}"));
     }
 
     @Test

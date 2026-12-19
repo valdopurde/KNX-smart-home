@@ -206,17 +206,20 @@ public final class Scd30SensorClient implements Co2SensorClient {
             line = line.substring(lastNl + 1).trim();
         }
         Map<String, Object> obj;
+        Double co2;
+        Double tempC;
+        Double rhPct;
         try {
             obj = Json.parseObject(line);
+            co2 = Json.asDouble(obj.get("co2Ppm"));
+            tempC = Json.asDouble(obj.get("tempC"));
+            rhPct = Json.asDouble(obj.get("rhPct"));
         } catch (IllegalArgumentException ex) {
             throw new IOException("Invalid JSON from SCD30 reader: " + ex.getMessage(), ex);
         }
-        Double co2 = Json.asDouble(obj.get("co2Ppm"));
         if (co2 == null || !Double.isFinite(co2) || co2 < MIN_VALID_CO2_PPM || co2 > MAX_VALID_CO2_PPM) {
             throw new IOException("Invalid SCD30 co2Ppm reading: " + obj.get("co2Ppm"));
         }
-        Double tempC = Json.asDouble(obj.get("tempC"));
-        Double rhPct = Json.asDouble(obj.get("rhPct"));
         return new Co2Reading(co2, tempC, rhPct);
     }
 

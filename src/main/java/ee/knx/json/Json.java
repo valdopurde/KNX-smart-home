@@ -287,8 +287,10 @@ public final class Json {
         }
         if (val instanceof Map<?, ?> map) {
             boolean needsCopy = false;
-            for (Object item : map.values()) {
-                if (isJsonRecord(item) || item instanceof Collection<?> || item instanceof Map<?, ?>) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                Object item = entry.getValue();
+                if (!(entry.getKey() instanceof String)
+                        || isJsonRecord(item) || item instanceof Collection<?> || item instanceof Map<?, ?>) {
                     needsCopy = true;
                     break;
                 }
@@ -467,6 +469,16 @@ public final class Json {
                 return canonicalCtor.newInstance(args);
             } catch (InvocationTargetException ex) {
                 Throwable cause = ex.getCause();
+                if (cause instanceof IllegalArgumentException iae) {
+                    throw iae;
+                }
+                if (cause instanceof NullPointerException npe) {
+                    throw new IllegalArgumentException(
+                            "Invalid or missing field while constructing "
+                                    + canonicalCtor.getDeclaringClass().getSimpleName()
+                                    + (npe.getMessage() != null ? ": " + npe.getMessage() : ""),
+                            npe);
+                }
                 if (cause instanceof RuntimeException re) {
                     throw re;
                 }
@@ -524,7 +536,13 @@ public final class Json {
                 return asDouble(raw);
             }
             if (rawType == float.class || rawType == Float.class) {
-                return asDouble(raw).floatValue();
+                double d = asDouble(raw);
+                float f = (float) d;
+                if (!Float.isFinite(f)) {
+                    throw new IllegalArgumentException(
+                            "Numeric value out of float range for field '" + fieldName + "': " + raw);
+                }
+                return f;
             }
             if (rawType == boolean.class || rawType == Boolean.class) {
                 return asBoolean(raw);
@@ -565,14 +583,20 @@ public final class Json {
                 if (rawMap == null) {
                     throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
                 }
+                Type keyType = String.class;
                 Type valType = Object.class;
                 if (genericType instanceof ParameterizedType pt && pt.getActualTypeArguments().length == 2) {
+                    keyType = pt.getActualTypeArguments()[0];
                     valType = pt.getActualTypeArguments()[1];
                 }
+                Class<?> keyClass = rawClassOf(keyType);
                 Class<?> valClass = rawClassOf(valType);
-                Map<String, Object> converted = new LinkedHashMap<>(rawMap.size());
+                Map<Object, Object> converted = new LinkedHashMap<>(rawMap.size());
                 for (Map.Entry<String, Object> entry : rawMap.entrySet()) {
-                    converted.put(entry.getKey(), convertValue(entry.getValue(), valClass, valType, fieldName));
+                    Object key = (keyClass == String.class || keyClass == Object.class)
+                            ? entry.getKey()
+                            : convertValue(entry.getKey(), keyClass, keyType, fieldName);
+                    converted.put(key, convertValue(entry.getValue(), valClass, valType, fieldName));
                 }
                 return Collections.unmodifiableMap(converted);
             }
