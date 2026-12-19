@@ -2,6 +2,7 @@ package ee.knx.knx;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Thread-safe live value cache entry for a single KNX group address.
@@ -13,7 +14,7 @@ public final class GaValueState {
         public static final Snapshot EMPTY = new Snapshot(null, null, null, null);
     }
 
-    private volatile Snapshot state = Snapshot.EMPTY;
+    private final AtomicReference<Snapshot> state = new AtomicReference<>(Snapshot.EMPTY);
 
     public static Boolean boolVal(Map<String, GaValueState> states, String ga) {
         if (states == null || ga == null) return null;
@@ -28,30 +29,36 @@ public final class GaValueState {
     }
 
     public Snapshot snapshot() {
-        return state;
+        return state.get();
     }
 
     public void update(Object value, String lastSource, String channel) {
-        this.state = new Snapshot(value, Instant.now(), lastSource, channel);
+        state.set(new Snapshot(value, Instant.now(), lastSource, channel));
+    }
+
+    public boolean compareAndUpdate(
+            Snapshot expected, Object value, Instant updatedAt, String lastSource, String channel
+    ) {
+        return state.compareAndSet(expected, new Snapshot(value, updatedAt, lastSource, channel));
     }
 
     public void restore(Object value, Instant updatedAt, String lastSource, String channel) {
-        this.state = new Snapshot(value, updatedAt, lastSource, channel);
+        state.set(new Snapshot(value, updatedAt, lastSource, channel));
     }
 
     public Object value() {
-        return state.value();
+        return state.get().value();
     }
 
     public Instant updatedAt() {
-        return state.updatedAt();
+        return state.get().updatedAt();
     }
 
     public String lastSource() {
-        return state.lastSource();
+        return state.get().lastSource();
     }
 
     public String channel() {
-        return state.channel();
+        return state.get().channel();
     }
 }

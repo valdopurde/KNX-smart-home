@@ -26,14 +26,18 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -140,6 +144,114 @@ class BaosPollerTest {
                 assertEquals("Sauna Bath", discoveredRoomNames.get("vannituba"));
                 assertNotNull(poller.deviceInfo());
                 assertEquals("BAOS 777", poller.deviceInfo().name());
+            }
+        } finally {
+            Files.deleteIfExists(secret);
+        }
+    }
+
+    @Test
+    void stalePollResponseDoesNotOverwriteConcurrentKnxOrUiWritesAndPreservesPollStartTimestamp() throws Exception {
+        Path secret = Files.createTempFile("baos-poller-race-", ".json");
+        try {
+            Files.writeString(secret, "{\"username\":\"admin\",\"password\":\"pw\"}");
+
+            CountDownLatch inFlightEntered = new CountDownLatch(1);
+            CountDownLatch releasePoll = new CountDownLatch(1);
+            AtomicReference<Instant> midPollInstant = new AtomicReference<>();
+
+            HttpClient stubHttp = new StubHttpClient((method, path) -> switch (path) {
+                case "/rest/login" -> "\"tok-race\"";
+                case "/rest/logout" -> "";
+                case "/rest/datapoints/descriptions" -> """
+                        {"datapoints_descriptions":[
+                          {"id":5,"datapoint_type":"9.001","communication_flags":{"is_transmit":true}},
+                          {"id":8,"datapoint_type":"9.001","communication_flags":{"is_transmit":true}},
+                          {"id":19,"datapoint_type":"1.002","communication_flags":{"is_transmit":true}}
+                        ]}""";
+                case "/rest/datapoints/addresses" -> """
+                        {"datapoints_addresses":[
+                          {"id":5,"addresses":["5/1/7"]},
+                          {"id":8,"addresses":["5/2/2"]},
+                          {"id":19,"addresses":["5/0/3"]}
+                        ]}""";
+                case "/rest/structured/views/rooms" -> "{\"groups\":[]}";
+                case "/rest/structured/functions" -> "{\"functions\":[]}";
+                case "/rest/datapoints/values" -> {
+                    inFlightEntered.countDown();
+                    try {
+                        releasePoll.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                    yield """
+                            {"datapoints_values":[
+                              {"id":5,"value":21.0},
+                              {"id":8,"value":20.5},
+                              {"id":19,"value":true}
+                            ]}""";
+                }
+                case "/rest/device" -> "{\"device\":{\"name\":\"BAOS 777\"}}";
+                case "/rest/device/datetime" -> "{\"system_time\":\"2026-12-01 23:00:00\"}";
+                case "/rest/serveritems/values" -> "{\"serveritems_values\":[]}";
+                case "/rest/timers" -> "{\"timers\":[]}";
+                default -> throw new IOException("Unexpected path: " + path);
+            });
+
+            Map<String, GaValueState> states = new ConcurrentHashMap<>();
+            for (var spec : GroupAddressRegistry.all()) {
+                states.put(spec.ga(), new GaValueState());
+            }
+            states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT).update(22.0, "initial", "BAOS_REST");
+            states.get(GroupAddressRegistry.GA_VENTILATION).update(false, "initial", "BAOS_REST");
+
+            Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
+            Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
+            TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
+            RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
+            DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+
+            try (ValloxService cooling = new ValloxService(vallox, states, discoveredRoomNames, () -> {});
+                 BaosRestClient client = new BaosRestClient("http://127.0.0.1", secret, stubHttp);
+                 BaosPoller poller = new BaosPoller(states, discoveredWriteDp, discoveredRoomNames,
+                         timerService, tempLog, cooling, () -> {})) {
+                poller.attachClient(client);
+                timerService.attachBaosClient(client);
+
+                AtomicReference<Throwable> pollErr = new AtomicReference<>();
+                Thread pollThread = new Thread(() -> {
+                    try {
+                        poller.poll();
+                    } catch (Throwable t) {
+                        pollErr.set(t);
+                    }
+                }, "test-baos-poll-race");
+                pollThread.start();
+
+                assertTrue(inFlightEntered.await(3, TimeUnit.SECONDS), "BAOS poll should be inside readAllValues()");
+                Thread.sleep(5L);
+                midPollInstant.set(Instant.now());
+
+                // Concurrent KNX bus / UI updates arrive while readAllValues() is still in flight
+                states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT).update(24.5, "1.1.11", "KNX_BUS");
+                states.get(GroupAddressRegistry.GA_VENTILATION).update(false, "UI -> BAOS DP 19", "BAOS_REST");
+
+                releasePoll.countDown();
+                pollThread.join(3000L);
+                assertNull(pollErr.get(), "Poll failed unexpectedly: " + pollErr.get());
+
+                // Concurrent writes must NOT be overwritten by stale BAOS response
+                assertEquals(24.5, GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_SETPOINT), 0.01);
+                assertEquals("KNX_BUS", states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT).channel());
+                assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_VENTILATION));
+                assertEquals("UI -> BAOS DP 19", states.get(GroupAddressRegistry.GA_VENTILATION).lastSource());
+
+                // Untouched GA is updated and stamped with poll-start time (not later than mid-poll)
+                assertEquals(20.5, GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT), 0.01);
+                Instant elutubaUpdatedAt = states.get(GroupAddressRegistry.GA_ELUTUBA_SETPOINT).updatedAt();
+                assertNotNull(elutubaUpdatedAt);
+                assertTrue(elutubaUpdatedAt.isBefore(midPollInstant.get()),
+                        "Polled GA timestamp must reflect poll start rather than post-HTTP completion");
             }
         } finally {
             Files.deleteIfExists(secret);

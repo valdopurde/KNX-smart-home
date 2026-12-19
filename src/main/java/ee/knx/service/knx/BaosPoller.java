@@ -133,8 +133,10 @@ public final class BaosPoller implements AutoCloseable {
                     LOG.log(Level.FINE, "Optional BAOS structured rooms fetch failed: " + ex.getMessage());
                 }
             }
+            Map<String, GaValueState.Snapshot> prePollSnapshots = snapshotBaosStates();
+            Instant pollStartedAt = Instant.now();
             Map<Integer, Object> values = client.readAllValues();
-            stateChanged |= applyDatapointValuesLocked(values);
+            stateChanged |= applyDatapointValuesLocked(values, prePollSnapshots, pollStartedAt);
             try {
                 BaosRestClient.DeviceInfo prevInfo = this.deviceInfo;
                 BaosRestClient.DeviceInfo nextInfo = client.getDeviceInfo();
@@ -179,7 +181,25 @@ public final class BaosPoller implements AutoCloseable {
         }
     }
 
-    private boolean applyDatapointValuesLocked(Map<Integer, Object> values) {
+    private Map<String, GaValueState.Snapshot> snapshotBaosStates() {
+        Map<String, GaValueState.Snapshot> snapshots = new LinkedHashMap<>();
+        for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
+            if (!spec.isBaosExposed()) {
+                continue;
+            }
+            GaValueState st = states.get(spec.ga());
+            if (st != null) {
+                snapshots.put(spec.ga(), st.snapshot());
+            }
+        }
+        return snapshots;
+    }
+
+    private boolean applyDatapointValuesLocked(
+            Map<Integer, Object> values,
+            Map<String, GaValueState.Snapshot> prePollSnapshots,
+            Instant pollStartedAt
+    ) {
         if (values == null || values.isEmpty()) {
             return false;
         }
@@ -211,8 +231,11 @@ public final class BaosPoller implements AutoCloseable {
             Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), rawVal);
             if (normalized != null) {
                 GaValueState st = states.get(ga);
-                if (st != null && (!normalized.equals(st.value()) || st.updatedAt() == null)) {
-                    st.update(normalized, "1.1.2 (DP " + dpId + ")", "BAOS_REST");
+                GaValueState.Snapshot expected = prePollSnapshots.get(ga);
+                if (st != null && expected != null
+                        && (!normalized.equals(expected.value()) || expected.updatedAt() == null)
+                        && st.compareAndUpdate(expected, normalized, pollStartedAt,
+                                "1.1.2 (DP " + dpId + ")", "BAOS_REST")) {
                     changed = true;
                 }
             }
