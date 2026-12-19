@@ -421,12 +421,20 @@ export function renderApartment(apt, vallox, mode, co2) {
       ? `SUP:${supTemp.toFixed(1)}°C`
       : "SUP:—";
   }
+  const co2Auto = apt.co2Auto || { enabled: false, paused: false };
+  const autoEnabled = Boolean(co2Auto.enabled);
   const co2El = $("vent-stat-co2");
   if (co2El) {
     const ppm = resolvedCo2?.co2Ppm;
     const hasCo2 = typeof ppm === "number" && Number.isFinite(ppm);
     co2El.textContent = hasCo2 ? `CO2:${Math.round(ppm)}PPM` : "CO2:—";
-    co2El.classList.toggle("is-live", hasCo2);
+    co2El.classList.toggle("is-auto", autoEnabled);
+    const tip = formatAutoCo2Tooltip(co2Auto);
+    if (tip) {
+      co2El.setAttribute("data-tooltip", tip);
+    } else {
+      co2El.removeAttribute("data-tooltip");
+    }
   }
 
   const cooling = apt.cooling || {
@@ -463,32 +471,6 @@ export function renderApartment(apt, vallox, mode, co2) {
     } else {
       setPill(ventHeatPill, "pill-muted", "HEATER: —");
     }
-  }
-
-  const co2Auto = apt.co2Auto || { enabled: false, paused: false };
-  const autoEnabled = Boolean(co2Auto.enabled);
-  const autoPaused = autoEnabled && Boolean(co2Auto.paused);
-  const ventAutoPill = $("vent-auto-pill");
-  if (ventAutoPill) {
-    if (autoEnabled) {
-      const pillLabel = co2Auto.pillLabel || (autoPaused ? "Auto (Paused)" : "Auto");
-      setPill(ventAutoPill, autoPaused ? "pill-auto pill-auto-paused" : "pill-auto", pillLabel);
-      const tip = formatAutoCo2Tooltip(co2Auto);
-      if (tip) {
-        ventAutoPill.setAttribute("data-tooltip", tip);
-      } else {
-        ventAutoPill.removeAttribute("data-tooltip");
-      }
-    } else {
-      ventAutoPill.className = "pill pill-auto hidden";
-      ventAutoPill.textContent = "Auto";
-      ventAutoPill.removeAttribute("data-tooltip");
-    }
-  }
-  const ventSegmented = $("vent-mode-segmented");
-  if (ventSegmented) {
-    ventSegmented.classList.toggle("auto-controlled", autoEnabled);
-    ventSegmented.classList.toggle("auto-paused", autoPaused);
   }
 
   renderVentModeBtn($("btn-vent-home"), isVentilationModeActive(apt, true, valloxOnline), "active-home", valloxOnline, "Home");

@@ -121,7 +121,6 @@ const byId = new Map([
   ["vent-stat-out", createFakeEl("span")],
   ["vent-stat-sup", createFakeEl("span")],
   ["vent-stat-co2", createFakeEl("span")],
-  ["vent-auto-pill", createFakeEl("span")],
   ["vent-heating-pill", createFakeEl("span")],
   ["vent-mode-segmented", createFakeEl("div")],
   ["btn-vent-home", createFakeEl("button")],
@@ -344,33 +343,34 @@ describe("Home view Home and Away buttons", () => {
     });
   });
 
-  it("renders Auto pill and modes outline when Auto CO2 is enabled, paused, or disabled", () => {
-    const autoPill = byId.get("vent-auto-pill");
+  it("highlights CO2 telemetry reading in yellow only when Auto CO2 is enabled", () => {
+    const co2El = byId.get("vent-stat-co2");
     const segmented = byId.get("vent-mode-segmented");
 
-    // Disabled by default
-    assert.equal(autoPill.className, "pill pill-auto hidden");
+    // Disabled by default -> grey CO2 telemetry, no tooltip or modes outline
+    assert.equal(co2El.classList.contains("is-auto"), false);
+    assert.equal(co2El.getAttribute("data-tooltip"), null);
     assert.equal(segmented.classList.contains("auto-controlled"), false);
     assert.equal(segmented.classList.contains("auto-paused"), false);
 
-    // Enabled and active
+    // Enabled and active -> yellow CO2 telemetry with thresholds tooltip
     currentState.apartment.co2Auto = {
       enabled: true,
       paused: false,
       pauseReason: null,
       pillLabel: "Auto"
     };
-    renderApartment(currentState.apartment);
-    assert.equal(autoPill.className, "pill pill-auto");
-    assert.equal(autoPill.textContent, "Auto");
-    assert.equal(segmented.classList.contains("auto-controlled"), true);
+    renderApartment(currentState.apartment, { connected: true }, "live", { co2Ppm: 618 });
+    assert.equal(co2El.textContent, "CO2:618PPM");
+    assert.equal(co2El.classList.contains("is-auto"), true);
+    assert.equal(segmented.classList.contains("auto-controlled"), false);
     assert.equal(segmented.classList.contains("auto-paused"), false);
-    const activeTip = autoPill.getAttribute("data-tooltip");
+    const activeTip = co2El.getAttribute("data-tooltip");
     assert.ok(activeTip.includes("450 ppm"));
     assert.ok(activeTip.includes("480 ppm"));
     assert.ok(activeTip.includes("800 ppm"));
 
-    // Paused by manual override
+    // Paused by manual override -> still enabled (yellow) with pause reason tooltip
     currentState.apartment.co2Auto = {
       enabled: true,
       paused: true,
@@ -379,11 +379,10 @@ describe("Home view Home and Away buttons", () => {
       pillLabel: "Auto (Paused)"
     };
     renderApartment(currentState.apartment);
-    assert.equal(autoPill.className, "pill pill-auto pill-auto-paused");
-    assert.equal(autoPill.textContent, "Auto (Paused)");
-    assert.equal(segmented.classList.contains("auto-controlled"), true);
-    assert.equal(segmented.classList.contains("auto-paused"), true);
-    assert.ok(autoPill.getAttribute("data-tooltip").includes("24 min"));
+    assert.equal(co2El.classList.contains("is-auto"), true);
+    assert.equal(segmented.classList.contains("auto-controlled"), false);
+    assert.equal(segmented.classList.contains("auto-paused"), false);
+    assert.ok(co2El.getAttribute("data-tooltip").includes("24 min"));
 
     // Paused by Fireplace
     currentState.apartment.co2Auto = {
@@ -393,8 +392,8 @@ describe("Home view Home and Away buttons", () => {
       pillLabel: "Auto (Paused)"
     };
     renderApartment(currentState.apartment);
-    assert.equal(autoPill.textContent, "Auto (Paused)");
-    assert.ok(autoPill.getAttribute("data-tooltip").includes("Fireplace"));
+    assert.equal(co2El.classList.contains("is-auto"), true);
+    assert.ok(co2El.getAttribute("data-tooltip").includes("Fireplace"));
 
     // Paused by Cooling
     currentState.apartment.co2Auto = {
@@ -404,8 +403,8 @@ describe("Home view Home and Away buttons", () => {
       pillLabel: "Auto (Paused)"
     };
     renderApartment(currentState.apartment);
-    assert.equal(autoPill.textContent, "Auto (Paused)");
-    assert.ok(autoPill.getAttribute("data-tooltip").includes("Cooling"));
+    assert.equal(co2El.classList.contains("is-auto"), true);
+    assert.ok(co2El.getAttribute("data-tooltip").includes("Cooling"));
 
     // Paused by Vallox offline
     currentState.apartment.co2Auto = {
@@ -415,17 +414,17 @@ describe("Home view Home and Away buttons", () => {
       pillLabel: "Auto (Paused)"
     };
     renderApartment(currentState.apartment);
-    assert.equal(autoPill.className, "pill pill-auto pill-auto-paused");
-    assert.equal(autoPill.textContent, "Auto (Paused)");
-    assert.equal(segmented.classList.contains("auto-controlled"), true);
-    assert.equal(segmented.classList.contains("auto-paused"), true);
-    assert.ok(autoPill.getAttribute("data-tooltip").includes("Vallox is offline"));
+    assert.equal(co2El.classList.contains("is-auto"), true);
+    assert.equal(segmented.classList.contains("auto-controlled"), false);
+    assert.equal(segmented.classList.contains("auto-paused"), false);
+    assert.ok(co2El.getAttribute("data-tooltip").includes("Vallox is offline"));
 
-    // Disabled again
+    // Disabled again -> grey CO2 telemetry even with live ppm, tooltip cleared
     currentState.apartment.co2Auto = { enabled: false, paused: false };
-    renderApartment(currentState.apartment);
-    assert.equal(autoPill.className, "pill pill-auto hidden");
-    assert.equal(autoPill.getAttribute("data-tooltip"), null);
+    renderApartment(currentState.apartment, { connected: true }, "live", { co2Ppm: 618 });
+    assert.equal(co2El.textContent, "CO2:618PPM");
+    assert.equal(co2El.classList.contains("is-auto"), false);
+    assert.equal(co2El.getAttribute("data-tooltip"), null);
     assert.equal(segmented.classList.contains("auto-controlled"), false);
     assert.equal(segmented.classList.contains("auto-paused"), false);
   });
@@ -616,7 +615,7 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(outEl.textContent, "OUT:11.5°C");
     assert.equal(supEl.textContent, "SUP:19.4°C");
     assert.equal(co2El.textContent, "CO2:618PPM");
-    assert.equal(co2El.classList.contains("is-live"), true);
+    assert.equal(co2El.classList.contains("is-auto"), false);
     assert.equal(heatPill.textContent, "HEATER: ON");
     assert.equal(heatPill.className, "pill pill-heat");
 
@@ -654,7 +653,7 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(outEl.textContent, "OUT:—");
     assert.equal(supEl.textContent, "SUP:—");
     assert.equal(co2El.textContent, "CO2:—");
-    assert.equal(co2El.classList.contains("is-live"), false);
+    assert.equal(co2El.classList.contains("is-auto"), false);
     assert.equal(heatPill.textContent, "IDLE");
     assert.equal(heatPill.className, "pill pill-idle hidden");
 

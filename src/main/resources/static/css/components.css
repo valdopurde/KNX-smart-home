@@ -56,16 +56,6 @@
   color: var(--boost);
 }
 
-.pill-auto {
-  color: var(--auto-text);
-}
-
-.pill-auto-paused {
-  opacity: 0.78;
-  text-decoration: underline dashed;
-  text-underline-offset: 3px;
-}
-
 .pill-idle,
 .pill-muted {
   color: var(--text-muted);

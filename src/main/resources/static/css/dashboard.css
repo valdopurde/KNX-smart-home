@@ -177,7 +177,7 @@
   opacity: 1;
 }
 
-.vent-stat-co2.is-live {
+.vent-stat-co2.is-auto {
   color: var(--auto);
 }
 
@@ -187,20 +187,6 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
-}
-
-.segmented.auto-controlled {
-  padding: 5px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--auto-border);
-  box-shadow: inset 3px 0 0 var(--auto);
-}
-
-.segmented.auto-controlled.auto-paused {
-  padding: 5px;
-  background: var(--bg-subtle);
-  border: 1px dashed var(--auto-border);
-  box-shadow: none;
 }
 
 .segmented.segmented-5 {
@@ -229,16 +215,6 @@
   padding: 5px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
-}
-
-#vent-mode-segmented.auto-controlled {
-  border-color: var(--auto-border);
-  box-shadow: inset 3px 0 0 var(--auto);
-}
-
-#vent-mode-segmented.auto-controlled.auto-paused {
-  border: 1px dashed var(--auto-border);
-  box-shadow: none;
 }
 
 #btn-vent-home {
