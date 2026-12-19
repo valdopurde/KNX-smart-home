@@ -40,7 +40,6 @@ function createFakeEl(tagName = "div") {
       // Provision the sub-elements queried by createRoomCard / updateRoomCard
       if (el.tagName === "ARTICLE") {
         subEls.set('[data-field="roomName"]', createFakeEl("h3"));
-        subEls.set('[data-field="heatingPill"]', createFakeEl("span"));
         subEls.set('[data-action="mode-toggle"]', createFakeEl("button"));
         subEls.set('[data-action="step-down"]', createFakeEl("button"));
         subEls.set('[data-action="step-up"]', createFakeEl("button"));
@@ -760,7 +759,7 @@ describe("Home view Home and Away buttons", () => {
     );
   });
 
-  it("renders BMS valve state names and 16-segment temperature bar without bus addresses", () => {
+  it("renders room card LCD temperature and 16-segment temperature bar without valve pills or bus addresses", () => {
     assert.equal(calcSegmentFillCount(18.0), 0);
     assert.equal(calcSegmentFillCount(22.0), 8);
     assert.equal(calcSegmentFillCount(23.5), 11);
@@ -862,7 +861,9 @@ describe("Home view Home and Away buttons", () => {
     assert.ok(primaryLcd.innerHTML.includes("seg-digit"));
     assert.ok(primaryLcd.innerHTML.includes("seg-unit"));
     assert.ok(renderLcdTempHtml(null).includes("seg-ghost"));
-    assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:OPEN");
+    assert.equal(card.innerHTML.includes('data-field="heatingPill"'), false);
+    assert.equal(card.innerHTML.includes("VALVE:"), false);
+    assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
 
     // When air temp > floor temp, single LCD shows air temp
     renderRooms([{ ...rooms[0], airTemp: 25.6, floorTemp: 25.0 }]);
@@ -886,19 +887,19 @@ describe("Home view Home and Away buttons", () => {
     renderRooms([{ ...rooms[0], airTemp: null, floorTemp: null }]);
     assert.equal(primaryLcd.getAttribute("data-lcd-val"), "--.-");
     assert.equal(primaryLcd.getAttribute("aria-label"), "Air temperature: unavailable");
-    // Idle room hides status pill; unknown state shows muted pill
-    renderRooms([{ ...rooms[0], heating: false }]);
-    assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "IDLE");
-    assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-idle hidden");
-
-    renderRooms([{ ...rooms[0], heating: null }]);
-    assert.equal(card.querySelector('[data-field="heatingPill"]').textContent, "VALVE:—");
-    assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-muted");
-
-    renderRooms(rooms);
-    assert.equal(card.querySelector('[data-field="heatingPill"]').className, "pill pill-heat");
 
     const meter = card.querySelector('[data-field="segMeter"]');
+    // Heating state toggles the 16-segment bar highlight without rendering valve status pills
+    renderRooms([{ ...rooms[0], heating: false }]);
+    assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
+    assert.equal(meter.classList.contains("is-heat"), false);
+
+    renderRooms([{ ...rooms[0], heating: null }]);
+    assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
+    assert.equal(meter.classList.contains("is-heat"), false);
+
+    renderRooms(rooms);
+    assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
     assert.equal(meter.getAttribute("data-filled"), "11");
     assert.equal(meter.classList.contains("is-heat"), true);
     assert.equal(meter.children.filter((c) => c.classList.contains("is-lit")).length, 11);

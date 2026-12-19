@@ -1,5 +1,5 @@
 import { apiPost } from "../core/api.js";
-import { $, escapeHtml, fmtTemp, setPill, TEMP_MAX, TEMP_MIN, toast } from "../core/dom.js";
+import { $, escapeHtml, fmtTemp, TEMP_MAX, TEMP_MIN, toast } from "../core/dom.js";
 import { renderMechTitleHtml, updateMechTitle } from "../core/mech-font.js";
 import {
   renderJogTriangleSvg,
@@ -77,7 +77,6 @@ function createRoomCard(room) {
           <h3 class="mech-title" data-field="roomName" data-mech-text="${escapeHtml(room.name)}" aria-label="${escapeHtml(room.name)}">${renderMechTitleHtml(room.name)}</h3>
         </div>
       </div>
-      <span data-field="heatingPill" class="pill pill-idle">—</span>
     </div>
 
     <div class="room-climate">
@@ -198,15 +197,6 @@ function updateRoomCard(card, room) {
   const isHeating = room.heating === true;
   card.classList.toggle("heating-on", isHeating);
   card.classList.toggle("room-away", room.home === false);
-
-  const heatPill = card.querySelector('[data-field="heatingPill"]');
-  if (room.heating === true) {
-    setPill(heatPill, "pill-heat", "VALVE:OPEN");
-  } else if (room.heating === false) {
-    setPill(heatPill, "pill-idle hidden", "IDLE");
-  } else {
-    setPill(heatPill, "pill-muted", "VALVE:—");
-  }
 
   renderRoomModeButton(card.querySelector('[data-action="mode-toggle"]'), room.home);
   updateLcdPresence(card.querySelector('[data-field="presence"]'), room.home);

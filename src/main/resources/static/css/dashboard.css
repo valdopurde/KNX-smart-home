@@ -124,6 +124,10 @@
   transition: border-color 0.15s;
 }
 
+.master-card.heating-on {
+  border-color: var(--heat-border);
+}
+
 .vent-card-head {
   flex-wrap: wrap;
   align-items: center;
@@ -376,21 +380,11 @@
   display: flex;
   flex-direction: column;
   gap: 13px;
-  transition: border-color 0.15s;
-}
-
-.room-card.heating-on,
-.master-card.heating-on {
-  border-color: var(--heat-border);
 }
 
 .room-card-head {
   margin-bottom: 0;
   align-items: center;
-}
-
-.room-card-head .pill {
-  font-weight: 400;
 }
 
 .room-title {
