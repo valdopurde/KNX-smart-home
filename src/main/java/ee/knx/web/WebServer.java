@@ -140,24 +140,28 @@ public final class WebServer implements AutoCloseable {
     }
 
     private void handleSse(HttpExchange ex) throws IOException {
-        if (!sseHub.canAcceptClient()) {
+        SseHub.Reservation reservation = sseHub.tryReserve();
+        if (reservation == null) {
             HttpIO.sendError(ex, 503, "Too many live SSE clients");
             return;
         }
-        // Build initial snapshot (state + 7-day temp/cell log, omitting unused Logs tab buffers)
-        // BEFORE committing 200 headers so any error returns a clean HTTP error.
-        String initialStateJson = Json.stringify(controller.sseInitialSnapshotForJoiningClient(), 8192);
+        SseHub.Client client;
+        try (reservation) {
+            // Build initial snapshot (state + 7-day temp/cell log, omitting unused Logs tab buffers)
+            // BEFORE committing 200 headers so any error returns a clean HTTP error and frees the slot.
+            String initialStateJson = Json.stringify(controller.sseInitialSnapshotForJoiningClient(), 8192);
 
-        Headers h = ex.getResponseHeaders();
-        h.set("Content-Type", "text/event-stream; charset=utf-8");
-        h.set("Cache-Control", "no-cache, no-transform");
-        h.set("Connection", "keep-alive");
-        h.set("X-Accel-Buffering", "no");
-        ex.sendResponseHeaders(200, 0);
+            Headers h = ex.getResponseHeaders();
+            h.set("Content-Type", "text/event-stream; charset=utf-8");
+            h.set("Cache-Control", "no-cache, no-transform");
+            h.set("Connection", "keep-alive");
+            h.set("X-Accel-Buffering", "no");
+            ex.sendResponseHeaders(200, 0);
 
-        OutputStream out = ex.getResponseBody();
-        String clientId = HttpIO.sanitizeClientId(HttpIO.queryParam(ex, "cid"));
-        SseHub.Client client = sseHub.tryRegister(clientId, out, "state", initialStateJson);
+            OutputStream out = ex.getResponseBody();
+            String clientId = HttpIO.sanitizeClientId(HttpIO.queryParam(ex, "cid"));
+            client = reservation.activate(clientId, out, "state", initialStateJson);
+        }
         if (client == null) {
             ex.close();
             return;

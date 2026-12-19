@@ -21,8 +21,10 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class SseHub implements AutoCloseable {
 
-    static final int DEFAULT_CLIENT_QUEUE_CAPACITY = 64;
+    static final int DEFAULT_CLIENT_QUEUE_CAPACITY = 8;
     public static final int DEFAULT_MAX_CLIENTS = 24;
+    static final long DEFAULT_MAX_WRITE_STALL_MS = 60_000L;
+    private static final byte[] PING_PAYLOAD = "event: ping\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] CLOSE_SENTINEL = new byte[0];
     private static final byte[] STATE_SIGNAL = new byte[0];
     private static final byte[] TEMP_LOG_SIGNAL = new byte[0];
@@ -43,6 +45,7 @@ public final class SseHub implements AutoCloseable {
         private final CountDownLatch closedLatch = new CountDownLatch(1);
         private final CountDownLatch writerDoneLatch = new CountDownLatch(1);
         private volatile Thread writerThread;
+        private volatile long writeStartedNs = 0L;
 
         private Client(String clientId, OutputStream out, int queueCapacity) {
             this.clientId = clientId;
@@ -116,6 +119,20 @@ public final class SseHub implements AutoCloseable {
             closedLatch.countDown();
         }
 
+        boolean isWriteStalled(long nowNs, long maxWriteStallNs) {
+            long started = this.writeStartedNs;
+            return started != 0L && nowNs - started >= maxWriteStallNs;
+        }
+
+        private void markWriteStarted() {
+            long now = System.nanoTime();
+            this.writeStartedNs = now == 0L ? 1L : now;
+        }
+
+        private void clearWriteStarted() {
+            this.writeStartedNs = 0L;
+        }
+
         private void closeStreamOnWriterThread() {
             if (!streamClosed.compareAndSet(false, true)) {
                 return;
@@ -127,9 +144,51 @@ public final class SseHub implements AutoCloseable {
         }
     }
 
+    /**
+     * Reserved capacity slot acquired before committing HTTP 200 SSE response headers,
+     * eliminating capacity TOCTOU races between capacity check and registration.
+     */
+    public final class Reservation implements AutoCloseable {
+        private boolean consumed = false;
+
+        private Reservation() {}
+
+        public Client activate(String clientId, OutputStream out, String initialEvent, String initialJsonData) {
+            Client client;
+            Thread writer;
+            synchronized (registerLock) {
+                if (consumed) {
+                    throw new IllegalStateException("SSE reservation already consumed");
+                }
+                consumed = true;
+                reservedSlots--;
+                if (closed.get()) {
+                    return null;
+                }
+                client = createClientLocked(clientId, out, initialEvent, initialJsonData);
+                writer = client.writerThread;
+            }
+            writer.start();
+            notifyClientsChanged(true);
+            return client;
+        }
+
+        @Override
+        public void close() {
+            synchronized (registerLock) {
+                if (!consumed) {
+                    consumed = true;
+                    reservedSlots--;
+                }
+            }
+        }
+    }
+
     private final int clientQueueCapacity;
     private final int maxClients;
+    private final long maxWriteStallNs;
     private final Object registerLock = new Object();
+    private int reservedSlots = 0;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
     private volatile ClientCountListener onClientsChanged;
@@ -140,24 +199,36 @@ public final class SseHub implements AutoCloseable {
     });
 
     public SseHub() {
-        this(DEFAULT_CLIENT_QUEUE_CAPACITY, DEFAULT_MAX_CLIENTS);
+        this(DEFAULT_CLIENT_QUEUE_CAPACITY, DEFAULT_MAX_CLIENTS, DEFAULT_MAX_WRITE_STALL_MS);
     }
 
     SseHub(int clientQueueCapacity) {
-        this(clientQueueCapacity, DEFAULT_MAX_CLIENTS);
+        this(clientQueueCapacity, DEFAULT_MAX_CLIENTS, DEFAULT_MAX_WRITE_STALL_MS);
     }
 
     SseHub(int clientQueueCapacity, int maxClients) {
+        this(clientQueueCapacity, maxClients, DEFAULT_MAX_WRITE_STALL_MS);
+    }
+
+    SseHub(int clientQueueCapacity, int maxClients, long maxWriteStallMs) {
         this.clientQueueCapacity = Math.max(1, clientQueueCapacity);
         this.maxClients = Math.max(1, maxClients);
-        byte[] ping = "event: ping\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8);
+        this.maxWriteStallNs = TimeUnit.MILLISECONDS.toNanos(Math.max(1L, maxWriteStallMs));
         heartbeat.scheduleAtFixedRate(() -> {
-            for (Client c : clients) {
-                if (!c.enqueue(ping)) {
-                    unregister(c);
-                }
+            try {
+                runHeartbeatTick(System.nanoTime());
+            } catch (Throwable ignored) {
+                // Keep scheduled heartbeat alive even if a listener fails unexpectedly.
             }
         }, 20, 20, TimeUnit.SECONDS);
+    }
+
+    void runHeartbeatTick(long nowNs) {
+        for (Client c : clients) {
+            if (c.isWriteStalled(nowNs, maxWriteStallNs) || !c.enqueue(PING_PAYLOAD)) {
+                unregister(c);
+            }
+        }
     }
 
     public boolean hasClients() {
@@ -183,7 +254,19 @@ public final class SseHub implements AutoCloseable {
     }
 
     public boolean canAcceptClient() {
-        return !closed.get() && clients.size() < maxClients;
+        synchronized (registerLock) {
+            return !closed.get() && clients.size() + reservedSlots < maxClients;
+        }
+    }
+
+    public Reservation tryReserve() {
+        synchronized (registerLock) {
+            if (closed.get() || clients.size() + reservedSlots >= maxClients) {
+                return null;
+            }
+            reservedSlots++;
+            return new Reservation();
+        }
     }
 
     public Client register(OutputStream out) {
@@ -207,24 +290,30 @@ public final class SseHub implements AutoCloseable {
         Client client;
         Thread writer;
         synchronized (registerLock) {
-            if (closed.get() || clients.size() >= maxClients) {
+            if (closed.get() || clients.size() + reservedSlots >= maxClients) {
                 return null;
             }
-            client = new Client(clientId, out, clientQueueCapacity);
-            if (initialEvent != null && initialJsonData != null) {
-                // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
-                // cannot overwrite the full initial state (which includes logs and roomTempLog).
-                byte[] initialPayload = formatEvent(initialEvent, initialJsonData);
-                client.enqueue(initialPayload);
-            }
-            writer = Thread.ofVirtual()
-                    .name("sse-writer")
-                    .unstarted(() -> runWriterLoop(client));
-            client.writerThread = writer;
-            clients.add(client);
+            client = createClientLocked(clientId, out, initialEvent, initialJsonData);
+            writer = client.writerThread;
         }
         writer.start();
         notifyClientsChanged(true);
+        return client;
+    }
+
+    private Client createClientLocked(String clientId, OutputStream out, String initialEvent, String initialJsonData) {
+        Client client = new Client(clientId, out, clientQueueCapacity);
+        if (initialEvent != null && initialJsonData != null) {
+            // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
+            // cannot overwrite the full initial state (which includes logs and roomTempLog).
+            byte[] initialPayload = formatEvent(initialEvent, initialJsonData);
+            client.enqueue(initialPayload);
+        }
+        Thread writer = Thread.ofVirtual()
+                .name("sse-writer")
+                .unstarted(() -> runWriterLoop(client));
+        client.writerThread = writer;
+        clients.add(client);
         return client;
     }
 
@@ -246,15 +335,23 @@ public final class SseHub implements AutoCloseable {
                         continue;
                     }
                 }
-                client.out.write(payload);
-                client.out.flush();
+                client.markWriteStarted();
+                try {
+                    client.out.write(payload);
+                    client.out.flush();
+                } finally {
+                    client.clearWriteStarted();
+                }
             }
         } catch (IOException | InterruptedException ex) {
             // Client disconnected, write failed, or hub closed
         } finally {
-            unregister(client);
-            client.closeStreamOnWriterThread();
-            client.writerDoneLatch.countDown();
+            try {
+                unregister(client);
+            } finally {
+                client.closeStreamOnWriterThread();
+                client.writerDoneLatch.countDown();
+            }
         }
     }
 

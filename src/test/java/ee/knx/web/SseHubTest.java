@@ -255,4 +255,76 @@ class SseHubTest {
             assertFalse(c2.isOpen());
         }
     }
+
+    @Test
+    void evictsHalfOpenStalledWriterOnHeartbeatTickWithoutWaitingForQueueOverflow() throws Exception {
+        CountDownLatch stalledEntered = new CountDownLatch(1);
+        CountDownLatch releaseStalled = new CountDownLatch(1);
+        ByteArrayOutputStream healthyOut = new ByteArrayOutputStream();
+
+        try (SseHub hub = new SseHub(8, 2, 50L)) {
+            SseHub.Client healthy = hub.register(healthyOut);
+            SseHub.Client stalled = hub.register(new OutputStream() {
+                @Override
+                public void write(int b) {}
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    stalledEntered.countDown();
+                    try {
+                        releaseStalled.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ie) {
+                        throw new IOException("interrupted", ie);
+                    }
+                }
+            });
+
+            hub.broadcast("state", "{\"v\":1}");
+            assertTrue(stalledEntered.await(2, TimeUnit.SECONDS));
+            awaitCondition(() -> healthyOut.toString(StandardCharsets.UTF_8).contains("{\"v\":1}"), 2000);
+
+            // Immediate heartbeat tick (before 50ms stall threshold) keeps stalled client open
+            hub.runHeartbeatTick(System.nanoTime());
+            assertTrue(stalled.isOpen());
+            assertEquals(2, hub.clientCount());
+
+            // Heartbeat tick past the 50ms stall threshold immediately evicts stalled client and frees its slot
+            hub.runHeartbeatTick(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100));
+            assertFalse(stalled.isOpen(), "Stalled writer must be evicted without waiting for queue overflow");
+            assertEquals(1, hub.clientCount(), "Evicting stalled client must immediately free its slot");
+            assertTrue(healthy.isOpen(), "Healthy sibling client must stay connected");
+        } finally {
+            releaseStalled.countDown();
+        }
+    }
+
+    @Test
+    void reservationEliminatesCapacityToctouRaceAndReleasesOnFailure() {
+        try (SseHub hub = new SseHub(4, 1, 60_000L)) {
+            SseHub.Reservation r1 = hub.tryReserve();
+            assertNotNull(r1);
+            assertFalse(hub.canAcceptClient(), "Reserved slot must count against maxClients");
+            assertNull(hub.tryReserve(), "Second concurrent reservation must be rejected");
+            assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{}"),
+                    "Direct tryRegister must also respect reserved slots");
+
+            // Closing an unactivated reservation (e.g., error before headers) releases the slot
+            r1.close();
+            assertTrue(hub.canAcceptClient());
+
+            // Activating a reservation consumes it atomically; subsequent close() in try-with-resources is a no-op
+            SseHub.Client client;
+            try (SseHub.Reservation r2 = hub.tryReserve()) {
+                assertNotNull(r2);
+                client = r2.activate("tab-1", new ByteArrayOutputStream(), "state", "{\"ok\":true}");
+                assertNotNull(client);
+            }
+            assertEquals(1, hub.clientCount());
+            assertFalse(hub.canAcceptClient());
+            assertNull(hub.tryReserve());
+
+            hub.unregister(client);
+            assertTrue(hub.canAcceptClient());
+        }
+    }
 }
