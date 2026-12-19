@@ -19,6 +19,7 @@
         <checkstyle.version>10.21.2</checkstyle.version>
         <maven-pmd-plugin.version>3.28.0</maven-pmd-plugin.version>
         <pmd.version>7.30.0</pmd.version>
+        <surefire.forkCount>4</surefire.forkCount>
     </properties>
 
     <dependencies>
@@ -131,11 +132,14 @@
                 <configuration>
                     <argLine>-XX:TieredStopAtLevel=1</argLine>
                     <useManifestOnlyJar>false</useManifestOnlyJar>
+                    <forkCount>${surefire.forkCount}</forkCount>
+                    <reuseForks>true</reuseForks>
+                    <runOrder>alphabetical</runOrder>
                     <properties>
                         <configurationParameters>
                             junit.jupiter.execution.parallel.enabled = true
                             junit.jupiter.execution.parallel.mode.default = concurrent
-                            junit.jupiter.execution.parallel.mode.classes.default = concurrent
+                            junit.jupiter.execution.parallel.mode.classes.default = same_thread
                         </configurationParameters>
                     </properties>
                 </configuration>
