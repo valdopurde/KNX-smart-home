@@ -339,7 +339,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
 
   const baosRows = [
     ["Endpoint", baos.host || "—"],
-    ["Device", baos.deviceName || "—"],
     ["Build", baos.buildVersion || "—"],
     ["Device Time", baos.systemTime || "—"],
     ["Time Mode / TZ", (baos.timeMode || "—") + " / " + (baos.timezone || "—")],
@@ -359,7 +358,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   const tunnelRows = [
     ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
     ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
-    ["Assigned Tunnel PA", tunnel.tunnelAddress || "—"],
     ["Heating Hours", heatingLabel, heatingTooltip],
     ["Estimated Cost", costLabel, costTooltip],
     ["Last Error", tunnel.error || "None"]
