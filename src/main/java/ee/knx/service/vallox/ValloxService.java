@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -106,6 +107,8 @@ public final class ValloxService implements AutoCloseable {
     public record AutoCo2Outcome(boolean changed, String logMessage) {
         public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
     }
+
+    public record VentilationProfileResult(boolean valloxUpdated, boolean hookTriggered) {}
 
     private final ValloxGatewayService gateway;
     private final CoolingControlService coolingControl;
@@ -342,21 +345,13 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public BoostStatus startBoost() throws IOException {
-        BoostStatus st = boostControl.startBoost();
-        Consumer<String> hook = this.onManualBoostOverride;
-        if (hook != null) {
-            hook.accept("Boost");
-        }
+        BoostStatus st = boostControl.startBoost(this.onManualBoostOverride);
         notifyImmediate();
         return st;
     }
 
     public BoostStatus extendBoost() throws IOException {
-        BoostStatus st = boostControl.extendBoost();
-        Consumer<String> hook = this.onManualBoostOverride;
-        if (hook != null) {
-            hook.accept("Boost extend");
-        }
+        BoostStatus st = boostControl.extendBoost(this.onManualBoostOverride);
         notifyImmediate();
         return st;
     }
@@ -423,16 +418,25 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public boolean onVentilationProfileSelected(boolean home) throws IOException {
+        return onVentilationProfileSelected(home, null).valloxUpdated();
+    }
+
+    public VentilationProfileResult onVentilationProfileSelected(
+            boolean home,
+            Predicate<Boolean> afterSyncInLock
+    ) throws IOException {
         if (!gateway.client().isConnected()) {
             gateway.setPreviousProfileHomeLocked(home);
             fireplaceMonitor.stopPlugPollingAndResetFailures();
-            return false;
+            boolean hookTriggered = afterSyncInLock != null && afterSyncInLock.test(false);
+            return new VentilationProfileResult(false, hookTriggered);
         }
         return gateway.inLock(() -> {
             gateway.setPreviousProfileHomeLocked(home);
             if (!gateway.client().isConnected()) {
                 fireplaceMonitor.stopPlugPollingAndResetFailures();
-                return false;
+                boolean hookTriggered = afterSyncInLock != null && afterSyncInLock.test(false);
+                return new VentilationProfileResult(false, hookTriggered);
             }
             ValloxProtocol.ValloxData data = gateway.latestData();
             int targetState = home ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
@@ -440,6 +444,7 @@ public final class ValloxService implements AutoCloseable {
             boolean stopBoost = data != null && data.isBoostActive();
             boolean stopFireplace = data != null && data.isFireplaceActive();
             boolean stateMismatch = data != null && data.state() != targetState;
+            boolean valloxUpdated = false;
             if (stopExtra || stopBoost || stopFireplace || stateMismatch) {
                 String profileName = home ? "Home" : "Away";
                 Map<Integer, Integer> writes = new LinkedHashMap<>();
@@ -462,17 +467,17 @@ public final class ValloxService implements AutoCloseable {
                         : ("Stop " + String.join(" & ", stopped) + " -> " + profileName);
                 try {
                     gateway.writeAndRefreshLocked(writes, details);
+                    valloxUpdated = true;
                 } catch (IOException ex) {
                     if (!gateway.client().isConnected()) {
                         fireplaceMonitor.stopPlugPollingAndResetFailures();
                     }
                     throw ex;
                 }
-                fireplaceMonitor.stopPlugPollingAndResetFailures();
-                return true;
             }
             fireplaceMonitor.stopPlugPollingAndResetFailures();
-            return false;
+            boolean hookTriggered = afterSyncInLock != null && afterSyncInLock.test(valloxUpdated);
+            return new VentilationProfileResult(valloxUpdated, hookTriggered);
         });
     }
 

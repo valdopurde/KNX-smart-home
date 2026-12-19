@@ -153,33 +153,34 @@ public final class KnxBusHandler {
         }
         if (asyncSideEffects) {
             submitSideEffect.accept("ventilation profile sync", () -> {
-                boolean stopped = false;
-                try {
-                    stopped = valloxService.onVentilationProfileSelected(ventHome);
-                } catch (IOException ex) {
-                    LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
-                }
-                boolean paused = false;
-                if (valueChanged || stopped) {
-                    paused = co2AutoControlService.pauseForManualOverride(
-                            "KNX 5/0/3 " + (ventHome ? "Home" : "Away"));
-                }
-                if (stopped || paused) {
+                if (applyVentilationProfileSync(ventHome, valueChanged)) {
                     markStateDirty.run();
                 }
             });
             return false;
         }
-        boolean ventStoppedOverride = false;
+        return applyVentilationProfileSync(ventHome, valueChanged);
+    }
+
+    private boolean applyVentilationProfileSync(boolean ventHome, boolean valueChanged) {
+        String reason = "KNX 5/0/3 " + (ventHome ? "Home" : "Away");
+        boolean stopped = false;
+        boolean paused = false;
+        boolean hookEvaluated = false;
         try {
-            ventStoppedOverride = valloxService.onVentilationProfileSelected(ventHome);
+            ValloxService.VentilationProfileResult res = valloxService.onVentilationProfileSelected(
+                    ventHome,
+                    valloxUpdated -> (valueChanged || valloxUpdated)
+                            && co2AutoControlService.pauseForManualOverride(reason));
+            stopped = res.valloxUpdated();
+            paused = res.hookTriggered();
+            hookEvaluated = true;
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Failed stopping Vallox cooling on 5/0/3 frame: " + ex.getMessage());
         }
-        if (valueChanged || ventStoppedOverride) {
-            ventStoppedOverride |= co2AutoControlService.pauseForManualOverride(
-                    "KNX 5/0/3 " + (ventHome ? "Home" : "Away"));
+        if (!hookEvaluated && valueChanged) {
+            paused = co2AutoControlService.pauseForManualOverride(reason);
         }
-        return ventStoppedOverride;
+        return stopped || paused;
     }
 }

@@ -1,5 +1,6 @@
 package ee.knx.service.co2;
 
+import ee.knx.co2.Co2SensorClient;
 import ee.knx.co2.DemoCo2SensorClient;
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
@@ -12,11 +13,13 @@ import ee.knx.service.SettingsStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
+import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,7 +29,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -637,5 +644,172 @@ class Co2AutoControlServiceTest {
             assertEquals(changesBeforeFailure, stateChanges.get(),
                     "Failed persist must not trigger state broadcast");
         }
+    }
+
+    @Test
+    void concurrentCo2PollWaitingOnValloxLockCannotUndoManualBoostOrHomeAwayOverride(@TempDir Path dir) throws Exception {
+        Path stateFile = dir.resolve("knx-state.json");
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-19T12:00:00Z"));
+        DemoValloxClient delegate = new DemoValloxClient("127.0.0.1", 80);
+        AtomicReference<CountDownLatch> writeEnteredRef = new AtomicReference<>();
+        AtomicReference<CountDownLatch> releaseWriteRef = new AtomicReference<>();
+
+        ValloxClient gatedVallox = new ValloxClient() {
+            @Override public String host() { return delegate.host(); }
+            @Override public int port() { return delegate.port(); }
+            @Override public boolean isConnected() { return delegate.isConnected(); }
+            @Override public String lastError() { return delegate.lastError(); }
+
+            @Override
+            public ValloxProtocol.ValloxData readTables() throws IOException {
+                return delegate.readTables();
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                delegate.writeRegisters(registerValues);
+                CountDownLatch entered = writeEnteredRef.getAndSet(null);
+                CountDownLatch release = releaseWriteRef.get();
+                if (entered != null) {
+                    entered.countDown();
+                    if (release != null) {
+                        try {
+                            release.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+
+        DemoSmartPlugClient plug = new DemoSmartPlugClient("http://127.0.0.1");
+        DemoCo2SensorClient co2 = new DemoCo2SensorClient();
+        co2.setReading(600.0, 22.0, 45.0);
+
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = ApartmentController.builder(demoConfig(stateFile), sse)
+                     .valloxClient(gatedVallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
+            ctrl.start();
+            ctrl.co2AutoControlService().setEnabled(true);
+
+            // 1. Manual startBoost() vs queued CO2 reading (420 ppm -> would switch Boost -> Away if race existed)
+            runRaceAgainstManualOverride(
+                    writeEnteredRef, releaseWriteRef,
+                    () -> {
+                        try {
+                            ctrl.valloxService().startBoost();
+                        } catch (IOException ex) {
+                            throw new RuntimeException(ex);
+                        }
+                    },
+                    () -> ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(420.0, 22.0, 45.0)));
+            assertEquals(25, delegate.readTables().boostTimerMinutes(),
+                    "Queued low-CO2 poll must not cancel manual startBoost()");
+            assertEquals(ValloxProtocol.STATE_HOME, delegate.readTables().state());
+            assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+
+            // Let pause expire, then test manual extendBoost() vs queued low-CO2 reading
+            clock.advanceSeconds(30 * 60L);
+            assertTrue(ctrl.co2AutoControlService().clearExpiredManualPause());
+
+            runRaceAgainstManualOverride(
+                    writeEnteredRef, releaseWriteRef,
+                    () -> {
+                        try {
+                            ctrl.valloxService().extendBoost();
+                        } catch (IOException ex) {
+                            throw new RuntimeException(ex);
+                        }
+                    },
+                    () -> ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(420.0, 22.0, 45.0)));
+            assertEquals(40, delegate.readTables().boostTimerMinutes(),
+                    "Queued low-CO2 poll must not cancel manual extendBoost()");
+            assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+
+            // 2. Manual UI setVentilation(false) vs queued high-CO2 reading (920 ppm -> would switch Away -> Boost)
+            clock.advanceSeconds(30 * 60L);
+            assertTrue(ctrl.co2AutoControlService().clearExpiredManualPause());
+
+            runRaceAgainstManualOverride(
+                    writeEnteredRef, releaseWriteRef,
+                    () -> {
+                        try {
+                            ctrl.writeRouter().setVentilation(false);
+                        } catch (IOException ex) {
+                            throw new RuntimeException(ex);
+                        }
+                    },
+                    () -> ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(920.0, 22.0, 45.0)));
+            assertEquals(0, delegate.readTables().boostTimerMinutes(),
+                    "Queued high-CO2 poll must not cancel manual UI Away");
+            assertEquals(ValloxProtocol.STATE_AWAY, delegate.readTables().state());
+            assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+
+            // 3. KNX bus 5/0/3 Home indication vs queued low-CO2 reading (420 ppm -> would switch Home -> Away)
+            clock.advanceSeconds(30 * 60L);
+            assertTrue(ctrl.co2AutoControlService().clearExpiredManualPause());
+            PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x02);
+            CemiFrame homeFrame = new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/0/3"),
+                    CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]);
+
+            runRaceAgainstManualOverride(
+                    writeEnteredRef, releaseWriteRef,
+                    () -> ctrl.onKnxFrame(homeFrame),
+                    () -> ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(420.0, 22.0, 45.0)));
+            assertEquals(ValloxProtocol.STATE_HOME, delegate.readTables().state(),
+                    "Queued low-CO2 poll must not cancel KNX 5/0/3 Home indication");
+            assertTrue(ctrl.co2AutoControlService().evaluate().paused());
+        }
+    }
+
+    private static void runRaceAgainstManualOverride(
+            AtomicReference<CountDownLatch> writeEnteredRef,
+            AtomicReference<CountDownLatch> releaseWriteRef,
+            Runnable manualAction,
+            Runnable co2Action
+    ) throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        writeEnteredRef.set(entered);
+        releaseWriteRef.set(release);
+
+        AtomicReference<Throwable> manualErr = new AtomicReference<>();
+        Thread manualThread = new Thread(() -> {
+            try {
+                manualAction.run();
+            } catch (Throwable t) {
+                manualErr.set(t);
+            }
+        }, "test-manual-override");
+        manualThread.start();
+        assertTrue(entered.await(3, TimeUnit.SECONDS), "Manual override should hold gateway.lock during write");
+
+        AtomicBoolean co2Ran = new AtomicBoolean(false);
+        Thread co2Thread = new Thread(() -> {
+            co2Action.run();
+            co2Ran.set(true);
+        }, "test-queued-co2-poll");
+        co2Thread.start();
+
+        // Wait until the CO2 thread passes the unlocked check and blocks waiting on gateway.lock
+        long waitDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (co2Thread.getState() != Thread.State.WAITING && waitDeadlineNs - System.nanoTime() > 0L) {
+            Thread.sleep(5L);
+        }
+        assertEquals(Thread.State.WAITING, co2Thread.getState(),
+                "CO2 thread should be queued waiting on ValloxGatewayService.lock");
+
+        release.countDown();
+        manualThread.join(3000L);
+        co2Thread.join(3000L);
+        assertNull(manualErr.get(), "Manual override threw unexpected error: " + manualErr.get());
+        assertTrue(co2Ran.get(), "CO2 thread should have completed");
     }
 }

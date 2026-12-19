@@ -210,10 +210,12 @@ public final class KnxWriteRouter {
                 if (valloxClient instanceof DemoValloxClient demoVallox) {
                     demoVallox.setBaseProfileHome(ventHome);
                 }
-                valloxService.onVentilationProfileSelected(ventHome);
-                if (onManualVentilationSelected != null) {
-                    onManualVentilationSelected.accept(ventHome);
-                }
+                valloxService.onVentilationProfileSelected(ventHome, stopped -> {
+                    if (onManualVentilationSelected != null) {
+                        onManualVentilationSelected.accept(ventHome);
+                    }
+                    return true;
+                });
             }
             demoSimulator.applyWrite(spec, normalized);
             valloxService.enforceSafetyStopIfHeating();
@@ -266,12 +268,19 @@ public final class KnxWriteRouter {
         }
 
         if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
+            boolean pausedInLock = false;
             try {
-                valloxService.onVentilationProfileSelected(ventHome);
+                valloxService.onVentilationProfileSelected(ventHome, stopped -> {
+                    if (onManualVentilationSelected != null) {
+                        onManualVentilationSelected.accept(ventHome);
+                    }
+                    return true;
+                });
+                pausedInLock = true;
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "KNX 5/0/3 write succeeded, but Vallox profile sync failed: " + ex.getMessage());
             }
-            if (onManualVentilationSelected != null) {
+            if (!pausedInLock && onManualVentilationSelected != null) {
                 onManualVentilationSelected.accept(ventHome);
             }
         }

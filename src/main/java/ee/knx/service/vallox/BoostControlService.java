@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Manages Vallox Boost (BOOST timer) manual starts/extensions and Auto-CO₂ Away/Home/Boost transitions.
@@ -32,10 +33,13 @@ final class BoostControlService {
         return ValloxEvaluator.evaluateBoost(gateway.latestData(), gateway.client().isConnected());
     }
 
-    ValloxService.BoostStatus startBoost() throws IOException {
+    ValloxService.BoostStatus startBoost(Consumer<String> onManualOverride) throws IOException {
         boolean started = gateway.inLock(() -> {
             ValloxService.BoostStatus current = evaluate();
             if (ValloxService.STATE_RUNNING.equals(current.state())) {
+                if (onManualOverride != null) {
+                    onManualOverride.accept("Boost");
+                }
                 return false;
             }
             if (!ValloxService.STATE_ENABLED.equals(current.state())) {
@@ -49,6 +53,9 @@ final class BoostControlService {
                     data, ValloxService.BOOST_DURATION_MINUTES);
             ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
             fireplaceMonitor.stopPlugPollingAndResetFailures();
+            if (onManualOverride != null) {
+                onManualOverride.accept("Boost");
+            }
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,
                             "UI: Start Boost %dmin (fan=%d%%, target=%.1f°C)",
@@ -64,7 +71,7 @@ final class BoostControlService {
         return evaluate();
     }
 
-    ValloxService.BoostStatus extendBoost() throws IOException {
+    ValloxService.BoostStatus extendBoost(Consumer<String> onManualOverride) throws IOException {
         boolean extended = gateway.inLock(() -> {
             ValloxService.BoostStatus current = evaluate();
             if (!ValloxService.STATE_RUNNING.equals(current.state())) {
@@ -80,6 +87,9 @@ final class BoostControlService {
             ValloxProtocol.ValloxData data = gateway.latestData();
             Map<Integer, Integer> writes = ValloxEvaluator.buildStartBoostWrites(data, targetMinutes);
             ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            if (onManualOverride != null) {
+                onManualOverride.accept("Boost extend");
+            }
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,
                             "UI: Extend Boost +%dmin (%dmin -> %dmin)",
