@@ -12,7 +12,10 @@ import ee.knx.service.vallox.ValloxService;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -26,6 +29,10 @@ import java.util.logging.Logger;
 public final class KnxBusHandler {
 
     private static final Logger LOG = Logger.getLogger(KnxBusHandler.class.getName());
+    static final long LOCAL_VENT_ECHO_WINDOW_NS = TimeUnit.SECONDS.toNanos(3);
+    private static final int MAX_PENDING_LOCAL_VENT_ECHOES = 8;
+
+    private record PendingLocalVentEcho(long token, boolean ventHome, long expiresAtNs) {}
 
     private final Map<String, GaValueState> states;
     private final TelegramLog telegramLog;
@@ -39,6 +46,8 @@ public final class KnxBusHandler {
     private final BiConsumer<String, Runnable> submitSideEffect;
     private final Runnable scheduleSafetyStopCheck;
     private final Runnable markStateDirty;
+    private final Deque<PendingLocalVentEcho> pendingLocalVentEchoes = new ArrayDeque<>();
+    private long nextEchoToken = 1L;
 
     public KnxBusHandler(
             Map<String, GaValueState> states,
@@ -138,6 +147,51 @@ public final class KnxBusHandler {
         }
     }
 
+    long expectLocalVentilationEcho(boolean ventHome) {
+        long nowNs = System.nanoTime();
+        synchronized (pendingLocalVentEchoes) {
+            pruneExpiredEchoesLocked(nowNs);
+            while (pendingLocalVentEchoes.size() >= MAX_PENDING_LOCAL_VENT_ECHOES) {
+                pendingLocalVentEchoes.removeFirst();
+            }
+            long token = nextEchoToken++;
+            pendingLocalVentEchoes.addLast(
+                    new PendingLocalVentEcho(token, ventHome, nowNs + LOCAL_VENT_ECHO_WINDOW_NS));
+            return token;
+        }
+    }
+
+    void clearLocalVentilationEcho(long token) {
+        if (token <= 0L) {
+            return;
+        }
+        synchronized (pendingLocalVentEchoes) {
+            pendingLocalVentEchoes.removeIf(e -> e.token() == token);
+        }
+    }
+
+    private boolean consumeLocalVentilationEcho(boolean ventHome) {
+        long nowNs = System.nanoTime();
+        synchronized (pendingLocalVentEchoes) {
+            pruneExpiredEchoesLocked(nowNs);
+            var it = pendingLocalVentEchoes.iterator();
+            while (it.hasNext()) {
+                if (it.next().ventHome() == ventHome) {
+                    it.remove();
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private void pruneExpiredEchoesLocked(long nowNs) {
+        while (!pendingLocalVentEchoes.isEmpty()
+                && pendingLocalVentEchoes.peekFirst().expiresAtNs() - nowNs <= 0L) {
+            pendingLocalVentEchoes.removeFirst();
+        }
+    }
+
     private boolean handleVentilationFrame(
             CemiFrame frame,
             String gaStr,
@@ -149,6 +203,9 @@ public final class KnxBusHandler {
                 || frame.apci() != CemiFrame.APCI_GROUP_WRITE
                 || !GroupAddressRegistry.GA_VENTILATION.equals(gaStr)
                 || !(decoded instanceof Boolean ventHome)) {
+            return false;
+        }
+        if (consumeLocalVentilationEcho(ventHome)) {
             return false;
         }
         if (asyncSideEffects) {

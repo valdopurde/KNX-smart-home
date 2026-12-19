@@ -225,9 +225,13 @@ public final class ApartmentController implements AutoCloseable {
         this.baosPoller = new BaosPoller(
                 states, discoveredWriteDp, discoveredRoomNames,
                 timerService, roomTempLogService, valloxService, this::markStateDirty);
+        this.busHandler = new KnxBusHandler(
+                states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
+                this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
+                sideEffects::submit, this::scheduleSafetyStopCheck, this::markStateDirty);
         this.writeRouter = new KnxWriteRouter(
                 config, states, discoveredWriteDp, telegramLog, busStateStore,
-                demoSimulator, valloxClient, valloxService, baosPoller,
+                demoSimulator, valloxClient, valloxService, baosPoller, busHandler,
                 () -> this.knxTunnel, rec -> {},
                 home -> co2AutoControlService.pauseForManualOverride(home ? "Home" : "Away"),
                 this::broadcastStateImmediate);
@@ -235,10 +239,6 @@ public final class ApartmentController implements AutoCloseable {
                 settingsStore, states, writeRouter::setRoomMode, co2AutoControlService,
                 this::broadcastStateImmediate, b.clock, ZoneId.systemDefault(),
                 config.demoMode() ? 0L : VacationModeService.DEFAULT_ROOM_WRITE_STAGGER_MS);
-        this.busHandler = new KnxBusHandler(
-                states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
-                this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
-                sideEffects::submit, this::scheduleSafetyStopCheck, this::markStateDirty);
         this.diskFlusher.register("busState", busStateStore);
         this.diskFlusher.register("heatingStats", heatingStatsStore);
         this.diskFlusher.register("roomTempLog", roomTempLogService);

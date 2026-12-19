@@ -45,6 +45,7 @@ public final class KnxWriteRouter {
     private final ValloxClient valloxClient;
     private final ValloxService valloxService;
     private final BaosPoller baosPoller;
+    private final KnxBusHandler busHandler;
     private final Supplier<KnxTunnelClient> tunnelSupplier;
     private final Consumer<TelegramLog.TelegramRecord> onTelegram;
     private final Consumer<Boolean> onManualVentilationSelected;
@@ -60,6 +61,7 @@ public final class KnxWriteRouter {
             ValloxClient valloxClient,
             ValloxService valloxService,
             BaosPoller baosPoller,
+            KnxBusHandler busHandler,
             Supplier<KnxTunnelClient> tunnelSupplier,
             Consumer<TelegramLog.TelegramRecord> onTelegram,
             Consumer<Boolean> onManualVentilationSelected,
@@ -74,6 +76,7 @@ public final class KnxWriteRouter {
         this.valloxClient = valloxClient;
         this.valloxService = valloxService;
         this.baosPoller = baosPoller;
+        this.busHandler = busHandler;
         this.tunnelSupplier = tunnelSupplier;
         this.onTelegram = onTelegram;
         this.onManualVentilationSelected = onManualVentilationSelected;
@@ -223,48 +226,62 @@ public final class KnxWriteRouter {
             return;
         }
 
-        boolean writtenViaBaos = false;
-        IOException baosErr = null;
-        BaosRestClient baosClient = baosPoller.client();
-        if (spec.isBaosExposed() && baosClient != null) {
-            Integer dpId = discoveredWriteDp.getOrDefault(ga, spec.defaultWriteDp());
-            if (dpId != null) {
-                try {
-                    baosClient.writeDatapoint(dpId, normalized);
-                    writtenViaBaos = true;
-                    states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
-                    TelegramLog.TelegramRecord rec = telegramLog.record("TX", "BAOS DP " + dpId, ga,
-                            "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
-                    onTelegram.accept(rec);
-                } catch (IOException ex) {
-                    baosErr = ex;
-                    LOG.log(Level.WARNING, "BAOS REST write failed for " + ga + ", falling back to KNX tunnel: " + ex.getMessage());
+        boolean isVentilationWrite = GroupAddressRegistry.GA_VENTILATION.equals(ga)
+                && normalized instanceof Boolean;
+        long ventEchoToken = (isVentilationWrite && busHandler != null)
+                ? busHandler.expectLocalVentilationEcho((Boolean) normalized)
+                : 0L;
+        boolean sentOnBus = false;
+        try {
+            boolean writtenViaBaos = false;
+            IOException baosErr = null;
+            BaosRestClient baosClient = baosPoller.client();
+            if (spec.isBaosExposed() && baosClient != null) {
+                Integer dpId = discoveredWriteDp.getOrDefault(ga, spec.defaultWriteDp());
+                if (dpId != null) {
+                    try {
+                        baosClient.writeDatapoint(dpId, normalized);
+                        writtenViaBaos = true;
+                        sentOnBus = true;
+                        states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
+                        TelegramLog.TelegramRecord rec = telegramLog.record("TX", "BAOS DP " + dpId, ga,
+                                "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
+                        onTelegram.accept(rec);
+                    } catch (IOException ex) {
+                        baosErr = ex;
+                        LOG.log(Level.WARNING, "BAOS REST write failed for " + ga + ", falling back to KNX tunnel: " + ex.getMessage());
+                    }
                 }
             }
-        }
 
-        if (!writtenViaBaos) {
-            KnxTunnelClient tunnel = tunnelSupplier.get();
-            if (tunnel == null || !tunnel.isConnected()) {
-                String msg = baosErr != null
-                        ? "BAOS REST failed (" + baosErr.getMessage() + ") and KNX tunnel is disconnected"
-                        : "KNXnet/IP tunnel is not connected";
-                throw new IOException(msg);
+            if (!writtenViaBaos) {
+                KnxTunnelClient tunnel = tunnelSupplier.get();
+                if (tunnel == null || !tunnel.isConnected()) {
+                    String msg = baosErr != null
+                            ? "BAOS REST failed (" + baosErr.getMessage() + ") and KNX tunnel is disconnected"
+                            : "KNXnet/IP tunnel is not connected";
+                    throw new IOException(msg);
+                }
+                GroupAddress parsed = spec.parsedGa();
+                if (spec.dpt() == DptType.DPT_1) {
+                    tunnel.sendGroupWriteBit(parsed, (Boolean) normalized);
+                } else {
+                    tunnel.sendGroupWriteDpt9(parsed, (Double) normalized);
+                }
+                sentOnBus = true;
+                String src = localSourceLabel(tunnel);
+                states.get(ga).update(normalized, src, "KNX_BUS");
+                if (!spec.isBaosExposed()) {
+                    busStateStore.markDirty(states);
+                }
+                TelegramLog.TelegramRecord rec = telegramLog.record("TX", src, ga,
+                        "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
+                onTelegram.accept(rec);
             }
-            GroupAddress parsed = spec.parsedGa();
-            if (spec.dpt() == DptType.DPT_1) {
-                tunnel.sendGroupWriteBit(parsed, (Boolean) normalized);
-            } else {
-                tunnel.sendGroupWriteDpt9(parsed, (Double) normalized);
+        } finally {
+            if (!sentOnBus && ventEchoToken > 0L && busHandler != null) {
+                busHandler.clearLocalVentilationEcho(ventEchoToken);
             }
-            String src = localSourceLabel(tunnel);
-            states.get(ga).update(normalized, src, "KNX_BUS");
-            if (!spec.isBaosExposed()) {
-                busStateStore.markDirty(states);
-            }
-            TelegramLog.TelegramRecord rec = telegramLog.record("TX", src, ga,
-                    "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
-            onTelegram.accept(rec);
         }
 
         if (GroupAddressRegistry.GA_VENTILATION.equals(ga) && normalized instanceof Boolean ventHome) {
