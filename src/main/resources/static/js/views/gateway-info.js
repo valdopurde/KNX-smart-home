@@ -491,7 +491,7 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
     { label: "Cell Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip, cls: valloxEffCls },
     { label: "Heater Status", value: heaterText, cls: vallox.heaterOn === true ? "is-heat" : "" },
-    { label: "Live Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
+    { label: "Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
     { label: "Outdoor Air", value: fmtDeg(vallox.outdoorAirTempC) },
     { label: "Supply Air", value: fmtDeg(vallox.supplyAirTempC) },
     { label: "Extract Air", value: fmtDeg(vallox.extractAirTempC) },
