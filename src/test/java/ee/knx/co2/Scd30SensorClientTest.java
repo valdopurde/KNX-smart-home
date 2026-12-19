@@ -65,7 +65,9 @@ class Scd30SensorClientTest {
         }
         assertEquals(60, Scd30SensorClient.DEFAULT_MEASUREMENT_INTERVAL_SECONDS);
         assertEquals(160L, Scd30SensorClient.defaultInitTimeoutSeconds(60));
-        assertEquals(150L, Scd30SensorClient.defaultSteadyTimeoutSeconds(60));
+        assertEquals(230L, Scd30SensorClient.defaultSteadyTimeoutSeconds(60));
+        assertEquals(80L, Scd30SensorClient.defaultInitTimeoutSeconds(20));
+        assertEquals(110L, Scd30SensorClient.defaultSteadyTimeoutSeconds(20));
 
         // Fails cleanly when configured /dev/i2c device is absent
         try (Scd30SensorClient missingDev = new Scd30SensorClient(
@@ -133,6 +135,96 @@ class Scd30SensorClientTest {
                     raise AssertionError("Expected CRC mismatch error")
                 except OSError as e:
                     assert "CRC mismatch" in str(e)
+
+                # Default timeout math gives steady-state recovery enough room for restart + 0.0 ppm warmup + valid read
+                default_timeout = ns["default_timeout_seconds"]
+                default_restart = ns["default_restart_after_seconds"]
+                read_sample = ns["read_sample"]
+                assert default_restart(60) == 75
+                assert default_timeout(60, True) == 140.0
+                assert default_timeout(60, False) == 215.0
+                assert default_timeout(20, True) == 60.0
+                assert default_timeout(20, False) == 95.0
+
+                # Fake clock + fake SCD30 device: verify zero EEPROM writes when interval already matches
+                # and full recovery across restart -> 0.0 ppm warmup -> valid reading within steady timeout.
+                now = [0.0]
+                def fake_clock():
+                    return now[0]
+                def fake_sleep(sec):
+                    now[0] += sec
+
+                class FakeDev:
+                    def __init__(self, stored_interval, schedule):
+                        self.stored_interval = stored_interval
+                        self.schedule = list(schedule)
+                        self.interval_reads = 0
+                        self.interval_writes = 0
+                        self.periodic_starts = 0
+                        self.restarted_at = None
+                    def __enter__(self):
+                        return self
+                    def __exit__(self, exc_type, exc, tb):
+                        return False
+                    def get_measurement_interval(self):
+                        self.interval_reads += 1
+                        return self.stored_interval
+                    def set_measurement_interval(self, seconds):
+                        self.interval_writes += 1
+                        self.stored_interval = seconds
+                    def ensure_measurement_interval(self, seconds):
+                        return ns["Scd30I2c"].ensure_measurement_interval(self, seconds)
+                    def start_periodic_measurement(self, pressure_mbar=0):
+                        self.periodic_starts += 1
+                        self.restarted_at = now[0]
+                    def get_data_ready(self):
+                        return bool(self.schedule) and now[0] >= self.schedule[0][0]
+                    def read_measurement(self):
+                        _, co2, temp, rh = self.schedule.pop(0)
+                        return co2, temp, rh
+
+                # Case 1: --init with interval already stored as 60 -> 0 EEPROM writes
+                now[0] = 0.0
+                dev1 = FakeDev(60, [(60.0, 0.0, 21.0, 40.0), (120.0, 650.0, 21.5, 42.0)])
+                res1 = read_sample(1, 60, True, default_timeout(60, True),
+                                   dev_factory=lambda b: dev1, clock=fake_clock, sleeper=fake_sleep)
+                assert res1["co2Ppm"] == 650.0
+                assert dev1.interval_reads == 1
+                assert dev1.interval_writes == 0
+                assert dev1.periodic_starts == 1
+
+                # Case 2: --init on factory-default (2s) sensor -> writes EEPROM once to 60s
+                now[0] = 0.0
+                dev2 = FakeDev(2, [(60.0, 700.0, 22.0, 45.0)])
+                res2 = read_sample(1, 60, True, default_timeout(60, True),
+                                   dev_factory=lambda b: dev2, clock=fake_clock, sleeper=fake_sleep)
+                assert res2["co2Ppm"] == 700.0
+                assert dev2.interval_writes == 1
+                assert dev2.stored_interval == 60
+
+                # Case 3: Steady-state recovery after power glitch: silent until 75s restart, then 0.0 ppm at 135s,
+                # then valid sample at 195s -> succeeds within 215s steady timeout with 0 EEPROM writes!
+                now[0] = 0.0
+                dev3 = FakeDev(60, [(135.0, 0.0, 21.0, 40.0), (195.0, 612.4, 21.8, 43.2)])
+                res3 = read_sample(1, 60, False, default_timeout(60, False),
+                                   dev_factory=lambda b: dev3, clock=fake_clock, sleeper=fake_sleep)
+                assert res3["co2Ppm"] == 612.4
+                assert dev3.periodic_starts == 1
+                assert dev3.restarted_at == 75.0
+                assert dev3.interval_writes == 0
+
+                # Case 4: Sensor producing invalid 0.0 ppm samples on steady-state poll -> does not rewrite EEPROM or restart
+                now[0] = 0.0
+                dev4 = FakeDev(60, [(10.0, 0.0, 21.0, 40.0), (70.0, 0.0, 21.0, 40.0)])
+                try:
+                    read_sample(1, 60, False, default_timeout(60, False),
+                                dev_factory=lambda b: dev4, clock=fake_clock, sleeper=fake_sleep)
+                    raise AssertionError("Expected TimeoutError on persistent 0.0 ppm readings")
+                except TimeoutError:
+                    pass
+                assert dev4.interval_writes == 0
+                assert dev4.periodic_starts == 0
+
                 print("PYTHON_SCD30_CODEC_OK")
                 """;
 

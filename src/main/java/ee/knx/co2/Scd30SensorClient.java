@@ -68,7 +68,9 @@ public final class Scd30SensorClient implements Co2SensorClient {
 
     static long defaultSteadyTimeoutSeconds(int measurementIntervalSeconds) {
         int clamped = Math.max(2, Math.min(1800, measurementIntervalSeconds));
-        return Math.max(50L, clamped * 2L + 30L);
+        long restartAfter = Math.max(clamped + 15L, 20L);
+        long recoveryWindow = Math.max(clamped * 2L + 20L, 45L);
+        return restartAfter + recoveryWindow + 15L;
     }
 
     Scd30SensorClient(

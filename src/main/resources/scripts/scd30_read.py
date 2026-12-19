@@ -107,10 +107,22 @@ class Scd30I2c:
         raw = os.read(self.fd, num_words * 3)
         return decode_words(raw, num_words)
 
+    def get_measurement_interval(self) -> int:
+        words = self._read_words(CMD_SET_INTERVAL, 1)
+        return struct.unpack(">H", words[0])[0]
+
     def set_measurement_interval(self, seconds: int):
         clamped = max(2, min(1800, int(seconds)))
         self._write(build_command(CMD_SET_INTERVAL, clamped))
         time.sleep(0.02)
+
+    def ensure_measurement_interval(self, seconds: int) -> bool:
+        """Reads stored interval first so EEPROM (CMD_SET_INTERVAL) is only written on mismatch."""
+        clamped = max(2, min(1800, int(seconds)))
+        if self.get_measurement_interval() == clamped:
+            return False
+        self.set_measurement_interval(clamped)
+        return True
 
     def start_periodic_measurement(self, pressure_mbar: int = 0):
         clamped = max(0, min(1400, int(pressure_mbar)))
@@ -139,23 +151,49 @@ def retry_i2c(fn, attempts: int = 4, delay_sec: float = 0.15):
             time.sleep(delay_sec)
 
 
-def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
-    deadline = time.monotonic() + timeout_sec
-    restarted = False
-    last_error = None
+def default_restart_after_seconds(interval: int) -> int:
+    clamped = max(2, min(1800, int(interval)))
+    return max(clamped + 15, 20)
 
-    with Scd30I2c(bus) as dev:
+
+def default_timeout_seconds(interval: int, init_sensor: bool) -> float:
+    clamped = max(2, min(1800, int(interval)))
+    sample_window = max(clamped * 2 + 20, 45)
+    if init_sensor:
+        return float(sample_window)
+    # Steady-state poll may wait restart_after_seconds before restarting periodic mode,
+    # then still needs a full warm-up + measurement window (2 * interval + 20s).
+    return float(default_restart_after_seconds(clamped) + sample_window)
+
+
+def read_sample(
+    bus: int,
+    interval: int,
+    init_sensor: bool,
+    timeout_sec: float,
+    dev_factory=Scd30I2c,
+    clock=time.monotonic,
+    sleeper=time.sleep,
+):
+    deadline = clock() + timeout_sec
+    restarted = False
+    saw_data_ready = False
+    last_error = None
+    restart_delay = default_restart_after_seconds(interval)
+
+    with dev_factory(bus) as dev:
         if init_sensor:
-            retry_i2c(lambda: dev.set_measurement_interval(interval))
+            retry_i2c(lambda: dev.ensure_measurement_interval(interval))
             retry_i2c(lambda: dev.start_periodic_measurement(0))
             restarted = True
 
-        restart_after = time.monotonic() + max(interval + 15, 20)
+        restart_after = clock() + restart_delay
         poll_sleep = 1.0 if interval >= 60 else 0.5
 
-        while time.monotonic() < deadline:
+        while clock() < deadline:
             try:
                 if dev.get_data_ready():
+                    saw_data_ready = True
                     co2, temp, rh = dev.read_measurement()
                     if is_valid_co2(co2):
                         return {
@@ -168,18 +206,19 @@ def read_sample(bus: int, interval: int, init_sensor: bool, timeout_sec: float):
             except OSError as err:
                 last_error = str(err)
 
-            if not restarted and time.monotonic() >= restart_after:
+            if not restarted and not saw_data_ready and clock() >= restart_after:
                 try:
-                    retry_i2c(lambda: dev.set_measurement_interval(interval))
+                    retry_i2c(lambda: dev.ensure_measurement_interval(interval))
                     retry_i2c(lambda: dev.start_periodic_measurement(0))
                     restarted = True
                 except OSError as err:
                     last_error = str(err)
+                    restart_after = clock() + restart_delay
 
-            remaining = deadline - time.monotonic()
+            remaining = deadline - clock()
             if remaining <= 0:
                 break
-            time.sleep(min(poll_sleep, remaining))
+            sleeper(min(poll_sleep, remaining))
 
     detail = f" ({last_error})" if last_error else ""
     raise TimeoutError(f"Timed out waiting for valid SCD30 measurement on /dev/i2c-{bus}{detail}")
@@ -194,7 +233,7 @@ def main():
     args = parser.parse_args()
 
     interval = max(2, min(1800, args.interval))
-    timeout = args.timeout if args.timeout is not None else float(max(interval * 2 + 20, 45))
+    timeout = args.timeout if args.timeout is not None else default_timeout_seconds(interval, args.init)
 
     try:
         reading = read_sample(args.bus, interval, args.init, timeout)
