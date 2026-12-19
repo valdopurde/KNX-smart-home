@@ -209,7 +209,7 @@ describe("Info tab CO2 sensor card display", () => {
     assert.equal(res.badgeClass, "pill-ok hidden");
     assert.equal(res.badgeText, "Connected");
     const byKey = Object.fromEntries(res.rows);
-    assert.equal(byKey["Sensor"], "SCD30 /dev/i2c-1");
+    assert.equal("Sensor" in byKey, false);
     assert.equal(byKey["CO₂"], "612.4 ppm");
     assert.equal(byKey["Temperature"], "22.15 °C");
     assert.equal(byKey["Humidity"], "44.3 %");
@@ -395,7 +395,7 @@ describe("Vallox card heat exchanger efficiency display", () => {
     assert.equal(bypass.cls, "");
   });
 
-  it("renders Heat Exchanger Efficiency under Vallox General with color class, tooltip in recovery, and dash in bypass", () => {
+  it("renders Cell Efficiency under Vallox General with color class, tooltip in recovery, and dash in bypass", () => {
     const prevDocument = globalThis.document;
     const elements = new Map();
     const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
@@ -436,7 +436,7 @@ describe("Vallox card heat exchanger efficiency display", () => {
         }
       );
       const recoveryHtml = elements.get("vallox-general-grid").innerHTML;
-      assert.match(recoveryHtml, /Heat Exchanger Efficiency/);
+      assert.match(recoveryHtml, /Cell Efficiency/);
       assert.match(recoveryHtml, /<div class="vallox-stat-val is-eff-good">/);
       assert.match(recoveryHtml, /data-tooltip="Supply Efficiency: 92\.5 %\nExhaust Efficiency: 89\.7 %"/);
       assert.match(recoveryHtml, />91\.1 %<\/span>/);
@@ -489,7 +489,7 @@ describe("Vallox card heat exchanger efficiency display", () => {
         }
       );
       const bypassHtml = elements.get("vallox-general-grid").innerHTML;
-      assert.match(bypassHtml, /<div class="vallox-stat-label">Heat Exchanger Efficiency<\/div>\s*<div class="vallox-stat-val ">—<\/div>/);
+      assert.match(bypassHtml, /<div class="vallox-stat-label">Cell Efficiency<\/div>\s*<div class="vallox-stat-val ">—<\/div>/);
       assert.doesNotMatch(bypassHtml, /Supply Efficiency:/);
     } finally {
       globalThis.document = prevDocument;

@@ -864,7 +864,7 @@ describe("Home view Home and Away buttons", () => {
       "Application Server Logs",
       "Vallox 096 MV L",
       "Shelly Smart Plug",
-      "CO₂ Sensor",
+      "SCD30 CO₂ Sensor",
       "BAOS 777 REST Gateway",
       "KNXnet/IP Tunnelling",
       "Server",
@@ -874,10 +874,10 @@ describe("Home view Home and Away buttons", () => {
     }
 
     const fakeTitleEl = createFakeEl("div");
-    fakeTitleEl.textContent = "CO₂ Sensor";
+    fakeTitleEl.textContent = "SCD30 CO₂ Sensor";
     initMechTitles({ querySelectorAll: () => [fakeTitleEl] });
-    assert.equal(fakeTitleEl.getAttribute("aria-label"), "CO₂ Sensor");
-    assert.equal(fakeTitleEl.getAttribute("data-mech-text"), "CO₂ Sensor");
+    assert.equal(fakeTitleEl.getAttribute("aria-label"), "SCD30 CO₂ Sensor");
+    assert.equal(fakeTitleEl.getAttribute("data-mech-text"), "SCD30 CO₂ Sensor");
     assert.ok(fakeTitleEl.innerHTML.includes("mech-word"));
     assert.equal(fakeTitleEl.innerHTML.includes("mech-fallback"), false);
 

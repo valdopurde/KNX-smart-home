@@ -267,7 +267,6 @@ export function formatCo2SensorDisplay(co2 = {}) {
   }
 
   const rows = [
-    ["Sensor", co2.source || "—"],
     ["CO₂", co2Text],
     ["Temperature", tempText],
     ["Humidity", rhText],
@@ -342,8 +341,6 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
     ["Endpoint", baos.host || "—"],
     ["Device", baos.deviceName || "—"],
     ["Build", baos.buildVersion || "—"],
-    ["KNX Bus State", baos.busConnected === true ? "Connected" : (baos.busConnected === false ? "Disconnected" : "—")],
-    ["Datapoints", baos.configuredDatapoints != null ? `${baos.configuredDatapoints} / ${baos.maxDatapoints}` : "—"],
     ["Device Time", baos.systemTime || "—"],
     ["Time Mode / TZ", (baos.timeMode || "—") + " / " + (baos.timezone || "—")],
     ["Last Error", baos.error || "None"]
@@ -492,7 +489,7 @@ export function renderGatewayInfo(baos, tunnel, vallox = {}, shelly = {}, server
   const generalItems = [
     { label: "Active Profile", value: vallox.profile || "—" },
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
-    { label: "Heat Exchanger Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip, cls: valloxEffCls },
+    { label: "Cell Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip, cls: valloxEffCls },
     { label: "Heater Status", value: heaterText, cls: vallox.heaterOn === true ? "is-heat" : "" },
     { label: "Live Fan Speed", value: fmtPct(vallox.fanSpeedPct) },
     { label: "Outdoor Air", value: fmtDeg(vallox.outdoorAirTempC) },
