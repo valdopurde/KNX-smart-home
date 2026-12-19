@@ -145,7 +145,23 @@ let pageVisible = typeof document === "undefined" || document.visibilityState !=
 let logsLoadedOnce = false;
 let logsPollTimer = null;
 let logsFetchInFlight = false;
+let lastBootId = null;
 let cursors = { tgSeq: 0, vxSeq: 0, co2Seq: 0, appSeq: 0 };
+
+function applyFullSnapshot(data) {
+  telegramStream.set(data.telegrams || []);
+  valloxStream.set(data.valloxEvents || []);
+  co2Stream.set(data.co2Events || []);
+  appLogStream.set(data.appLogs || []);
+  cursors = {
+    tgSeq: typeof data.tgSeq === "number" ? data.tgSeq : 0,
+    vxSeq: typeof data.vxSeq === "number" ? data.vxSeq : 0,
+    co2Seq: typeof data.co2Seq === "number" ? data.co2Seq : 0,
+    appSeq: typeof data.appSeq === "number" ? data.appSeq : 0
+  };
+  lastBootId = typeof data.bootId === "string" && data.bootId ? data.bootId : null;
+  logsLoadedOnce = true;
+}
 
 function syncLogsPolling() {
   if (logsPollTimer) {
@@ -153,9 +169,11 @@ function syncLogsPolling() {
     logsPollTimer = null;
   }
   if (logsTabActive && pageVisible) {
-    pollLogsOnce();
+    const pollPromise = pollLogsOnce();
     logsPollTimer = setInterval(pollLogsOnce, LOGS_POLL_INTERVAL_MS);
+    return pollPromise;
   }
+  return Promise.resolve();
 }
 
 async function pollLogsOnce() {
@@ -169,34 +187,47 @@ async function pollLogsOnce() {
     const data = await apiGet(url);
     if (!data) return;
 
+    if (!logsLoadedOnce) {
+      applyFullSnapshot(data);
+      return;
+    }
+
     const nextTgSeq = typeof data.tgSeq === "number" ? data.tgSeq : cursors.tgSeq;
     const nextVxSeq = typeof data.vxSeq === "number" ? data.vxSeq : cursors.vxSeq;
     const nextCo2Seq = typeof data.co2Seq === "number" ? data.co2Seq : cursors.co2Seq;
     const nextAppSeq = typeof data.appSeq === "number" ? data.appSeq : cursors.appSeq;
-    const restarted = logsLoadedOnce
-      && (nextTgSeq < cursors.tgSeq || nextVxSeq < cursors.vxSeq || nextCo2Seq < cursors.co2Seq || nextAppSeq < cursors.appSeq);
+    const nextBootId = typeof data.bootId === "string" && data.bootId ? data.bootId : null;
+    const bootChanged = Boolean(lastBootId && nextBootId && nextBootId !== lastBootId);
+    const seqRegressed = nextTgSeq < cursors.tgSeq
+      || nextVxSeq < cursors.vxSeq
+      || nextCo2Seq < cursors.co2Seq
+      || nextAppSeq < cursors.appSeq;
 
-    if (!logsLoadedOnce || restarted) {
-      telegramStream.set(data.telegrams || []);
-      valloxStream.set(data.valloxEvents || []);
-      co2Stream.set(data.co2Events || []);
-      appLogStream.set(data.appLogs || []);
-      logsLoadedOnce = true;
-    } else {
-      if (Array.isArray(data.telegrams) && data.telegrams.length) {
-        telegramStream.prependBatch(data.telegrams);
-      }
-      if (Array.isArray(data.valloxEvents) && data.valloxEvents.length) {
-        valloxStream.prependBatch(data.valloxEvents);
-      }
-      if (Array.isArray(data.co2Events) && data.co2Events.length) {
-        co2Stream.prependBatch(data.co2Events);
-      }
-      if (Array.isArray(data.appLogs) && data.appLogs.length) {
-        appLogStream.prependBatch(data.appLogs);
-      }
+    if (bootChanged || seqRegressed) {
+      // A cursored poll after a server restart omits streams whose new seq happens to equal
+      // or exceed our pre-restart cursor; re-fetch an un-cursored snapshot for all 4 streams.
+      const fullData = await apiGet("/api/logs");
+      if (!fullData) return;
+      applyFullSnapshot(fullData);
+      return;
+    }
+
+    if (Array.isArray(data.telegrams) && data.telegrams.length) {
+      telegramStream.prependBatch(data.telegrams);
+    }
+    if (Array.isArray(data.valloxEvents) && data.valloxEvents.length) {
+      valloxStream.prependBatch(data.valloxEvents);
+    }
+    if (Array.isArray(data.co2Events) && data.co2Events.length) {
+      co2Stream.prependBatch(data.co2Events);
+    }
+    if (Array.isArray(data.appLogs) && data.appLogs.length) {
+      appLogStream.prependBatch(data.appLogs);
     }
     cursors = { tgSeq: nextTgSeq, vxSeq: nextVxSeq, co2Seq: nextCo2Seq, appSeq: nextAppSeq };
+    if (nextBootId) {
+      lastBootId = nextBootId;
+    }
   } catch {
     // Transient network error: next 5s poll will retry cleanly
   } finally {
@@ -207,25 +238,26 @@ async function pollLogsOnce() {
 export function setLogsTabActive(active) {
   const next = Boolean(active);
   if (next === logsTabActive) {
-    return;
+    return Promise.resolve();
   }
   logsTabActive = next;
-  syncLogsPolling();
+  return syncLogsPolling();
 }
 
 export function setPageVisible(visible) {
   const next = Boolean(visible);
   if (next === pageVisible) {
-    return;
+    return Promise.resolve();
   }
   pageVisible = next;
-  syncLogsPolling();
+  return syncLogsPolling();
 }
 
 export function refreshLogsIfActive() {
   if (logsTabActive && pageVisible) {
-    pollLogsOnce();
+    return pollLogsOnce();
   }
+  return Promise.resolve();
 }
 
 export function initBusMonitor() {

@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -63,6 +64,7 @@ public final class SnapshotBuilder {
     ) {}
 
     private final Sources s;
+    private final String bootId = UUID.randomUUID().toString();
 
     SnapshotBuilder(Sources sources) {
         this.s = sources;
@@ -129,6 +131,7 @@ public final class SnapshotBuilder {
                 : List.of();
 
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bootId", bootId);
         out.put("tgSeq", tgSeq);
         out.put("vxSeq", vxSeq);
         out.put("co2Seq", co2Seq);

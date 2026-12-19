@@ -532,6 +532,9 @@ class WebServerIntegrationTest {
             assertFalse(slimState.containsKey("appLogs"), "Slim state must omit appLogs");
 
             Map<String, Object> initialLogs = getJson(server, "/api/logs");
+            String bootId = Json.asString(initialLogs.get("bootId"));
+            assertNotNull(bootId);
+            assertFalse(bootId.isBlank(), "Initial /api/logs must include non-blank bootId");
             assertTrue(initialLogs.containsKey("tgSeq"));
             assertTrue(initialLogs.containsKey("vxSeq"));
             assertTrue(initialLogs.containsKey("appSeq"));
@@ -543,16 +546,27 @@ class WebServerIntegrationTest {
             // Unchanged cursor returns compact payload without re-sending unchanged log arrays
             Map<String, Object> noNewLogs = getJson(server,
                     "/api/logs?tgSeq=" + tgSeq + "&vxSeq=" + vxSeq + "&appSeq=" + appSeq);
+            assertEquals(bootId, Json.asString(noNewLogs.get("bootId")));
             assertFalse(noNewLogs.containsKey("telegrams"));
 
             // Triggering a write creates a new telegram -> incremental poll returns only the new delta
             assertEquals(200, postJson(server, "/api/rooms/elutuba/mode", "{\"home\":true}").statusCode());
             Map<String, Object> deltaLogs = getJson(server,
                     "/api/logs?tgSeq=" + tgSeq + "&vxSeq=" + vxSeq + "&appSeq=" + appSeq);
+            assertEquals(bootId, Json.asString(deltaLogs.get("bootId")));
             List<Object> deltaTgs = Json.asList(deltaLogs.get("telegrams"));
             assertNotNull(deltaTgs);
             assertTrue(deltaTgs.size() >= 1);
             assertTrue(((Number) deltaLogs.get("tgSeq")).longValue() > tgSeq);
+
+            // A restarted server reports a distinct bootId so the UI can re-sync all log streams
+            try (DemoServer restartedEnv = new DemoServer()) {
+                Map<String, Object> restartedLogs = getJson(restartedEnv.server, "/api/logs");
+                String restartedBootId = Json.asString(restartedLogs.get("bootId"));
+                assertNotNull(restartedBootId);
+                assertFalse(restartedBootId.isBlank());
+                assertNotEquals(bootId, restartedBootId, "New server instance must expose a distinct bootId");
+            }
 
             // SSE stream delivers slim initial state event (no logs arrays) and /api/events/close releases client immediately
             try (SseStream sseResp = openSse(server, "/api/events?cid=tab-test-1")) {
