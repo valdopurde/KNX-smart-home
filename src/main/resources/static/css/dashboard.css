@@ -459,21 +459,53 @@
   filter: drop-shadow(0 0 3px var(--lcd-glow));
 }
 
-/* Dual-mask ghost LCD Home/Away indicator (upright, baseline-aligned with digits) */
-.lcd-presence {
+/* Desktop right-side LCD indicators: heating waves + Home/Away (upright, baseline-aligned with digits) */
+.lcd-indicators {
   display: inline-flex;
   align-items: flex-end;
   justify-content: flex-end;
+  gap: 14px;
   flex-shrink: 0;
   margin-left: auto;
   margin-bottom: 1px;
 }
 
+.lcd-heating,
+.lcd-presence {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.lcd-heating-svg,
 .lcd-presence-svg {
   display: block;
   height: 23.5px;
   width: auto;
   overflow: visible;
+}
+
+.lcd-heating-waves,
+.lcd-heating-base {
+  fill: none;
+  stroke-linecap: butt;
+}
+
+.lcd-heating-waves {
+  stroke-width: 2.1;
+}
+
+.lcd-heating-base {
+  stroke-width: 2.2;
+}
+
+.lcd-heating-lit {
+  stroke: var(--lcd-digit-sec);
+}
+
+.lcd-heating-ghost {
+  stroke: var(--lcd-ghost);
 }
 
 .lcd-presence-box {
@@ -772,6 +804,8 @@
     gap: 0;
   }
 
+  .room-climate .lcd-indicators,
+  .room-climate .lcd-heating,
   .room-climate .lcd-presence {
     display: none;
   }

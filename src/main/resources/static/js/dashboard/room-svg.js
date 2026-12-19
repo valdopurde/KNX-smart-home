@@ -30,6 +30,10 @@ const LCD_UNIT_SVG = `<svg class="seg-unit" viewBox="0 0 32 46" aria-hidden="tru
 const LCD_PRESENCE_BOX_PATH = "M7.5,25.5 H1.5 V1.5 H25.5 V25.5 H19.5";
 const LCD_PRESENCE_MAN_SVG = `<circle cx="13.5" cy="8.4" r="2.1"/>`
   + `<path d="M10.8,11.6 H16.2 C16.9,11.6 17.4,12.1 17.4,12.8 V18.2 H16.0 V13.7 H15.5 V20.0 H15.3 V30.0 H14.0 V20.9 H13.0 V30.0 H11.7 V20.0 H11.5 V13.7 H11.0 V18.2 H9.6 V12.8 C9.6,12.1 10.1,11.6 10.8,11.6 Z"/>`;
+const LCD_HEATING_WAVES_PATH =
+  "M6,21.8 C3.2,18.2 8.8,14.6 6,11.0 C3.6,8.0 8.2,5.6 6.4,3.4"
+  + " M14,21.8 C11.2,18.2 16.8,14.6 14,11.0 C11.6,8.0 16.2,5.6 14.4,3.4"
+  + " M22,21.8 C19.2,18.2 24.8,14.6 22,11.0 C19.6,8.0 24.2,5.6 22.4,3.4";
 
 export function calcSegmentFillCount(value, min = TEMP_MIN, max = TEMP_MAX, count = SEG_METER_COUNT) {
   if (typeof value !== "number" || !Number.isFinite(value) || max <= min || count <= 0) return 0;
@@ -70,6 +74,28 @@ function renderLcdChar(ch) {
 export function renderLcdTempHtml(val) {
   const str = typeof val === "number" && Number.isFinite(val) ? val.toFixed(1) : "--.-";
   return str.split("").map(renderLcdChar).join("") + LCD_UNIT_SVG;
+}
+
+export function renderLcdHeatingHtml(heatingState) {
+  const cls = heatingState === true ? "lcd-heating-lit" : "lcd-heating-ghost";
+  return `<svg class="lcd-heating-svg" viewBox="0 0 28 30.5" aria-hidden="true">`
+    + `<g class="${cls}">`
+    + `<path class="lcd-heating-waves" d="${LCD_HEATING_WAVES_PATH}"/>`
+    + `<line class="lcd-heating-base" x1="2" y1="26.2" x2="26" y2="26.2"/>`
+    + `</g>`
+    + `</svg>`;
+}
+
+export function updateLcdHeating(el, heatingState) {
+  if (!el) return;
+  const stateKey = heatingState === true ? "on" : (heatingState === false ? "off" : "unknown");
+  const label = heatingState === true
+    ? "Heating: on"
+    : (heatingState === false ? "Heating: off" : "Heating: unavailable");
+  el.setAttribute("aria-label", label);
+  if (el.getAttribute("data-state") === stateKey && el.innerHTML) return;
+  el.setAttribute("data-state", stateKey);
+  el.innerHTML = renderLcdHeatingHtml(heatingState);
 }
 
 export function renderLcdPresenceHtml(homeState) {

@@ -45,6 +45,7 @@ function createFakeEl(tagName = "div") {
         subEls.set('[data-action="step-up"]', createFakeEl("button"));
         subEls.set('[data-field="slider"]', createFakeEl("input"));
         subEls.set('[data-field="airTemp"]', createFakeEl("div"));
+        subEls.set('[data-field="heating"]', createFakeEl("div"));
         subEls.set('[data-field="presence"]', createFakeEl("div"));
         subEls.set('[data-field="setpoint"]', createFakeEl("span"));
         subEls.set(".setpoint-num", createFakeEl("div"));
@@ -177,7 +178,7 @@ globalThis.fetch = async (url, opts = {}) => {
 let currentState = null;
 const { calcEffectiveVentFanPct, calcVentFanLevel, formatValloxBanners, initVentilation, renderApartment } = await import("../../main/resources/static/js/dashboard/ventilation.js");
 const { initRoomCards, renderRooms } = await import("../../main/resources/static/js/dashboard/room-cards.js");
-const { calcSegmentFillCount, renderLcdPresenceHtml, renderLcdTempHtml } = await import("../../main/resources/static/js/dashboard/room-svg.js");
+const { calcSegmentFillCount, renderLcdHeatingHtml, renderLcdPresenceHtml, renderLcdTempHtml } = await import("../../main/resources/static/js/dashboard/room-svg.js");
 const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/core/mech-font.js");
 initVentilation(() => currentState);
 initRoomCards(() => currentState);
@@ -804,7 +805,23 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(card.innerHTML.includes('data-field="floorTemp"'), false);
     assert.equal(card.innerHTML.includes('class="floor-box"'), false);
     assert.equal(card.innerHTML.includes('class="lcd-micro-icon"'), false);
+    assert.ok(card.innerHTML.includes('class="lcd-indicators"'));
+    assert.ok(card.innerHTML.includes('data-field="heating"'));
     assert.ok(card.innerHTML.includes('data-field="presence"'));
+    assert.ok(
+      card.innerHTML.indexOf('data-field="heating"') < card.innerHTML.indexOf('data-field="presence"'),
+      "LCD heating indicator must appear left of the Home/Away presence indicator"
+    );
+    // Classic KNX heat waves LCD indicator (mono lit when on, ghost when off/unknown)
+    const heatOnSvg = renderLcdHeatingHtml(true);
+    const heatOffSvg = renderLcdHeatingHtml(false);
+    const heatUnknownSvg = renderLcdHeatingHtml(null);
+    assert.ok(heatOnSvg.includes('class="lcd-heating-svg"'));
+    assert.ok(heatOnSvg.includes('class="lcd-heating-lit"'));
+    assert.ok(heatOnSvg.includes('class="lcd-heating-waves"'));
+    assert.ok(heatOnSvg.includes('class="lcd-heating-base"'));
+    assert.ok(heatOffSvg.includes('class="lcd-heating-ghost"'));
+    assert.ok(heatUnknownSvg.includes('class="lcd-heating-ghost"'));
     // Dual-mask ghost LCD keeps the open-bottom square constant and offsets the Away figure to the right
     const homePresenceSvg = renderLcdPresenceHtml(true);
     const awayPresenceSvg = renderLcdPresenceHtml(false);
@@ -888,20 +905,30 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(primaryLcd.getAttribute("aria-label"), "Air temperature: unavailable");
 
     const meter = card.querySelector('[data-field="segMeter"]');
-    // Heating state toggles the 16-segment bar highlight without rendering valve status pills
+    const lcdHeat = card.querySelector('[data-field="heating"]');
+    // Heating state updates both the 16-segment bar highlight and the desktop LCD heat waves indicator
     renderRooms([{ ...rooms[0], heating: false }]);
     assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
     assert.equal(meter.classList.contains("is-heat"), false);
+    assert.equal(lcdHeat.getAttribute("data-state"), "off");
+    assert.equal(lcdHeat.getAttribute("aria-label"), "Heating: off");
+    assert.ok(lcdHeat.innerHTML.includes('class="lcd-heating-ghost"'));
 
     renderRooms([{ ...rooms[0], heating: null }]);
     assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
     assert.equal(meter.classList.contains("is-heat"), false);
+    assert.equal(lcdHeat.getAttribute("data-state"), "unknown");
+    assert.equal(lcdHeat.getAttribute("aria-label"), "Heating: unavailable");
+    assert.ok(lcdHeat.innerHTML.includes('class="lcd-heating-ghost"'));
 
     renderRooms(rooms);
     assert.equal(card.querySelector('[data-field="heatingPill"]'), null);
     assert.equal(meter.getAttribute("data-filled"), "11");
     assert.equal(meter.classList.contains("is-heat"), true);
     assert.equal(meter.children.filter((c) => c.classList.contains("is-lit")).length, 11);
+    assert.equal(lcdHeat.getAttribute("data-state"), "on");
+    assert.equal(lcdHeat.getAttribute("aria-label"), "Heating: on");
+    assert.ok(lcdHeat.innerHTML.includes('class="lcd-heating-lit"'));
 
     // Stepping +0.5 immediately updates the 16-segment bar to 12 lit cells (24.0 °C)
     card.querySelector('[data-action="step-up"]').click();

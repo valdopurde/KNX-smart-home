@@ -3,11 +3,13 @@ import { $, escapeHtml, fmtTemp, TEMP_MAX, TEMP_MIN, toast } from "../core/dom.j
 import { renderMechTitleHtml, updateMechTitle } from "../core/mech-font.js";
 import {
   renderJogTriangleSvg,
+  renderLcdHeatingHtml,
   renderLcdPresenceHtml,
   renderLcdTempHtml,
   renderRoundModeSvg,
   renderSegMeterCells,
   SEG_METER_COUNT,
+  updateLcdHeating,
   updateLcdPresence,
   updateLcdTemp,
   updateSegMeter
@@ -85,7 +87,10 @@ function createRoomCard(room) {
           <div class="temp-box">
             <div class="lcd-digits is-slanted" data-field="airTemp" role="img" aria-label="Air temperature: unavailable">${renderLcdTempHtml(null)}</div>
           </div>
-          <div class="lcd-presence" data-field="presence" data-state="unknown" role="img" aria-label="Mode: unavailable">${renderLcdPresenceHtml(null)}</div>
+          <div class="lcd-indicators">
+            <div class="lcd-heating" data-field="heating" data-state="unknown" role="img" aria-label="Heating: unavailable">${renderLcdHeatingHtml(null)}</div>
+            <div class="lcd-presence" data-field="presence" data-state="unknown" role="img" aria-label="Mode: unavailable">${renderLcdPresenceHtml(null)}</div>
+          </div>
         </div>
       </div>
 
@@ -199,6 +204,7 @@ function updateRoomCard(card, room) {
   card.classList.toggle("room-away", room.home === false);
 
   renderRoomModeButton(card.querySelector('[data-action="mode-toggle"]'), room.home);
+  updateLcdHeating(card.querySelector('[data-field="heating"]'), room.heating);
   updateLcdPresence(card.querySelector('[data-field="presence"]'), room.home);
 
   const primaryTemp = resolvePrimaryRoomTemp(room);
