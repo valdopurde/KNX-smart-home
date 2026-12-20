@@ -103,8 +103,14 @@ let currentState = {
 };
 let callbackPayload = null;
 
-const { initSettings, renderSettings, validateVacationDraft, refreshPastVacationDraftDates, parseLocalDateTimeInput } =
-  await import("../../main/resources/static/js/views/settings.js");
+const {
+  initSettings,
+  renderSettings,
+  validateVacationDraft,
+  formatVacationDuration,
+  refreshPastVacationDraftDates,
+  parseLocalDateTimeInput
+} = await import("../../main/resources/static/js/views/settings.js");
 const { formatVacationBanner, renderApartment } =
   await import("../../main/resources/static/js/dashboard/ventilation.js");
 
@@ -227,6 +233,77 @@ describe("Vacation Mode Settings UI & Home banner", () => {
     });
     assert.deepEqual(callbackPayload, nextResponse);
     assert.equal(saveBtn.disabled, true, "Save disables once changes are persisted");
+    assert.equal(
+      byId.get("vacation-hint").textContent,
+      "Scheduled 9 days 9 hours 30 minutes · Edit dates and click Save to update."
+    );
+  });
+
+  it("formats scheduled vacation length in the saved hint", () => {
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-24T10:00"), "3 days");
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-21T10:05"), "5 minutes");
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-21T10:01"), "1 minute");
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-21T11:00"), "1 hour");
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-21T12:30"), "2 hours 30 minutes");
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-22T10:00"), "1 day");
+    assert.equal(formatVacationDuration("2026-12-21T10:00", "2026-12-21T10:00"), "");
+    assert.equal(formatVacationDuration("", "2026-12-24T10:00"), "");
+
+    const now = new Date(2026, 11, 20, 10, 0, 0, 0);
+
+    const threeDays = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: "2026-12-21T10:00",
+      draftEnd: "2026-12-24T10:00",
+      live: { enabled: true, phase: "scheduled", startAt: "2026-12-21T10:00", endAt: "2026-12-24T10:00" },
+      now
+    });
+    assert.equal(threeDays.hint, "Scheduled 3 days · Edit dates and click Save to update.");
+
+    const fiveMinutes = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: "2026-12-21T10:00",
+      draftEnd: "2026-12-21T10:05",
+      live: { enabled: true, phase: "scheduled", startAt: "2026-12-21T10:00", endAt: "2026-12-21T10:05" },
+      now
+    });
+    assert.equal(fiveMinutes.hint, "Scheduled 5 minutes · Edit dates and click Save to update.");
+
+    const missingDates = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: "",
+      draftEnd: "",
+      live: { enabled: true, phase: "scheduled", startAt: "", endAt: "" },
+      now
+    });
+    assert.equal(missingDates.hint, "Scheduled · Edit dates and click Save to update.");
+
+    const activeThreeDays = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: "2026-12-19T10:00",
+      draftEnd: "2026-12-22T10:00",
+      live: { enabled: true, startTriggered: true, phase: "active", startAt: "2026-12-19T10:00", endAt: "2026-12-22T10:00" },
+      now
+    });
+    assert.equal(activeThreeDays.hint, "Active 3 days · Adjust end date/time and click Save to update.");
+
+    const activeFiveMinutes = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: "2026-12-20T09:58",
+      draftEnd: "2026-12-20T10:03",
+      live: { enabled: true, startTriggered: true, phase: "active", startAt: "2026-12-20T09:58", endAt: "2026-12-20T10:03" },
+      now
+    });
+    assert.equal(activeFiveMinutes.hint, "Active 5 minutes · Adjust end date/time and click Save to update.");
+
+    const activeMissingDates = validateVacationDraft({
+      draftEnabled: true,
+      draftStart: "",
+      draftEnd: "",
+      live: { enabled: true, startTriggered: true, phase: "active", startAt: "", endAt: "" },
+      now
+    });
+    assert.equal(activeMissingDates.hint, "Active · Adjust end date/time and click Save to update.");
   });
 
   it("locks start date when active and immediately posts disable on toggle OFF", async () => {
@@ -248,6 +325,10 @@ describe("Vacation Mode Settings UI & Home banner", () => {
     assert.equal(startInput.disabled, true, "Start input must be locked while active");
     assert.equal(endInput.disabled, false, "End input remains editable while active");
     assert.equal(saveBtn.disabled, true);
+    assert.equal(
+      byId.get("vacation-hint").textContent,
+      `Active ${formatVacationDuration("2026-12-19T09:00", "2099-12-27T18:00")} · Adjust end date/time and click Save to update.`
+    );
 
     // Failed toggle OFF reverts toggle back to ON
     failNextFetch = true;

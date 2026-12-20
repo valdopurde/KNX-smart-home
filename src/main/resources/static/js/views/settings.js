@@ -451,6 +451,26 @@ export function refreshPastVacationDraftDates({ draftStart = "", draftEnd = "", 
   return { draftStart: nextStart, draftEnd: nextEnd };
 }
 
+export function formatVacationDuration(startAt, endAt) {
+  const startWallMs = parseWallDateTimeToUtcMs(startAt);
+  const endWallMs = parseWallDateTimeToUtcMs(endAt);
+  if (Number.isNaN(startWallMs) || Number.isNaN(endWallMs) || endWallMs <= startWallMs) {
+    return "";
+  }
+  const totalMinutes = Math.round((endWallMs - startWallMs) / 60_000);
+  if (totalMinutes <= 0) return "";
+
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+
+  const parts = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? "day" : "days"}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+  return parts.join(" ");
+}
+
 export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live = {}, now = new Date(), timeZone }) {
   const tz = resolveTimeZone(timeZone);
   const nowWallMs = instantToWallUtcMs(now, tz);
@@ -472,12 +492,15 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
   if (liveActive) {
     const dirty = draftEnd !== liveEnd;
     if (!dirty) {
+      const duration = formatVacationDuration(liveStart, liveEnd);
       return {
         valid: true,
         dirty: false,
         canSave: false,
         isError: false,
-        hint: "Active · Adjust end date/time and click Save to update."
+        hint: duration
+          ? `Active ${duration} · Adjust end date/time and click Save to update.`
+          : "Active · Adjust end date/time and click Save to update."
       };
     }
     const endWallMs = parseWallDateTimeToUtcMs(draftEnd);
@@ -520,12 +543,15 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
 
   const dirty = !liveEnabled || draftStart !== liveStart || draftEnd !== liveEnd;
   if (!dirty) {
+    const duration = formatVacationDuration(liveStart, liveEnd);
     return {
       valid: true,
       dirty: false,
       canSave: false,
       isError: false,
-      hint: "Scheduled · Edit dates and click Save to update."
+      hint: duration
+        ? `Scheduled ${duration} · Edit dates and click Save to update.`
+        : "Scheduled · Edit dates and click Save to update."
     };
   }
   if (!draftStart || !draftEnd) {
