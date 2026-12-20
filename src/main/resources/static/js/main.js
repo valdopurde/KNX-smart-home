@@ -239,7 +239,7 @@ refreshBtn.addEventListener("click", async () => {
   try {
     await apiPost("/api/ga/read", {});
     refreshLogsIfActive();
-    toast("Refreshed BAOS & Vallox state");
+    toast("Refreshing all data…");
   } catch (e) {
     toast(e.message, "err");
   } finally {
