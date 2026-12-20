@@ -87,6 +87,7 @@ const modeState = new Map();
 const FINETUNE_TARGET_MIN = 18.0;
 const FINETUNE_TARGET_MAX = 24.0;
 const FINETUNE_TARGET_DEFAULT = 20.8;
+const FINETUNE_EXCLUDE_CONFIRM_MS = 4000;
 
 const finetuneState = {
   draftTarget: FINETUNE_TARGET_DEFAULT,
@@ -94,9 +95,23 @@ const finetuneState = {
   savingToggle: false,
   savingTarget: false,
   savingExclude: false,
+  confirmingExclude: false,
+  confirmExcludeTimer: null,
   bound: false,
   graceUntil: 0
 };
+
+function clearExcludeConfirmTimer() {
+  if (finetuneState.confirmExcludeTimer != null) {
+    clearTimeout(finetuneState.confirmExcludeTimer);
+    finetuneState.confirmExcludeTimer = null;
+  }
+}
+
+function resetExcludeConfirm() {
+  clearExcludeConfirmTimer();
+  finetuneState.confirmingExclude = false;
+}
 
 const vacationState = {
   draftEnabled: false,
@@ -557,10 +572,16 @@ function renderHeatingFinetuneCard(live = {}) {
   if (decBtn) decBtn.disabled = finetuneState.savingTarget || shownTarget <= FINETUNE_TARGET_MIN;
   if (incBtn) incBtn.disabled = finetuneState.savingTarget || shownTarget >= FINETUNE_TARGET_MAX;
 
+  if (!enabled || excluded) {
+    resetExcludeConfirm();
+  }
+
   if (excludeBtn) {
+    const confirming = enabled && !excluded && finetuneState.confirmingExclude;
     excludeBtn.disabled = !enabled || busy;
-    excludeBtn.textContent = excluded ? "Today excluded" : "Exclude today";
+    excludeBtn.textContent = excluded ? "Today excluded" : (confirming ? "Confirm?" : "Exclude today");
     excludeBtn.classList?.toggle("is-excluded", enabled && excluded);
+    excludeBtn.classList?.toggle("is-confirming", confirming);
   }
 
   if (saveBtn) {
@@ -655,10 +676,32 @@ function bindHeatingFinetuneCard() {
   }
 
   if (excludeBtn) {
+    excludeBtn.addEventListener("blur", () => {
+      if (finetuneState.confirmingExclude && !finetuneState.savingExclude) {
+        resetExcludeConfirm();
+        renderHeatingFinetuneCard(getLiveHeatingFinetune());
+      }
+    });
     excludeBtn.addEventListener("click", async () => {
       const live = getLiveHeatingFinetune();
       if (!live.enabled || finetuneState.savingExclude) return;
-      const nextExcluded = !Boolean(live.excludeCurrentDay);
+      const currentlyExcluded = Boolean(live.excludeCurrentDay);
+      if (!currentlyExcluded && !finetuneState.confirmingExclude) {
+        finetuneState.confirmingExclude = true;
+        clearExcludeConfirmTimer();
+        finetuneState.confirmExcludeTimer = setTimeout(() => {
+          finetuneState.confirmExcludeTimer = null;
+          if (finetuneState.confirmingExclude) {
+            finetuneState.confirmingExclude = false;
+            renderHeatingFinetuneCard(getLiveHeatingFinetune());
+          }
+        }, FINETUNE_EXCLUDE_CONFIRM_MS);
+        finetuneState.confirmExcludeTimer?.unref?.();
+        renderHeatingFinetuneCard(live);
+        return;
+      }
+      resetExcludeConfirm();
+      const nextExcluded = !currentlyExcluded;
       finetuneState.savingExclude = true;
       renderHeatingFinetuneCard(live);
       try {

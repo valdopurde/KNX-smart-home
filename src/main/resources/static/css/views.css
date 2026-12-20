@@ -144,7 +144,7 @@
 }
 
 .settings-finetune-card .card-label {
-  color: var(--heat);
+  color: var(--finetune);
 }
 
 .finetune-prediction-box {
@@ -183,6 +183,26 @@
 
 .finetune-meta.is-error {
   color: var(--danger);
+}
+
+.settings-finetune-card .small-btn:not(.is-excluded):not(.is-confirming) {
+  color: var(--text-muted);
+}
+
+.settings-finetune-card .small-btn:not(.is-excluded):not(.is-confirming):hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.small-btn.is-confirming {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.small-btn.is-confirming:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .small-btn.is-excluded {

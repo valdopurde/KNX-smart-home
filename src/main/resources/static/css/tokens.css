@@ -22,6 +22,7 @@
   --heat: #f09a1e;
   --heat-soft: rgba(240, 154, 30, 0.14);
   --heat-border: rgba(240, 154, 30, 0.65);
+  --finetune: #68a3e8;
   --cool: #4fc3d9;
   --cool-soft: rgba(79, 195, 217, 0.14);
   --cool-border: rgba(79, 195, 217, 0.55);
@@ -153,6 +154,7 @@
   --heat: #b86200;
   --heat-soft: rgba(184, 98, 0, 0.12);
   --heat-border: rgba(184, 98, 0, 0.62);
+  --finetune: #1f5ca8;
   --cool: #0c7489;
   --cool-soft: rgba(12, 116, 137, 0.12);
   --cool-border: rgba(12, 116, 137, 0.52);

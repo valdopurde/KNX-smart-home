@@ -198,12 +198,45 @@ describe("Heating Finetune Settings UI", () => {
     await byId.get("btn-finetune-save").dispatch("click");
     assert.deepEqual(fetchCalls[0].body, { targetTempC: 20.9 });
 
-    // Exclude today button toggles excludeCurrentDay
+    // Exclude today requires confirmation on first click
+    const excludeBtn = byId.get("btn-finetune-exclude");
+    assert.equal(excludeBtn.textContent, "Exclude today");
+    assert.equal(excludeBtn.classList.contains("is-confirming"), false);
+    await excludeBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(excludeBtn.textContent, "Confirm?");
+    assert.equal(excludeBtn.classList.contains("is-confirming"), true);
+
+    // Re-rendering with unchanged state preserves confirmation prompt
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+    assert.equal(excludeBtn.textContent, "Confirm?");
+    assert.equal(excludeBtn.classList.contains("is-confirming"), true);
+
+    // Blurring resets confirmation without sending request
+    await excludeBtn.dispatch("blur");
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(excludeBtn.textContent, "Exclude today");
+    assert.equal(excludeBtn.classList.contains("is-confirming"), false);
+
+    // Confirming on second click sends excludeCurrentDay: true
     nextResponse = { ...currentState.apartment.heatingFinetune, targetTempC: 20.9, excludeCurrentDay: true };
-    await byId.get("btn-finetune-exclude").dispatch("click");
+    await excludeBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(excludeBtn.textContent, "Confirm?");
+    await excludeBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 2);
     assert.deepEqual(fetchCalls[1].body, { excludeCurrentDay: true });
-    assert.equal(byId.get("btn-finetune-exclude").textContent, "Today excluded");
-    assert.equal(byId.get("btn-finetune-exclude").classList.contains("is-excluded"), true);
+    assert.equal(excludeBtn.textContent, "Today excluded");
+    assert.equal(excludeBtn.classList.contains("is-excluded"), true);
+    assert.equal(excludeBtn.classList.contains("is-confirming"), false);
+
+    // Clicking Today excluded sends excludeCurrentDay: false without extra prompt
+    nextResponse = { ...currentState.apartment.heatingFinetune, targetTempC: 20.9, excludeCurrentDay: false };
+    await excludeBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 3);
+    assert.deepEqual(fetchCalls[2].body, { excludeCurrentDay: false });
+    assert.equal(excludeBtn.textContent, "Exclude today");
+    assert.equal(excludeBtn.classList.contains("is-excluded"), false);
   });
 
   it("formats delta pills cleanly", () => {
