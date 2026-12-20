@@ -1,6 +1,7 @@
 package ee.knx.service.history;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 import org.jspecify.annotations.Nullable;
@@ -44,7 +45,7 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return;
         }
-        Map<String, @Nullable Object> root = result.root();
+        JsonMap root = result.root();
         if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
             Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
             Map<String, Integer> loadedVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
@@ -139,7 +140,7 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        Map<String, @Nullable Object> root = result.root();
+        JsonMap root = result.root();
         if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
             Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
             Map<String, Integer> diskVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
@@ -202,17 +203,16 @@ public final class HeatingStatsStore implements FlushableStore {
     }
 
     public static Map<String, Integer> parseMonthlyIntMap(@Nullable Object raw) {
-        Map<String, @Nullable Object> obj = Json.asObject(raw);
+        JsonMap obj = Json.asObject(raw);
         if (obj == null || obj.isEmpty()) {
             return Map.of();
         }
         Map<String, Integer> out = new TreeMap<>();
-        for (Map.Entry<String, @Nullable Object> e : obj.entrySet()) {
-            String key = e.getKey();
+        for (String key : obj.keySet()) {
             if (key == null) continue;
             try {
                 String canonical = YearMonth.parse(key.trim()).toString();
-                Integer mins = Json.asInt(e.getValue());
+                Integer mins = obj.getInt(key);
                 if (mins != null && mins >= 0) {
                     out.put(canonical, mins);
                 }

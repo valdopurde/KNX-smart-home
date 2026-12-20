@@ -1,13 +1,13 @@
 package ee.knx.logging;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.json.JsonObject;
 import ee.knx.util.RingLog;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -85,11 +85,11 @@ public final class AppLog {
         return ring.recentSince(sinceSeq);
     }
 
-    public List<Map<String, @Nullable Object>> recentMaps() {
+    public List<JsonMap> recentMaps() {
         return ring.recentMaps(Json::toMap);
     }
 
-    public List<Map<String, @Nullable Object>> recentMapsSince(long sinceSeq) {
+    public List<JsonMap> recentMapsSince(long sinceSeq) {
         return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 

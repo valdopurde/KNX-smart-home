@@ -1,11 +1,11 @@
 package ee.knx.logging;
 
+import ee.knx.json.JsonMap;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -37,7 +37,7 @@ class AppLogTest {
         warn.setThrown(new IOException("connection refused"));
         handler.publish(warn);
 
-        List<Map<String, Object>> recent = log.recentMaps();
+        List<JsonMap> recent = log.recentMaps();
         assertEquals(2, recent.size());
         assertEquals(2, streamed.size());
 
@@ -54,7 +54,7 @@ class AppLogTest {
         for (int i = 0; i < 210; i++) {
             log.record("INFO", "ee.knx.Main", "msg-" + i);
         }
-        List<Map<String, Object>> capped = log.recentMaps();
+        List<JsonMap> capped = log.recentMaps();
         assertEquals(200, capped.size());
         assertEquals("msg-209", capped.get(0).get("message"));
         assertEquals("msg-10", capped.get(199).get("message"));

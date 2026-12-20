@@ -1,6 +1,8 @@
 package ee.knx.baos;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonList;
+import ee.knx.json.JsonMap;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
@@ -23,18 +25,18 @@ public final class BaosStructuredViewParser {
     private BaosStructuredViewParser() {}
 
     public static BaosRestClient.StructuredView extract(
-            @Nullable Map<String, @Nullable Object> roomsResp,
-            @Nullable Map<String, @Nullable Object> functionsResp
+            @Nullable JsonMap roomsResp,
+            @Nullable JsonMap functionsResp
     ) {
         List<BaosRestClient.RoomGroup> groups = new ArrayList<>();
         Map<Integer, String> namesById = new LinkedHashMap<>();
-        List<@Nullable Object> rawGroups = roomsResp != null ? Json.asList(roomsResp.get("groups")) : null;
+        JsonList rawGroups = roomsResp != null ? roomsResp.getList("groups") : null;
         if (rawGroups != null) {
             for (Object item : rawGroups) {
-                Map<String, @Nullable Object> m = Json.asObject(item);
+                JsonMap m = Json.asObject(item);
                 if (m == null) continue;
                 Integer id = BaosTimerCodec.safeInt(m.get("id"));
-                String name = Json.asString(m.get("name"));
+                String name = m.getString("name");
                 if (name != null) name = name.trim();
                 Integer parent = m.containsKey("parent") ? BaosTimerCodec.safeInt(m.get("parent"))
                         : (m.containsKey("parent_id") ? BaosTimerCodec.safeInt(m.get("parent_id")) : null);
@@ -48,14 +50,14 @@ public final class BaosStructuredViewParser {
         Map<String, Integer> roomGroupIds = new LinkedHashMap<>();
         Set<Integer> apartmentGroupIds = new LinkedHashSet<>();
 
-        List<@Nullable Object> rawFunctions = functionsResp != null ? Json.asList(functionsResp.get("functions")) : null;
+        JsonList rawFunctions = functionsResp != null ? functionsResp.getList("functions") : null;
         if (rawFunctions != null) {
             for (Object item : rawFunctions) {
-                Map<String, @Nullable Object> fn = Json.asObject(item);
+                JsonMap fn = Json.asObject(item);
                 if (fn == null) continue;
                 Integer roomGroupId = BaosTimerCodec.safeInt(fn.get("room"));
                 if (roomGroupId == null || !namesById.containsKey(roomGroupId)) continue;
-                List<@Nullable Object> dps = Json.asList(fn.get("function_datapoints"));
+                JsonList dps = fn.getList("function_datapoints");
                 if (dps == null) continue;
                 for (Object dpObj : dps) {
                     Integer dp = BaosTimerCodec.safeInt(dpObj);
@@ -94,7 +96,7 @@ public final class BaosStructuredViewParser {
     }
 
     private static @Nullable String resolveApartmentName(
-            @Nullable Map<String, @Nullable Object> roomsResp,
+            @Nullable JsonMap roomsResp,
             List<BaosRestClient.RoomGroup> groups,
             Map<Integer, String> namesById,
             Set<Integer> apartmentGroupIds
@@ -122,7 +124,7 @@ public final class BaosStructuredViewParser {
         }
 
         if (roomsResp != null) {
-            String topName = Json.asString(roomsResp.get("name"));
+            String topName = roomsResp.getString("name");
             if (topName != null) {
                 topName = topName.trim();
                 if (!topName.isEmpty() && !"rooms".equalsIgnoreCase(topName)) {

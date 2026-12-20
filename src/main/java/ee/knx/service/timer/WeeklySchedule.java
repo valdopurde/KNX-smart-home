@@ -1,5 +1,6 @@
 package ee.knx.service.timer;
 
+import ee.knx.json.JsonList;
 import org.jspecify.annotations.Nullable;
 
 import java.time.DayOfWeek;
@@ -71,7 +72,7 @@ public final class WeeklySchedule {
         return orderSelectedDays(selected);
     }
 
-    public static List<String> normalizeLenientDays(@Nullable List<@Nullable Object> rawDays) {
+    public static List<String> normalizeLenientDays(@Nullable JsonList rawDays) {
         if (rawDays == null || rawDays.isEmpty()) {
             return List.of();
         }

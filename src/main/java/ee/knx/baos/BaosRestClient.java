@@ -2,6 +2,8 @@ package ee.knx.baos;
 
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
+import ee.knx.json.JsonList;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -67,7 +69,7 @@ public final class BaosRestClient implements AutoCloseable {
             @Nullable String startDate,
             @Nullable Integer targetDpId,
             @Nullable Object targetValue,
-            @Nullable Map<String, @Nullable Object> rawConfiguration
+            @Nullable JsonMap rawConfiguration
     ) {}
 
     public record RoomGroup(int id, String name, @Nullable Integer parentId) {}
@@ -116,17 +118,17 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     public Map<Integer, BaosDatapoint> discoverDatapoints() throws IOException {
-        Map<String, @Nullable Object> descResp = getJson("/rest/datapoints/descriptions");
-        Map<String, @Nullable Object> addrResp = getJson("/rest/datapoints/addresses");
+        JsonMap descResp = getJson("/rest/datapoints/descriptions");
+        JsonMap addrResp = getJson("/rest/datapoints/addresses");
 
         Map<Integer, List<String>> addrMap = new LinkedHashMap<>();
-        List<@Nullable Object> addrList = Json.asList(addrResp.get("datapoints_addresses"));
+        JsonList addrList = addrResp.getList("datapoints_addresses");
         if (addrList != null) {
             for (Object item : addrList) {
-                Map<String, @Nullable Object> m = Json.asObject(item);
+                JsonMap m = Json.asObject(item);
                 if (m == null) continue;
                 Integer id = BaosTimerCodec.safeInt(m.get("id"));
-                List<@Nullable Object> addrs = Json.asList(m.get("addresses"));
+                JsonList addrs = m.getList("addresses");
                 if (id != null) {
                     List<String> gaList = new ArrayList<>();
                     if (addrs != null) {
@@ -140,14 +142,14 @@ public final class BaosRestClient implements AutoCloseable {
         }
 
         Map<Integer, BaosDatapoint> result = new LinkedHashMap<>();
-        List<@Nullable Object> descList = Json.asList(descResp.get("datapoints_descriptions"));
+        JsonList descList = descResp.getList("datapoints_descriptions");
         if (descList != null) {
             for (Object item : descList) {
-                Map<String, @Nullable Object> m = Json.asObject(item);
+                JsonMap m = Json.asObject(item);
                 if (m == null) continue;
                 Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 if (id == null) continue;
-                String dpt = Json.asString(m.get("datapoint_type"));
+                String dpt = m.getString("datapoint_type");
                 result.put(id, new BaosDatapoint(id, dpt, addrMap.getOrDefault(id, List.of()), inferWritable(m)));
             }
         }
@@ -155,8 +157,8 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     public StructuredView discoverStructuredView() throws IOException {
-        Map<String, @Nullable Object> roomsResp = getJson("/rest/structured/views/rooms");
-        Map<String, @Nullable Object> functionsResp = null;
+        JsonMap roomsResp = getJson("/rest/structured/views/rooms");
+        JsonMap functionsResp = null;
         try {
             functionsResp = request("GET", "/rest/structured/functions", null);
         } catch (IOException ignored) {
@@ -164,10 +166,10 @@ public final class BaosRestClient implements AutoCloseable {
         return BaosStructuredViewParser.extract(roomsResp, functionsResp);
     }
 
-    private static boolean inferWritable(Map<String, @Nullable Object> desc) {
+    private static boolean inferWritable(JsonMap desc) {
         Object flagsObj = desc.get("communication_flags");
         if (flagsObj == null) flagsObj = desc.get("flags");
-        Map<String, @Nullable Object> flags = Json.asObject(flagsObj);
+        JsonMap flags = Json.asObject(flagsObj);
         if (flags != null) {
             if (Boolean.TRUE.equals(BaosTimerCodec.safeBoolean(flags.get("is_transmit")))) {
                 return true;
@@ -180,12 +182,12 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     public Map<Integer, @Nullable Object> readAllValues() throws IOException {
-        Map<String, @Nullable Object> resp = getJson("/rest/datapoints/values");
+        JsonMap resp = getJson("/rest/datapoints/values");
         Map<Integer, @Nullable Object> values = new LinkedHashMap<>();
-        List<@Nullable Object> list = Json.asList(resp.get("datapoints_values"));
+        JsonList list = resp.getList("datapoints_values");
         if (list != null) {
             for (Object item : list) {
-                Map<String, @Nullable Object> m = Json.asObject(item);
+                JsonMap m = Json.asObject(item);
                 if (m == null) continue;
                 Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 if (id != null) {
@@ -198,31 +200,31 @@ public final class BaosRestClient implements AutoCloseable {
 
     public void writeDatapoint(int dpId, Object value) throws IOException {
         LOG.info("BAOS REST WRITE DP " + dpId + " = " + value);
-        Map<String, Object> dpEntry = new LinkedHashMap<>();
+        JsonMap dpEntry = new JsonMap();
         dpEntry.put("id", dpId);
         dpEntry.put("value", value);
 
-        Map<String, Object> payload = new LinkedHashMap<>();
+        JsonMap payload = new JsonMap();
         payload.put("datapoints_values", List.of(dpEntry));
         payload.put("command", 3); // SetValue & SendOnBus
         putJson("/rest/datapoints/values", payload);
     }
 
     public DeviceInfo getDeviceInfo() throws IOException {
-        Map<String, @Nullable Object> devResp = getJson("/rest/device");
-        Map<String, @Nullable Object> dev = Json.asObject(devResp.get("device"));
-        Map<String, @Nullable Object> dt = getJson("/rest/device/datetime");
-        Map<String, @Nullable Object> serverResp = getJson("/rest/serveritems/values");
+        JsonMap devResp = getJson("/rest/device");
+        JsonMap dev = devResp.getObject("device");
+        JsonMap dt = getJson("/rest/device/datetime");
+        JsonMap serverResp = getJson("/rest/serveritems/values");
 
         Boolean busConnected = null;
         Integer configuredDps = null;
         Integer maxDps = null;
-        List<@Nullable Object> items = Json.asList(serverResp.get("serveritems_values"));
+        JsonList items = serverResp.getList("serveritems_values");
         if (items != null) {
             for (Object o : items) {
-                Map<String, @Nullable Object> m = Json.asObject(o);
+                JsonMap m = Json.asObject(o);
                 if (m == null) continue;
-                String name = Json.asString(m.get("name"));
+                String name = m.getString("name");
                 if ("BusConnectionState".equals(name)) {
                     busConnected = BaosTimerCodec.safeBoolean(m.get("value"));
                 } else if ("ConfiguredDatapoints".equals(name)) {
@@ -234,11 +236,11 @@ public final class BaosRestClient implements AutoCloseable {
         }
 
         return new DeviceInfo(
-                dev != null ? Json.asString(dev.get("name")) : null,
-                dev != null ? Json.asString(dev.get("build_version")) : null,
-                Json.asString(dt.get("system_time")),
-                Json.asString(dt.get("mode")),
-                Json.asString(dt.get("timezone")),
+                dev != null ? dev.getString("name") : null,
+                dev != null ? dev.getString("build_version") : null,
+                dt.getString("system_time"),
+                dt.getString("mode"),
+                dt.getString("timezone"),
                 busConnected,
                 configuredDps,
                 maxDps
@@ -246,14 +248,14 @@ public final class BaosRestClient implements AutoCloseable {
     }
 
     public List<BaosTimer> getTimers() throws IOException {
-        Map<String, @Nullable Object> resp = getJson("/rest/timers");
-        List<@Nullable Object> rawTimers = Json.asList(resp.get("timers"));
+        JsonMap resp = getJson("/rest/timers");
+        JsonList rawTimers = resp.getList("timers");
         List<BaosTimer> timers = new ArrayList<>();
         if (rawTimers == null) {
             return timers;
         }
         for (Object item : rawTimers) {
-            Map<String, @Nullable Object> t = Json.asObject(item);
+            JsonMap t = Json.asObject(item);
             if (t == null) continue;
             timers.add(BaosTimerCodec.parseTimer(t));
         }
@@ -265,13 +267,13 @@ public final class BaosRestClient implements AutoCloseable {
             String description, int dpId, Object targetValue, List<String> daysOfWeek,
             int hour, int minute, int second
     ) throws IOException {
-        Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
+        JsonMap payload = BaosTimerCodec.buildWeeklyTimerPayload(
                 description, dpId, targetValue, daysOfWeek, hour, minute, second,
                 BaosTimerCodec.defaultPastStartDateTime());
-        Map<String, @Nullable Object> resp = postJson("/rest/timers", payload);
-        List<@Nullable Object> created = Json.asList(resp.get("timers"));
+        JsonMap resp = postJson("/rest/timers", payload);
+        JsonList created = resp.getList("timers");
         if (created != null && !created.isEmpty()) {
-            Map<String, @Nullable Object> first = Json.asObject(created.get(0));
+            JsonMap first = created.getObject(0);
             if (first != null) {
                 return BaosTimerCodec.safeInt(first.get("id"));
             }
@@ -283,17 +285,17 @@ public final class BaosRestClient implements AutoCloseable {
             int timerId, String description, int dpId, Object targetValue, List<String> daysOfWeek,
             int hour, int minute, int second
     ) throws IOException {
-        Map<String, @Nullable Object> existing = getJson("/rest/timers/" + timerId);
+        JsonMap existing = getJson("/rest/timers/" + timerId);
         BaosTimer parsed = BaosTimerCodec.parseTimer(existing);
-        Map<String, @Nullable Object> payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
+        JsonMap payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
                 timerId, parsed.enabled(), description, dpId, targetValue,
                 daysOfWeek, hour, minute, second, parsed.startDate());
         putJson("/rest/timers", payload);
     }
 
     public void setTimerEnabled(int timerId, boolean enabled) throws IOException {
-        Map<String, @Nullable Object> existing = getJson("/rest/timers/" + timerId);
-        Map<String, @Nullable Object> cfg = Json.asObject(existing.get("configuration"));
+        JsonMap existing = getJson("/rest/timers/" + timerId);
+        JsonMap cfg = existing.getObject("configuration");
         if (cfg == null) {
             throw new IOException("Timer " + timerId + " has no configuration");
         }
@@ -304,22 +306,19 @@ public final class BaosRestClient implements AutoCloseable {
         request("DELETE", "/rest/timers/" + timerId, null);
     }
 
-    public Map<String, @Nullable Object> getJson(String path) throws IOException {
+    public JsonMap getJson(String path) throws IOException {
         return request("GET", path, null);
     }
 
-    public Map<String, @Nullable Object> postJson(
-            String path, Map<String, ? extends @Nullable Object> payload) throws IOException {
+    public JsonMap postJson(String path, JsonMap payload) throws IOException {
         return request("POST", path, payload);
     }
 
-    public Map<String, @Nullable Object> putJson(
-            String path, Map<String, ? extends @Nullable Object> payload) throws IOException {
+    public JsonMap putJson(String path, JsonMap payload) throws IOException {
         return request("PUT", path, payload);
     }
 
-    private Map<String, @Nullable Object> request(
-            String method, String path, @Nullable Map<String, ? extends @Nullable Object> payload) throws IOException {
+    private JsonMap request(String method, String path, @Nullable JsonMap payload) throws IOException {
         if (closed.get()) {
             throw new IOException("BAOS REST client is closed");
         }
@@ -372,7 +371,7 @@ public final class BaosRestClient implements AutoCloseable {
             if (respBody.isEmpty()) {
                 this.connected = true;
                 this.lastError = null;
-                return Map.of();
+                return JsonMap.EMPTY;
             }
             Object parsed;
             try {
@@ -384,13 +383,12 @@ public final class BaosRestClient implements AutoCloseable {
             this.connected = true;
             this.lastError = null;
             if (parsed == null) {
-                return Map.of();
+                return JsonMap.EMPTY;
             }
-            if (parsed instanceof Map<?, ?>) {
-                Map<String, @Nullable Object> obj = Json.asObject(parsed);
-                return obj != null ? obj : Map.of();
+            if (parsed instanceof JsonMap jm) {
+                return jm;
             }
-            return Map.of("value", parsed);
+            return JsonMap.of("value", parsed);
         }
         throw new IOException("BAOS REST authentication failed after retry");
     }
@@ -490,7 +488,7 @@ public final class BaosRestClient implements AutoCloseable {
             throw new IOException(err);
         }
         String secretJson = Files.readString(secretFile, StandardCharsets.UTF_8).trim();
-        Map<String, @Nullable Object> creds;
+        JsonMap creds;
         try {
             creds = Json.parseObject(secretJson);
         } catch (IllegalArgumentException parseEx) {
@@ -499,8 +497,8 @@ public final class BaosRestClient implements AutoCloseable {
             this.lastError = err;
             throw new IOException(err, parseEx);
         }
-        String username = Json.asString(creds.get("username"));
-        String password = Json.asString(creds.get("password"));
+        String username = creds.getString("username");
+        String password = creds.getString("password");
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             String err = "secret.json must contain non-blank username and password";
             this.connected = false;

@@ -1,6 +1,7 @@
 package ee.knx.co2;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -11,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -206,15 +206,15 @@ public final class Scd30SensorClient implements Co2SensorClient {
         if (lastNl >= 0) {
             line = line.substring(lastNl + 1).trim();
         }
-        Map<String, @Nullable Object> obj;
+        JsonMap obj;
         Double co2;
         Double tempC;
         Double rhPct;
         try {
             obj = Json.parseObject(line);
-            co2 = Json.asDouble(obj.get("co2Ppm"));
-            tempC = Json.asDouble(obj.get("tempC"));
-            rhPct = Json.asDouble(obj.get("rhPct"));
+            co2 = obj.getDouble("co2Ppm");
+            tempC = obj.getDouble("tempC");
+            rhPct = obj.getDouble("rhPct");
         } catch (IllegalArgumentException ex) {
             throw new IOException("Invalid JSON from SCD30 reader: " + ex.getMessage(), ex);
         }

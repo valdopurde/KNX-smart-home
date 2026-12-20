@@ -1,6 +1,7 @@
 package ee.knx.service.finetune;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.PeriodicDiskFlusher;
@@ -185,7 +186,7 @@ class HeatingFinetuneServiceTest {
     private static BaosRestClient.BaosTimer timer(int id, int dpId, double temp, int hour, int minute) {
         return new BaosRestClient.BaosTimer(
                 id, "T" + id, true, "cron", "", WeeklySchedule.ORDERED_DAYS,
-                hour, minute, 0, null, dpId, temp, Map.of());
+                hour, minute, 0, null, dpId, temp, JsonMap.EMPTY);
     }
 
     private static ValloxProtocol.ValloxData valloxData(double outdoorTempC, int rhPct) {

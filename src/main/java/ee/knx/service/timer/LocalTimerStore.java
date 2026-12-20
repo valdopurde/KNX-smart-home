@@ -1,6 +1,8 @@
 package ee.knx.service.timer;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonList;
+import ee.knx.json.JsonMap;
 import ee.knx.model.CoolingTimer;
 import ee.knx.model.ValloxTempTimer;
 import ee.knx.model.WeeklyTimer;
@@ -14,9 +16,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
@@ -36,7 +36,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
                 int id,
                 String name,
                 boolean enabled,
-                Map<String, @Nullable Object> rawMap,
+                JsonMap rawMap,
                 List<String> days,
                 int hour,
                 int minute
@@ -71,11 +71,11 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         fileLock.lock();
         try {
             AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, label + " timers");
-            Map<String, @Nullable Object> root = result.root();
+            JsonMap root = result.root();
             if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
                 return List.of();
             }
-            List<T> timers = parseWeeklyTimers(root.get("timers"), itemParser);
+            List<T> timers = parseWeeklyTimers(root.getList("timers"), itemParser);
             if (!timers.isEmpty()) {
                 LOG.info("Restored " + timers.size() + " " + label + " timer(s) from " + file);
             }
@@ -91,7 +91,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         }
         fileLock.lock();
         try {
-            Map<String, Object> root = new LinkedHashMap<>();
+            JsonMap root = new JsonMap();
             root.put("savedAt", Instant.now().toString());
             root.put("timers", timers != null ? List.copyOf(timers) : List.of());
             AtomicJsonFile.write(file, Json.stringify(root));
@@ -104,9 +104,9 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     }
 
     private static @Nullable CoolingTimer parseCoolingItem(
-            int id, String name, boolean enabled, Map<String, @Nullable Object> m, List<String> days, int hour, int minute
+            int id, String name, boolean enabled, JsonMap m, List<String> days, int hour, int minute
     ) {
-        Integer duration = Json.asInt(m.get("durationMinutes"));
+        Integer duration = m.getInt("durationMinutes");
         if (duration == null
                 || duration < CoolingTimer.MIN_DURATION_MINUTES
                 || duration > CoolingTimer.MAX_DURATION_MINUTES) {
@@ -116,9 +116,9 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     }
 
     private static @Nullable ValloxTempTimer parseValloxTempItem(
-            int id, String name, boolean enabled, Map<String, @Nullable Object> m, List<String> days, int hour, int minute
+            int id, String name, boolean enabled, JsonMap m, List<String> days, int hour, int minute
     ) {
-        Double tempC = Json.asDouble(m.get("targetTempC"));
+        Double tempC = m.getDouble("targetTempC");
         if (tempC == null) {
             return null;
         }
@@ -127,8 +127,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     }
 
     private static <T extends WeeklyTimer<T>> List<T> parseWeeklyTimers(
-            @Nullable Object raw, TimerItemParser<T> parser) {
-        List<@Nullable Object> list = Json.asList(raw);
+            @Nullable JsonList list, TimerItemParser<T> parser) {
         if (list == null || list.isEmpty()) {
             return List.of();
         }
@@ -136,14 +135,14 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         Set<Integer> seenIds = new HashSet<>();
         for (Object item : list) {
             try {
-                Map<String, @Nullable Object> m = Json.asObject(item);
+                JsonMap m = Json.asObject(item);
                 if (m == null) continue;
-                Integer id = Json.asInt(m.get("id"));
-                String name = Json.asString(m.get("name"));
-                Boolean enabled = Json.asBoolean(m.get("enabled"));
-                Integer hour = Json.asInt(m.get("hour"));
-                Integer minute = Json.asInt(m.get("minute"));
-                List<String> days = WeeklySchedule.normalizeLenientDays(Json.asList(m.get("daysOfWeek")));
+                Integer id = m.getInt("id");
+                String name = m.getString("name");
+                Boolean enabled = m.getBoolean("enabled");
+                Integer hour = m.getInt("hour");
+                Integer minute = m.getInt("minute");
+                List<String> days = WeeklySchedule.normalizeLenientDays(m.getList("daysOfWeek"));
                 if (id == null || id <= 0 || !seenIds.add(id)
                         || name == null || name.isBlank() || name.trim().length() > 64
                         || hour == null || hour < 0 || hour > 23

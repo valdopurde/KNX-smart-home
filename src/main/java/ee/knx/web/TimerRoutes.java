@@ -1,11 +1,11 @@
 package ee.knx.web;
 
 import com.sun.net.httpserver.HttpExchange;
-import ee.knx.json.Json;
+import ee.knx.json.JsonList;
+import ee.knx.json.JsonMap;
 import ee.knx.service.timer.CoolingTimerService;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.timer.ValloxTempTimerService;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.List;
@@ -23,7 +23,7 @@ final class TimerRoutes {
     private record ValloxTempTimerFields(TimerCommonFields common, double targetTemp) {}
 
     private interface TimerItemOps {
-        void update(int id, Map<String, @Nullable Object> body) throws IOException;
+        void update(int id, JsonMap body) throws IOException;
         void setEnabled(int id, boolean enabled) throws IOException;
         void delete(int id) throws IOException;
     }
@@ -80,7 +80,7 @@ final class TimerRoutes {
     private void handleTimerItem(HttpExchange ex, String method, String path) throws IOException {
         handleTimerCrudItem(ex, method, path, "/api/timers/", "timer id", new TimerItemOps() {
             @Override
-            public void update(int id, Map<String, @Nullable Object> body) throws IOException {
+            public void update(int id, JsonMap body) throws IOException {
                 BaosTimerFields f = parseBaosTimerBody(body);
                 timerService.updateWeeklyTimer(
                         id, f.common().name(), f.dpId(), f.value(), f.common().days(), f.common().hour(), f.common().minute());
@@ -108,7 +108,7 @@ final class TimerRoutes {
     private void handleCoolingTimerItem(HttpExchange ex, String method, String path) throws IOException {
         handleTimerCrudItem(ex, method, path, "/api/cooling-timers/", "cooling timer id", new TimerItemOps() {
             @Override
-            public void update(int id, Map<String, @Nullable Object> body) {
+            public void update(int id, JsonMap body) {
                 CoolingTimerFields f = parseCoolingTimerBody(body);
                 coolingTimerService.updateTimer(
                         id, f.common().name(), f.durationMinutes(), f.common().days(), f.common().hour(), f.common().minute());
@@ -136,7 +136,7 @@ final class TimerRoutes {
     private void handleValloxTempTimerItem(HttpExchange ex, String method, String path) throws IOException {
         handleTimerCrudItem(ex, method, path, "/api/vallox-temp-timers/", "Vallox temp timer id", new TimerItemOps() {
             @Override
-            public void update(int id, Map<String, @Nullable Object> body) {
+            public void update(int id, JsonMap body) {
                 ValloxTempTimerFields f = parseValloxTempTimerBody(body);
                 valloxTempTimerService.updateTimer(
                         id, f.common().name(), f.targetTemp(), f.common().days(), f.common().hour(), f.common().minute());
@@ -181,8 +181,8 @@ final class TimerRoutes {
             return;
         }
         if (parts.length == 2 && "enabled".equals(parts[1]) && "POST".equals(method)) {
-            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-            Boolean enabled = Json.asBoolean(body.get("enabled"));
+            JsonMap body = HttpIO.readJsonBody(ex);
+            Boolean enabled = body.getBoolean("enabled");
             if (enabled == null) {
                 HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
                 return;
@@ -194,11 +194,11 @@ final class TimerRoutes {
         HttpIO.sendError(ex, 404, "Endpoint not found: " + method + " " + path);
     }
 
-    private static TimerCommonFields parseTimerCommon(Map<String, @Nullable Object> body, String requiredMsg) {
-        String name = Json.asString(body.get("name"));
-        Integer hour = Json.asInt(body.get("hour"));
-        Integer minute = Json.asInt(body.get("minute"));
-        List<@Nullable Object> rawDays = Json.asList(body.get("days"));
+    private static TimerCommonFields parseTimerCommon(JsonMap body, String requiredMsg) {
+        String name = body.getString("name");
+        Integer hour = body.getInt("hour");
+        Integer minute = body.getInt("minute");
+        JsonList rawDays = body.getList("days");
         if (name == null || hour == null || minute == null || rawDays == null) {
             throw new IllegalArgumentException(requiredMsg);
         }
@@ -206,10 +206,10 @@ final class TimerRoutes {
         return new TimerCommonFields(name, days, hour, minute);
     }
 
-    private static BaosTimerFields parseBaosTimerBody(Map<String, @Nullable Object> body) {
+    private static BaosTimerFields parseBaosTimerBody(JsonMap body) {
         String msg = "Fields 'name', 'dpId', 'value', 'days', 'hour', and 'minute' are required";
         TimerCommonFields c = parseTimerCommon(body, msg);
-        Integer dpId = Json.asInt(body.get("dpId"));
+        Integer dpId = body.getInt("dpId");
         Object value = body.get("value");
         if (dpId == null || value == null) {
             throw new IllegalArgumentException(msg);
@@ -217,22 +217,22 @@ final class TimerRoutes {
         return new BaosTimerFields(c, dpId, value);
     }
 
-    private static CoolingTimerFields parseCoolingTimerBody(Map<String, @Nullable Object> body) {
+    private static CoolingTimerFields parseCoolingTimerBody(JsonMap body) {
         String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
         TimerCommonFields c = parseTimerCommon(body, msg);
-        Integer duration = Json.asInt(body.get("durationMinutes"));
+        Integer duration = body.getInt("durationMinutes");
         if (duration == null) {
             throw new IllegalArgumentException(msg);
         }
         return new CoolingTimerFields(c, duration);
     }
 
-    private static ValloxTempTimerFields parseValloxTempTimerBody(Map<String, @Nullable Object> body) {
+    private static ValloxTempTimerFields parseValloxTempTimerBody(JsonMap body) {
         String msg = "Fields 'name', 'targetTemp', 'days', 'hour', and 'minute' are required";
         TimerCommonFields c = parseTimerCommon(body, msg);
         Double targetTemp = body.containsKey("targetTemp")
-                ? Json.asDouble(body.get("targetTemp"))
-                : Json.asDouble(body.get("value"));
+                ? body.getDouble("targetTemp")
+                : body.getDouble("value");
         if (targetTemp == null) {
             throw new IllegalArgumentException(msg);
         }

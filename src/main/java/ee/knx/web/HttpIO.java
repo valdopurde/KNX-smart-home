@@ -3,12 +3,12 @@ package ee.knx.web;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -23,7 +23,7 @@ final class HttpIO {
 
     private HttpIO() {}
 
-    static Map<String, @Nullable Object> readJsonBody(HttpExchange ex) throws IOException {
+    static JsonMap readJsonBody(HttpExchange ex) throws IOException {
         byte[] raw = ex.getRequestBody().readNBytes(MAX_JSON_BODY_BYTES + 1);
         if (raw.length > MAX_JSON_BODY_BYTES) {
             throw new IllegalArgumentException(
@@ -31,7 +31,7 @@ final class HttpIO {
         }
         String text = new String(raw, StandardCharsets.UTF_8).trim();
         if (text.isEmpty()) {
-            return Map.of();
+            return JsonMap.EMPTY;
         }
         return Json.parseObject(text);
     }
@@ -40,8 +40,8 @@ final class HttpIO {
         sendOk(ex, status, Json.toMap(body));
     }
 
-    static void sendOk(HttpExchange ex, int status, Map<String, ? extends @Nullable Object> body) {
-        Map<String, @Nullable Object> resp = new LinkedHashMap<>(body);
+    static void sendOk(HttpExchange ex, int status, JsonMap body) {
+        JsonMap resp = JsonMap.copyOf(body);
         resp.put("ok", true);
         sendJson(ex, status, resp);
     }

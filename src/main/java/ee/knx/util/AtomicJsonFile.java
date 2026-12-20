@@ -1,6 +1,7 @@
 package ee.knx.util;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -18,7 +19,6 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
@@ -41,7 +41,7 @@ public final class AtomicJsonFile {
         IO_ERROR
     }
 
-    public record ReadResult(ReadStatus status, @Nullable Map<String, @Nullable Object> root) {
+    public record ReadResult(ReadStatus status, @Nullable JsonMap root) {
         public boolean isSafeToOverwrite() {
             return status != ReadStatus.IO_ERROR;
         }
@@ -49,7 +49,7 @@ public final class AtomicJsonFile {
 
     public record ReadLinesResult(
             ReadStatus status,
-            List<Map<String, @Nullable Object>> objects,
+            List<JsonMap> objects,
             boolean missingTrailingNewline
     ) {
         public boolean isReadable() {
@@ -96,7 +96,7 @@ public final class AtomicJsonFile {
             return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
         }
         try {
-            Map<String, @Nullable Object> root = Json.parseObject(content);
+            JsonMap root = Json.parseObject(content);
             return new ReadResult(ReadStatus.OK, root);
         } catch (RuntimeException ex) {
             LOG.log(Level.WARNING, label + " file " + file + " is corrupt ("
@@ -129,7 +129,7 @@ public final class AtomicJsonFile {
         CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
-        List<Map<String, @Nullable Object>> objects = new ArrayList<>();
+        List<JsonMap> objects = new ArrayList<>();
         int lineNo = 0;
         int start = 0;
         int len = bytes.length;

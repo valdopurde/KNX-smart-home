@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.config.AppConfig;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxTunnelClient;
 import ee.knx.logging.AppLog;
@@ -182,8 +183,8 @@ public final class SnapshotBuilder {
         return connections;
     }
 
-    private Map<String, @Nullable Object> buildServer(int activeClients) {
-        Map<String, @Nullable Object> server = new LinkedHashMap<>();
+    private JsonMap buildServer(int activeClients) {
+        JsonMap server = new JsonMap();
         String endpoint = s.serverEndpointSupplier() != null ? s.serverEndpointSupplier().get() : null;
         server.put("endpoint", endpoint != null && !endpoint.isBlank() ? endpoint : null);
         server.put("clients", Math.max(0, activeClients));
@@ -202,7 +203,7 @@ public final class SnapshotBuilder {
         return server;
     }
 
-    private Map<String, @Nullable Object> buildApartment() {
+    private JsonMap buildApartment() {
         List<GroupAddressRegistry.RoomDescriptor> roomList = GroupAddressRegistry.rooms();
         int homeCount = 0;
         int knownRooms = 0;
@@ -215,7 +216,7 @@ public final class SnapshotBuilder {
         }
         int totalRooms = roomList.size();
 
-        Map<String, @Nullable Object> m = new LinkedHashMap<>();
+        JsonMap m = new JsonMap();
         m.put("title", s.baosPoller().apartmentTitle());
         m.put("comfortMode", GaValueState.boolVal(s.states(), GroupAddressRegistry.GA_COMFORT_MODE));
         m.put("ventilationHome", resolveVentilationHome());

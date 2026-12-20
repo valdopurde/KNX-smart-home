@@ -1,13 +1,12 @@
 package ee.knx.service.co2;
 
 import ee.knx.co2.Co2SensorClient;
+import ee.knx.json.JsonMap;
 import ee.knx.logging.Co2EventLog;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
@@ -76,9 +75,9 @@ public final class Co2SensorService implements AutoCloseable {
         return lastError;
     }
 
-    public static Map<String, @Nullable Object> toConnectionSnapshot(
+    public static JsonMap toConnectionSnapshot(
             @Nullable Co2SensorService service, int defaultI2cBus) {
-        Map<String, @Nullable Object> co2 = new LinkedHashMap<>();
+        JsonMap co2 = new JsonMap();
         if (service != null) {
             Co2SensorClient.Co2Reading reading = service.latestReading();
             Instant lastReadingAt = service.lastReadingAt();

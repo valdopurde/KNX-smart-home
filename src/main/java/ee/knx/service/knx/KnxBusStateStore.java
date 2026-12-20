@@ -1,6 +1,7 @@
 package ee.knx.service.knx;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.GroupAddressRegistry;
@@ -43,34 +44,34 @@ public final class KnxBusStateStore implements FlushableStore {
             return;
         }
         AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "KNX bus state");
-        Map<String, @Nullable Object> root = result.root();
+        JsonMap root = result.root();
         if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
             return;
         }
-        Map<String, @Nullable Object> entries = Json.asObject(root.get("busOnlyStates"));
+        JsonMap entries = root.getObject("busOnlyStates");
         if (entries == null) {
             return;
         }
         Map<String, Object> retained = new LinkedHashMap<>();
         int restored = 0;
-        for (Map.Entry<String, @Nullable Object> e : entries.entrySet()) {
-            GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
+        for (String ga : entries.keySet()) {
+            GroupAddressSpec spec = GroupAddressRegistry.byGa(ga);
             if (spec == null || spec.isBaosExposed()) continue;
-            Map<String, @Nullable Object> item = Json.asObject(e.getValue());
+            JsonMap item = entries.getObject(ga);
             if (item == null) continue;
             Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), item.get("value"));
             if (normalized == null) continue;
             retained.put(spec.ga(), item);
             GaValueState st = states.get(spec.ga());
             if (st != null && st.value() == null) {
-                String ts = Json.asString(item.get("updatedAt"));
+                String ts = item.getString("updatedAt");
                 Instant updated;
                 try {
                     updated = ts != null ? Instant.parse(ts) : Instant.now();
                 } catch (Exception ignored) {
                     updated = Instant.now();
                 }
-                String src = Json.asString(item.get("lastSource"));
+                String src = item.getString("lastSource");
                 st.restore(normalized, updated, src != null ? src : "cache", "CACHE");
                 restored++;
             }
@@ -154,7 +155,7 @@ public final class KnxBusStateStore implements FlushableStore {
             if (st == null) continue;
             GaValueState.Snapshot snap = st.snapshot();
             if (snap.value() == null) continue;
-            Map<String, @Nullable Object> item = new LinkedHashMap<>();
+            JsonMap item = new JsonMap();
             item.put("value", snap.value());
             item.put("lastSource", snap.lastSource());
             item.put("updatedAt", snap.updatedAt() != null ? snap.updatedAt().toString() : null);

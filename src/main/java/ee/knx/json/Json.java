@@ -54,20 +54,18 @@ public final class Json {
         return value;
     }
 
-    @SuppressWarnings("unchecked")
-    public static Map<String, @Nullable Object> parseObject(String text) {
+    public static JsonMap parseObject(String text) {
         Object parsed = parse(text);
         if (parsed instanceof Map<?, ?> map) {
-            return (Map<String, @Nullable Object>) map;
+            return JsonMap.wrap(map);
         }
         throw new IllegalArgumentException("Expected JSON object");
     }
 
-    @SuppressWarnings("unchecked")
-    public static List<@Nullable Object> parseArray(String text) {
+    public static JsonList parseArray(String text) {
         Object parsed = parse(text);
         if (parsed instanceof List<?> list) {
-            return (List<@Nullable Object>) list;
+            return JsonList.wrap(list);
         }
         throw new IllegalArgumentException("Expected JSON array");
     }
@@ -93,10 +91,10 @@ public final class Json {
     }
 
     /**
-     * Converts a {@link JsonObject}-annotated Java record into a mutable {@link LinkedHashMap}
+     * Converts a {@link JsonObject}-annotated Java record into a mutable {@link JsonMap}
      * honoring {@link JsonProperty}, {@link JsonIgnore}, and {@link JsonObject#omitNulls()}.
      */
-    public static Map<String, @Nullable Object> toMap(Object record) {
+    public static JsonMap toMap(Object record) {
         if (record == null) {
             throw new IllegalArgumentException("Record is null");
         }
@@ -185,10 +183,9 @@ public final class Json {
         throw new IllegalArgumentException("Not a boolean: " + v);
     }
 
-    @SuppressWarnings("unchecked")
-    public static @Nullable Map<String, @Nullable Object> asObject(@Nullable Object v) {
+    public static @Nullable JsonMap asObject(@Nullable Object v) {
         if (v instanceof Map<?, ?> m) {
-            return (Map<String, @Nullable Object>) m;
+            return JsonMap.wrap(m);
         }
         if (v != null && isJsonRecord(v)) {
             return toMap(v);
@@ -196,9 +193,8 @@ public final class Json {
         return null;
     }
 
-    @SuppressWarnings("unchecked")
-    public static @Nullable List<@Nullable Object> asList(@Nullable Object v) {
-        return (v instanceof List<?> l) ? (List<@Nullable Object>) l : null;
+    public static @Nullable JsonList asList(@Nullable Object v) {
+        return (v instanceof List<?> l) ? JsonList.wrap(l) : null;
     }
 
     private static boolean isJsonRecord(@Nullable Object v) {
@@ -281,7 +277,7 @@ public final class Json {
             if (!needsCopy) {
                 return col;
             }
-            List<@Nullable Object> converted = new ArrayList<>(col.size());
+            JsonList converted = new JsonList(col.size());
             for (Object item : col) {
                 converted.add(toMapValue(item));
             }
@@ -300,7 +296,7 @@ public final class Json {
             if (!needsCopy) {
                 return map;
             }
-            Map<String, @Nullable Object> converted = new LinkedHashMap<>();
+            JsonMap converted = new JsonMap();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 converted.put(String.valueOf(entry.getKey()), toMapValue(entry.getValue()));
             }
@@ -445,8 +441,8 @@ public final class Json {
             sb.append('}');
         }
 
-        Map<String, @Nullable Object> toMap(Object instance) {
-            Map<String, @Nullable Object> map = new LinkedHashMap<>(writers.size());
+        JsonMap toMap(Object instance) {
+            JsonMap map = new JsonMap(writers.size());
             for (PropertyWriter w : writers) {
                 Object val = invokeGetter(w, instance);
                 if (omitNulls && val == null) {
@@ -562,14 +558,14 @@ public final class Json {
                 }
             }
             if (rawType.isRecord() && rawType.isAnnotationPresent(JsonObject.class)) {
-                Map<String, @Nullable Object> nested = asObject(raw);
+                JsonMap nested = asObject(raw);
                 if (nested == null) {
                     throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
                 }
                 return RECORD_CODECS.get(rawType).fromMap(nested);
             }
             if (rawType == List.class || rawType == Collection.class) {
-                List<@Nullable Object> rawList = asList(raw);
+                JsonList rawList = asList(raw);
                 if (rawList == null) {
                     throw new IllegalArgumentException("Expected JSON array for field '" + fieldName + "'");
                 }
@@ -578,14 +574,14 @@ public final class Json {
                     elemType = pt.getActualTypeArguments()[0];
                 }
                 Class<?> elemClass = rawClassOf(elemType);
-                List<@Nullable Object> converted = new ArrayList<>(rawList.size());
+                JsonList converted = new JsonList(rawList.size());
                 for (Object item : rawList) {
                     converted.add(convertValue(item, elemClass, elemType, fieldName));
                 }
                 return Collections.unmodifiableList(converted);
             }
             if (rawType == Map.class) {
-                Map<String, @Nullable Object> rawMap = asObject(raw);
+                JsonMap rawMap = asObject(raw);
                 if (rawMap == null) {
                     throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
                 }
@@ -696,13 +692,13 @@ public final class Json {
             };
         }
 
-        private Map<String, @Nullable Object> parseObject() {
+        private JsonMap parseObject() {
             if (++depth > MAX_DEPTH) {
                 throw new IllegalArgumentException("JSON nesting depth exceeds " + MAX_DEPTH);
             }
             try {
                 pos++; // '{'
-                Map<String, @Nullable Object> map = new LinkedHashMap<>();
+                JsonMap map = new JsonMap();
                 skipWhitespace();
                 if (pos < len && s.charAt(pos) == '}') {
                     pos++;
@@ -735,13 +731,13 @@ public final class Json {
             }
         }
 
-        private List<@Nullable Object> parseArray() {
+        private JsonList parseArray() {
             if (++depth > MAX_DEPTH) {
                 throw new IllegalArgumentException("JSON nesting depth exceeds " + MAX_DEPTH);
             }
             try {
                 pos++; // '['
-                List<@Nullable Object> list = new ArrayList<>();
+                JsonList list = new JsonList();
                 skipWhitespace();
                 if (pos < len && s.charAt(pos) == ']') {
                     pos++;

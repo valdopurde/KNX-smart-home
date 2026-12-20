@@ -2,6 +2,7 @@ package ee.knx.service.history;
 
 import ee.knx.co2.DemoCo2SensorClient;
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
 import ee.knx.knx.GaValueState;
@@ -333,7 +334,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         if (result.missingTrailingNewline()) {
             tornFiles.add(path.toAbsolutePath().normalize());
         }
-        for (Map<String, @Nullable Object> m : result.objects()) {
+        for (JsonMap m : result.objects()) {
             try {
                 TempSample sample = parseSampleObject(m, cutoff, maxAllowed);
                 if (sample != null) {
@@ -347,11 +348,11 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     private @Nullable TempSample parseSampleObject(
-            @Nullable Map<String, @Nullable Object> m, long cutoff, long maxAllowed) {
+            @Nullable JsonMap m, long cutoff, long maxAllowed) {
         if (m == null) {
             return null;
         }
-        Number tsNum = (m.get("ts") instanceof Number n) ? n : Json.asDouble(m.get("ts"));
+        Number tsNum = (m.get("ts") instanceof Number n) ? n : m.getDouble("ts");
         if (tsNum == null) {
             return null;
         }
@@ -359,9 +360,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
         if (bucket < cutoff || bucket > maxAllowed) {
             return null;
         }
-        Double van = cleanTemp(Json.asDouble(m.get("vannituba")));
-        Double elu = cleanTemp(Json.asDouble(m.get("elutuba")));
-        Double mag = cleanTemp(Json.asDouble(m.get("magamistuba")));
+        Double van = cleanTemp(m.getDouble("vannituba"));
+        Double elu = cleanTemp(m.getDouble("elutuba"));
+        Double mag = cleanTemp(m.getDouble("magamistuba"));
         Boolean cellBypass = parseOptionalBoolean(m.get("cellBypass"));
         Boolean valloxHeating = parseOptionalBoolean(m.get("valloxHeating"));
         Integer fanPct = cleanFanPct(parseOptionalNumber(m.get("fanPct")));
@@ -827,15 +828,15 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    public List<Map<String, @Nullable Object>> recentMaps() {
+    public List<JsonMap> recentMaps() {
         return recentMaps(Instant.now());
     }
 
-    public List<Map<String, @Nullable Object>> recentMaps(Instant now) {
+    public List<JsonMap> recentMaps(Instant now) {
         List<TempSample> list = recentSamples(now);
-        List<Map<String, @Nullable Object>> out = new ArrayList<>(list.size());
+        List<JsonMap> out = new ArrayList<>(list.size());
         for (TempSample sample : list) {
-            out.add(java.util.Collections.unmodifiableMap(Json.toMap(sample)));
+            out.add(Json.toMap(sample).unmodifiableView());
         }
         return List.copyOf(out);
     }

@@ -2,6 +2,7 @@ package ee.knx.service.history;
 
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.CemiFrame;
 import ee.knx.knx.DptCodec;
 import ee.knx.knx.GaValueState;
@@ -52,7 +53,7 @@ class RoomTemperatureLogServiceTest {
             states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(25.4, "1.1.1", "KNX_BUS");
             assertTrue(svc.recordFromStates(states, t0.plusSeconds(5)));
 
-            List<Map<String, Object>> maps = svc.recentMaps(t0.plusSeconds(10));
+            List<JsonMap> maps = svc.recentMaps(t0.plusSeconds(10));
             assertEquals(1, maps.size());
             assertEquals(Instant.parse("2026-11-29T10:10:00Z").getEpochSecond(), ((Number) maps.get(0).get("ts")).longValue());
             assertEquals(25.4, Json.asDouble(maps.get(0).get("vannituba")), 0.01);
@@ -65,7 +66,7 @@ class RoomTemperatureLogServiceTest {
             states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(22.9, "1.1.1", "KNX_BUS");
             assertTrue(svc.recordFromStates(states, t1));
 
-            List<Map<String, Object>> maps2 = svc.recentMaps(t1);
+            List<JsonMap> maps2 = svc.recentMaps(t1);
             assertEquals(2, maps2.size());
             assertEquals(24.6, Json.asDouble(maps2.get(1).get("vannituba")), 0.01);
         } finally {
@@ -112,7 +113,7 @@ class RoomTemperatureLogServiceTest {
 
             Instant latest = base.plusSeconds(1019 * 600L);
             // Rolling 7-day buffer holds strictly the previous 7 days = 1,008 10-minute buckets
-            List<Map<String, Object>> inMem = writer.recentMaps(latest);
+            List<JsonMap> inMem = writer.recentMaps(latest);
             assertEquals(1008, inMem.size());
             long oldestExpected = RoomTemperatureLogService.alignToBucket(latest.getEpochSecond())
                     - RoomTemperatureLogService.RETENTION_SECONDS
@@ -183,7 +184,7 @@ class RoomTemperatureLogServiceTest {
 
             var zone = java.time.ZoneId.systemDefault();
             var fullBypassDay = Instant.now().atZone(zone).toLocalDate().minusDays(2);
-            List<Map<String, Object>> fullDaySamples = demoLog.stream()
+            List<JsonMap> fullDaySamples = demoLog.stream()
                     .map(Json::asObject)
                     .filter(s -> Instant.ofEpochSecond(((Number) s.get("ts")).longValue())
                             .atZone(zone).toLocalDate().equals(fullBypassDay))
@@ -368,7 +369,7 @@ class RoomTemperatureLogServiceTest {
             // Reload from disk and verify all 3 buckets preserved cellBypass and valloxHeating
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(b2);
-            List<Map<String, Object>> restored = reader.recentMaps(b2);
+            List<JsonMap> restored = reader.recentMaps(b2);
             assertEquals(3, restored.size());
             assertEquals(Boolean.TRUE, restored.get(0).get("cellBypass"));
             assertEquals(Boolean.FALSE, restored.get(0).get("valloxHeating"));
@@ -512,7 +513,7 @@ class RoomTemperatureLogServiceTest {
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(b1);
-            List<Map<String, Object>> restored = reader.recentMaps(b1);
+            List<JsonMap> restored = reader.recentMaps(b1);
             assertEquals(2, restored.size());
             assertEquals(30, Json.asInt(restored.get(0).get("fanPct")));
             assertEquals(65, Json.asInt(restored.get(1).get("fanPct")));
@@ -576,7 +577,7 @@ class RoomTemperatureLogServiceTest {
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
             reader.loadFromDisk(b1);
-            List<Map<String, Object>> restored = reader.recentMaps(b1);
+            List<JsonMap> restored = reader.recentMaps(b1);
             assertEquals(2, restored.size());
             assertEquals(690, Json.asInt(restored.get(0).get("co2Ppm")));
             assertEquals(745, Json.asInt(restored.get(1).get("co2Ppm")));

@@ -3,6 +3,7 @@ package ee.knx.service;
 import ee.knx.config.AppConfig;
 import ee.knx.demo.DemoFireplaceHeater;
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.CemiFrame;
 import ee.knx.knx.DptCodec;
 import ee.knx.knx.GroupAddress;
@@ -263,7 +264,7 @@ class ApartmentControllerTest {
             int id2 = ctrl.timerService().createWeeklyTimer("Bath Weekend", 5, 24.0, List.of("sat", "sun"), 8, 0);
             int id3 = ctrl.timerService().createWeeklyTimer("Living Morning", 8, 21.0, List.of("mon", "tue"), 8, 0);
 
-            List<Map<String, Object>> timers = Json.asList(ctrl.snapshot().get("timers")).stream()
+            List<JsonMap> timers = Json.asList(ctrl.snapshot().get("timers")).stream()
                     .map(Json::asObject)
                     .toList();
             int sec1 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id1).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();

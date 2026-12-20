@@ -1,6 +1,6 @@
 package ee.knx.util;
 
-import org.jspecify.annotations.Nullable;
+import ee.knx.json.JsonMap;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -9,7 +9,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -79,17 +78,16 @@ public final class RingLog<T> {
         }
     }
 
-    public List<Map<String, @Nullable Object>> recentMaps(Function<T, Map<String, @Nullable Object>> mapper) {
+    public List<JsonMap> recentMaps(Function<T, JsonMap> mapper) {
         return recentMapsSince(0L, mapper);
     }
 
-    public List<Map<String, @Nullable Object>> recentMapsSince(
-            long sinceSeq, Function<T, Map<String, @Nullable Object>> mapper) {
+    public List<JsonMap> recentMapsSince(long sinceSeq, Function<T, JsonMap> mapper) {
         List<T> items = recentSince(sinceSeq);
         if (items.isEmpty()) {
             return List.of();
         }
-        List<Map<String, @Nullable Object>> list = new ArrayList<>(items.size());
+        List<JsonMap> list = new ArrayList<>(items.size());
         for (T item : items) {
             list.add(mapper.apply(item));
         }

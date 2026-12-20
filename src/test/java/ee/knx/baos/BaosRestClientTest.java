@@ -1,9 +1,8 @@
 package ee.knx.baos;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.junit.jupiter.api.Test;
-
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -11,7 +10,7 @@ class BaosRestClientTest {
 
     @Test
     void extractsApartmentAndRoomNamesFromStructuredViewsAndFunctions() {
-        Map<String, Object> roomsResp = Json.parseObject("""
+        JsonMap roomsResp = Json.parseObject("""
                 {
                   "groups": [
                     {"id": 1, "name": "Korter 42"},
@@ -21,7 +20,7 @@ class BaosRestClientTest {
                   ]
                 }
                 """);
-        Map<String, Object> functionsResp = Json.parseObject("""
+        JsonMap functionsResp = Json.parseObject("""
                 {
                   "functions": [
                     {"id": 1, "name": "Mugavusrežiim", "room": 1, "function_datapoints": [1, 2]},
@@ -42,7 +41,7 @@ class BaosRestClientTest {
 
     @Test
     void extractsApartmentNameFromRoomsOnlyWhenFunctionsUnavailable() {
-        Map<String, Object> roomsResp = Json.parseObject("""
+        JsonMap roomsResp = Json.parseObject("""
                 {
                   "groups": [
                     {"id": 10, "name": "Tallinn Korter"},
@@ -58,14 +57,14 @@ class BaosRestClientTest {
 
     @Test
     void doesNotOverwriteRoomNamesWhenAllFunctionsShareSingleApartmentGroup() {
-        Map<String, Object> roomsResp = Json.parseObject("""
+        JsonMap roomsResp = Json.parseObject("""
                 {
                   "groups": [
                     {"id": 1, "name": "Korter"}
                   ]
                 }
                 """);
-        Map<String, Object> functionsResp = Json.parseObject("""
+        JsonMap functionsResp = Json.parseObject("""
                 {
                   "functions": [
                     {"id": 1, "name": "Mugavusrežiim", "room": 1, "function_datapoints": [1, 2]},

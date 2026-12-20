@@ -1,6 +1,8 @@
 package ee.knx.service;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonList;
+import ee.knx.json.JsonMap;
 import ee.knx.util.AtomicJsonFile;
 import org.jspecify.annotations.Nullable;
 
@@ -9,9 +11,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -222,40 +222,40 @@ public final class SettingsStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        Map<String, @Nullable Object> root = result.root();
+        JsonMap root = result.root();
         if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
-            this.co2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
-            Boolean fp = Json.asBoolean(root.get("fireplaceAutoEnabled"));
+            this.co2AutoEnabled = Boolean.TRUE.equals(root.getBoolean("co2AutoEnabled"));
+            Boolean fp = root.getBoolean("fireplaceAutoEnabled");
             this.fireplaceAutoEnabled = fp != null ? fp : true;
-            this.vacationMode = parseVacationMode(Json.asObject(root.get("vacationMode")));
-            this.heatingFinetune = parseHeatingFinetune(Json.asObject(root.get("heatingFinetune")));
+            this.vacationMode = parseVacationMode(root.getObject("vacationMode"));
+            this.heatingFinetune = parseHeatingFinetune(root.getObject("heatingFinetune"));
         }
         hydrated = true;
         return true;
     }
 
-    private static HeatingFinetuneData parseHeatingFinetune(@Nullable Map<String, @Nullable Object> raw) {
+    private static HeatingFinetuneData parseHeatingFinetune(@Nullable JsonMap raw) {
         if (raw == null || raw.isEmpty()) {
             return HeatingFinetuneData.DEFAULT;
         }
-        boolean isEnabled = Boolean.TRUE.equals(Json.asBoolean(raw.get("enabled")));
-        Double target = Json.asDouble(raw.get("targetTempC"));
+        boolean isEnabled = Boolean.TRUE.equals(raw.getBoolean("enabled"));
+        Double target = raw.getDouble("targetTempC");
         double resolvedTarget = (target != null && Double.isFinite(target))
                 ? target
                 : HeatingFinetuneData.DEFAULT_TARGET_TEMP_C;
         return new HeatingFinetuneData(isEnabled, resolvedTarget);
     }
 
-    private static VacationModeData parseVacationMode(@Nullable Map<String, @Nullable Object> raw) {
+    private static VacationModeData parseVacationMode(@Nullable JsonMap raw) {
         if (raw == null || raw.isEmpty()) {
             return VacationModeData.OFF;
         }
-        boolean isEnabled = Boolean.TRUE.equals(Json.asBoolean(raw.get("enabled")));
-        String startAt = normalizeOptionalString(Json.asString(raw.get("startAt")));
-        String endAt = normalizeOptionalString(Json.asString(raw.get("endAt")));
-        boolean startTriggered = Boolean.TRUE.equals(Json.asBoolean(raw.get("startTriggered")));
-        List<String> savedHomeRooms = parseStringList(Json.asList(raw.get("savedHomeRooms")));
-        Boolean savedCo2 = Json.asBoolean(raw.get("savedCo2AutoEnabled"));
+        boolean isEnabled = Boolean.TRUE.equals(raw.getBoolean("enabled"));
+        String startAt = normalizeOptionalString(raw.getString("startAt"));
+        String endAt = normalizeOptionalString(raw.getString("endAt"));
+        boolean startTriggered = Boolean.TRUE.equals(raw.getBoolean("startTriggered"));
+        List<String> savedHomeRooms = parseStringList(raw.getList("savedHomeRooms"));
+        Boolean savedCo2 = raw.getBoolean("savedCo2AutoEnabled");
         return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedHomeRooms, savedCo2);
     }
 
@@ -267,7 +267,7 @@ public final class SettingsStore {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static List<String> parseStringList(@Nullable List<@Nullable Object> raw) {
+    private static List<String> parseStringList(@Nullable JsonList raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of();
         }
@@ -282,14 +282,14 @@ public final class SettingsStore {
     }
 
     private void writeLocked() {
-        Map<String, Object> root = new LinkedHashMap<>();
+        JsonMap root = new JsonMap();
         root.put("savedAt", Instant.now().toString());
         if (co2AutoEnabled) {
             root.put("co2AutoEnabled", true);
         }
         root.put("fireplaceAutoEnabled", fireplaceAutoEnabled);
         if (vacationMode != null && !vacationMode.isEmptyDefault()) {
-            Map<String, Object> vm = new LinkedHashMap<>();
+            JsonMap vm = new JsonMap();
             vm.put("enabled", vacationMode.enabled());
             if (vacationMode.startAt() != null) {
                 vm.put("startAt", vacationMode.startAt());
@@ -309,7 +309,7 @@ public final class SettingsStore {
             root.put("vacationMode", vm);
         }
         if (heatingFinetune != null && !heatingFinetune.isEmptyDefault()) {
-            Map<String, Object> hf = new LinkedHashMap<>();
+            JsonMap hf = new JsonMap();
             hf.put("enabled", heatingFinetune.enabled());
             hf.put("targetTempC", heatingFinetune.targetTempC());
             root.put("heatingFinetune", hf);

@@ -1,6 +1,7 @@
 package ee.knx.baos;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -82,7 +83,7 @@ class BaosTimerPayloadTest {
                   "id": 0
                 }
                 """;
-        Map<String, Object> raw = Json.parseObject(realBaosJson);
+        JsonMap raw = Json.parseObject(realBaosJson);
         BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(raw);
         assertEquals(0, parsed.id());
         assertEquals("Vannituba_Day", parsed.description());
@@ -219,7 +220,8 @@ class BaosTimerPayloadTest {
         );
         Map<String, Object> trigger = Map.of("type", "cron", "parameters", triggerParams);
         Map<String, Object> job = Map.of("type", "set_datapoint_value", "parameters", Map.of("id", 5, "value", 24.0));
-        Map<String, Object> rawConfig = Map.of("description", "Immutable_Timer", "trigger", trigger, "job", job);
+        JsonMap rawConfig = JsonMap.unmodifiableCopy(
+                Map.of("description", "Immutable_Timer", "trigger", trigger, "job", job));
 
         Map<String, Object> payload = BaosTimerCodec.buildUpdateTimerEnabledPayload(9, true, rawConfig);
 

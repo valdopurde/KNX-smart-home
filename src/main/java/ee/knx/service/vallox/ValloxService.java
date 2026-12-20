@@ -1,5 +1,6 @@
 package ee.knx.service.vallox;
 
+import ee.knx.json.JsonMap;
 import ee.knx.json.JsonObject;
 import ee.knx.json.JsonProperty;
 import ee.knx.knx.GaValueState;
@@ -511,7 +512,7 @@ public final class ValloxService implements AutoCloseable {
         return ValloxEvaluator.formatProfileLabel(data);
     }
 
-    public static Map<String, @Nullable Object> toConnectionSnapshot(
+    public static JsonMap toConnectionSnapshot(
             @Nullable ValloxService valloxService,
             boolean demoMode,
             String defaultHost,
@@ -523,7 +524,7 @@ public final class ValloxService implements AutoCloseable {
                 valloxService, demoMode, defaultHost, defaultPort, currentMonth, valloxHeatingByMonth);
     }
 
-    public static Map<String, @Nullable Object> toShellySnapshot(
+    public static JsonMap toShellySnapshot(
             @Nullable ValloxService valloxService, String defaultShellyUrl) {
         return ValloxSnapshot.buildShellyConnection(valloxService, defaultShellyUrl);
     }

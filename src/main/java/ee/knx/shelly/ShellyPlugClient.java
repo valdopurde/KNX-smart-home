@@ -2,6 +2,7 @@ package ee.knx.shelly;
 
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -9,7 +10,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.time.Duration;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -56,9 +56,9 @@ public final class ShellyPlugClient implements SmartPlugClient {
             if (resp.statusCode() != 200) {
                 throw new IOException("Shelly plug HTTP " + resp.statusCode() + " from " + statusUri);
             }
-            Map<String, @Nullable Object> obj = Json.parseObject(resp.body());
-            Boolean output = Json.asBoolean(obj.get("output"));
-            Double apower = Json.asDouble(obj.get("apower"));
+            JsonMap obj = Json.parseObject(resp.body());
+            Boolean output = obj.getBoolean("output");
+            Double apower = obj.getDouble("apower");
             if (apower == null || !Double.isFinite(apower)) {
                 throw new IOException("Shelly response missing finite numeric 'apower' field");
             }

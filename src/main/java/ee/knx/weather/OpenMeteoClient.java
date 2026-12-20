@@ -2,6 +2,8 @@ package ee.knx.weather;
 
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
+import ee.knx.json.JsonList;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -15,9 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -70,7 +70,7 @@ public final class OpenMeteoClient implements WeatherClient {
             if (resp.statusCode() != 200) {
                 throw new IOException("Open-Meteo HTTP " + resp.statusCode() + " from " + uri);
             }
-            Map<String, @Nullable Object> root = Json.parseObject(resp.body());
+            JsonMap root = Json.parseObject(resp.body());
             return parseBundle(root, today);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
@@ -91,15 +91,15 @@ public final class OpenMeteoClient implements WeatherClient {
         return URI.create(url);
     }
 
-    static WeatherBundle parseBundle(Map<String, @Nullable Object> root, LocalDate today) throws IOException {
-        Map<String, @Nullable Object> hourly = Json.asObject(root.get("hourly"));
+    static WeatherBundle parseBundle(JsonMap root, LocalDate today) throws IOException {
+        JsonMap hourly = root.getObject("hourly");
         if (hourly == null) {
             throw new IOException("Open-Meteo response missing 'hourly' object");
         }
-        List<@Nullable Object> times = Json.asList(hourly.get("time"));
-        List<@Nullable Object> temps = Json.asList(hourly.get("temperature_2m"));
-        List<@Nullable Object> rhs = Json.asList(hourly.get("relative_humidity_2m"));
-        List<@Nullable Object> gtis = Json.asList(hourly.get("global_tilted_irradiance"));
+        JsonList times = hourly.getList("time");
+        JsonList temps = hourly.getList("temperature_2m");
+        JsonList rhs = hourly.getList("relative_humidity_2m");
+        JsonList gtis = hourly.getList("global_tilted_irradiance");
         if (times == null || temps == null || rhs == null || gtis == null) {
             throw new IOException("Open-Meteo response missing required hourly arrays");
         }

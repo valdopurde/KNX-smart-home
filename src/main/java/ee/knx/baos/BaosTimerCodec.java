@@ -1,16 +1,15 @@
 package ee.knx.baos;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * Parses and builds JSON payloads for the BAOS 777 /rest/timers API.
@@ -21,14 +20,14 @@ public final class BaosTimerCodec {
 
     private BaosTimerCodec() {}
 
-    public static BaosRestClient.BaosTimer parseTimer(Map<String, ? extends @Nullable Object> t) {
+    public static BaosRestClient.BaosTimer parseTimer(JsonMap t) {
         Integer id = safeInt(t.get("id"));
         Boolean enabled = safeBoolean(t.get("enabled"));
-        Map<String, @Nullable Object> cfg = Json.asObject(t.get("configuration"));
-        String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
-        Map<String, @Nullable Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
-        String trigType = trig != null ? Json.asString(trig.get("type")) : "";
-        Map<String, @Nullable Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+        JsonMap cfg = t.getObject("configuration");
+        String desc = cfg != null ? cfg.getString("description") : "";
+        JsonMap trig = cfg != null ? cfg.getObject("trigger") : null;
+        String trigType = trig != null ? trig.getString("type") : "";
+        JsonMap tp = trig != null ? trig.getObject("parameters") : null;
 
         Integer h = null;
         Integer m = null;
@@ -43,8 +42,8 @@ public final class BaosTimerCodec {
             h = safeInt(rawH);
             m = safeInt(rawM);
             s = safeInt(rawS);
-            startDate = Json.asString(tp.get("start_date"));
-            String dow = Json.asString(tp.get("day_of_week"));
+            startDate = tp.getString("start_date");
+            String dow = tp.getString("day_of_week");
             if (dow != null && !dow.isBlank()) {
                 List<String> parsedDays = new ArrayList<>();
                 for (String part : dow.split(",")) {
@@ -71,8 +70,8 @@ public final class BaosTimerCodec {
                         dowLabel);
             }
         }
-        Map<String, @Nullable Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
-        Map<String, @Nullable Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
+        JsonMap job = cfg != null ? cfg.getObject("job") : null;
+        JsonMap jp = job != null ? job.getObject("parameters") : null;
         Integer targetDp = jp != null ? safeInt(jp.get("id")) : null;
         Object targetVal = jp != null ? jp.get("value") : null;
 
@@ -129,7 +128,7 @@ public final class BaosTimerCodec {
      * Active is always true, start_date is ISO 9075, end_date is omitted (BAOS 777 does not fire
      * cron timers containing end_date: ""), and second is staggered (0..59).
      */
-    public static Map<String, Object> buildWeeklyTimerPayload(
+    public static JsonMap buildWeeklyTimerPayload(
             String description,
             int dpId,
             Object targetValue,
@@ -139,44 +138,44 @@ public final class BaosTimerCodec {
             int second,
             LocalDateTime startDateTime
     ) {
-        Map<String, Object> configuration = buildCronConfiguration(
+        JsonMap configuration = buildCronConfiguration(
                 description, dpId, targetValue, daysOfWeek, hour, minute, second, startDateTime.format(ISO_9075));
 
-        Map<String, Object> timer = new LinkedHashMap<>();
+        JsonMap timer = new JsonMap();
         timer.put("enabled", true);
         timer.put("configuration", configuration);
 
-        Map<String, Object> payload = new LinkedHashMap<>();
+        JsonMap payload = new JsonMap();
         payload.put("timers", List.of(timer));
         return payload;
     }
 
-    public static Map<String, @Nullable Object> buildUpdateTimerEnabledPayload(
+    public static JsonMap buildUpdateTimerEnabledPayload(
             int timerId,
             boolean enabled,
-            Map<String, ? extends @Nullable Object> configuration
+            JsonMap configuration
     ) {
         // Strip null or blank end_date on a shallow copy so caller-owned maps are never mutated in place.
-        Map<String, @Nullable Object> configCopy = new LinkedHashMap<>(configuration);
-        Map<String, @Nullable Object> trig = Json.asObject(configCopy.get("trigger"));
-        Map<String, @Nullable Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+        JsonMap configCopy = JsonMap.copyOf(configuration);
+        JsonMap trig = configCopy.getObject("trigger");
+        JsonMap tp = trig != null ? trig.getObject("parameters") : null;
         if (trig != null && tp != null && tp.containsKey("end_date")) {
             Object endDate = tp.get("end_date");
             if (endDate == null || endDate.toString().isBlank()) {
-                Map<String, @Nullable Object> tpCopy = new LinkedHashMap<>(tp);
+                JsonMap tpCopy = JsonMap.copyOf(tp);
                 tpCopy.remove("end_date");
-                Map<String, @Nullable Object> trigCopy = new LinkedHashMap<>(trig);
+                JsonMap trigCopy = JsonMap.copyOf(trig);
                 trigCopy.put("parameters", tpCopy);
                 configCopy.put("trigger", trigCopy);
             }
         }
 
-        Map<String, Object> timer = new LinkedHashMap<>();
+        JsonMap timer = new JsonMap();
         timer.put("id", timerId);
         timer.put("enabled", enabled);
         timer.put("configuration", configCopy);
 
-        Map<String, @Nullable Object> payload = new LinkedHashMap<>();
+        JsonMap payload = new JsonMap();
         payload.put("timers", List.of(timer));
         return payload;
     }
@@ -186,7 +185,7 @@ public final class BaosTimerCodec {
         return LocalDate.now().minusDays(1).atStartOfDay();
     }
 
-    public static Map<String, @Nullable Object> buildUpdateWeeklyTimerPayload(
+    public static JsonMap buildUpdateWeeklyTimerPayload(
             int timerId,
             boolean enabled,
             String description,
@@ -202,13 +201,13 @@ public final class BaosTimerCodec {
                 ? startDate
                 : defaultPastStartDateTime().format(ISO_9075);
 
-        Map<String, Object> configuration = buildCronConfiguration(
+        JsonMap configuration = buildCronConfiguration(
                 description, dpId, targetValue, daysOfWeek, hour, minute, second, effectiveStart);
 
         return buildUpdateTimerEnabledPayload(timerId, enabled, configuration);
     }
 
-    private static Map<String, Object> buildCronConfiguration(
+    private static JsonMap buildCronConfiguration(
             String description,
             int dpId,
             Object targetValue,
@@ -230,26 +229,26 @@ public final class BaosTimerCodec {
         if (minute < 0 || minute > 59) {
             throw new IllegalArgumentException("Timer minute out of range 0..59: " + minute);
         }
-        Map<String, Object> trigParams = new LinkedHashMap<>();
+        JsonMap trigParams = new JsonMap();
         trigParams.put("day_of_week", String.join(",", daysOfWeek));
         trigParams.put("start_date", startDate);
         trigParams.put("hour", hour);
         trigParams.put("minute", minute);
         trigParams.put("second", Math.floorMod(second, 60));
 
-        Map<String, Object> trigger = new LinkedHashMap<>();
+        JsonMap trigger = new JsonMap();
         trigger.put("type", "cron");
         trigger.put("parameters", trigParams);
 
-        Map<String, Object> jobParams = new LinkedHashMap<>();
+        JsonMap jobParams = new JsonMap();
         jobParams.put("id", dpId);
         jobParams.put("value", targetValue);
 
-        Map<String, Object> job = new LinkedHashMap<>();
+        JsonMap job = new JsonMap();
         job.put("type", "set_datapoint_value");
         job.put("parameters", jobParams);
 
-        Map<String, Object> configuration = new LinkedHashMap<>();
+        JsonMap configuration = new JsonMap();
         configuration.put("description", description);
         configuration.put("trigger", trigger);
         configuration.put("job", job);

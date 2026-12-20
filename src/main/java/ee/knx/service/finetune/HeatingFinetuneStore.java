@@ -1,6 +1,7 @@
 package ee.knx.service.finetune;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.json.JsonObject;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
@@ -11,9 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Crash-safe persistence store for the Heating Finetuning Engine:
@@ -133,7 +132,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
         List<DailyRecord> loadedHistory = new ArrayList<>();
         if (histRes.status() == AtomicJsonFile.ReadStatus.OK) {
-            for (Map<String, @Nullable Object> obj : histRes.objects()) {
+            for (JsonMap obj : histRes.objects()) {
                 DailyRecord rec = parseDailyRecord(obj);
                 if (rec != null) {
                     loadedHistory.add(rec);
@@ -145,17 +144,17 @@ public final class HeatingFinetuneStore implements FlushableStore {
             history.clear();
             history.addAll(loadedHistory);
             pendingHistoryAppends.clear();
-            Map<String, @Nullable Object> root = stateRes.root();
+            JsonMap root = stateRes.root();
             if (stateRes.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
-                Double off = Json.asDouble(root.get("valloxOffsetC"));
+                Double off = root.getDouble("valloxOffsetC");
                 this.valloxOffsetC = (off != null && Double.isFinite(off)) ? off : 0.0;
-                Integer offN = Json.asInt(root.get("valloxOffsetSamples"));
+                Integer offN = root.getInt("valloxOffsetSamples");
                 this.valloxOffsetSamples = (offN != null && offN >= 0) ? offN : 0;
-                this.excludeCurrentDay = Boolean.TRUE.equals(Json.asBoolean(root.get("excludeCurrentDay")));
-                this.lastCycleDate = cleanOptionalDate(Json.asString(root.get("lastCycleDate")));
-                this.lastEveningDate = cleanOptionalDate(Json.asString(root.get("lastEveningDate")));
-                this.activeDay = parseActiveDay(Json.asObject(root.get("activeDay")));
-                this.prediction = parsePrediction(Json.asObject(root.get("prediction")));
+                this.excludeCurrentDay = Boolean.TRUE.equals(root.getBoolean("excludeCurrentDay"));
+                this.lastCycleDate = cleanOptionalDate(root.getString("lastCycleDate"));
+                this.lastEveningDate = cleanOptionalDate(root.getString("lastEveningDate"));
+                this.activeDay = parseActiveDay(root.getObject("activeDay"));
+                this.prediction = parsePrediction(root.getObject("prediction"));
             }
             stateDirty = false;
             persistedHistoryRev = revision;
@@ -360,7 +359,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
 
         List<DailyRecord> appendsSnap;
-        Map<String, Object> stateRoot;
+        JsonMap stateRoot;
         long revSnap;
         synchronized (lock) {
             if (!stateDirty && pendingHistoryAppends.isEmpty()) {
@@ -368,7 +367,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
             }
             appendsSnap = pendingHistoryAppends.isEmpty() ? List.of() : List.copyOf(pendingHistoryAppends);
             revSnap = revision;
-            stateRoot = new LinkedHashMap<>();
+            stateRoot = new JsonMap();
             stateRoot.put("savedAt", Instant.now().toString());
             stateRoot.put("valloxOffsetC", valloxOffsetC);
             stateRoot.put("valloxOffsetSamples", valloxOffsetSamples);
@@ -425,92 +424,92 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
-    private static @Nullable DailyRecord parseDailyRecord(@Nullable Map<String, @Nullable Object> obj) {
+    private static @Nullable DailyRecord parseDailyRecord(@Nullable JsonMap obj) {
         if (obj == null) {
             return null;
         }
-        String date = cleanOptionalDate(Json.asString(obj.get("date")));
-        Double tStart = Json.asDouble(obj.get("tStartElutuba"));
-        Double tEnd = Json.asDouble(obj.get("tEndElutuba"));
-        Double target = Json.asDouble(obj.get("targetTempC"));
-        Integer endMin = Json.asInt(obj.get("elutubaEndMin"));
-        Double elArea = Json.asDouble(obj.get("elutubaArea"));
-        Double otherArea = Json.asDouble(obj.get("otherArea"));
-        Double usedOut = Json.asDouble(obj.get("usedOutTempC"));
-        Double outRh = Json.asDouble(obj.get("outRhPct"));
-        Double inRh = Json.asDouble(obj.get("inRh530Pct"));
-        Double solar = Json.asDouble(obj.get("solarSouthKwh"));
+        String date = cleanOptionalDate(obj.getString("date"));
+        Double tStart = obj.getDouble("tStartElutuba");
+        Double tEnd = obj.getDouble("tEndElutuba");
+        Double target = obj.getDouble("targetTempC");
+        Integer endMin = obj.getInt("elutubaEndMin");
+        Double elArea = obj.getDouble("elutubaArea");
+        Double otherArea = obj.getDouble("otherArea");
+        Double usedOut = obj.getDouble("usedOutTempC");
+        Double outRh = obj.getDouble("outRhPct");
+        Double inRh = obj.getDouble("inRh530Pct");
+        Double solar = obj.getDouble("solarSouthKwh");
         if (date == null || tStart == null || tEnd == null || target == null || endMin == null
                 || elArea == null || otherArea == null || usedOut == null || outRh == null
                 || inRh == null || solar == null) {
             return null;
         }
-        Double vxOut = Json.asDouble(obj.get("valloxOutTempC"));
-        Double omOut = Json.asDouble(obj.get("openMeteoOutTempC"));
-        Double off = Json.asDouble(obj.get("valloxOffsetC"));
-        Integer predMin = Json.asInt(obj.get("predictedEndMin"));
-        Double predTemp = Json.asDouble(obj.get("predictedEndTempC"));
-        boolean excluded = Boolean.TRUE.equals(Json.asBoolean(obj.get("excluded")));
+        Double vxOut = obj.getDouble("valloxOutTempC");
+        Double omOut = obj.getDouble("openMeteoOutTempC");
+        Double off = obj.getDouble("valloxOffsetC");
+        Integer predMin = obj.getInt("predictedEndMin");
+        Double predTemp = obj.getDouble("predictedEndTempC");
+        boolean excluded = Boolean.TRUE.equals(obj.getBoolean("excluded"));
         return new DailyRecord(
                 date, tStart, tEnd, target, endMin, elArea, otherArea,
                 vxOut, omOut, usedOut, off != null ? off : 0.0,
                 outRh, inRh, solar, predMin, predTemp, excluded);
     }
 
-    private static @Nullable ActiveDayState parseActiveDay(@Nullable Map<String, @Nullable Object> obj) {
+    private static @Nullable ActiveDayState parseActiveDay(@Nullable JsonMap obj) {
         if (obj == null || obj.isEmpty()) {
             return null;
         }
-        String date = cleanOptionalDate(Json.asString(obj.get("date")));
+        String date = cleanOptionalDate(obj.getString("date"));
         if (date == null) {
             return null;
         }
-        Double sum = Json.asDouble(obj.get("valloxOutTempSum"));
-        Integer cnt = Json.asInt(obj.get("valloxOutTempCount"));
+        Double sum = obj.getDouble("valloxOutTempSum");
+        Integer cnt = obj.getInt("valloxOutTempCount");
         return new ActiveDayState(
                 date,
-                Json.asDouble(obj.get("tStartElutuba")),
-                Json.asDouble(obj.get("tStartVannituba")),
-                Json.asDouble(obj.get("tStartMagamistuba")),
-                Json.asDouble(obj.get("inRh530Pct")),
+                obj.getDouble("tStartElutuba"),
+                obj.getDouble("tStartVannituba"),
+                obj.getDouble("tStartMagamistuba"),
+                obj.getDouble("inRh530Pct"),
                 sum != null && Double.isFinite(sum) ? sum : 0.0,
                 cnt != null && cnt > 0 ? cnt : 0,
-                Json.asDouble(obj.get("forecastOutTempC")),
-                Json.asDouble(obj.get("forecastOutRhPct")),
-                Json.asDouble(obj.get("forecastSolarSouthKwh")),
-                Json.asDouble(obj.get("tEndElutuba2300")),
-                Json.asInt(obj.get("elutubaEndMin")),
-                Json.asDouble(obj.get("elutubaArea")),
-                Json.asDouble(obj.get("otherArea")),
-                Json.asInt(obj.get("predictedEndMin")),
-                Json.asDouble(obj.get("predictedEndTempC")),
-                Json.asInt(obj.get("currentScheduledEndMin"))
+                obj.getDouble("forecastOutTempC"),
+                obj.getDouble("forecastOutRhPct"),
+                obj.getDouble("forecastSolarSouthKwh"),
+                obj.getDouble("tEndElutuba2300"),
+                obj.getInt("elutubaEndMin"),
+                obj.getDouble("elutubaArea"),
+                obj.getDouble("otherArea"),
+                obj.getInt("predictedEndMin"),
+                obj.getDouble("predictedEndTempC"),
+                obj.getInt("currentScheduledEndMin")
         );
     }
 
-    private static @Nullable PredictionState parsePrediction(@Nullable Map<String, @Nullable Object> obj) {
+    private static @Nullable PredictionState parsePrediction(@Nullable JsonMap obj) {
         if (obj == null || obj.isEmpty()) {
             return null;
         }
-        String date = cleanOptionalDate(Json.asString(obj.get("date")));
-        Integer predMin = Json.asInt(obj.get("predictedEndMin"));
-        Integer curMin = Json.asInt(obj.get("currentScheduledEndMin"));
-        Double startTemp = Json.asDouble(obj.get("startTempElutubaC"));
-        Double fOut = Json.asDouble(obj.get("forecastOutTempC"));
-        Double calOut = Json.asDouble(obj.get("calibratedOutTempC"));
-        Double off = Json.asDouble(obj.get("valloxOffsetC"));
-        Double fRh = Json.asDouble(obj.get("forecastOutRhPct"));
-        Double inRh = Json.asDouble(obj.get("startInRhPct"));
-        Double solar = Json.asDouble(obj.get("forecastSolarSouthKwh"));
-        Double target = Json.asDouble(obj.get("targetTempC"));
+        String date = cleanOptionalDate(obj.getString("date"));
+        Integer predMin = obj.getInt("predictedEndMin");
+        Integer curMin = obj.getInt("currentScheduledEndMin");
+        Double startTemp = obj.getDouble("startTempElutubaC");
+        Double fOut = obj.getDouble("forecastOutTempC");
+        Double calOut = obj.getDouble("calibratedOutTempC");
+        Double off = obj.getDouble("valloxOffsetC");
+        Double fRh = obj.getDouble("forecastOutRhPct");
+        Double inRh = obj.getDouble("startInRhPct");
+        Double solar = obj.getDouble("forecastSolarSouthKwh");
+        Double target = obj.getDouble("targetTempC");
         if (date == null || predMin == null || curMin == null || startTemp == null || fOut == null
                 || calOut == null || fRh == null || inRh == null || solar == null || target == null) {
             return null;
         }
-        String predTime = Json.asString(obj.get("predictedEndTime"));
-        String curTime = Json.asString(obj.get("currentScheduledEndTime"));
-        Integer delta = Json.asInt(obj.get("deltaMinutes"));
-        String computedAt = Json.asString(obj.get("computedAt"));
+        String predTime = obj.getString("predictedEndTime");
+        String curTime = obj.getString("currentScheduledEndTime");
+        Integer delta = obj.getInt("deltaMinutes");
+        String computedAt = obj.getString("computedAt");
         return new PredictionState(
                 date,
                 predMin,

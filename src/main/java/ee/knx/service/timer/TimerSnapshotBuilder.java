@@ -2,6 +2,7 @@ package ee.knx.service.timer;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
@@ -22,31 +23,31 @@ import java.util.function.BiConsumer;
  */
 public final class TimerSnapshotBuilder {
 
-    private static final Comparator<Map<String, @Nullable Object>> TIMER_TIME_COMPARATOR = Comparator
+    private static final Comparator<JsonMap> TIMER_TIME_COMPARATOR = Comparator
             .comparingInt(TimerSnapshotBuilder::timerTimeSortSeconds)
             .thenComparing(m -> {
-                String desc = Json.asString(m.get("description"));
+                String desc = m.getString("description");
                 return desc != null ? desc : "";
             }, String.CASE_INSENSITIVE_ORDER)
             .thenComparingInt(m -> {
-                Integer id = Json.asInt(m.get("id"));
+                Integer id = m.getInt("id");
                 return id != null ? id : 0;
             });
 
-    private static final Comparator<Map<String, @Nullable Object>> BAOS_TIMER_COMPARATOR = Comparator
+    private static final Comparator<JsonMap> BAOS_TIMER_COMPARATOR = Comparator
             .comparing(TimerSnapshotBuilder::timerRoomTargetSortKey, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(TIMER_TIME_COMPARATOR);
 
     private TimerSnapshotBuilder() {}
 
-    public static List<Map<String, @Nullable Object>> buildTimers(
+    public static List<JsonMap> buildTimers(
             TimerService timerService,
             Map<String, String> discoveredRoomNames
     ) {
         List<BaosRestClient.BaosTimer> timers = timerService.timers();
-        List<Map<String, @Nullable Object>> list = new ArrayList<>(timers.size());
+        List<JsonMap> list = new ArrayList<>(timers.size());
         for (BaosRestClient.BaosTimer t : timers) {
-            Map<String, @Nullable Object> m = new LinkedHashMap<>();
+            JsonMap m = new JsonMap();
             m.put("id", t.id());
             m.put("description", t.description());
             m.put("enabled", t.enabled());
@@ -76,7 +77,7 @@ public final class TimerSnapshotBuilder {
         return list;
     }
 
-    public static List<Map<String, @Nullable Object>> buildCoolingTimers(
+    public static List<JsonMap> buildCoolingTimers(
             @Nullable CoolingTimerService coolingTimerService) {
         if (coolingTimerService == null) {
             return List.of();
@@ -94,7 +95,7 @@ public final class TimerSnapshotBuilder {
         });
     }
 
-    public static List<Map<String, @Nullable Object>> buildValloxTempTimers(
+    public static List<JsonMap> buildValloxTempTimers(
             @Nullable ValloxTempTimerService valloxTempTimerService) {
         if (valloxTempTimerService == null) {
             return List.of();
@@ -160,12 +161,12 @@ public final class TimerSnapshotBuilder {
         return rooms;
     }
 
-    private static <T extends WeeklyTimer<T>> List<Map<String, @Nullable Object>> buildLocalTimers(
-            List<T> source, String kind, String targetLabel, BiConsumer<T, Map<String, @Nullable Object>> populateExtras
+    private static <T extends WeeklyTimer<T>> List<JsonMap> buildLocalTimers(
+            List<T> source, String kind, String targetLabel, BiConsumer<T, JsonMap> populateExtras
     ) {
-        List<Map<String, @Nullable Object>> list = new ArrayList<>(source.size());
+        List<JsonMap> list = new ArrayList<>(source.size());
         for (T t : source) {
-            Map<String, @Nullable Object> m = new LinkedHashMap<>();
+            JsonMap m = new JsonMap();
             m.put("id", t.id());
             m.put("kind", kind);
             m.put("description", t.name());
@@ -186,19 +187,19 @@ public final class TimerSnapshotBuilder {
         return list;
     }
 
-    private static String timerRoomTargetSortKey(Map<String, @Nullable Object> m) {
-        String room = Json.asString(m.get("roomName"));
-        String target = Json.asString(m.get("targetLabel"));
+    private static String timerRoomTargetSortKey(JsonMap m) {
+        String room = m.getString("roomName");
+        String target = m.getString("targetLabel");
         if (room != null && !room.isBlank()) {
             return room + " · " + (target != null ? target : "");
         }
         return target != null ? target : "";
     }
 
-    private static int timerTimeSortSeconds(Map<String, @Nullable Object> m) {
-        Integer h = Json.asInt(m.get("hour"));
-        Integer min = Json.asInt(m.get("minute"));
-        Integer sec = Json.asInt(m.get("second"));
+    private static int timerTimeSortSeconds(JsonMap m) {
+        Integer h = m.getInt("hour");
+        Integer min = m.getInt("minute");
+        Integer sec = m.getInt("second");
         if (h == null || min == null) {
             return Integer.MAX_VALUE;
         }

@@ -1,11 +1,11 @@
 package ee.knx.service.vallox;
 
+import ee.knx.json.JsonMap;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -16,7 +16,7 @@ final class ValloxSnapshot {
 
     private ValloxSnapshot() {}
 
-    static Map<String, @Nullable Object> buildValloxConnection(
+    static JsonMap buildValloxConnection(
             @Nullable ValloxService valloxService,
             boolean demoMode,
             String defaultHost,
@@ -24,7 +24,7 @@ final class ValloxSnapshot {
             String currentMonth,
             @Nullable Map<String, Integer> valloxHeatingByMonth
     ) {
-        Map<String, @Nullable Object> vallox = new LinkedHashMap<>();
+        JsonMap vallox = new JsonMap();
         if (valloxService != null) {
             ValloxClient vc = valloxService.client();
             ValloxProtocol.ValloxData vd = valloxService.latestData();
@@ -103,9 +103,9 @@ final class ValloxSnapshot {
         return vallox;
     }
 
-    static Map<String, @Nullable Object> buildShellyConnection(
+    static JsonMap buildShellyConnection(
             @Nullable ValloxService valloxService, String defaultShellyUrl) {
-        Map<String, @Nullable Object> shelly = new LinkedHashMap<>();
+        JsonMap shelly = new JsonMap();
         var plug = valloxService != null ? valloxService.smartPlugClient() : null;
         if (valloxService != null && plug != null) {
             ValloxService.FireplaceStatus fp = valloxService.evaluateFireplace();
@@ -128,14 +128,14 @@ final class ValloxSnapshot {
         return shelly;
     }
 
-    private static List<Map<String, @Nullable Object>> buildValloxFaults(
+    private static List<JsonMap> buildValloxFaults(
             @Nullable List<ValloxProtocol.ValloxFault> faults) {
         if (faults == null || faults.isEmpty()) {
             return List.of();
         }
-        List<Map<String, @Nullable Object>> list = new ArrayList<>(faults.size());
+        List<JsonMap> list = new ArrayList<>(faults.size());
         for (ValloxProtocol.ValloxFault f : faults) {
-            Map<String, @Nullable Object> m = new LinkedHashMap<>();
+            JsonMap m = new JsonMap();
             m.put("slot", f.slot());
             m.put("code", f.code());
             m.put("message", f.message());

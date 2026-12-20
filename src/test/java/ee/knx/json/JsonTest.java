@@ -235,4 +235,52 @@ class JsonTest {
         assertThrows(IllegalArgumentException.class, () -> Json.asLong(12.5));
         assertThrows(IllegalArgumentException.class, () -> Json.asLong("nope"));
     }
+
+    @Test
+    void jsonMapAndJsonListProvideTypedAccessorsAndStandardCollectionSemantics() {
+        JsonMap obj = Json.parseObject("""
+                {
+                  "name": "Elutuba",
+                  "id": 8,
+                  "ts": 1700000000000,
+                  "temp": 21.5,
+                  "active": true,
+                  "missing": null,
+                  "nested": {"k": "v"},
+                  "items": ["a", {"x": 1}, null]
+                }
+                """);
+
+        assertEquals("Elutuba", obj.getString("name"));
+        assertEquals(8, obj.getInt("id"));
+        assertEquals(1700000000000L, obj.getLong("ts"));
+        assertEquals(21.5, obj.getDouble("temp"), 0.001);
+        assertEquals(Boolean.TRUE, obj.getBoolean("active"));
+        assertNull(obj.getString("missing"));
+        assertNull(obj.getObject("missing"));
+
+        JsonMap nested = obj.getObject("nested");
+        assertNotNull(nested);
+        assertEquals("v", nested.getString("k"));
+        assertEquals(Map.of("k", "v"), nested);
+
+        JsonList items = obj.getList("items");
+        assertNotNull(items);
+        assertEquals(3, items.size());
+        assertEquals("a", items.getString(0));
+        assertEquals(1, items.getObject(1).getInt("x"));
+        assertNull(items.get(2));
+
+        // EMPTY, of, copyOf, unmodifiableView
+        assertTrue(JsonMap.EMPTY.isEmpty());
+        assertTrue(JsonList.EMPTY.isEmpty());
+        assertEquals(Map.of("value", 42), JsonMap.of("value", 42));
+        JsonMap copy = JsonMap.copyOf(nested);
+        copy.put("extra", null);
+        assertTrue(copy.containsKey("extra"));
+        assertFalse(nested.containsKey("extra"));
+
+        JsonMap ro = copy.unmodifiableView();
+        assertThrows(UnsupportedOperationException.class, () -> ro.put("y", 1));
+    }
 }

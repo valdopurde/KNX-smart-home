@@ -1,13 +1,12 @@
 package ee.knx.logging;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.json.JsonObject;
 import ee.knx.util.RingLog;
-import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Thread-safe bounded ring buffer of recent KNX bus telegrams for live monitoring.
@@ -65,11 +64,11 @@ public final class TelegramLog {
         return ring.recentSince(sinceSeq);
     }
 
-    public List<Map<String, @Nullable Object>> recentMaps() {
+    public List<JsonMap> recentMaps() {
         return ring.recentMaps(Json::toMap);
     }
 
-    public List<Map<String, @Nullable Object>> recentMapsSince(long sinceSeq) {
+    public List<JsonMap> recentMapsSince(long sinceSeq) {
         return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 }

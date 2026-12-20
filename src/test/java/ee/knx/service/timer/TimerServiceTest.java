@@ -1,6 +1,7 @@
 package ee.knx.service.timer;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.GroupAddress;
 import ee.knx.model.GroupAddressRegistry;
 import org.junit.jupiter.api.Test;
@@ -97,7 +98,7 @@ class TimerServiceTest {
             int sec = i * 5;
             crowded.add(new BaosRestClient.BaosTimer(
                     i, "T" + i, true, "cron", "07:00", List.of("mon"), 7, 0, sec,
-                    "2026-11-22 00:00:00", 5, 22.0, Map.of()));
+                    "2026-11-22 00:00:00", 5, 22.0, JsonMap.EMPTY));
         }
 
         // With all 12 five-second slots occupied, fallback picks a second maximizing distance (distance >= 2)

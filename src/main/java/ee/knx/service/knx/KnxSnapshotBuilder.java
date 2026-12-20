@@ -2,6 +2,7 @@ package ee.knx.service.knx;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.config.AppConfig;
+import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxTunnelClient;
 import ee.knx.knx.KnxValueCodec;
@@ -12,7 +13,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,11 +23,11 @@ public final class KnxSnapshotBuilder {
 
     private KnxSnapshotBuilder() {}
 
-    public static Map<String, @Nullable Object> buildBaosConnection(AppConfig config, BaosPoller baosPoller) {
+    public static JsonMap buildBaosConnection(AppConfig config, BaosPoller baosPoller) {
         BaosRestClient baosClient = baosPoller.client();
         BaosRestClient.DeviceInfo info = baosPoller.deviceInfo();
 
-        Map<String, @Nullable Object> baos = new LinkedHashMap<>();
+        JsonMap baos = new JsonMap();
         if (config.demoMode()) {
             baos.put("connected", true);
             baos.put("host", config.baosBaseUrl() + " (simulated)");
@@ -50,13 +50,13 @@ public final class KnxSnapshotBuilder {
         return baos;
     }
 
-    public static Map<String, @Nullable Object> buildTunnelConnection(
+    public static JsonMap buildTunnelConnection(
             AppConfig config,
             @Nullable KnxTunnelClient knxTunnel,
             String currentMonth,
             @Nullable Map<String, Integer> heatingByMonth
     ) {
-        Map<String, @Nullable Object> tunnel = new LinkedHashMap<>();
+        JsonMap tunnel = new JsonMap();
         if (config.demoMode()) {
             tunnel.put("connected", true);
             tunnel.put("host", config.knxHost());
@@ -84,23 +84,23 @@ public final class KnxSnapshotBuilder {
         return tunnel;
     }
 
-    public static List<Map<String, @Nullable Object>> buildRooms(
+    public static List<JsonMap> buildRooms(
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames
     ) {
-        List<Map<String, @Nullable Object>> rooms = new ArrayList<>(GroupAddressRegistry.rooms().size());
+        List<JsonMap> rooms = new ArrayList<>(GroupAddressRegistry.rooms().size());
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
             rooms.add(buildRoom(rd, states, discoveredRoomNames));
         }
         return rooms;
     }
 
-    public static List<Map<String, @Nullable Object>> buildGroupAddresses(Map<String, GaValueState> states) {
-        List<Map<String, @Nullable Object>> list = new ArrayList<>();
+    public static List<JsonMap> buildGroupAddresses(Map<String, GaValueState> states) {
+        List<JsonMap> list = new ArrayList<>();
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
             GaValueState st = states.get(spec.ga());
             GaValueState.Snapshot snap = st != null ? st.snapshot() : GaValueState.Snapshot.EMPTY;
-            Map<String, @Nullable Object> m = new LinkedHashMap<>();
+            JsonMap m = new JsonMap();
             m.put("ga", spec.ga());
             m.put("key", spec.key());
             m.put("room", spec.room().id());
@@ -122,13 +122,13 @@ public final class KnxSnapshotBuilder {
         return list;
     }
 
-    private static Map<String, @Nullable Object> buildRoom(
+    private static JsonMap buildRoom(
             GroupAddressRegistry.RoomDescriptor rd,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames
     ) {
         RoomId room = rd.room();
-        Map<String, @Nullable Object> m = new LinkedHashMap<>();
+        JsonMap m = new JsonMap();
         m.put("id", room.id());
         m.put("name", discoveredRoomNames.getOrDefault(room.id(), room.displayName()));
         m.put("englishName", room.englishName());
@@ -139,7 +139,7 @@ public final class KnxSnapshotBuilder {
         m.put("home", GaValueState.boolVal(states, rd.homeGa()));
         m.put("heating", GaValueState.boolVal(states, rd.heatingGa()));
 
-        Map<String, Object> gas = new LinkedHashMap<>();
+        JsonMap gas = new JsonMap();
         gas.put("airTemp", rd.airTempGa());
         gas.put("setpoint", rd.setpointGa());
         gas.put("home", rd.homeGa());

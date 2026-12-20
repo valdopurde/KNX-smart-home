@@ -1,15 +1,13 @@
 package ee.knx.web;
 
 import com.sun.net.httpserver.HttpExchange;
-import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.model.RoomId;
 import ee.knx.service.VacationModeService;
 import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.knx.KnxWriteRouter;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -56,8 +54,8 @@ final class KnxRoutes {
     private boolean handleApartmentKnxRoute(HttpExchange ex, String path) throws IOException {
         switch (path) {
             case "/api/apartment/ventilation" -> {
-                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-                Boolean home = Json.asBoolean(body.get("home"));
+                JsonMap body = HttpIO.readJsonBody(ex);
+                Boolean home = body.getBoolean("home");
                 if (home == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
                     return true;
@@ -67,8 +65,8 @@ final class KnxRoutes {
                 return true;
             }
             case "/api/apartment/comfort" -> {
-                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-                Boolean on = Json.asBoolean(body.get("on"));
+                JsonMap body = HttpIO.readJsonBody(ex);
+                Boolean on = body.getBoolean("on");
                 if (on == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'on'");
                     return true;
@@ -78,46 +76,46 @@ final class KnxRoutes {
                 return true;
             }
             case "/api/apartment/all-mode" -> {
-                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-                Boolean home = Json.asBoolean(body.get("home"));
+                JsonMap body = HttpIO.readJsonBody(ex);
+                Boolean home = body.getBoolean("home");
                 if (home == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
                     return true;
                 }
                 Boolean incVent = body.containsKey("includeVentilation")
-                        ? Json.asBoolean(body.get("includeVentilation"))
+                        ? body.getBoolean("includeVentilation")
                         : Boolean.TRUE;
                 Boolean incComfort = body.containsKey("includeComfort")
-                        ? Json.asBoolean(body.get("includeComfort"))
+                        ? body.getBoolean("includeComfort")
                         : Boolean.FALSE;
                 List<String> written = writeRouter.setAllMode(
                         home,
                         Boolean.TRUE.equals(incVent),
                         Boolean.TRUE.equals(incComfort));
-                Map<String, Object> resp = new LinkedHashMap<>();
+                JsonMap resp = new JsonMap();
                 resp.put("home", home);
                 resp.put("written", written);
                 HttpIO.sendOk(ex, 200, resp);
                 return true;
             }
             case "/api/apartment/vacation-mode" -> {
-                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-                Boolean enabled = Json.asBoolean(body.get("enabled"));
+                JsonMap body = HttpIO.readJsonBody(ex);
+                Boolean enabled = body.getBoolean("enabled");
                 if (enabled == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
                     return true;
                 }
-                String startAt = Json.asString(body.get("startAt"));
-                String endAt = Json.asString(body.get("endAt"));
+                String startAt = body.getString("startAt");
+                String endAt = body.getString("endAt");
                 HttpIO.sendOk(ex, 200, vacationModeService.update(enabled, startAt, endAt));
                 return true;
             }
             case "/api/apartment/heating-finetune" -> {
-                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-                Boolean enabled = body.containsKey("enabled") ? Json.asBoolean(body.get("enabled")) : null;
-                Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
+                JsonMap body = HttpIO.readJsonBody(ex);
+                Boolean enabled = body.containsKey("enabled") ? body.getBoolean("enabled") : null;
+                Double targetTempC = body.containsKey("targetTempC") ? body.getDouble("targetTempC") : null;
                 Boolean excludeCurrentDay = body.containsKey("excludeCurrentDay")
-                        ? Json.asBoolean(body.get("excludeCurrentDay"))
+                        ? body.getBoolean("excludeCurrentDay")
                         : null;
                 if (enabled == null && targetTempC == null && excludeCurrentDay == null) {
                     HttpIO.sendError(ex, 400,
@@ -147,10 +145,10 @@ final class KnxRoutes {
             return;
         }
         String action = parts[1];
-        Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
+        JsonMap body = HttpIO.readJsonBody(ex);
         switch (action) {
             case "setpoint" -> {
-                Double val = Json.asDouble(body.get("value"));
+                Double val = body.getDouble("value");
                 if (val == null) {
                     HttpIO.sendError(ex, 400, "Missing numeric field 'value'");
                     return;
@@ -159,7 +157,7 @@ final class KnxRoutes {
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "room", room.id(), "setpoint", val));
             }
             case "mode" -> {
-                Boolean home = Json.asBoolean(body.get("home"));
+                Boolean home = body.getBoolean("home");
                 if (home == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
                     return;
@@ -173,8 +171,8 @@ final class KnxRoutes {
 
     private boolean handleGaRoute(HttpExchange ex, String path) throws IOException {
         if ("/api/ga/read".equals(path)) {
-            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-            String ga = Json.asString(body.get("ga"));
+            JsonMap body = HttpIO.readJsonBody(ex);
+            String ga = body.getString("ga");
             if (ga == null || ga.isBlank()) {
                 refreshAll.run();
                 HttpIO.sendJson(ex, 200, Map.of("ok", true, "scope", "all"));
@@ -185,8 +183,8 @@ final class KnxRoutes {
             return true;
         }
         if ("/api/ga/write".equals(path)) {
-            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
-            String ga = Json.asString(body.get("ga"));
+            JsonMap body = HttpIO.readJsonBody(ex);
+            String ga = body.getString("ga");
             Object val = body.get("value");
             if (ga == null || ga.isBlank() || val == null) {
                 HttpIO.sendError(ex, 400, "Fields 'ga' and 'value' are required");
