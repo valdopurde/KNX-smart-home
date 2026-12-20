@@ -1,5 +1,7 @@
 package ee.knx.knx;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -50,30 +52,30 @@ public final class KnxTunnelClient implements AutoCloseable {
             boolean connected,
             String host,
             int port,
-            Integer channelId,
-            String tunnelAddress,
-            String lastError
+            @Nullable Integer channelId,
+            @Nullable String tunnelAddress,
+            @Nullable String lastError
     ) {}
 
     private final String host;
     private final int port;
-    private final Consumer<CemiFrame> onFrame;
-    private final Consumer<TunnelStatus> onStatus;
+    private final @Nullable Consumer<CemiFrame> onFrame;
+    private final @Nullable Consumer<TunnelStatus> onStatus;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Object sendLock = new Object();
     private final Object lifecycleLock = new Object();
     private final LinkedBlockingQueue<CemiFrame> frameQueue = new LinkedBlockingQueue<>(MAX_QUEUED_FRAMES);
 
-    private volatile DatagramSocket socket;
-    private volatile InetSocketAddress remoteAddress;
-    private volatile InetSocketAddress dataAddress;
-    private volatile byte[] localHpai;
+    private volatile @Nullable DatagramSocket socket;
+    private volatile @Nullable InetSocketAddress remoteAddress;
+    private volatile @Nullable InetSocketAddress dataAddress;
+    private volatile byte @Nullable [] localHpai;
     private volatile int channelId = -1;
-    private volatile String tunnelAddress;
+    private volatile @Nullable String tunnelAddress;
     private volatile boolean connected;
-    private volatile String lastError;
-    private volatile String forcedDisconnectReason;
+    private volatile @Nullable String lastError;
+    private volatile @Nullable String forcedDisconnectReason;
     private volatile long reconnectBackoffMs = 2_000L;
     private volatile long sessionStartNs = 0L;
 
@@ -84,10 +86,10 @@ public final class KnxTunnelClient implements AutoCloseable {
     // Owned by workerThread
     private int expectedRecvSeq = 0;
 
-    private volatile PendingAck pendingAck;
+    private volatile @Nullable PendingAck pendingAck;
     private volatile long lastHeartbeatOkNs;
-    private volatile Thread workerThread;
-    private volatile Thread dispatchThread;
+    private volatile @Nullable Thread workerThread;
+    private volatile @Nullable Thread dispatchThread;
 
     private static final class PendingAck {
         final int channelId;
@@ -103,8 +105,8 @@ public final class KnxTunnelClient implements AutoCloseable {
     public KnxTunnelClient(
             String host,
             int port,
-            Consumer<CemiFrame> onFrame,
-            Consumer<TunnelStatus> onStatus
+            @Nullable Consumer<CemiFrame> onFrame,
+            @Nullable Consumer<TunnelStatus> onStatus
     ) {
         this.host = host;
         this.port = port;
@@ -222,7 +224,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         throw failureToReport;
     }
 
-    private void triggerReconnectAfterSendFailure(long failedGen, String reason) {
+    private void triggerReconnectAfterSendFailure(long failedGen, @Nullable String reason) {
         LOG.warning("KNX outbound ACK failed (" + reason + "); forcing tunnel reconnect to prevent sequence desync");
         disconnectQuietly(failedGen, reason);
     }
@@ -250,7 +252,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         }
     }
 
-    void enqueueFrame(CemiFrame frame) {
+    void enqueueFrame(@Nullable CemiFrame frame) {
         if (frame == null || onFrame == null) {
             return;
         }
@@ -551,7 +553,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         }
     }
 
-    private void disconnectQuietly(Long expectedGeneration, String forcedReason) {
+    private void disconnectQuietly(@Nullable Long expectedGeneration, @Nullable String forcedReason) {
         boolean shouldNotify;
         synchronized (lifecycleLock) {
             if (expectedGeneration != null && this.sessionGeneration != expectedGeneration) {
@@ -689,7 +691,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         joinQuietly(dispatcher);
     }
 
-    private static void joinQuietly(Thread t) {
+    private static void joinQuietly(@Nullable Thread t) {
         if (t == null || t == Thread.currentThread()) {
             return;
         }

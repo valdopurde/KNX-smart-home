@@ -15,6 +15,7 @@ import ee.knx.model.RoomId;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -45,10 +46,10 @@ public final class KnxWriteRouter {
     private final ValloxClient valloxClient;
     private final ValloxService valloxService;
     private final BaosPoller baosPoller;
-    private final KnxBusHandler busHandler;
-    private final Supplier<KnxTunnelClient> tunnelSupplier;
+    private final @Nullable KnxBusHandler busHandler;
+    private final Supplier<@Nullable KnxTunnelClient> tunnelSupplier;
     private final Consumer<TelegramLog.TelegramRecord> onTelegram;
-    private final Consumer<Boolean> onManualVentilationSelected;
+    private final @Nullable Consumer<Boolean> onManualVentilationSelected;
     private final Runnable onStateChanged;
 
     public KnxWriteRouter(
@@ -61,10 +62,10 @@ public final class KnxWriteRouter {
             ValloxClient valloxClient,
             ValloxService valloxService,
             BaosPoller baosPoller,
-            KnxBusHandler busHandler,
-            Supplier<KnxTunnelClient> tunnelSupplier,
+            @Nullable KnxBusHandler busHandler,
+            Supplier<@Nullable KnxTunnelClient> tunnelSupplier,
             Consumer<TelegramLog.TelegramRecord> onTelegram,
-            Consumer<Boolean> onManualVentilationSelected,
+            @Nullable Consumer<Boolean> onManualVentilationSelected,
             Runnable onStateChanged
     ) {
         this.config = config;
@@ -89,7 +90,7 @@ public final class KnxWriteRouter {
      * - Bathroom controller objects 5/1/5 and 5/1/1 are passive-only: a GroupValueRead can trigger
      *   a GroupValueResponse 0 on the bus that overwrites Bathroom (1.1.11) back to Away.
      */
-    public static boolean isSafeForManualBusRead(GroupAddressSpec spec) {
+    public static boolean isSafeForManualBusRead(@Nullable GroupAddressSpec spec) {
         if (spec == null) return false;
         if (spec.isBaosExposed()) return false;
         if (GroupAddressRegistry.GA_COMFORT_MODE.equals(spec.ga())) return false;
@@ -110,7 +111,7 @@ public final class KnxWriteRouter {
             }
             GaValueState st = states.get(ga);
             TelegramLog.TelegramRecord rec = telegramLog.record("IND", spec.room().controllerPa(), ga,
-                    "GroupValueResponse", KnxValueCodec.formatValue(spec.dpt(), st.value()), spec.label());
+                    "GroupValueResponse", KnxValueCodec.formatValue(spec.dpt(), st != null ? st.value() : null), spec.label());
             onTelegram.accept(rec);
             onStateChanged.run();
             return;
@@ -243,7 +244,10 @@ public final class KnxWriteRouter {
                         baosClient.writeDatapoint(dpId, normalized);
                         writtenViaBaos = true;
                         sentOnBus = true;
-                        states.get(ga).update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
+                        GaValueState st = states.get(ga);
+                        if (st != null) {
+                            st.update(normalized, "UI -> BAOS DP " + dpId, "BAOS_REST");
+                        }
                         TelegramLog.TelegramRecord rec = telegramLog.record("TX", "BAOS DP " + dpId, ga,
                                 "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());
                         onTelegram.accept(rec);
@@ -270,7 +274,10 @@ public final class KnxWriteRouter {
                 }
                 sentOnBus = true;
                 String src = localSourceLabel(tunnel);
-                states.get(ga).update(normalized, src, "KNX_BUS");
+                GaValueState st = states.get(ga);
+                if (st != null) {
+                    st.update(normalized, src, "KNX_BUS");
+                }
                 if (!spec.isBaosExposed()) {
                     busStateStore.markDirty(states);
                 }
@@ -305,10 +312,8 @@ public final class KnxWriteRouter {
         onStateChanged.run();
     }
 
-    private static String localSourceLabel(KnxTunnelClient tunnel) {
-        if (tunnel != null && tunnel.status().tunnelAddress() != null) {
-            return tunnel.status().tunnelAddress();
-        }
-        return "tunnel";
+    private static String localSourceLabel(@Nullable KnxTunnelClient tunnel) {
+        String addr = tunnel != null ? tunnel.status().tunnelAddress() : null;
+        return addr != null ? addr : "tunnel";
     }
 }

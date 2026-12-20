@@ -1,6 +1,7 @@
 package ee.knx.co2;
 
 import ee.knx.json.Json;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -39,15 +40,15 @@ public final class Scd30SensorClient implements Co2SensorClient {
 
     private final int i2cBus;
     private final int measurementIntervalSeconds;
-    private final Path i2cDevicePath;
+    private final @Nullable Path i2cDevicePath;
     private final List<String> baseCommand;
-    private final byte[] stdinScriptBytes;
+    private final byte @Nullable [] stdinScriptBytes;
     private final long initTimeoutSeconds;
     private final long steadyTimeoutSeconds;
     private final AtomicBoolean initialized = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final ReentrantLock processLock = new ReentrantLock();
-    private Process activeProcess;
+    private @Nullable Process activeProcess;
 
     public Scd30SensorClient(int i2cBus, int measurementIntervalSeconds) {
         this(
@@ -76,9 +77,9 @@ public final class Scd30SensorClient implements Co2SensorClient {
     Scd30SensorClient(
             int i2cBus,
             int measurementIntervalSeconds,
-            Path i2cDevicePath,
+            @Nullable Path i2cDevicePath,
             List<String> baseCommand,
-            byte[] stdinScriptBytes,
+            byte @Nullable [] stdinScriptBytes,
             long initTimeoutSeconds,
             long steadyTimeoutSeconds
     ) {
@@ -196,7 +197,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
         }
     }
 
-    static Co2Reading parseReadingJson(String rawJson) throws IOException {
+    static Co2Reading parseReadingJson(@Nullable String rawJson) throws IOException {
         if (rawJson == null || rawJson.isBlank()) {
             throw new IOException("SCD30 reader returned empty output");
         }
@@ -205,7 +206,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
         if (lastNl >= 0) {
             line = line.substring(lastNl + 1).trim();
         }
-        Map<String, Object> obj;
+        Map<String, @Nullable Object> obj;
         Double co2;
         Double tempC;
         Double rhPct;
@@ -244,7 +245,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
         }
     }
 
-    private static void terminateAndReap(Process process, Thread outReader, Thread errReader) {
+    private static void terminateAndReap(Process process, @Nullable Thread outReader, @Nullable Thread errReader) {
         if (process.isAlive()) {
             process.destroyForcibly();
             awaitProcessExit(process, DESTROY_WAIT_SECONDS);
@@ -304,7 +305,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
         }
     }
 
-    private static void joinQuietly(Thread t) {
+    private static void joinQuietly(@Nullable Thread t) {
         if (t == null) {
             return;
         }

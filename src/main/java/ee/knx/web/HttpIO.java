@@ -3,6 +3,7 @@ package ee.knx.web;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -22,7 +23,7 @@ final class HttpIO {
 
     private HttpIO() {}
 
-    static Map<String, Object> readJsonBody(HttpExchange ex) throws IOException {
+    static Map<String, @Nullable Object> readJsonBody(HttpExchange ex) throws IOException {
         byte[] raw = ex.getRequestBody().readNBytes(MAX_JSON_BODY_BYTES + 1);
         if (raw.length > MAX_JSON_BODY_BYTES) {
             throw new IllegalArgumentException(
@@ -39,8 +40,8 @@ final class HttpIO {
         sendOk(ex, status, Json.toMap(body));
     }
 
-    static void sendOk(HttpExchange ex, int status, Map<String, Object> body) {
-        Map<String, Object> resp = new LinkedHashMap<>(body);
+    static void sendOk(HttpExchange ex, int status, Map<String, ? extends @Nullable Object> body) {
+        Map<String, @Nullable Object> resp = new LinkedHashMap<>(body);
         resp.put("ok", true);
         sendJson(ex, status, resp);
     }
@@ -64,11 +65,11 @@ final class HttpIO {
         }
     }
 
-    static void sendError(HttpExchange ex, int status, String message) {
+    static void sendError(HttpExchange ex, int status, @Nullable String message) {
         sendJson(ex, status, Map.of("ok", false, "error", message != null ? message : "Error"));
     }
 
-    static String queryParam(HttpExchange ex, String key) {
+    static @Nullable String queryParam(HttpExchange ex, String key) {
         String rawQuery = ex.getRequestURI().getRawQuery();
         if (rawQuery == null || rawQuery.isEmpty()) {
             return null;
@@ -95,7 +96,7 @@ final class HttpIO {
         }
     }
 
-    static String sanitizeClientId(String raw) {
+    static @Nullable String sanitizeClientId(@Nullable String raw) {
         if (raw == null || raw.isBlank() || raw.length() > 64) {
             return null;
         }

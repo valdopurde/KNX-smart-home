@@ -1,5 +1,7 @@
 package ee.knx.vallox;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.util.Map;
 
@@ -25,7 +27,7 @@ public interface ValloxClient extends AutoCloseable {
 
     boolean isConnected();
 
-    String lastError();
+    @Nullable String lastError();
 
     @Override
     default void close() {}

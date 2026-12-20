@@ -4,6 +4,7 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,7 +23,7 @@ final class ValloxEvaluator {
 
     private ValloxEvaluator() {}
 
-    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
+    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.@Nullable ValloxData data, int durationMinutes) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
         if (data == null || !data.extraTimerEnabled()) {
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER_ENABLED, 1);
@@ -37,7 +38,7 @@ final class ValloxEvaluator {
         return writes;
     }
 
-    static Map<Integer, Integer> buildStartBoostWrites(ValloxProtocol.ValloxData data, int durationMinutes) {
+    static Map<Integer, Integer> buildStartBoostWrites(ValloxProtocol.@Nullable ValloxData data, int durationMinutes) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
         if (data != null && data.extraTimerMinutes() > 0) {
             writes.put(ValloxProtocol.A_CYC_EXTRA_TIMER, 0);
@@ -52,10 +53,10 @@ final class ValloxEvaluator {
     static Map<Integer, Integer> buildModeSettingsWrites(
             ValloxProtocol.ValloxData data,
             String normalizedMode,
-            Integer fanSpeedPct,
-            Integer extractFanPct,
-            Integer supplyFanPct,
-            Double targetTempC
+            @Nullable Integer fanSpeedPct,
+            @Nullable Integer extractFanPct,
+            @Nullable Integer supplyFanPct,
+            @Nullable Double targetTempC
     ) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
         switch (normalizedMode) {
@@ -152,7 +153,7 @@ final class ValloxEvaluator {
     }
 
     static ValloxService.CoolingStatus evaluateCooling(
-            ValloxProtocol.ValloxData vallox,
+            ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames
@@ -196,7 +197,7 @@ final class ValloxEvaluator {
     }
 
     static List<String> collectEligibilityReasons(
-            ValloxProtocol.ValloxData vallox,
+            ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected,
             boolean checkCellBypass,
             Map<String, GaValueState> states,
@@ -223,7 +224,7 @@ final class ValloxEvaluator {
     }
 
     static ValloxService.BoostStatus evaluateBoost(
-            ValloxProtocol.ValloxData vallox,
+            ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected
     ) {
         String defaultLabel = "Boost " + ValloxService.BOOST_DURATION_MINUTES + "min";
@@ -258,11 +259,11 @@ final class ValloxEvaluator {
     }
 
     static ValloxService.FireplaceStatus evaluateFireplace(
-            ValloxProtocol.ValloxData vallox,
+            ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected,
-            Double lastPlugWatts,
-            String lastPlugPollAt,
-            String lastPlugError
+            @Nullable Double lastPlugWatts,
+            @Nullable String lastPlugPollAt,
+            @Nullable String lastPlugError
     ) {
         int configured = resolveFireplaceDuration(vallox);
         if (!valloxConnected || vallox == null) {
@@ -281,7 +282,7 @@ final class ValloxEvaluator {
                 "Fireplace", null, lastPlugWatts, lastPlugPollAt, lastPlugError);
     }
 
-    static String checkFireplaceApiOutdoorTemp(ValloxProtocol.ValloxData data) {
+    static @Nullable String checkFireplaceApiOutdoorTemp(ValloxProtocol.@Nullable ValloxData data) {
         if (data == null || !Double.isFinite(data.outdoorAirTempC())) {
             return "Outdoor temperature data is missing";
         }
@@ -294,7 +295,7 @@ final class ValloxEvaluator {
         return null;
     }
 
-    static int resolveFireplaceDuration(ValloxProtocol.ValloxData data) {
+    static int resolveFireplaceDuration(ValloxProtocol.@Nullable ValloxData data) {
         if (data != null && data.fireplaceTimeMinutes() > 0 && data.fireplaceTimeMinutes() <= 480) {
             return data.fireplaceTimeMinutes();
         }
@@ -332,7 +333,8 @@ final class ValloxEvaluator {
         return d.state() == ValloxProtocol.STATE_HOME ? "Home" : "Away";
     }
 
-    static boolean hasMeaningfulChange(ValloxProtocol.ValloxData a, ValloxProtocol.ValloxData b) {
+    static boolean hasMeaningfulChange(
+            ValloxProtocol.@Nullable ValloxData a, ValloxProtocol.@Nullable ValloxData b) {
         if (a == null || b == null) return true;
         return a.state() != b.state()
                 || a.extraTimerMinutes() != b.extraTimerMinutes()
@@ -399,24 +401,20 @@ final class ValloxEvaluator {
         Double floor = hasFloor ? GaValueState.doubleVal(states, rd.floorTempGa()) : null;
         Double sp = GaValueState.doubleVal(states, rd.setpointGa());
 
-        boolean missingTempOrSetpoint = false;
         if (air == null) {
             reasons.add(name + " air temperature is missing");
-            missingTempOrSetpoint = true;
         }
         if (hasFloor && floor == null) {
             reasons.add(name + " floor temperature is missing");
-            missingTempOrSetpoint = true;
         }
         if (sp == null) {
             reasons.add(name + " setpoint is missing");
-            missingTempOrSetpoint = true;
         }
-        if (missingTempOrSetpoint) {
+        if (air == null || sp == null || (hasFloor && floor == null)) {
             return;
         }
 
-        double checkTemp = hasFloor ? Math.min(air, floor) : air;
+        double checkTemp = (hasFloor && floor != null) ? Math.min(air, floor) : air;
         double minRequired = sp + ValloxService.MIN_TEMP_ABOVE_SETPOINT_C;
         if (checkTemp + EPSILON < minRequired) {
             String sensorLabel = hasFloor ? "lower temp" : "temp";

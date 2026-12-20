@@ -1,5 +1,7 @@
 package ee.knx.vallox;
 
+import org.jspecify.annotations.Nullable;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -15,7 +17,7 @@ public final class DemoValloxClient implements ValloxClient {
     private final int port;
 
     private volatile boolean connected = true;
-    private volatile String lastError = null;
+    private volatile @Nullable String lastError = null;
     private volatile int state = ValloxProtocol.STATE_HOME;
     private volatile int extraTimerMinutes = 0;
     private volatile int boostTimerMinutes = 0;
@@ -35,20 +37,20 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int fireplaceSupplyFanPct = 70;
     private volatile int fireplaceTimeMinutes = 15;
     private volatile double outdoorAirTempC = 11.5;
-    private volatile Double supplyCellAirTempOverrideC = null;
-    private volatile Double supplyAirTempOverrideC = null;
+    private volatile @Nullable Double supplyCellAirTempOverrideC = null;
+    private volatile @Nullable Double supplyAirTempOverrideC = null;
     private volatile int ioHeater = 0;
     private volatile int supplyHeatingAdjustMode = ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY;
     private volatile int filterChangeIntervalDays = 180;
     private volatile int filterReminderDisabled = ValloxProtocol.FILTER_REMINDER_ENABLED;
-    private volatile LocalDate filterChangedDate = LocalDate.now().minusDays(195);
+    private volatile @Nullable LocalDate filterChangedDate = LocalDate.now().minusDays(195);
     private volatile int remainingFilterDays = 0;
-    private volatile LocalDate deviceDate = LocalDate.now();
+    private volatile @Nullable LocalDate deviceDate = LocalDate.now();
     private volatile boolean limpMode = false;
     private volatile List<ValloxProtocol.ValloxFault> faults = List.of();
     private boolean fireplaceDemoHeaterActive = false;
     private boolean fireplaceDemoAdjustActive = false;
-    private volatile Consumer<Boolean> onFireplaceActiveChanged = null;
+    private volatile @Nullable Consumer<Boolean> onFireplaceActiveChanged = null;
 
     public DemoValloxClient(String host, int port) {
         this.host = host;
@@ -226,7 +228,7 @@ public final class DemoValloxClient implements ValloxClient {
         return changed;
     }
 
-    public void setOnFireplaceActiveChanged(Consumer<Boolean> listener) {
+    public void setOnFireplaceActiveChanged(@Nullable Consumer<Boolean> listener) {
         this.onFireplaceActiveChanged = listener;
     }
 
@@ -240,7 +242,7 @@ public final class DemoValloxClient implements ValloxClient {
         return changed;
     }
 
-    private void notifyFireplaceTransition(Boolean active) {
+    private void notifyFireplaceTransition(@Nullable Boolean active) {
         if (active == null) {
             return;
         }
@@ -262,11 +264,11 @@ public final class DemoValloxClient implements ValloxClient {
         this.outdoorAirTempC = outdoorAirTempC;
     }
 
-    public synchronized void setSupplyCellAirTempC(Double supplyCellAirTempC) {
+    public synchronized void setSupplyCellAirTempC(@Nullable Double supplyCellAirTempC) {
         this.supplyCellAirTempOverrideC = supplyCellAirTempC;
     }
 
-    public synchronized void setSupplyAirTempC(Double supplyAirTempC) {
+    public synchronized void setSupplyAirTempC(@Nullable Double supplyAirTempC) {
         this.supplyAirTempOverrideC = supplyAirTempC;
     }
 
@@ -281,7 +283,7 @@ public final class DemoValloxClient implements ValloxClient {
     }
 
     public synchronized void setFilterState(
-            LocalDate changedDate,
+            @Nullable LocalDate changedDate,
             int intervalDays,
             int remainingDays,
             int reminderDisabled
@@ -292,7 +294,7 @@ public final class DemoValloxClient implements ValloxClient {
         this.filterReminderDisabled = Math.max(0, reminderDisabled);
     }
 
-    public synchronized void setDeviceDate(LocalDate deviceDate) {
+    public synchronized void setDeviceDate(@Nullable LocalDate deviceDate) {
         this.deviceDate = deviceDate;
     }
 
@@ -300,11 +302,11 @@ public final class DemoValloxClient implements ValloxClient {
         this.limpMode = limpMode;
     }
 
-    public synchronized void setFaults(List<ValloxProtocol.ValloxFault> faults) {
+    public synchronized void setFaults(@Nullable List<ValloxProtocol.ValloxFault> faults) {
         this.faults = faults != null ? List.copyOf(faults) : List.of();
     }
 
-    public synchronized void setConnected(boolean connected, String error) {
+    public synchronized void setConnected(boolean connected, @Nullable String error) {
         this.connected = connected;
         this.lastError = error;
     }
@@ -325,7 +327,7 @@ public final class DemoValloxClient implements ValloxClient {
     }
 
     @Override
-    public String lastError() {
+    public @Nullable String lastError() {
         return lastError;
     }
 }

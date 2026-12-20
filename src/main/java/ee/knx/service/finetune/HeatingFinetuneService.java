@@ -7,6 +7,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.SettingsStore;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.weather.WeatherClient;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -18,7 +19,6 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -57,31 +57,31 @@ public final class HeatingFinetuneService {
             double targetTempC,
             boolean waitingForCycle,
             boolean excludeCurrentDay,
-            String predictionDate,
-            Integer predictedEndMin,
-            String predictedEndTime,
-            Integer currentScheduledEndMin,
-            String currentScheduledEndTime,
-            Integer deltaMinutes,
-            Double startTempElutubaC,
-            Double forecastOutTempC,
-            Double calibratedOutTempC,
+            @Nullable String predictionDate,
+            @Nullable Integer predictedEndMin,
+            @Nullable String predictedEndTime,
+            @Nullable Integer currentScheduledEndMin,
+            @Nullable String currentScheduledEndTime,
+            @Nullable Integer deltaMinutes,
+            @Nullable Double startTempElutubaC,
+            @Nullable Double forecastOutTempC,
+            @Nullable Double calibratedOutTempC,
             double valloxOffsetC,
             int valloxOffsetSamples,
-            Double forecastOutRhPct,
-            Double startInRhPct,
-            Double forecastSolarSouthKwh,
+            @Nullable Double forecastOutRhPct,
+            @Nullable Double startInRhPct,
+            @Nullable Double forecastSolarSouthKwh,
             int trainedDays,
             int excludedDays,
-            Double maeC,
-            String lastError
+            @Nullable Double maeC,
+            @Nullable String lastError
     ) {}
 
     private final SettingsStore settingsStore;
     private final HeatingFinetuneStore store;
     private final WeatherClient weatherClient;
     private final Map<String, GaValueState> states;
-    private final Supplier<ValloxProtocol.ValloxData> valloxDataSupplier;
+    private final Supplier<ValloxProtocol.@Nullable ValloxData> valloxDataSupplier;
     private final Supplier<List<BaosRestClient.BaosTimer>> timersSupplier;
     private final Runnable onStateChanged;
     private final Clock clock;
@@ -92,37 +92,37 @@ public final class HeatingFinetuneService {
 
     private record PendingStartReadings(
             String date,
-            Double tStartElutuba,
-            Double tStartVannituba,
-            Double tStartMagamistuba,
-            Double inRh530Pct
+            @Nullable Double tStartElutuba,
+            @Nullable Double tStartVannituba,
+            @Nullable Double tStartMagamistuba,
+            @Nullable Double inRh530Pct
     ) {}
 
     private volatile boolean enabled = false;
     private volatile double targetTempC = DEFAULT_TARGET_TEMP_C;
     private volatile HeatingFinetuneModel.FittedModel fittedModel = HeatingFinetuneModel.FittedModel.priorOnly();
     private volatile int excludedDaysCount = 0;
-    private volatile String lastError = null;
-    private volatile Instant nextRetryAfter = null;
-    private volatile PendingStartReadings pendingStartReadings = null;
+    private volatile @Nullable String lastError = null;
+    private volatile @Nullable Instant nextRetryAfter = null;
+    private volatile @Nullable PendingStartReadings pendingStartReadings = null;
 
     public HeatingFinetuneService(
             SettingsStore settingsStore,
             HeatingFinetuneStore store,
             WeatherClient weatherClient,
             Map<String, GaValueState> states,
-            Supplier<ValloxProtocol.ValloxData> valloxDataSupplier,
+            Supplier<ValloxProtocol.@Nullable ValloxData> valloxDataSupplier,
             Supplier<List<BaosRestClient.BaosTimer>> timersSupplier,
-            Runnable onStateChanged,
-            Clock clock,
-            ZoneId zoneId
+            @Nullable Runnable onStateChanged,
+            @Nullable Clock clock,
+            @Nullable ZoneId zoneId
     ) {
-        this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore must not be null");
-        this.store = Objects.requireNonNull(store, "store must not be null");
-        this.weatherClient = Objects.requireNonNull(weatherClient, "weatherClient must not be null");
-        this.states = Objects.requireNonNull(states, "states must not be null");
-        this.valloxDataSupplier = Objects.requireNonNull(valloxDataSupplier, "valloxDataSupplier must not be null");
-        this.timersSupplier = Objects.requireNonNull(timersSupplier, "timersSupplier must not be null");
+        this.settingsStore = settingsStore;
+        this.store = store;
+        this.weatherClient = weatherClient;
+        this.states = states;
+        this.valloxDataSupplier = valloxDataSupplier;
+        this.timersSupplier = timersSupplier;
         this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.zoneId = zoneId != null ? zoneId : ZoneId.systemDefault();
@@ -175,7 +175,8 @@ public final class HeatingFinetuneService {
         );
     }
 
-    public FinetuneStatus updateSettings(Boolean nextEnabled, Double nextTargetTempC, Boolean nextExcludeCurrentDay) {
+    public FinetuneStatus updateSettings(
+            @Nullable Boolean nextEnabled, @Nullable Double nextTargetTempC, @Nullable Boolean nextExcludeCurrentDay) {
         boolean resolvedEnabled = nextEnabled != null ? nextEnabled : this.enabled;
         double resolvedTarget = nextTargetTempC != null
                 ? validateTargetTemp(nextTargetTempC)
@@ -600,7 +601,7 @@ public final class HeatingFinetuneService {
 
     private static HeatingFinetuneModel.FittedModel fitModel(
             List<HeatingFinetuneStore.DailyRecord> existing,
-            HeatingFinetuneStore.DailyRecord additional
+            HeatingFinetuneStore.@Nullable DailyRecord additional
     ) {
         List<HeatingFinetuneModel.Sample> samples = new ArrayList<>();
         for (HeatingFinetuneStore.DailyRecord rec : existing) {

@@ -90,12 +90,12 @@ public final class DemoSimulator {
     }
 
     public void applyWrite(GroupAddressSpec spec, Object val) {
-        states.get(spec.ga()).update(val, "1.1.250", "SIM");
+        stateFor(spec.ga()).update(val, "1.1.250", "SIM");
         telegramLog.record("TX", "1.1.250", spec.ga(),
                 "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), val), spec.label());
 
         if (GroupAddressRegistry.GA_VANNITUBA_SETPOINT.equals(spec.ga())) {
-            states.get(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR).update(val, "1.1.1", "SIM");
+            stateFor(GroupAddressRegistry.GA_VANNITUBA_SETPOINT_MIRROR).update(val, "1.1.1", "SIM");
         }
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
             recalcHeating(rd.airTempGa(), rd.setpointGa(), rd.homeGa(), rd.heatingGa(), rd.heatingSourcePa());
@@ -104,36 +104,45 @@ public final class DemoSimulator {
     }
 
     public void tick() {
-        Object rawFloor = states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).value();
+        Object rawFloor = stateFor(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).value();
         double floor = (rawFloor instanceof Number n) ? n.doubleValue() : 25.3;
-        boolean heating = Boolean.TRUE.equals(states.get(GroupAddressRegistry.GA_VANNITUBA_HEATING).value());
+        boolean heating = Boolean.TRUE.equals(stateFor(GroupAddressRegistry.GA_VANNITUBA_HEATING).value());
         double delta = heating ? 0.1 : -0.1;
         double next = Math.round(Math.max(21.5, Math.min(27.5, floor + delta)) * 10.0) / 10.0;
-        states.get(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(next, "1.1.1", "SIM");
+        stateFor(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP).update(next, "1.1.1", "SIM");
         telegramLog.record("IND", "1.1.1", GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP,
                 "GroupValueWrite", KnxValueCodec.formatValue(DptType.DPT_9_001, next), "Vannituba Floor Temp");
         onStateChanged.run();
     }
 
+    private GaValueState stateFor(String ga) {
+        GaValueState st = states.get(ga);
+        if (st == null) {
+            throw new IllegalStateException("Missing GaValueState for " + ga);
+        }
+        return st;
+    }
+
     private void setDemo(String ga, Object val, String src) {
-        states.get(ga).update(val, src, "SIM");
+        stateFor(ga).update(val, src, "SIM");
     }
 
     private void recalcHeating(String airGa, String spGa, String homeGa, String heatGa, String src) {
-        Object rawAir = states.get(airGa).value();
-        Object rawSp = states.get(spGa).value();
-        Object rawHome = states.get(homeGa).value();
+        Object rawAir = stateFor(airGa).value();
+        Object rawSp = stateFor(spGa).value();
+        Object rawHome = stateFor(homeGa).value();
         if (!(rawAir instanceof Number air) || !(rawSp instanceof Number sp) || !(rawHome instanceof Boolean home)) {
             return;
         }
         double effectiveSp = home ? sp.doubleValue() : (sp.doubleValue() - 2.0);
         boolean shouldHeat = air.doubleValue() < effectiveSp;
-        Object current = states.get(heatGa).value();
+        Object current = stateFor(heatGa).value();
         if (!(current instanceof Boolean b) || b != shouldHeat) {
-            states.get(heatGa).update(shouldHeat, src, "SIM");
+            stateFor(heatGa).update(shouldHeat, src, "SIM");
             GroupAddressSpec heatSpec = GroupAddressRegistry.byGa(heatGa);
             telegramLog.record("IND", src, heatGa, "GroupValueWrite",
-                    KnxValueCodec.formatValue(DptType.DPT_1, shouldHeat), heatSpec.label());
+                    KnxValueCodec.formatValue(DptType.DPT_1, shouldHeat),
+                    heatSpec != null ? heatSpec.label() : heatGa);
         }
     }
 }

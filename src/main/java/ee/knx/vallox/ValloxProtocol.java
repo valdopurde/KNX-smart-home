@@ -1,5 +1,7 @@
 package ee.knx.vallox;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -122,8 +124,8 @@ public final class ValloxProtocol {
             int slot,
             int code,
             int severity,
-            LocalDate firstDate,
-            LocalDate lastDate,
+            @Nullable LocalDate firstDate,
+            @Nullable LocalDate lastDate,
             int count,
             int status
     ) {
@@ -183,8 +185,8 @@ public final class ValloxProtocol {
             int remainingFilterDays,
             int filterChangeIntervalDays,
             int filterReminderDisabled,
-            LocalDate filterChangedDate,
-            LocalDate deviceDate,
+            @Nullable LocalDate filterChangedDate,
+            @Nullable LocalDate deviceDate,
             boolean limpMode,
             int totalFaultCount,
             List<ValloxFault> faults,
@@ -194,7 +196,7 @@ public final class ValloxProtocol {
             faults = faults != null ? List.copyOf(faults) : List.of();
         }
 
-        public LocalDate filterNextChangeDate() {
+        public @Nullable LocalDate filterNextChangeDate() {
             if (filterChangedDate == null || filterChangeIntervalDays <= 0) {
                 return null;
             }
@@ -212,7 +214,7 @@ public final class ValloxProtocol {
             return isFilterChangeDue(ref);
         }
 
-        public boolean isFilterChangeDue(LocalDate referenceDate) {
+        public boolean isFilterChangeDue(@Nullable LocalDate referenceDate) {
             if (!isFilterReminderEnabled()) {
                 return false;
             }
@@ -614,7 +616,7 @@ public final class ValloxProtocol {
         };
     }
 
-    public static LocalDate decodeFaultDate(int raw) {
+    public static @Nullable LocalDate decodeFaultDate(int raw) {
         if (raw <= 0 || raw == 0xFFFF) {
             return null;
         }
@@ -631,7 +633,7 @@ public final class ValloxProtocol {
         }
     }
 
-    public static int encodeFaultDate(LocalDate date) {
+    public static int encodeFaultDate(@Nullable LocalDate date) {
         if (date == null) {
             return 0;
         }
@@ -639,7 +641,7 @@ public final class ValloxProtocol {
         return (yearOffset << 9) | (date.getMonthValue() << 5) | date.getDayOfMonth();
     }
 
-    public static LocalDate decodeYmdDate(int yearRaw, int month, int day) {
+    public static @Nullable LocalDate decodeYmdDate(int yearRaw, int month, int day) {
         if (month < 1 || month > 12 || day < 1 || day > 31) {
             return null;
         }

@@ -1,5 +1,7 @@
 package ee.knx.vallox;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -57,9 +59,9 @@ public final class ValloxWebSocketClient implements ValloxClient {
     private final SecureRandom random = new SecureRandom();
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private volatile Transport activeTransport = null;
+    private volatile @Nullable Transport activeTransport = null;
     private volatile boolean connected = false;
-    private volatile String lastError = null;
+    private volatile @Nullable String lastError = null;
 
     public ValloxWebSocketClient(String host, int port) {
         this(host, port, SocketTransport::new);
@@ -87,7 +89,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
     }
 
     @Override
-    public String lastError() {
+    public @Nullable String lastError() {
         return lastError;
     }
 

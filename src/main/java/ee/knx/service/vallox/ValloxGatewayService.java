@@ -5,6 +5,7 @@ import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -12,7 +13,6 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -22,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock;
 final class ValloxGatewayService {
 
     @FunctionalInterface
-    interface LockedCall<T> {
+    interface LockedCall<T extends @Nullable Object> {
         T run() throws IOException;
     }
 
@@ -34,7 +34,7 @@ final class ValloxGatewayService {
     private record ObservedData(
             ValloxProtocol.ValloxData data,
             Instant observedAt,
-            Instant heatingLogSuppressedUntil
+            @Nullable Instant heatingLogSuppressedUntil
     ) {}
 
     private final ValloxClient valloxClient;
@@ -43,8 +43,8 @@ final class ValloxGatewayService {
     private final Clock clock;
     private final ReentrantLock lock = new ReentrantLock();
 
-    private volatile ObservedData observed;
-    private volatile Boolean previousProfileHome = null;
+    private volatile @Nullable ObservedData observed;
+    private volatile @Nullable Boolean previousProfileHome = null;
 
     ValloxGatewayService(
             ValloxClient valloxClient,
@@ -63,10 +63,10 @@ final class ValloxGatewayService {
         this.valloxClient = valloxClient;
         this.states = states;
         this.eventLog = eventLog;
-        this.clock = Objects.requireNonNull(clock, "clock");
+        this.clock = clock;
     }
 
-    <T> T inLock(LockedCall<T> action) throws IOException {
+    <T extends @Nullable Object> T inLock(LockedCall<T> action) throws IOException {
         lock.lock();
         try {
             return action.run();
@@ -110,7 +110,7 @@ final class ValloxGatewayService {
         return eventLog;
     }
 
-    ValloxProtocol.ValloxData latestData() {
+    ValloxProtocol.@Nullable ValloxData latestData() {
         ObservedData obs = this.observed;
         return obs != null ? obs.data() : null;
     }
@@ -145,7 +145,7 @@ final class ValloxGatewayService {
      * heating events (including cached readings captured during that window) are suppressed
      * (returns {@code null}) so brief mode-switch heater spikes are not recorded.
      */
-    Boolean valloxHeatingForLog() {
+    @Nullable Boolean valloxHeatingForLog() {
         if (!valloxClient.isConnected()) {
             return null;
         }
@@ -216,7 +216,7 @@ final class ValloxGatewayService {
     }
 
     ValloxProtocol.ValloxData writeAndRefreshLocked(
-            Map<Integer, Integer> writes, String txDetails
+            Map<Integer, Integer> writes, @Nullable String txDetails
     ) throws IOException {
         String writeSummary = formatWriteSummary(writes);
         try {
@@ -238,11 +238,11 @@ final class ValloxGatewayService {
     record SettingsUpdateResult(ValloxProtocol.ValloxData data, boolean changed) {}
 
     SettingsUpdateResult updateModeSettings(
-            String mode,
-            Integer fanSpeedPct,
-            Integer extractFanPct,
-            Integer supplyFanPct,
-            Double targetTempC
+            @Nullable String mode,
+            @Nullable Integer fanSpeedPct,
+            @Nullable Integer extractFanPct,
+            @Nullable Integer supplyFanPct,
+            @Nullable Double targetTempC
     ) throws IOException {
         if (mode == null || mode.isBlank()) {
             throw new IllegalArgumentException("Field 'mode' is required (home, away, boost, cooling, fireplace)");
@@ -291,13 +291,13 @@ final class ValloxGatewayService {
         this.previousProfileHome = home;
     }
 
-    void updatePreviousProfileIfIdleLocked(ValloxProtocol.ValloxData data) {
+    void updatePreviousProfileIfIdleLocked(ValloxProtocol.@Nullable ValloxData data) {
         if (data != null && data.extraTimerMinutes() == 0 && !data.isBoostActive() && !data.isFireplaceActive()) {
             this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
         }
     }
 
-    void capturePreviousProfileIfIdleLocked(ValloxProtocol.ValloxData data) {
+    void capturePreviousProfileIfIdleLocked(ValloxProtocol.@Nullable ValloxData data) {
         if (data != null && data.extraTimerMinutes() == 0 && !data.isBoostActive() && !data.isFireplaceActive()) {
             this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
             return;
@@ -352,7 +352,7 @@ final class ValloxGatewayService {
         recordEvent("RX", "READ_TABLES", summary, details.toString());
     }
 
-    void recordEvent(String kind, String command, String summary, String details) {
+    void recordEvent(String kind, String command, @Nullable String summary, @Nullable String details) {
         eventLog.record(kind, command, summary, details);
     }
 

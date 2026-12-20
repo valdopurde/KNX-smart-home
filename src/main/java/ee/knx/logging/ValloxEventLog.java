@@ -3,6 +3,7 @@ package ee.knx.logging;
 import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
 import ee.knx.util.RingLog;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
@@ -27,7 +28,7 @@ public final class ValloxEventLog {
 
     private final RingLog<ValloxEventRecord> ring = new RingLog<>(MAX_EVENTS);
 
-    public ValloxEventRecord record(String kind, String command, String summary, String details) {
+    public ValloxEventRecord record(String kind, String command, @Nullable String summary, @Nullable String details) {
         Instant now = Instant.now();
         ValloxEventRecord rec = new ValloxEventRecord(
                 RingLog.formatTime(now),
@@ -53,11 +54,11 @@ public final class ValloxEventLog {
         return ring.recentSince(sinceSeq);
     }
 
-    public List<Map<String, Object>> recentMaps() {
+    public List<Map<String, @Nullable Object>> recentMaps() {
         return ring.recentMaps(Json::toMap);
     }
 
-    public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
+    public List<Map<String, @Nullable Object>> recentMapsSince(long sinceSeq) {
         return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 }

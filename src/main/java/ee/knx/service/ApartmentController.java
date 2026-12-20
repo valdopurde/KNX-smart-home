@@ -45,6 +45,7 @@ import ee.knx.weather.DemoWeatherClient;
 import ee.knx.weather.OpenMeteoClient;
 import ee.knx.weather.WeatherClient;
 import ee.knx.web.SseHub;
+import org.jspecify.annotations.Nullable;
 
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -53,7 +54,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -82,50 +82,50 @@ public final class ApartmentController implements AutoCloseable {
     public static final class Builder {
         private final AppConfig config;
         private final SseHub sseHub;
-        private ValloxClient valloxClient;
-        private SmartPlugClient smartPlugClient;
-        private Co2SensorClient co2SensorClient;
-        private WeatherClient weatherClient;
+        private @Nullable ValloxClient valloxClient;
+        private @Nullable SmartPlugClient smartPlugClient;
+        private @Nullable Co2SensorClient co2SensorClient;
+        private @Nullable WeatherClient weatherClient;
         private Clock clock = Clock.systemUTC();
-        private Supplier<SystemMetricsReader.SystemMetrics> metricsReader;
-        private Supplier<String> serverEndpointReader;
+        private @Nullable Supplier<SystemMetricsReader.SystemMetrics> metricsReader;
+        private @Nullable Supplier<@Nullable String> serverEndpointReader;
 
         private Builder(AppConfig config, SseHub sseHub) {
-            this.config = Objects.requireNonNull(config, "config must not be null");
-            this.sseHub = Objects.requireNonNull(sseHub, "sseHub must not be null");
+            this.config = config;
+            this.sseHub = sseHub;
         }
 
-        public Builder valloxClient(ValloxClient valloxClient) {
+        public Builder valloxClient(@Nullable ValloxClient valloxClient) {
             this.valloxClient = valloxClient;
             return this;
         }
 
-        public Builder smartPlugClient(SmartPlugClient smartPlugClient) {
+        public Builder smartPlugClient(@Nullable SmartPlugClient smartPlugClient) {
             this.smartPlugClient = smartPlugClient;
             return this;
         }
 
-        public Builder co2SensorClient(Co2SensorClient co2SensorClient) {
+        public Builder co2SensorClient(@Nullable Co2SensorClient co2SensorClient) {
             this.co2SensorClient = co2SensorClient;
             return this;
         }
 
-        public Builder weatherClient(WeatherClient weatherClient) {
+        public Builder weatherClient(@Nullable WeatherClient weatherClient) {
             this.weatherClient = weatherClient;
             return this;
         }
 
         public Builder clock(Clock clock) {
-            this.clock = Objects.requireNonNull(clock, "clock must not be null");
+            this.clock = clock;
             return this;
         }
 
-        public Builder metricsReader(Supplier<SystemMetricsReader.SystemMetrics> metricsReader) {
+        public Builder metricsReader(@Nullable Supplier<SystemMetricsReader.SystemMetrics> metricsReader) {
             this.metricsReader = metricsReader;
             return this;
         }
 
-        public Builder serverEndpointReader(Supplier<String> serverEndpointReader) {
+        public Builder serverEndpointReader(@Nullable Supplier<@Nullable String> serverEndpointReader) {
             this.serverEndpointReader = serverEndpointReader;
             return this;
         }
@@ -137,7 +137,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private final AppConfig config;
     private final SseHub sseHub;
-    private final HttpClient sharedHttpClient;
+    private final @Nullable HttpClient sharedHttpClient;
     private final Map<String, GaValueState> states = new ConcurrentHashMap<>();
     private final Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
@@ -191,8 +191,8 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean vacationCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
-    private volatile KnxTunnelClient knxTunnel;
-    private volatile String uiHash;
+    private volatile @Nullable KnxTunnelClient knxTunnel;
+    private volatile @Nullable String uiHash;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this(builder(config, sseHub));
@@ -282,7 +282,7 @@ public final class ApartmentController implements AutoCloseable {
                 : (config.demoMode()
                         ? SystemMetricsReader.demo(b.clock)::read
                         : SystemMetricsReader.linux()::read);
-        Supplier<String> serverEndpointReader = b.serverEndpointReader != null
+        Supplier<@Nullable String> serverEndpointReader = b.serverEndpointReader != null
                 ? b.serverEndpointReader
                 : () -> LocalAddressResolver.resolve(config.knxHost(), config.knxPort());
         this.minuteSampler = new MinuteSampler(
@@ -311,7 +311,7 @@ public final class ApartmentController implements AutoCloseable {
     public VacationModeService vacationModeService() { return vacationModeService; }
     public HeatingFinetuneService heatingFinetuneService() { return heatingFinetuneService; }
 
-    public void setUiHash(String uiHash) {
+    public void setUiHash(@Nullable String uiHash) {
         this.uiHash = uiHash;
     }
 
@@ -550,7 +550,7 @@ public final class ApartmentController implements AutoCloseable {
         co2AutoControlService.onCo2Reading(reading);
     }
 
-    private Boolean currentCellBypass() {
+    private @Nullable Boolean currentCellBypass() {
         if (valloxService == null || !valloxService.client().isConnected()) {
             return null;
         }
@@ -558,7 +558,7 @@ public final class ApartmentController implements AutoCloseable {
         return vd != null ? vd.isBypass() : null;
     }
 
-    private Boolean currentValloxHeating() {
+    private @Nullable Boolean currentValloxHeating() {
         return valloxService != null ? valloxService.valloxHeatingForLog() : null;
     }
 
@@ -566,7 +566,7 @@ public final class ApartmentController implements AutoCloseable {
         return valloxService != null ? valloxService.valloxHeaterWattsForLog() : 0;
     }
 
-    private Integer currentFanPct() {
+    private @Nullable Integer currentFanPct() {
         if (valloxService == null || !valloxService.client().isConnected()) {
             return null;
         }

@@ -1,5 +1,7 @@
 package ee.knx.service;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -40,7 +42,7 @@ final class SideEffectExecutor implements AutoCloseable {
         return submit(name, task, pendingFlag);
     }
 
-    private boolean submit(String name, Runnable task, AtomicBoolean pendingFlag) {
+    private boolean submit(String name, Runnable task, @Nullable AtomicBoolean pendingFlag) {
         SideEffectTask wrapped = new SideEffectTask(name, task, pendingFlag);
         if (executor.isShutdown()) {
             wrapped.onDropped();
@@ -74,9 +76,9 @@ final class SideEffectExecutor implements AutoCloseable {
     static final class SideEffectTask implements Runnable {
         private final String name;
         private final Runnable delegate;
-        private final AtomicBoolean pendingFlag;
+        private final @Nullable AtomicBoolean pendingFlag;
 
-        SideEffectTask(String name, Runnable delegate, AtomicBoolean pendingFlag) {
+        SideEffectTask(String name, Runnable delegate, @Nullable AtomicBoolean pendingFlag) {
             this.name = name;
             this.delegate = delegate;
             this.pendingFlag = pendingFlag;
@@ -122,7 +124,7 @@ final class SideEffectExecutor implements AutoCloseable {
         LOG.log(Level.WARNING, "Dropped async side effect because queue is full");
     }
 
-    private static Runnable evictExpendableSideEffect(BlockingQueue<Runnable> queue) {
+    private static @Nullable Runnable evictExpendableSideEffect(BlockingQueue<Runnable> queue) {
         for (Runnable r : queue) {
             if (r instanceof SideEffectTask st && !st.hasPendingFlag() && queue.remove(r)) {
                 return r;

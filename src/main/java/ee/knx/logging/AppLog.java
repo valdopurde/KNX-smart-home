@@ -3,6 +3,7 @@ package ee.knx.logging;
 import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
 import ee.knx.util.RingLog;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
@@ -33,21 +34,22 @@ public final class AppLog {
     private final RingLog<AppLogRecord> ring = new RingLog<>(MAX_ENTRIES);
     private final SimpleFormatter messageFormatter = new SimpleFormatter();
     private final ThreadLocal<Boolean> dispatching = new ThreadLocal<>();
-    private volatile Consumer<AppLogRecord> listener;
+    private volatile @Nullable Consumer<AppLogRecord> listener;
 
     public static AppLog global() {
         return GLOBAL;
     }
 
-    public void setListener(Consumer<AppLogRecord> listener) {
+    public void setListener(@Nullable Consumer<AppLogRecord> listener) {
         this.listener = listener;
     }
 
-    public AppLogRecord record(String level, String loggerName, String message) {
+    public AppLogRecord record(@Nullable String level, @Nullable String loggerName, @Nullable String message) {
         return record(Instant.now(), level, loggerName, message);
     }
 
-    public AppLogRecord record(Instant when, String level, String loggerName, String message) {
+    public AppLogRecord record(
+            @Nullable Instant when, @Nullable String level, @Nullable String loggerName, @Nullable String message) {
         Instant ts = when != null ? when : Instant.now();
         AppLogRecord rec = new AppLogRecord(
                 RingLog.formatTime(ts),
@@ -83,18 +85,18 @@ public final class AppLog {
         return ring.recentSince(sinceSeq);
     }
 
-    public List<Map<String, Object>> recentMaps() {
+    public List<Map<String, @Nullable Object>> recentMaps() {
         return ring.recentMaps(Json::toMap);
     }
 
-    public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
+    public List<Map<String, @Nullable Object>> recentMapsSince(long sinceSeq) {
         return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 
     public Handler createHandler() {
         Handler handler = new Handler() {
             @Override
-            public void publish(LogRecord r) {
+            public void publish(@Nullable LogRecord r) {
                 if (r == null || !isLoggable(r)) {
                     return;
                 }
@@ -125,7 +127,7 @@ public final class AppLog {
         return handler;
     }
 
-    public static String shortName(String name) {
+    public static String shortName(@Nullable String name) {
         if (name == null || name.isBlank()) {
             return "app";
         }

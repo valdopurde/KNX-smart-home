@@ -1,5 +1,7 @@
 package ee.knx.service.finetune;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 
 /**
@@ -58,7 +60,7 @@ final class HeatingFinetuneModel {
 
     record Sample(Features features, double actualEndTempC) {}
 
-    record FittedModel(double[] weights, int trainedDays, Double maeC) {
+    record FittedModel(double[] weights, int trainedDays, @Nullable Double maeC) {
 
         static FittedModel priorOnly() {
             return new FittedModel(PRIOR_MEAN.clone(), 0, null);
@@ -150,7 +152,7 @@ final class HeatingFinetuneModel {
         return new FittedModel(w, n, mae);
     }
 
-    private static double[] solveLinearSystem(double[][] matrix, double[] rhs) {
+    private static double @Nullable [] solveLinearSystem(double[][] matrix, double[] rhs) {
         int n = rhs.length;
         double[][] m = new double[n][n + 1];
         for (int i = 0; i < n; i++) {

@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import ee.knx.json.Json;
 import ee.knx.service.ApartmentController;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -23,7 +24,7 @@ public final class WebServer implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(WebServer.class.getName());
 
-    private final HttpServer server;
+    private final @Nullable HttpServer server;
     private final ExecutorService executor;
     private final ApartmentController controller;
     private final SseHub sseHub;
@@ -40,7 +41,7 @@ public final class WebServer implements AutoCloseable {
         return new WebServer(controller, sseHub, null);
     }
 
-    private WebServer(ApartmentController controller, SseHub sseHub, HttpServer server) throws IOException {
+    private WebServer(ApartmentController controller, SseHub sseHub, @Nullable HttpServer server) throws IOException {
         this.controller = controller;
         this.sseHub = sseHub;
         this.staticAssets = new StaticAssetHandler();

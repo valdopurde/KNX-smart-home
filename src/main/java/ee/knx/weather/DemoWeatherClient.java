@@ -1,8 +1,9 @@
 package ee.knx.weather;
 
+import org.jspecify.annotations.Nullable;
+
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Objects;
 
 /**
  * Deterministic offline weather provider for {@code --demo} mode representing typical Tallinn conditions.
@@ -10,8 +11,7 @@ import java.util.Objects;
 public final class DemoWeatherClient implements WeatherClient {
 
     @Override
-    public WeatherBundle fetchDaytimeWeather(LocalDate today, ZoneId zoneId) {
-        Objects.requireNonNull(today, "today must not be null");
+    public WeatherBundle fetchDaytimeWeather(LocalDate today, @Nullable ZoneId zoneId) {
         return new WeatherBundle(summaryFor(today.minusDays(1)), summaryFor(today));
     }
 

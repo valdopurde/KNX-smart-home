@@ -1,6 +1,7 @@
 package ee.knx.shelly;
 
 import ee.knx.http.HttpClients;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 
@@ -9,12 +10,12 @@ import java.io.IOException;
  */
 public final class DemoSmartPlugClient implements SmartPlugClient {
 
-    private record State(boolean output, double activePowerWatts, IOException nextError) {}
+    private record State(boolean output, double activePowerWatts, @Nullable IOException nextError) {}
 
     private final String baseUrl;
     private volatile State state = new State(true, 150.0, null);
 
-    public DemoSmartPlugClient(String baseUrl) {
+    public DemoSmartPlugClient(@Nullable String baseUrl) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, ShellyPlugClient.DEFAULT_BASE_URL);
     }
 
@@ -36,7 +37,7 @@ public final class DemoSmartPlugClient implements SmartPlugClient {
         this.state = new State(output, Math.max(0.0, watts), null);
     }
 
-    public void setError(IOException error) {
+    public void setError(@Nullable IOException error) {
         State cur = this.state;
         this.state = new State(cur.output(), cur.activePowerWatts(), error);
     }

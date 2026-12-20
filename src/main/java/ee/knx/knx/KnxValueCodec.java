@@ -3,6 +3,7 @@ package ee.knx.knx;
 import ee.knx.json.Json;
 import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressSpec;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
 
@@ -13,7 +14,7 @@ public final class KnxValueCodec {
 
     private KnxValueCodec() {}
 
-    public static Object decodeForSpec(GroupAddressSpec spec, CemiFrame frame) {
+    public static @Nullable Object decodeForSpec(GroupAddressSpec spec, CemiFrame frame) {
         if (spec.dpt() == DptType.DPT_1) {
             if (frame.payload().length == 0) {
                 return DptCodec.decodeDpt1(frame.apciSmall());
@@ -44,7 +45,7 @@ public final class KnxValueCodec {
         return sb.toString();
     }
 
-    public static Object normalizeValue(DptType dpt, Object raw) {
+    public static @Nullable Object normalizeValue(DptType dpt, @Nullable Object raw) {
         if (raw == null) return null;
         try {
             return switch (dpt) {
@@ -62,7 +63,7 @@ public final class KnxValueCodec {
         }
     }
 
-    public static String formatValue(DptType dpt, Object value) {
+    public static String formatValue(DptType dpt, @Nullable Object value) {
         if (value == null) return "—";
         return switch (dpt) {
             case DPT_1 -> Boolean.TRUE.equals(value) ? "1 (ON / Home)" : "0 (OFF / Away)";

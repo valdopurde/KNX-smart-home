@@ -1,5 +1,7 @@
 package ee.knx.weather;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -33,7 +35,7 @@ public interface WeatherClient extends AutoCloseable {
      * yesterday's observed/actuals and today's forecast.
      */
     record WeatherBundle(
-            DayWeatherSummary yesterday,
+            @Nullable DayWeatherSummary yesterday,
             DayWeatherSummary today
     ) {}
 
@@ -41,7 +43,7 @@ public interface WeatherClient extends AutoCloseable {
      * Fetches daytime (05:30–23:00) weather summaries for {@code today.minusDays(1)} and {@code today}
      * at the configured Tallinn coordinates.
      */
-    WeatherBundle fetchDaytimeWeather(LocalDate today, ZoneId zoneId) throws IOException;
+    WeatherBundle fetchDaytimeWeather(LocalDate today, @Nullable ZoneId zoneId) throws IOException;
 
     @Override
     default void close() {}

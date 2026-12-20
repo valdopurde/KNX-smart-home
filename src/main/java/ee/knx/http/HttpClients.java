@@ -1,5 +1,7 @@
 package ee.knx.http;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.http.HttpClient;
@@ -51,7 +53,7 @@ public final class HttpClients {
                 .build();
     }
 
-    public static String normalizeBaseUrl(String baseUrl, String defaultUrl) {
+    public static String normalizeBaseUrl(@Nullable String baseUrl, @Nullable String defaultUrl) {
         String raw = (baseUrl == null || baseUrl.isBlank()) ? defaultUrl : baseUrl.trim();
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Base URL must not be blank");
@@ -75,7 +77,7 @@ public final class HttpClients {
      * Closes an {@link HttpClient} and shuts down its custom executor if present
      * (JDK {@code HttpClient.close()} only shuts down its default executor).
      */
-    public static void close(HttpClient client) {
+    public static void close(@Nullable HttpClient client) {
         if (client == null) {
             return;
         }
@@ -95,7 +97,7 @@ public final class HttpClients {
         private final String context;
         private final CompletableFuture<byte[]> future = new CompletableFuture<>();
         private final ByteArrayOutputStream baos = new ByteArrayOutputStream(1024);
-        private Flow.Subscription subscription;
+        private Flow.@Nullable Subscription subscription;
         private int total;
         private boolean failed;
 

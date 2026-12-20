@@ -2,11 +2,11 @@ package ee.knx.config;
 
 import ee.knx.co2.Scd30SensorClient;
 import ee.knx.http.HttpClients;
+import org.jspecify.annotations.Nullable;
 
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Objects;
 
 public record AppConfig(
         String knxHost,
@@ -33,7 +33,6 @@ public record AppConfig(
         knxHost = requireNonBlank(knxHost, "knxHost");
         validatePort(knxPort, "knxPort", false);
         baosBaseUrl = validateHttpUrl(baosBaseUrl, "baosBaseUrl");
-        Objects.requireNonNull(secretFile, "secretFile must not be null");
         stateFile = stateFile != null ? stateFile : defaultStateFile(secretFile);
         httpBind = requireNonBlank(httpBind, "httpBind");
         validatePort(httpPort, "httpPort", true);
@@ -261,7 +260,7 @@ public record AppConfig(
         return stateFile.resolveSibling(name + "." + customSuffix);
     }
 
-    private static Path resolveDefaultSecret(String envPath) {
+    private static Path resolveDefaultSecret(@Nullable String envPath) {
         if (envPath != null && !envPath.isBlank()) {
             return Path.of(envPath.trim());
         }
@@ -283,7 +282,7 @@ public record AppConfig(
         return Path.of(raw.trim());
     }
 
-    private static String readFlagValue(String[] args, int nextIdx, String flag, String inlineVal) {
+    private static String readFlagValue(String[] args, int nextIdx, String flag, @Nullable String inlineVal) {
         if (inlineVal != null) {
             return inlineVal;
         }

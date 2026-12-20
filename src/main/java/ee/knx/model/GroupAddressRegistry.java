@@ -1,5 +1,7 @@
 package ee.knx.model;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -20,10 +22,10 @@ public final class GroupAddressRegistry {
             String homeGa,
             String setpointGa,
             String airTempGa,
-            String floorTempGa,
+            @Nullable String floorTempGa,
             String heatingGa,
-            String setpointMirrorGa,
-            String statusGa,
+            @Nullable String setpointMirrorGa,
+            @Nullable String statusGa,
             String heatingSourcePa
     ) {
         public boolean hasFloorSensor() {
@@ -175,7 +177,7 @@ public final class GroupAddressRegistry {
         return rd;
     }
 
-    public static boolean isRoomTempSensorGa(String ga) {
+    public static boolean isRoomTempSensorGa(@Nullable String ga) {
         if (ga == null) return false;
         for (RoomDescriptor rd : ROOMS) {
             if (ga.equals(rd.airTempGa()) || (rd.floorTempGa() != null && ga.equals(rd.floorTempGa()))) {
@@ -185,7 +187,7 @@ public final class GroupAddressRegistry {
         return false;
     }
 
-    public static boolean isHeatingGa(String ga) {
+    public static boolean isHeatingGa(@Nullable String ga) {
         if (ga == null) return false;
         for (RoomDescriptor rd : ROOMS) {
             if (ga.equals(rd.heatingGa())) {
@@ -195,11 +197,11 @@ public final class GroupAddressRegistry {
         return false;
     }
 
-    public static GroupAddressSpec byGa(String ga) {
+    public static @Nullable GroupAddressSpec byGa(String ga) {
         return BY_GA.get(ga);
     }
 
-    public static GroupAddressSpec byBaosDp(int dpId) {
+    public static @Nullable GroupAddressSpec byBaosDp(int dpId) {
         return BY_BAOS_DP.get(dpId);
     }
 

@@ -9,6 +9,7 @@ import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.service.knx.KnxWriteRouter;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -42,7 +43,7 @@ public final class TimerService {
     private final ReentrantLock timerLock = new ReentrantLock();
     private final AtomicLong mutationVersion = new AtomicLong(0L);
 
-    private volatile BaosRestClient baosClient;
+    private volatile @Nullable BaosRestClient baosClient;
     private volatile List<BaosRestClient.BaosTimer> timers = List.of();
 
     public TimerService(
@@ -113,8 +114,8 @@ public final class TimerService {
             GroupAddress ga,
             int hour,
             int minute,
-            Integer excludeTimerId,
-            List<BaosRestClient.BaosTimer> existingTimers
+            @Nullable Integer excludeTimerId,
+            @Nullable List<BaosRestClient.BaosTimer> existingTimers
     ) {
         int base = baseSecondForGroupAddress(ga);
         List<Integer> occupied = new ArrayList<>();
@@ -168,8 +169,7 @@ public final class TimerService {
                 Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
                         v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                         v.hour(), v.minute(), second, LocalDateTime.now());
-                @SuppressWarnings("unchecked")
-                Map<String, Object> createdMap = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
+                Map<String, @Nullable Object> createdMap = new LinkedHashMap<>(firstTimerMap(payload));
                 createdMap.put("id", nextId);
                 List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers);
                 updated.add(BaosTimerCodec.parseTimer(createdMap));
@@ -212,12 +212,10 @@ public final class TimerService {
                 for (BaosRestClient.BaosTimer t : timers) {
                     if (t.id() == timerId) {
                         found = true;
-                        Map<String, Object> payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
+                        Map<String, @Nullable Object> payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
                                 timerId, t.enabled(), v.name(), v.effectiveDpId(), v.normalizedValue(),
                                 v.normalizedDays(), v.hour(), v.minute(), second, t.startDate());
-                        @SuppressWarnings("unchecked")
-                        Map<String, Object> updatedMap = (Map<String, Object>) Json.asList(payload.get("timers")).get(0);
-                        updated.add(BaosTimerCodec.parseTimer(updatedMap));
+                        updated.add(BaosTimerCodec.parseTimer(firstTimerMap(payload)));
                     } else {
                         updated.add(t);
                     }
@@ -341,13 +339,28 @@ public final class TimerService {
     }
 
     private List<BaosRestClient.BaosTimer> safeFetchTimers() {
+        BaosRestClient client = this.baosClient;
+        if (client == null) {
+            return this.timers;
+        }
         try {
-            List<BaosRestClient.BaosTimer> fresh = List.copyOf(baosClient.getTimers());
+            List<BaosRestClient.BaosTimer> fresh = List.copyOf(client.getTimers());
             this.timers = fresh;
             return fresh;
         } catch (IOException ex) {
             return this.timers;
         }
+    }
+
+    private static Map<String, @Nullable Object> firstTimerMap(Map<String, ? extends @Nullable Object> payload) {
+        List<@Nullable Object> timersList = Json.asList(payload.get("timers"));
+        Map<String, @Nullable Object> first = (timersList != null && !timersList.isEmpty())
+                ? Json.asObject(timersList.get(0))
+                : null;
+        if (first == null) {
+            throw new IllegalStateException("Timer payload missing first timer object");
+        }
+        return first;
     }
 
     private static boolean isSeparated(int candidate, List<Integer> occupied, int minGapSeconds) {
@@ -367,8 +380,7 @@ public final class TimerService {
         int second = spec != null ? baseSecondForGroupAddress(spec.parsedGa()) : 0;
         Map<String, Object> payload = BaosTimerCodec.buildWeeklyTimerPayload(
                 name, dpId, value, days, hour, minute, second, LocalDateTime.now());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) Json.asList(payload.get("timers")).get(0));
+        Map<String, @Nullable Object> m = new LinkedHashMap<>(firstTimerMap(payload));
         m.put("id", id);
         m.put("enabled", enabled);
         return BaosTimerCodec.parseTimer(m);

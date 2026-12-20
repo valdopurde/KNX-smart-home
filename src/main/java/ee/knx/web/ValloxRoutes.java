@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.vallox.ValloxService;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -60,7 +61,7 @@ final class ValloxRoutes {
                 return true;
             }
             case "/api/apartment/co2-auto" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean enabled = Json.asBoolean(body.get("enabled"));
                 if (enabled == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
@@ -70,7 +71,7 @@ final class ValloxRoutes {
                 return true;
             }
             case "/api/apartment/fireplace-auto" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean enabled = Json.asBoolean(body.get("enabled"));
                 if (enabled == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
@@ -98,13 +99,13 @@ final class ValloxRoutes {
             return true;
         }
         if ("/api/fireplace".equals(path) && "GET".equals(method)) {
-            Map<String, Object> resp = Json.toMap(valloxService.evaluateFireplace());
+            Map<String, @Nullable Object> resp = Json.toMap(valloxService.evaluateFireplace());
             resp.put("automaticEnabled", valloxService.isFireplaceAutoEnabled());
             HttpIO.sendOk(ex, 200, resp);
             return true;
         }
         if ("/api/fireplace".equals(path) && "POST".equals(method)) {
-            Map<String, Object> body = HttpIO.readJsonBody(ex);
+            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
             Boolean enabled = body.containsKey("enabled")
                     ? Json.asBoolean(body.get("enabled"))
                     : Json.asBoolean(body.get("on"));
@@ -123,7 +124,7 @@ final class ValloxRoutes {
     private static void sendFireplaceApiOutcome(
             HttpExchange ex, ValloxService.FireplaceApiOutcome outcome, boolean isOnCommand
     ) throws IOException {
-        Map<String, Object> resp = Json.toMap(outcome.status());
+        Map<String, @Nullable Object> resp = Json.toMap(outcome.status());
         if (isOnCommand && outcome.accepted()) {
             resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
         }
@@ -140,7 +141,7 @@ final class ValloxRoutes {
             return false;
         }
         if ("/api/vallox/target-temp".equals(path)) {
-            Map<String, Object> body = HttpIO.readJsonBody(ex);
+            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
             Double val = body.containsKey("value")
                     ? Json.asDouble(body.get("value"))
                     : Json.asDouble(body.get("targetTemp"));
@@ -157,7 +158,7 @@ final class ValloxRoutes {
             return true;
         }
         if ("/api/vallox/mode-settings".equals(path)) {
-            Map<String, Object> body = HttpIO.readJsonBody(ex);
+            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
             String mode = Json.asString(body.get("mode"));
             Integer fanSpeedPct = body.containsKey("fanSpeedPct") ? Json.asInt(body.get("fanSpeedPct")) : null;
             Integer extractFanPct = body.containsKey("extractFanPct") ? Json.asInt(body.get("extractFanPct")) : null;
@@ -165,7 +166,7 @@ final class ValloxRoutes {
             Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
             var updated = valloxService.updateModeSettings(
                     mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
-            Map<String, Object> resp = new LinkedHashMap<>();
+            Map<String, @Nullable Object> resp = new LinkedHashMap<>();
             resp.put("mode", mode);
             resp.put("homeSpeedPct", updated.homeSpeedPct());
             resp.put("homeTargetTempC", updated.homeTargetTempC());

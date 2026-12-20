@@ -6,6 +6,7 @@ import ee.knx.model.RoomId;
 import ee.knx.service.VacationModeService;
 import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.knx.KnxWriteRouter;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -55,7 +56,7 @@ final class KnxRoutes {
     private boolean handleApartmentKnxRoute(HttpExchange ex, String path) throws IOException {
         switch (path) {
             case "/api/apartment/ventilation" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean home = Json.asBoolean(body.get("home"));
                 if (home == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
@@ -66,7 +67,7 @@ final class KnxRoutes {
                 return true;
             }
             case "/api/apartment/comfort" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean on = Json.asBoolean(body.get("on"));
                 if (on == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'on'");
@@ -77,7 +78,7 @@ final class KnxRoutes {
                 return true;
             }
             case "/api/apartment/all-mode" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean home = Json.asBoolean(body.get("home"));
                 if (home == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'home'");
@@ -100,7 +101,7 @@ final class KnxRoutes {
                 return true;
             }
             case "/api/apartment/vacation-mode" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean enabled = Json.asBoolean(body.get("enabled"));
                 if (enabled == null) {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
@@ -112,7 +113,7 @@ final class KnxRoutes {
                 return true;
             }
             case "/api/apartment/heating-finetune" -> {
-                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
                 Boolean enabled = body.containsKey("enabled") ? Json.asBoolean(body.get("enabled")) : null;
                 Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
                 Boolean excludeCurrentDay = body.containsKey("excludeCurrentDay")
@@ -146,7 +147,7 @@ final class KnxRoutes {
             return;
         }
         String action = parts[1];
-        Map<String, Object> body = HttpIO.readJsonBody(ex);
+        Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
         switch (action) {
             case "setpoint" -> {
                 Double val = Json.asDouble(body.get("value"));
@@ -172,7 +173,7 @@ final class KnxRoutes {
 
     private boolean handleGaRoute(HttpExchange ex, String path) throws IOException {
         if ("/api/ga/read".equals(path)) {
-            Map<String, Object> body = HttpIO.readJsonBody(ex);
+            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
             String ga = Json.asString(body.get("ga"));
             if (ga == null || ga.isBlank()) {
                 refreshAll.run();
@@ -184,7 +185,7 @@ final class KnxRoutes {
             return true;
         }
         if ("/api/ga/write".equals(path)) {
-            Map<String, Object> body = HttpIO.readJsonBody(ex);
+            Map<String, @Nullable Object> body = HttpIO.readJsonBody(ex);
             String ga = Json.asString(body.get("ga"));
             Object val = body.get("value");
             if (ga == null || ga.isBlank() || val == null) {

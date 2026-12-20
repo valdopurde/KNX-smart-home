@@ -2,6 +2,7 @@ package ee.knx.weather;
 
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.URI;
@@ -17,7 +18,6 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -38,11 +38,11 @@ public final class OpenMeteoClient implements WeatherClient {
     private final boolean ownsHttpClient;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    public OpenMeteoClient(HttpClient sharedHttp) {
+    public OpenMeteoClient(@Nullable HttpClient sharedHttp) {
         this(DEFAULT_BASE_URL, TALLINN_LATITUDE, TALLINN_LONGITUDE, sharedHttp);
     }
 
-    public OpenMeteoClient(String baseUrl, double latitude, double longitude, HttpClient sharedHttp) {
+    public OpenMeteoClient(@Nullable String baseUrl, double latitude, double longitude, @Nullable HttpClient sharedHttp) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, DEFAULT_BASE_URL);
         this.latitude = latitude;
         this.longitude = longitude;
@@ -53,8 +53,7 @@ public final class OpenMeteoClient implements WeatherClient {
     }
 
     @Override
-    public WeatherBundle fetchDaytimeWeather(LocalDate today, ZoneId zoneId) throws IOException {
-        Objects.requireNonNull(today, "today must not be null");
+    public WeatherBundle fetchDaytimeWeather(LocalDate today, @Nullable ZoneId zoneId) throws IOException {
         if (closed.get()) {
             throw new IOException("Open-Meteo client is closed");
         }
@@ -71,7 +70,7 @@ public final class OpenMeteoClient implements WeatherClient {
             if (resp.statusCode() != 200) {
                 throw new IOException("Open-Meteo HTTP " + resp.statusCode() + " from " + uri);
             }
-            Map<String, Object> root = Json.parseObject(resp.body());
+            Map<String, @Nullable Object> root = Json.parseObject(resp.body());
             return parseBundle(root, today);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
@@ -92,15 +91,15 @@ public final class OpenMeteoClient implements WeatherClient {
         return URI.create(url);
     }
 
-    static WeatherBundle parseBundle(Map<String, Object> root, LocalDate today) throws IOException {
-        Map<String, Object> hourly = Json.asObject(root.get("hourly"));
+    static WeatherBundle parseBundle(Map<String, @Nullable Object> root, LocalDate today) throws IOException {
+        Map<String, @Nullable Object> hourly = Json.asObject(root.get("hourly"));
         if (hourly == null) {
             throw new IOException("Open-Meteo response missing 'hourly' object");
         }
-        List<Object> times = Json.asList(hourly.get("time"));
-        List<Object> temps = Json.asList(hourly.get("temperature_2m"));
-        List<Object> rhs = Json.asList(hourly.get("relative_humidity_2m"));
-        List<Object> gtis = Json.asList(hourly.get("global_tilted_irradiance"));
+        List<@Nullable Object> times = Json.asList(hourly.get("time"));
+        List<@Nullable Object> temps = Json.asList(hourly.get("temperature_2m"));
+        List<@Nullable Object> rhs = Json.asList(hourly.get("relative_humidity_2m"));
+        List<@Nullable Object> gtis = Json.asList(hourly.get("global_tilted_irradiance"));
         if (times == null || temps == null || rhs == null || gtis == null) {
             throw new IOException("Open-Meteo response missing required hourly arrays");
         }
@@ -212,7 +211,7 @@ public final class OpenMeteoClient implements WeatherClient {
             solarWeight += w;
         }
 
-        DayWeatherSummary buildOrNull() {
+        @Nullable DayWeatherSummary buildOrNull() {
             if (tempWeight < MIN_HOUR_WEIGHT || rhWeight < MIN_HOUR_WEIGHT || solarWeight < MIN_HOUR_WEIGHT) {
                 return null;
             }

@@ -1,5 +1,7 @@
 package ee.knx.co2;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 
 /**
@@ -7,7 +9,7 @@ import java.io.IOException;
  */
 public interface Co2SensorClient extends AutoCloseable {
 
-    record Co2Reading(double co2Ppm, Double tempC, Double rhPct) {
+    record Co2Reading(double co2Ppm, @Nullable Double tempC, @Nullable Double rhPct) {
         public Co2Reading {
             if (!Double.isFinite(co2Ppm)) {
                 throw new IllegalArgumentException("co2Ppm must be finite");

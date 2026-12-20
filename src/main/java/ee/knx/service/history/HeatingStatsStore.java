@@ -3,6 +3,7 @@ package ee.knx.service.history;
 import ee.knx.json.Json;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -21,7 +22,7 @@ import java.util.TreeMap;
  */
 public final class HeatingStatsStore implements FlushableStore {
 
-    private final Path file;
+    private final @Nullable Path file;
     private final boolean enabled;
     private final Object lock = new Object();
     private final NavigableMap<String, Integer> heatingMinutesByMonth = new TreeMap<>();
@@ -30,7 +31,7 @@ public final class HeatingStatsStore implements FlushableStore {
     private long revision = 0L;
     private volatile boolean hydrated = false;
 
-    public HeatingStatsStore(Path file, boolean enabled) {
+    public HeatingStatsStore(@Nullable Path file, boolean enabled) {
         this.file = file;
         this.enabled = enabled && file != null;
     }
@@ -43,9 +44,10 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return;
         }
-        if (result.status() == AtomicJsonFile.ReadStatus.OK) {
-            Map<String, Integer> loadedHeating = parseMonthlyIntMap(result.root().get("heatingMinutesByMonth"));
-            Map<String, Integer> loadedVallox = parseMonthlyIntMap(result.root().get("valloxHeatingWattMinutesByMonth"));
+        Map<String, @Nullable Object> root = result.root();
+        if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+            Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
+            Map<String, Integer> loadedVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (lock) {
                 heatingMinutesByMonth.clear();
                 heatingMinutesByMonth.putAll(loadedHeating);
@@ -92,8 +94,8 @@ public final class HeatingStatsStore implements FlushableStore {
     }
 
     @Override
-    public PreparedWrite prepareWrite() {
-        if (!enabled || !ensureHydratedForWrite()) {
+    public @Nullable PreparedWrite prepareWrite() {
+        if (!enabled || file == null || !ensureHydratedForWrite()) {
             return null;
         }
         Map<String, Integer> heatingSnap;
@@ -137,9 +139,10 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        if (result.status() == AtomicJsonFile.ReadStatus.OK) {
-            Map<String, Integer> diskHeating = parseMonthlyIntMap(result.root().get("heatingMinutesByMonth"));
-            Map<String, Integer> diskVallox = parseMonthlyIntMap(result.root().get("valloxHeatingWattMinutesByMonth"));
+        Map<String, @Nullable Object> root = result.root();
+        if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+            Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
+            Map<String, Integer> diskVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (lock) {
                 mergeInto(heatingMinutesByMonth, diskHeating);
                 mergeInto(valloxHeatingWattMinutesByMonth, diskVallox);
@@ -198,13 +201,13 @@ public final class HeatingStatsStore implements FlushableStore {
         }
     }
 
-    public static Map<String, Integer> parseMonthlyIntMap(Object raw) {
-        Map<String, Object> obj = Json.asObject(raw);
+    public static Map<String, Integer> parseMonthlyIntMap(@Nullable Object raw) {
+        Map<String, @Nullable Object> obj = Json.asObject(raw);
         if (obj == null || obj.isEmpty()) {
             return Map.of();
         }
         Map<String, Integer> out = new TreeMap<>();
-        for (Map.Entry<String, Object> e : obj.entrySet()) {
+        for (Map.Entry<String, @Nullable Object> e : obj.entrySet()) {
             String key = e.getKey();
             if (key == null) continue;
             try {

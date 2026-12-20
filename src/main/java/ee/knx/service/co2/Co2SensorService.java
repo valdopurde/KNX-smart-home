@@ -2,6 +2,7 @@ package ee.knx.service.co2;
 
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.logging.Co2EventLog;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -22,30 +23,30 @@ public final class Co2SensorService implements AutoCloseable {
 
     private final Co2SensorClient client;
     private final Co2EventLog eventLog;
-    private final BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading;
-    private final Runnable onStateChanged;
+    private final @Nullable BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading;
+    private final @Nullable Runnable onStateChanged;
     private final ReentrantLock pollLock = new ReentrantLock();
 
-    private volatile Co2SensorClient.Co2Reading latestReading;
-    private volatile Instant lastReadingAt;
-    private volatile Boolean connected;
-    private volatile String lastError;
+    private volatile Co2SensorClient.@Nullable Co2Reading latestReading;
+    private volatile @Nullable Instant lastReadingAt;
+    private volatile @Nullable Boolean connected;
+    private volatile @Nullable String lastError;
 
     public Co2SensorService(
             Co2SensorClient client,
-            BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
-            Runnable onStateChanged
+            @Nullable BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
+            @Nullable Runnable onStateChanged
     ) {
         this(client, new Co2EventLog(), onReading, onStateChanged);
     }
 
     public Co2SensorService(
             Co2SensorClient client,
-            Co2EventLog eventLog,
-            BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
-            Runnable onStateChanged
+            @Nullable Co2EventLog eventLog,
+            @Nullable BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
+            @Nullable Runnable onStateChanged
     ) {
-        this.client = Objects.requireNonNull(client, "client must not be null");
+        this.client = client;
         this.eventLog = eventLog != null ? eventLog : new Co2EventLog();
         this.onReading = onReading;
         this.onStateChanged = onStateChanged;
@@ -59,11 +60,11 @@ public final class Co2SensorService implements AutoCloseable {
         return eventLog;
     }
 
-    public Co2SensorClient.Co2Reading latestReading() {
+    public Co2SensorClient.@Nullable Co2Reading latestReading() {
         return latestReading;
     }
 
-    public Instant lastReadingAt() {
+    public @Nullable Instant lastReadingAt() {
         return lastReadingAt;
     }
 
@@ -71,12 +72,13 @@ public final class Co2SensorService implements AutoCloseable {
         return Boolean.TRUE.equals(connected);
     }
 
-    public String lastError() {
+    public @Nullable String lastError() {
         return lastError;
     }
 
-    public static Map<String, Object> toConnectionSnapshot(Co2SensorService service, int defaultI2cBus) {
-        Map<String, Object> co2 = new LinkedHashMap<>();
+    public static Map<String, @Nullable Object> toConnectionSnapshot(
+            @Nullable Co2SensorService service, int defaultI2cBus) {
+        Map<String, @Nullable Object> co2 = new LinkedHashMap<>();
         if (service != null) {
             Co2SensorClient.Co2Reading reading = service.latestReading();
             Instant lastReadingAt = service.lastReadingAt();

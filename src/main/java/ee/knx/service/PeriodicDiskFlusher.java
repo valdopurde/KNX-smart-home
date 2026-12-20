@@ -2,13 +2,13 @@ package ee.knx.service;
 
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
@@ -29,7 +29,7 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
 
     private record Entry(String name, FlushableStore store) {}
 
-    private final SideEffectExecutor sideEffects;
+    private final @Nullable SideEffectExecutor sideEffects;
     private final ReentrantLock ioLock = new ReentrantLock();
     private final List<Entry> stores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean flushPending = new AtomicBoolean(false);
@@ -43,7 +43,7 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     }
 
     PeriodicDiskFlusher(SideEffectExecutor sideEffects) {
-        this.sideEffects = Objects.requireNonNull(sideEffects, "sideEffects must not be null");
+        this.sideEffects = sideEffects;
     }
 
     public static long alignToFlushBucket(long epochSeconds) {
@@ -51,8 +51,6 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
     }
 
     public void register(String name, FlushableStore store) {
-        Objects.requireNonNull(name, "name must not be null");
-        Objects.requireNonNull(store, "store must not be null");
         stores.add(new Entry(name, store));
     }
 

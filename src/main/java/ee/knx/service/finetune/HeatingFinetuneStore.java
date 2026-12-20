@@ -4,6 +4,7 @@ import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -38,39 +39,39 @@ public final class HeatingFinetuneStore implements FlushableStore {
             int elutubaEndMin,
             double elutubaArea,
             double otherArea,
-            Double valloxOutTempC,
-            Double openMeteoOutTempC,
+            @Nullable Double valloxOutTempC,
+            @Nullable Double openMeteoOutTempC,
             double usedOutTempC,
             double valloxOffsetC,
             double outRhPct,
             double inRh530Pct,
             double solarSouthKwh,
-            Integer predictedEndMin,
-            Double predictedEndTempC,
+            @Nullable Integer predictedEndMin,
+            @Nullable Double predictedEndTempC,
             boolean excluded
     ) {}
 
     @JsonObject(omitNulls = true)
     public record ActiveDayState(
             String date,
-            Double tStartElutuba,
-            Double tStartVannituba,
-            Double tStartMagamistuba,
-            Double inRh530Pct,
+            @Nullable Double tStartElutuba,
+            @Nullable Double tStartVannituba,
+            @Nullable Double tStartMagamistuba,
+            @Nullable Double inRh530Pct,
             double valloxOutTempSum,
             int valloxOutTempCount,
-            Double forecastOutTempC,
-            Double forecastOutRhPct,
-            Double forecastSolarSouthKwh,
-            Double tEndElutuba2300,
-            Integer elutubaEndMin,
-            Double elutubaArea,
-            Double otherArea,
-            Integer predictedEndMin,
-            Double predictedEndTempC,
-            Integer currentScheduledEndMin
+            @Nullable Double forecastOutTempC,
+            @Nullable Double forecastOutRhPct,
+            @Nullable Double forecastSolarSouthKwh,
+            @Nullable Double tEndElutuba2300,
+            @Nullable Integer elutubaEndMin,
+            @Nullable Double elutubaArea,
+            @Nullable Double otherArea,
+            @Nullable Integer predictedEndMin,
+            @Nullable Double predictedEndTempC,
+            @Nullable Integer currentScheduledEndMin
     ) {
-        public Double valloxOutTempAvg() {
+        public @Nullable Double valloxOutTempAvg() {
             return valloxOutTempCount > 0 ? valloxOutTempSum / valloxOutTempCount : null;
         }
     }
@@ -91,11 +92,11 @@ public final class HeatingFinetuneStore implements FlushableStore {
             double startInRhPct,
             double forecastSolarSouthKwh,
             double targetTempC,
-            String computedAt
+            @Nullable String computedAt
     ) {}
 
-    private final Path stateFile;
-    private final Path historyFile;
+    private final @Nullable Path stateFile;
+    private final @Nullable Path historyFile;
     private final boolean enabled;
     private final Object lock = new Object();
 
@@ -104,17 +105,17 @@ public final class HeatingFinetuneStore implements FlushableStore {
     private double valloxOffsetC = 0.0;
     private int valloxOffsetSamples = 0;
     private boolean excludeCurrentDay = false;
-    private String lastCycleDate = null;
-    private String lastEveningDate = null;
-    private ActiveDayState activeDay = null;
-    private PredictionState prediction = null;
+    private @Nullable String lastCycleDate = null;
+    private @Nullable String lastEveningDate = null;
+    private @Nullable ActiveDayState activeDay = null;
+    private @Nullable PredictionState prediction = null;
 
     private boolean stateDirty = false;
     private long revision = 0L;
     private long persistedHistoryRev = 0L;
     private volatile boolean hydrated = false;
 
-    public HeatingFinetuneStore(Path stateFile, Path historyFile, boolean enabled) {
+    public HeatingFinetuneStore(@Nullable Path stateFile, @Nullable Path historyFile, boolean enabled) {
         this.stateFile = stateFile;
         this.historyFile = historyFile;
         this.enabled = enabled && stateFile != null && historyFile != null;
@@ -132,7 +133,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
         List<DailyRecord> loadedHistory = new ArrayList<>();
         if (histRes.status() == AtomicJsonFile.ReadStatus.OK) {
-            for (Map<String, Object> obj : histRes.objects()) {
+            for (Map<String, @Nullable Object> obj : histRes.objects()) {
                 DailyRecord rec = parseDailyRecord(obj);
                 if (rec != null) {
                     loadedHistory.add(rec);
@@ -144,8 +145,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
             history.clear();
             history.addAll(loadedHistory);
             pendingHistoryAppends.clear();
-            if (stateRes.status() == AtomicJsonFile.ReadStatus.OK && stateRes.root() != null) {
-                Map<String, Object> root = stateRes.root();
+            Map<String, @Nullable Object> root = stateRes.root();
+            if (stateRes.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
                 Double off = Json.asDouble(root.get("valloxOffsetC"));
                 this.valloxOffsetC = (off != null && Double.isFinite(off)) ? off : 0.0;
                 Integer offN = Json.asInt(root.get("valloxOffsetSamples"));
@@ -186,25 +187,25 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
-    String lastCycleDate() {
+    @Nullable String lastCycleDate() {
         synchronized (lock) {
             return lastCycleDate;
         }
     }
 
-    String lastEveningDate() {
+    @Nullable String lastEveningDate() {
         synchronized (lock) {
             return lastEveningDate;
         }
     }
 
-    ActiveDayState activeDay() {
+    @Nullable ActiveDayState activeDay() {
         synchronized (lock) {
             return activeDay;
         }
     }
 
-    PredictionState prediction() {
+    @Nullable PredictionState prediction() {
         synchronized (lock) {
             return prediction;
         }
@@ -281,12 +282,12 @@ public final class HeatingFinetuneStore implements FlushableStore {
     }
 
     void commitDailyCycle(
-            DailyRecord finalizedYesterday,
-            Double nextValloxOffsetC,
-            Integer nextValloxOffsetSamples,
-            String todayDate,
-            ActiveDayState nextActiveDay,
-            PredictionState nextPrediction
+            @Nullable DailyRecord finalizedYesterday,
+            @Nullable Double nextValloxOffsetC,
+            @Nullable Integer nextValloxOffsetSamples,
+            @Nullable String todayDate,
+            @Nullable ActiveDayState nextActiveDay,
+            @Nullable PredictionState nextPrediction
     ) {
         synchronized (lock) {
             if (finalizedYesterday != null) {
@@ -307,7 +308,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
-    void updatePredictionOnly(ActiveDayState updatedActiveDay, PredictionState updatedPrediction) {
+    void updatePredictionOnly(@Nullable ActiveDayState updatedActiveDay, @Nullable PredictionState updatedPrediction) {
         synchronized (lock) {
             if (updatedActiveDay != null) {
                 this.activeDay = updatedActiveDay;
@@ -345,8 +346,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
     }
 
     @Override
-    public PreparedWrite prepareWrite() {
-        if (!enabled) {
+    public @Nullable PreparedWrite prepareWrite() {
+        if (!enabled || stateFile == null || historyFile == null) {
             return null;
         }
         if (!hydrated) {
@@ -413,7 +414,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
-    private static String cleanOptionalDate(String raw) {
+    private static @Nullable String cleanOptionalDate(@Nullable String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -424,7 +425,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
-    private static DailyRecord parseDailyRecord(Map<String, Object> obj) {
+    private static @Nullable DailyRecord parseDailyRecord(@Nullable Map<String, @Nullable Object> obj) {
         if (obj == null) {
             return null;
         }
@@ -456,7 +457,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 outRh, inRh, solar, predMin, predTemp, excluded);
     }
 
-    private static ActiveDayState parseActiveDay(Map<String, Object> obj) {
+    private static @Nullable ActiveDayState parseActiveDay(@Nullable Map<String, @Nullable Object> obj) {
         if (obj == null || obj.isEmpty()) {
             return null;
         }
@@ -487,7 +488,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         );
     }
 
-    private static PredictionState parsePrediction(Map<String, Object> obj) {
+    private static @Nullable PredictionState parsePrediction(@Nullable Map<String, @Nullable Object> obj) {
         if (obj == null || obj.isEmpty()) {
             return null;
         }

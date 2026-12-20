@@ -5,12 +5,12 @@ import ee.knx.json.JsonObject;
 import ee.knx.service.SettingsStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -70,10 +70,10 @@ public final class Co2AutoControlService {
     public record AutoStatus(
             boolean enabled,
             boolean paused,
-            PauseReason pauseReason,
+            @Nullable PauseReason pauseReason,
             int manualPauseRemainingMinutes,
-            String manualPauseUntil,
-            String pillLabel
+            @Nullable String manualPauseUntil,
+            @Nullable String pillLabel
     ) {}
 
     private final SettingsStore settingsStore;
@@ -83,13 +83,13 @@ public final class Co2AutoControlService {
     private final ReentrantLock stateLock = new ReentrantLock();
 
     private volatile boolean enabled = false;
-    private volatile Instant manualPauseUntil = null;
+    private volatile @Nullable Instant manualPauseUntil = null;
     private boolean manualPauseLogPending = false;
 
     public Co2AutoControlService(
             SettingsStore settingsStore,
             ValloxService valloxService,
-            Runnable onStateChanged
+            @Nullable Runnable onStateChanged
     ) {
         this(settingsStore, valloxService, onStateChanged, Clock.systemUTC());
     }
@@ -97,13 +97,13 @@ public final class Co2AutoControlService {
     public Co2AutoControlService(
             SettingsStore settingsStore,
             ValloxService valloxService,
-            Runnable onStateChanged,
+            @Nullable Runnable onStateChanged,
             Clock clock
     ) {
-        this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore must not be null");
-        this.valloxService = Objects.requireNonNull(valloxService, "valloxService must not be null");
+        this.settingsStore = settingsStore;
+        this.valloxService = valloxService;
         this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.clock = clock;
     }
 
     public void loadFromStore() {
@@ -149,7 +149,7 @@ public final class Co2AutoControlService {
      * Pauses automatic control for {@link #MANUAL_OVERRIDE_PAUSE_MINUTES} minutes after a
      * manual mode change while Auto mode is enabled.
      */
-    public boolean pauseForManualOverride(String reason) {
+    public boolean pauseForManualOverride(@Nullable String reason) {
         Instant until;
         stateLock.lock();
         try {
@@ -214,11 +214,14 @@ public final class Co2AutoControlService {
         ValloxProtocol.ValloxData data = valloxConnected ? valloxService.latestData() : null;
         boolean fireplaceActive = data != null && data.isFireplaceActive();
         boolean coolingActive = data != null && data.extraTimerMinutes() > 0;
-        boolean manualActive = pauseUntil != null && now.isBefore(pauseUntil);
+        boolean manualActive = false;
         int manualRemainingMin = 0;
-        if (manualActive) {
+        String manualPauseUntilStr = null;
+        if (pauseUntil != null && now.isBefore(pauseUntil)) {
+            manualActive = true;
             long remSec = Duration.between(now, pauseUntil).getSeconds();
             manualRemainingMin = (int) Math.max(1L, (remSec + 59L) / 60L);
+            manualPauseUntilStr = pauseUntil.toString();
         }
 
         PauseReason pauseReason = null;
@@ -237,8 +240,8 @@ public final class Co2AutoControlService {
                 true,
                 paused,
                 pauseReason,
-                manualActive ? manualRemainingMin : 0,
-                manualActive ? pauseUntil.toString() : null,
+                manualRemainingMin,
+                manualPauseUntilStr,
                 pillLabel
         );
     }
@@ -248,7 +251,7 @@ public final class Co2AutoControlService {
      *
      * @return {@code true} if Vallox mode/timer or Auto pause state changed
      */
-    public boolean onCo2Reading(Co2SensorClient.Co2Reading reading) {
+    public boolean onCo2Reading(Co2SensorClient.@Nullable Co2Reading reading) {
         if (reading == null) {
             return false;
         }

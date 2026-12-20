@@ -8,6 +8,7 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -77,41 +78,48 @@ public final class RoomTemperatureLogService implements FlushableStore {
     @JsonObject(omitNulls = true)
     public record TempSample(
             @JsonProperty("ts") long bucketEpochSec,
-            Double vannituba,
-            Double elutuba,
-            Double magamistuba,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct,
-            Integer co2Ppm
+            @Nullable Double vannituba,
+            @Nullable Double elutuba,
+            @Nullable Double magamistuba,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating,
+            @Nullable Integer fanPct,
+            @Nullable Integer co2Ppm
     ) {
-        public TempSample(long bucketEpochSec, Double vannituba, Double elutuba, Double magamistuba) {
+        public TempSample(
+                long bucketEpochSec, @Nullable Double vannituba, @Nullable Double elutuba, @Nullable Double magamistuba) {
             this(bucketEpochSec, vannituba, elutuba, magamistuba, null, null, null, null);
         }
 
-        public TempSample(long bucketEpochSec, Double vannituba, Double elutuba, Double magamistuba, Boolean cellBypass) {
+        public TempSample(
+                long bucketEpochSec,
+                @Nullable Double vannituba,
+                @Nullable Double elutuba,
+                @Nullable Double magamistuba,
+                @Nullable Boolean cellBypass
+        ) {
             this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, null, null, null);
         }
 
         public TempSample(
                 long bucketEpochSec,
-                Double vannituba,
-                Double elutuba,
-                Double magamistuba,
-                Boolean cellBypass,
-                Boolean valloxHeating
+                @Nullable Double vannituba,
+                @Nullable Double elutuba,
+                @Nullable Double magamistuba,
+                @Nullable Boolean cellBypass,
+                @Nullable Boolean valloxHeating
         ) {
             this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null);
         }
 
         public TempSample(
                 long bucketEpochSec,
-                Double vannituba,
-                Double elutuba,
-                Double magamistuba,
-                Boolean cellBypass,
-                Boolean valloxHeating,
-                Integer fanPct
+                @Nullable Double vannituba,
+                @Nullable Double elutuba,
+                @Nullable Double magamistuba,
+                @Nullable Boolean cellBypass,
+                @Nullable Boolean valloxHeating,
+                @Nullable Integer fanPct
         ) {
             this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null);
         }
@@ -130,9 +138,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    private final Path dailyDir;
-    private final String dailyPrefix;
-    private final Pattern dailyFilePattern;
+    private final @Nullable Path dailyDir;
+    private final @Nullable String dailyPrefix;
+    private final @Nullable Pattern dailyFilePattern;
     private final boolean diskEnabled;
     private final Object dataLock = new Object();
     private final NavigableMap<Long, StoredSample> samples = new TreeMap<>();
@@ -148,16 +156,17 @@ public final class RoomTemperatureLogService implements FlushableStore {
     private long latestObservedRetentionDay = Long.MIN_VALUE;
     private long lastCleanupRetentionDay = Long.MIN_VALUE;
     private long pendingCleanupDay = Long.MIN_VALUE;
-    private List<TempSample> cachedRecentSamples = null;
+    private @Nullable List<TempSample> cachedRecentSamples = null;
 
-    public RoomTemperatureLogService(Path baseFile, boolean diskEnabled) {
+    public RoomTemperatureLogService(@Nullable Path baseFile, boolean diskEnabled) {
         this.diskEnabled = diskEnabled && baseFile != null;
         if (baseFile != null) {
             Path abs = baseFile.toAbsolutePath().normalize();
             this.dailyDir = abs.getParent();
-            this.dailyPrefix = dailyFilePrefix(baseFile);
+            String prefix = dailyFilePrefix(baseFile);
+            this.dailyPrefix = prefix;
             this.dailyFilePattern = Pattern.compile(
-                    "^" + Pattern.quote(dailyPrefix) + "(\\d{4}-\\d{2}-\\d{2})\\.jsonl$");
+                    "^" + Pattern.quote(prefix) + "(\\d{4}-\\d{2}-\\d{2})\\.jsonl$");
         } else {
             this.dailyDir = null;
             this.dailyPrefix = null;
@@ -165,7 +174,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    public static String dailyFilePrefix(Path baseFile) {
+    public static String dailyFilePrefix(@Nullable Path baseFile) {
         if (baseFile == null || baseFile.getFileName() == null) {
             return "knx-temp-log-";
         }
@@ -184,8 +193,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     public static Path dailyFileFor(Path baseFile, LocalDate utcDate) {
-        Objects.requireNonNull(baseFile, "baseFile must not be null");
-        Objects.requireNonNull(utcDate, "utcDate must not be null");
         return baseFile.toAbsolutePath().normalize()
                 .resolveSibling(dailyFilePrefix(baseFile) + utcDate + DAILY_FILE_SUFFIX);
     }
@@ -206,7 +213,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
      * Compute Bathroom's logged temperature: the higher of airTemp and floorTemp
      * (or whichever sensor is available if only one has reported).
      */
-    public static Double higherBathroomTemp(Double airTemp, Double floorTemp) {
+    public static @Nullable Double higherBathroomTemp(@Nullable Double airTemp, @Nullable Double floorTemp) {
         if (airTemp != null && floorTemp != null) {
             return round1(Math.max(airTemp, floorTemp));
         }
@@ -326,7 +333,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         if (result.missingTrailingNewline()) {
             tornFiles.add(path.toAbsolutePath().normalize());
         }
-        for (Map<String, Object> m : result.objects()) {
+        for (Map<String, @Nullable Object> m : result.objects()) {
             try {
                 TempSample sample = parseSampleObject(m, cutoff, maxAllowed);
                 if (sample != null) {
@@ -339,7 +346,8 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return true;
     }
 
-    private TempSample parseSampleObject(Map<String, Object> m, long cutoff, long maxAllowed) {
+    private @Nullable TempSample parseSampleObject(
+            @Nullable Map<String, @Nullable Object> m, long cutoff, long maxAllowed) {
         if (m == null) {
             return null;
         }
@@ -382,7 +390,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return new DailyFileListing(true, entries);
     }
 
-    private LocalDate matchDailyFileDate(Path path) {
+    private @Nullable LocalDate matchDailyFileDate(@Nullable Path path) {
         if (path == null || dailyFilePattern == null) {
             return null;
         }
@@ -402,6 +410,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     private Path dailyFile(LocalDate utcDate) {
+        if (dailyDir == null || dailyPrefix == null) {
+            throw new IllegalStateException("Daily file directory not configured");
+        }
         return dailyDir.resolve(dailyPrefix + utcDate + DAILY_FILE_SUFFIX).normalize();
     }
 
@@ -415,9 +426,9 @@ public final class RoomTemperatureLogService implements FlushableStore {
 
     public RecordResult recordFromStates(
             Map<String, GaValueState> states,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating,
+            @Nullable Integer fanPct,
             Instant now
     ) {
         return recordFromStates(states, cellBypass, valloxHeating, fanPct, null, now);
@@ -425,10 +436,10 @@ public final class RoomTemperatureLogService implements FlushableStore {
 
     public RecordResult recordFromStates(
             Map<String, GaValueState> states,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct,
-            Integer co2Ppm,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating,
+            @Nullable Integer fanPct,
+            @Nullable Integer co2Ppm,
             Instant now
     ) {
         GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
@@ -443,65 +454,70 @@ public final class RoomTemperatureLogService implements FlushableStore {
                 now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm);
     }
 
-    public RecordResult recordCo2(Instant now, Integer co2Ppm) {
+    public RecordResult recordCo2(Instant now, @Nullable Integer co2Ppm) {
         return recordSampleInternal(now, null, null, null, null, null, null, co2Ppm);
     }
 
-    public boolean recordSample(Instant now, Double vannituba, Double elutuba, Double magamistuba) {
+    public boolean recordSample(
+            Instant now, @Nullable Double vannituba, @Nullable Double elutuba, @Nullable Double magamistuba) {
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, null, null, null).changed();
     }
 
     public boolean recordSample(
-            Instant now, Double vannituba, Double elutuba, Double magamistuba, Boolean cellBypass
+            Instant now,
+            @Nullable Double vannituba,
+            @Nullable Double elutuba,
+            @Nullable Double magamistuba,
+            @Nullable Boolean cellBypass
     ) {
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, null, null, null).changed();
     }
 
     public boolean recordSample(
             Instant now,
-            Double vannituba,
-            Double elutuba,
-            Double magamistuba,
-            Boolean cellBypass,
-            Boolean valloxHeating
+            @Nullable Double vannituba,
+            @Nullable Double elutuba,
+            @Nullable Double magamistuba,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating
     ) {
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null).changed();
     }
 
     public boolean recordSample(
             Instant now,
-            Double vannituba,
-            Double elutuba,
-            Double magamistuba,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct
+            @Nullable Double vannituba,
+            @Nullable Double elutuba,
+            @Nullable Double magamistuba,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating,
+            @Nullable Integer fanPct
     ) {
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null).changed();
     }
 
     public boolean recordSample(
             Instant now,
-            Double vannituba,
-            Double elutuba,
-            Double magamistuba,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct,
-            Integer co2Ppm
+            @Nullable Double vannituba,
+            @Nullable Double elutuba,
+            @Nullable Double magamistuba,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating,
+            @Nullable Integer fanPct,
+            @Nullable Integer co2Ppm
     ) {
         return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm).changed();
     }
 
     RecordResult recordSampleInternal(
             Instant now,
-            Double vannituba,
-            Double elutuba,
-            Double magamistuba,
-            Boolean cellBypass,
-            Boolean valloxHeating,
-            Integer fanPct,
-            Integer co2Ppm
+            @Nullable Double vannituba,
+            @Nullable Double elutuba,
+            @Nullable Double magamistuba,
+            @Nullable Boolean cellBypass,
+            @Nullable Boolean valloxHeating,
+            @Nullable Integer fanPct,
+            @Nullable Integer co2Ppm
     ) {
         long bucket = alignToBucket(now.getEpochSecond());
         TempSample incoming = new TempSample(
@@ -564,12 +580,12 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     @Override
-    public PreparedWrite prepareWrite() {
+    public @Nullable PreparedWrite prepareWrite() {
         return prepareWrite(Long.MIN_VALUE, false);
     }
 
     @Override
-    public PreparedWrite prepareWrite(long boundaryEpochSec, boolean periodicBoundary) {
+    public @Nullable PreparedWrite prepareWrite(long boundaryEpochSec, boolean periodicBoundary) {
         if (!diskEnabled) {
             return null;
         }
@@ -811,13 +827,13 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    public List<Map<String, Object>> recentMaps() {
+    public List<Map<String, @Nullable Object>> recentMaps() {
         return recentMaps(Instant.now());
     }
 
-    public List<Map<String, Object>> recentMaps(Instant now) {
+    public List<Map<String, @Nullable Object>> recentMaps(Instant now) {
         List<TempSample> list = recentSamples(now);
-        List<Map<String, Object>> out = new ArrayList<>(list.size());
+        List<Map<String, @Nullable Object>> out = new ArrayList<>(list.size());
         for (TempSample sample : list) {
             out.add(java.util.Collections.unmodifiableMap(Json.toMap(sample)));
         }
@@ -828,7 +844,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
      * Returns only the bucket(s) added or modified since {@code sinceRevision}, or a full snapshot
      * if the buffer was reloaded/replaced since {@code sinceRevision}. Returns {@code null} when unchanged.
      */
-    public Delta deltaSince(long sinceRevision) {
+    public @Nullable Delta deltaSince(long sinceRevision) {
         synchronized (dataLock) {
             if (revision == sinceRevision) {
                 return null;
@@ -870,7 +886,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    private static TempSample mergeBucket(TempSample existing, TempSample incoming) {
+    private static TempSample mergeBucket(@Nullable TempSample existing, TempSample incoming) {
         if (existing == null) {
             return incoming;
         }
@@ -888,7 +904,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return new TempSample(incoming.bucketEpochSec(), van, elu, mag, bypass, heating, fanPct, co2Ppm);
     }
 
-    private static Boolean mergeStickyBoolean(Boolean existing, Boolean incoming) {
+    private static @Nullable Boolean mergeStickyBoolean(@Nullable Boolean existing, @Nullable Boolean incoming) {
         if (Boolean.TRUE.equals(existing) || Boolean.TRUE.equals(incoming)) {
             return Boolean.TRUE;
         }
@@ -908,7 +924,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return alignToBucket(now.getEpochSecond()) - RETENTION_SECONDS + BUCKET_SECONDS;
     }
 
-    private static Boolean parseOptionalBoolean(Object raw) {
+    private static @Nullable Boolean parseOptionalBoolean(@Nullable Object raw) {
         if (raw == null) {
             return null;
         }
@@ -918,7 +934,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return null;
     }
 
-    private static Integer parseOptionalNumber(Object raw) {
+    private static @Nullable Integer parseOptionalNumber(@Nullable Object raw) {
         if (raw == null) {
             return null;
         }
@@ -932,21 +948,21 @@ public final class RoomTemperatureLogService implements FlushableStore {
         return null;
     }
 
-    private static Integer cleanFanPct(Integer pct) {
+    private static @Nullable Integer cleanFanPct(@Nullable Integer pct) {
         if (pct == null || pct < 0 || pct > 100) {
             return null;
         }
         return pct;
     }
 
-    private static Integer cleanCo2Ppm(Integer ppm) {
+    private static @Nullable Integer cleanCo2Ppm(@Nullable Integer ppm) {
         if (ppm == null || ppm < 250 || ppm > 10_000) {
             return null;
         }
         return ppm;
     }
 
-    private static Double cleanTemp(Double v) {
+    private static @Nullable Double cleanTemp(@Nullable Double v) {
         if (v == null || Double.isNaN(v) || Double.isInfinite(v) || v < -40.0 || v > 70.0) {
             return null;
         }

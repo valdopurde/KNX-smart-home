@@ -1,6 +1,7 @@
 package ee.knx.baos;
 
 import ee.knx.json.Json;
+import org.jspecify.annotations.Nullable;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -20,14 +21,14 @@ public final class BaosTimerCodec {
 
     private BaosTimerCodec() {}
 
-    public static BaosRestClient.BaosTimer parseTimer(Map<String, Object> t) {
+    public static BaosRestClient.BaosTimer parseTimer(Map<String, ? extends @Nullable Object> t) {
         Integer id = safeInt(t.get("id"));
         Boolean enabled = safeBoolean(t.get("enabled"));
-        Map<String, Object> cfg = Json.asObject(t.get("configuration"));
+        Map<String, @Nullable Object> cfg = Json.asObject(t.get("configuration"));
         String desc = cfg != null ? Json.asString(cfg.get("description")) : "";
-        Map<String, Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
+        Map<String, @Nullable Object> trig = cfg != null ? Json.asObject(cfg.get("trigger")) : null;
         String trigType = trig != null ? Json.asString(trig.get("type")) : "";
-        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+        Map<String, @Nullable Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
 
         Integer h = null;
         Integer m = null;
@@ -70,8 +71,8 @@ public final class BaosTimerCodec {
                         dowLabel);
             }
         }
-        Map<String, Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
-        Map<String, Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
+        Map<String, @Nullable Object> job = cfg != null ? Json.asObject(cfg.get("job")) : null;
+        Map<String, @Nullable Object> jp = job != null ? Json.asObject(job.get("parameters")) : null;
         Integer targetDp = jp != null ? safeInt(jp.get("id")) : null;
         Object targetVal = jp != null ? jp.get("value") : null;
 
@@ -92,7 +93,7 @@ public final class BaosTimerCodec {
         );
     }
 
-    private static String formatCronField(Integer parsed, Object raw) {
+    private static String formatCronField(@Nullable Integer parsed, @Nullable Object raw) {
         if (parsed != null) {
             return String.format(Locale.ROOT, "%02d", parsed);
         }
@@ -105,7 +106,7 @@ public final class BaosTimerCodec {
         return "00";
     }
 
-    public static Integer safeInt(Object v) {
+    public static @Nullable Integer safeInt(@Nullable Object v) {
         if (v == null) return null;
         try {
             return Json.asInt(v);
@@ -114,7 +115,7 @@ public final class BaosTimerCodec {
         }
     }
 
-    public static Boolean safeBoolean(Object v) {
+    public static @Nullable Boolean safeBoolean(@Nullable Object v) {
         if (v == null) return null;
         try {
             return Json.asBoolean(v);
@@ -150,21 +151,21 @@ public final class BaosTimerCodec {
         return payload;
     }
 
-    public static Map<String, Object> buildUpdateTimerEnabledPayload(
+    public static Map<String, @Nullable Object> buildUpdateTimerEnabledPayload(
             int timerId,
             boolean enabled,
-            Map<String, Object> configuration
+            Map<String, ? extends @Nullable Object> configuration
     ) {
         // Strip null or blank end_date on a shallow copy so caller-owned maps are never mutated in place.
-        Map<String, Object> configCopy = new LinkedHashMap<>(configuration);
-        Map<String, Object> trig = Json.asObject(configCopy.get("trigger"));
-        Map<String, Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
-        if (tp != null && tp.containsKey("end_date")) {
+        Map<String, @Nullable Object> configCopy = new LinkedHashMap<>(configuration);
+        Map<String, @Nullable Object> trig = Json.asObject(configCopy.get("trigger"));
+        Map<String, @Nullable Object> tp = trig != null ? Json.asObject(trig.get("parameters")) : null;
+        if (trig != null && tp != null && tp.containsKey("end_date")) {
             Object endDate = tp.get("end_date");
             if (endDate == null || endDate.toString().isBlank()) {
-                Map<String, Object> tpCopy = new LinkedHashMap<>(tp);
+                Map<String, @Nullable Object> tpCopy = new LinkedHashMap<>(tp);
                 tpCopy.remove("end_date");
-                Map<String, Object> trigCopy = new LinkedHashMap<>(trig);
+                Map<String, @Nullable Object> trigCopy = new LinkedHashMap<>(trig);
                 trigCopy.put("parameters", tpCopy);
                 configCopy.put("trigger", trigCopy);
             }
@@ -175,7 +176,7 @@ public final class BaosTimerCodec {
         timer.put("enabled", enabled);
         timer.put("configuration", configCopy);
 
-        Map<String, Object> payload = new LinkedHashMap<>();
+        Map<String, @Nullable Object> payload = new LinkedHashMap<>();
         payload.put("timers", List.of(timer));
         return payload;
     }
@@ -185,7 +186,7 @@ public final class BaosTimerCodec {
         return LocalDate.now().minusDays(1).atStartOfDay();
     }
 
-    public static Map<String, Object> buildUpdateWeeklyTimerPayload(
+    public static Map<String, @Nullable Object> buildUpdateWeeklyTimerPayload(
             int timerId,
             boolean enabled,
             String description,
@@ -195,7 +196,7 @@ public final class BaosTimerCodec {
             int hour,
             int minute,
             int second,
-            String startDate
+            @Nullable String startDate
     ) {
         String effectiveStart = (startDate != null && !startDate.isBlank())
                 ? startDate

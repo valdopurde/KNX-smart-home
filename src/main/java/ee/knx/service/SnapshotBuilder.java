@@ -22,6 +22,7 @@ import ee.knx.service.timer.ValloxTempTimerService;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.time.YearMonth;
@@ -45,25 +46,25 @@ public final class SnapshotBuilder {
             Map<String, Integer> discoveredWriteDp,
             Map<String, String> discoveredRoomNames,
             BaosPoller baosPoller,
-            Supplier<KnxTunnelClient> tunnelSupplier,
-            ValloxService valloxService,
-            Co2SensorService co2SensorService,
-            Co2AutoControlService co2AutoControlService,
-            BooleanSupplier fireplaceAutoEnabledSupplier,
-            VacationModeService vacationModeService,
-            HeatingFinetuneService heatingFinetuneService,
+            Supplier<@Nullable KnxTunnelClient> tunnelSupplier,
+            @Nullable ValloxService valloxService,
+            @Nullable Co2SensorService co2SensorService,
+            @Nullable Co2AutoControlService co2AutoControlService,
+            @Nullable BooleanSupplier fireplaceAutoEnabledSupplier,
+            @Nullable VacationModeService vacationModeService,
+            @Nullable HeatingFinetuneService heatingFinetuneService,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
-            RoomTemperatureLogService roomTempLogService,
-            HeatingStatsStore heatingStatsStore,
+            @Nullable RoomTemperatureLogService roomTempLogService,
+            @Nullable HeatingStatsStore heatingStatsStore,
             TelegramLog telegramLog,
-            Co2EventLog co2EventLog,
-            AppLog appLog,
-            IntSupplier activeClientCountSupplier,
-            Supplier<String> uiHashSupplier,
-            Supplier<String> serverEndpointSupplier,
-            Supplier<SystemMetricsReader.SystemMetrics> systemMetricsSupplier
+            @Nullable Co2EventLog co2EventLog,
+            @Nullable AppLog appLog,
+            @Nullable IntSupplier activeClientCountSupplier,
+            @Nullable Supplier<@Nullable String> uiHashSupplier,
+            @Nullable Supplier<@Nullable String> serverEndpointSupplier,
+            @Nullable Supplier<SystemMetricsReader.@Nullable SystemMetrics> systemMetricsSupplier
     ) {}
 
     private final Sources s;
@@ -84,7 +85,7 @@ public final class SnapshotBuilder {
     public Map<String, Object> build(
             boolean includeLogsAndGroupAddresses,
             boolean includeRoomTempLog,
-            Integer activeClientCountOverride
+            @Nullable Integer activeClientCountOverride
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", s.config().demoMode() ? "demo" : "live");
@@ -181,8 +182,8 @@ public final class SnapshotBuilder {
         return connections;
     }
 
-    private Map<String, Object> buildServer(int activeClients) {
-        Map<String, Object> server = new LinkedHashMap<>();
+    private Map<String, @Nullable Object> buildServer(int activeClients) {
+        Map<String, @Nullable Object> server = new LinkedHashMap<>();
         String endpoint = s.serverEndpointSupplier() != null ? s.serverEndpointSupplier().get() : null;
         server.put("endpoint", endpoint != null && !endpoint.isBlank() ? endpoint : null);
         server.put("clients", Math.max(0, activeClients));
@@ -201,7 +202,7 @@ public final class SnapshotBuilder {
         return server;
     }
 
-    private Map<String, Object> buildApartment() {
+    private Map<String, @Nullable Object> buildApartment() {
         List<GroupAddressRegistry.RoomDescriptor> roomList = GroupAddressRegistry.rooms();
         int homeCount = 0;
         int knownRooms = 0;
@@ -214,7 +215,7 @@ public final class SnapshotBuilder {
         }
         int totalRooms = roomList.size();
 
-        Map<String, Object> m = new LinkedHashMap<>();
+        Map<String, @Nullable Object> m = new LinkedHashMap<>();
         m.put("title", s.baosPoller().apartmentTitle());
         m.put("comfortMode", GaValueState.boolVal(s.states(), GroupAddressRegistry.GA_COMFORT_MODE));
         m.put("ventilationHome", resolveVentilationHome());
@@ -252,7 +253,7 @@ public final class SnapshotBuilder {
         return m;
     }
 
-    private Boolean resolveVentilationHome() {
+    private @Nullable Boolean resolveVentilationHome() {
         GaValueState st = s.states().get(GroupAddressRegistry.GA_VENTILATION);
         Boolean knxVentHome = (st != null && st.value() instanceof Boolean b) ? b : null;
         if (s.valloxService() != null && s.valloxService().client().isConnected()) {

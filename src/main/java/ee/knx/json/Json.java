@@ -1,5 +1,7 @@
 package ee.knx.json;
 
+import org.jspecify.annotations.Nullable;
+
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -39,7 +41,7 @@ public final class Json {
 
     private Json() {}
 
-    public static Object parse(String text) {
+    public static @Nullable Object parse(String text) {
         if (text == null) {
             throw new IllegalArgumentException("JSON input is null");
         }
@@ -53,19 +55,19 @@ public final class Json {
     }
 
     @SuppressWarnings("unchecked")
-    public static Map<String, Object> parseObject(String text) {
+    public static Map<String, @Nullable Object> parseObject(String text) {
         Object parsed = parse(text);
         if (parsed instanceof Map<?, ?> map) {
-            return (Map<String, Object>) map;
+            return (Map<String, @Nullable Object>) map;
         }
         throw new IllegalArgumentException("Expected JSON object");
     }
 
     @SuppressWarnings("unchecked")
-    public static List<Object> parseArray(String text) {
+    public static List<@Nullable Object> parseArray(String text) {
         Object parsed = parse(text);
         if (parsed instanceof List<?> list) {
-            return (List<Object>) list;
+            return (List<@Nullable Object>) list;
         }
         throw new IllegalArgumentException("Expected JSON array");
     }
@@ -80,7 +82,7 @@ public final class Json {
     /**
      * Converts a parsed JSON object map into a {@link JsonObject}-annotated Java record.
      */
-    public static <T extends Record> T fromMap(Map<String, Object> map, Class<T> type) {
+    public static <T extends Record> T fromMap(Map<String, ? extends @Nullable Object> map, Class<T> type) {
         if (map == null) {
             throw new IllegalArgumentException("JSON map is null");
         }
@@ -94,28 +96,28 @@ public final class Json {
      * Converts a {@link JsonObject}-annotated Java record into a mutable {@link LinkedHashMap}
      * honoring {@link JsonProperty}, {@link JsonIgnore}, and {@link JsonObject#omitNulls()}.
      */
-    public static Map<String, Object> toMap(Object record) {
+    public static Map<String, @Nullable Object> toMap(Object record) {
         if (record == null) {
             throw new IllegalArgumentException("Record is null");
         }
         return codecFor(record.getClass()).toMap(record);
     }
 
-    public static String stringify(Object value) {
+    public static String stringify(@Nullable Object value) {
         return stringify(value, 256);
     }
 
-    public static String stringify(Object value, int initialCapacity) {
+    public static String stringify(@Nullable Object value, int initialCapacity) {
         StringBuilder sb = new StringBuilder(Math.max(16, initialCapacity));
         writeValue(sb, value);
         return sb.toString();
     }
 
-    public static String asString(Object v) {
+    public static @Nullable String asString(@Nullable Object v) {
         return v == null ? null : String.valueOf(v);
     }
 
-    public static Integer asInt(Object v) {
+    public static @Nullable Integer asInt(@Nullable Object v) {
         if (v == null) return null;
         if (v instanceof Integer i) return i;
         if (v instanceof Short || v instanceof Byte) return ((Number) v).intValue();
@@ -139,7 +141,7 @@ public final class Json {
         }
     }
 
-    public static Long asLong(Object v) {
+    public static @Nullable Long asLong(@Nullable Object v) {
         if (v == null) return null;
         if (v instanceof Long l) return l;
         if (v instanceof Integer || v instanceof Short || v instanceof Byte) {
@@ -159,7 +161,7 @@ public final class Json {
         }
     }
 
-    public static Double asDouble(Object v) {
+    public static @Nullable Double asDouble(@Nullable Object v) {
         if (v == null) return null;
         double d;
         if (v instanceof Number n) {
@@ -173,7 +175,7 @@ public final class Json {
         return d;
     }
 
-    public static Boolean asBoolean(Object v) {
+    public static @Nullable Boolean asBoolean(@Nullable Object v) {
         if (v == null) return null;
         if (v instanceof Boolean b) return b;
         if (v instanceof Number n) return n.doubleValue() != 0.0;
@@ -184,22 +186,22 @@ public final class Json {
     }
 
     @SuppressWarnings("unchecked")
-    public static Map<String, Object> asObject(Object v) {
+    public static @Nullable Map<String, @Nullable Object> asObject(@Nullable Object v) {
         if (v instanceof Map<?, ?> m) {
-            return (Map<String, Object>) m;
+            return (Map<String, @Nullable Object>) m;
         }
-        if (isJsonRecord(v)) {
+        if (v != null && isJsonRecord(v)) {
             return toMap(v);
         }
         return null;
     }
 
     @SuppressWarnings("unchecked")
-    public static List<Object> asList(Object v) {
-        return (v instanceof List<?> l) ? (List<Object>) l : null;
+    public static @Nullable List<@Nullable Object> asList(@Nullable Object v) {
+        return (v instanceof List<?> l) ? (List<@Nullable Object>) l : null;
     }
 
-    private static boolean isJsonRecord(Object v) {
+    private static boolean isJsonRecord(@Nullable Object v) {
         return v instanceof Record && v.getClass().isAnnotationPresent(JsonObject.class);
     }
 
@@ -211,7 +213,7 @@ public final class Json {
         return RECORD_CODECS.get(type);
     }
 
-    private static void writeValue(StringBuilder sb, Object value) {
+    private static void writeValue(StringBuilder sb, @Nullable Object value) {
         if (value == null) {
             sb.append("null");
         } else if (value instanceof Boolean b) {
@@ -261,7 +263,7 @@ public final class Json {
         }
     }
 
-    private static Object toMapValue(Object val) {
+    private static @Nullable Object toMapValue(@Nullable Object val) {
         if (val == null) {
             return null;
         }
@@ -279,7 +281,7 @@ public final class Json {
             if (!needsCopy) {
                 return col;
             }
-            List<Object> converted = new ArrayList<>(col.size());
+            List<@Nullable Object> converted = new ArrayList<>(col.size());
             for (Object item : col) {
                 converted.add(toMapValue(item));
             }
@@ -298,7 +300,7 @@ public final class Json {
             if (!needsCopy) {
                 return map;
             }
-            Map<String, Object> converted = new LinkedHashMap<>();
+            Map<String, @Nullable Object> converted = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 converted.put(String.valueOf(entry.getKey()), toMapValue(entry.getValue()));
             }
@@ -405,7 +407,7 @@ public final class Json {
             return new RecordCodec(meta.omitNulls(), List.copyOf(writers), List.copyOf(readers), ctor);
         }
 
-        private static String resolvePropertyName(JsonProperty prop, String fallback, Class<?> type) {
+        private static String resolvePropertyName(@Nullable JsonProperty prop, String fallback, Class<?> type) {
             if (prop == null) {
                 return fallback;
             }
@@ -443,8 +445,8 @@ public final class Json {
             sb.append('}');
         }
 
-        Map<String, Object> toMap(Object instance) {
-            Map<String, Object> map = new LinkedHashMap<>(writers.size());
+        Map<String, @Nullable Object> toMap(Object instance) {
+            Map<String, @Nullable Object> map = new LinkedHashMap<>(writers.size());
             for (PropertyWriter w : writers) {
                 Object val = invokeGetter(w, instance);
                 if (omitNulls && val == null) {
@@ -455,8 +457,8 @@ public final class Json {
             return map;
         }
 
-        Object fromMap(Map<String, Object> map) {
-            Object[] args = new Object[readers.size()];
+        Object fromMap(Map<String, ? extends @Nullable Object> map) {
+            @Nullable Object[] args = new @Nullable Object[readers.size()];
             for (int i = 0; i < readers.size(); i++) {
                 ComponentReader r = readers.get(i);
                 if (r.ignored()) {
@@ -489,7 +491,7 @@ public final class Json {
             }
         }
 
-        private static Object invokeGetter(PropertyWriter w, Object instance) {
+        private static @Nullable Object invokeGetter(PropertyWriter w, Object instance) {
             try {
                 return w.getter().invokeExact(instance);
             } catch (RuntimeException | Error ex) {
@@ -499,7 +501,7 @@ public final class Json {
             }
         }
 
-        private static Object defaultValueFor(Class<?> rawType) {
+        private static @Nullable Object defaultValueFor(Class<?> rawType) {
             if (!rawType.isPrimitive()) return null;
             if (rawType == boolean.class) return Boolean.FALSE;
             if (rawType == int.class) return 0;
@@ -513,7 +515,7 @@ public final class Json {
         }
 
         @SuppressWarnings({"unchecked", "rawtypes"})
-        private static Object convertValue(Object raw, Class<?> rawType, Type genericType, String fieldName) {
+        private static @Nullable Object convertValue(@Nullable Object raw, Class<?> rawType, Type genericType, String fieldName) {
             if (raw == null) {
                 if (rawType.isPrimitive()) {
                     throw new IllegalArgumentException("Missing required field '" + fieldName + "'");
@@ -536,7 +538,11 @@ public final class Json {
                 return asDouble(raw);
             }
             if (rawType == float.class || rawType == Float.class) {
-                double d = asDouble(raw);
+                Double boxed = asDouble(raw);
+                if (boxed == null) {
+                    throw new IllegalArgumentException("Missing numeric value for field '" + fieldName + "'");
+                }
+                double d = boxed;
                 float f = (float) d;
                 if (!Float.isFinite(f)) {
                     throw new IllegalArgumentException(
@@ -548,7 +554,7 @@ public final class Json {
                 return asBoolean(raw);
             }
             if (rawType.isEnum()) {
-                String name = asString(raw);
+                String name = String.valueOf(raw);
                 try {
                     return Enum.valueOf((Class<? extends Enum>) rawType, name);
                 } catch (IllegalArgumentException ex) {
@@ -556,14 +562,14 @@ public final class Json {
                 }
             }
             if (rawType.isRecord() && rawType.isAnnotationPresent(JsonObject.class)) {
-                Map<String, Object> nested = asObject(raw);
+                Map<String, @Nullable Object> nested = asObject(raw);
                 if (nested == null) {
                     throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
                 }
                 return RECORD_CODECS.get(rawType).fromMap(nested);
             }
             if (rawType == List.class || rawType == Collection.class) {
-                List<Object> rawList = asList(raw);
+                List<@Nullable Object> rawList = asList(raw);
                 if (rawList == null) {
                     throw new IllegalArgumentException("Expected JSON array for field '" + fieldName + "'");
                 }
@@ -572,14 +578,14 @@ public final class Json {
                     elemType = pt.getActualTypeArguments()[0];
                 }
                 Class<?> elemClass = rawClassOf(elemType);
-                List<Object> converted = new ArrayList<>(rawList.size());
+                List<@Nullable Object> converted = new ArrayList<>(rawList.size());
                 for (Object item : rawList) {
                     converted.add(convertValue(item, elemClass, elemType, fieldName));
                 }
                 return Collections.unmodifiableList(converted);
             }
             if (rawType == Map.class) {
-                Map<String, Object> rawMap = asObject(raw);
+                Map<String, @Nullable Object> rawMap = asObject(raw);
                 if (rawMap == null) {
                     throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
                 }
@@ -591,8 +597,8 @@ public final class Json {
                 }
                 Class<?> keyClass = rawClassOf(keyType);
                 Class<?> valClass = rawClassOf(valType);
-                Map<Object, Object> converted = new LinkedHashMap<>(rawMap.size());
-                for (Map.Entry<String, Object> entry : rawMap.entrySet()) {
+                Map<@Nullable Object, @Nullable Object> converted = new LinkedHashMap<>(rawMap.size());
+                for (Map.Entry<String, @Nullable Object> entry : rawMap.entrySet()) {
                     Object key = (keyClass == String.class || keyClass == Object.class)
                             ? entry.getKey()
                             : convertValue(entry.getKey(), keyClass, keyType, fieldName);
@@ -668,7 +674,7 @@ public final class Json {
             }
         }
 
-        Object parseValue() {
+        @Nullable Object parseValue() {
             skipWhitespace();
             if (pos >= len) {
                 throw new IllegalArgumentException("Unexpected end of JSON");
@@ -690,13 +696,13 @@ public final class Json {
             };
         }
 
-        private Map<String, Object> parseObject() {
+        private Map<String, @Nullable Object> parseObject() {
             if (++depth > MAX_DEPTH) {
                 throw new IllegalArgumentException("JSON nesting depth exceeds " + MAX_DEPTH);
             }
             try {
                 pos++; // '{'
-                Map<String, Object> map = new LinkedHashMap<>();
+                Map<String, @Nullable Object> map = new LinkedHashMap<>();
                 skipWhitespace();
                 if (pos < len && s.charAt(pos) == '}') {
                     pos++;
@@ -729,13 +735,13 @@ public final class Json {
             }
         }
 
-        private List<Object> parseArray() {
+        private List<@Nullable Object> parseArray() {
             if (++depth > MAX_DEPTH) {
                 throw new IllegalArgumentException("JSON nesting depth exceeds " + MAX_DEPTH);
             }
             try {
                 pos++; // '['
-                List<Object> list = new ArrayList<>();
+                List<@Nullable Object> list = new ArrayList<>();
                 skipWhitespace();
                 if (pos < len && s.charAt(pos) == ']') {
                     pos++;
@@ -857,7 +863,7 @@ public final class Json {
             }
         }
 
-        private Object parseLiteral(String expected, Object value) {
+        private @Nullable Object parseLiteral(String expected, @Nullable Object value) {
             if (!s.startsWith(expected, pos)) {
                 throw new IllegalArgumentException("Expected '" + expected + "' at index " + pos);
             }

@@ -1,5 +1,7 @@
 package ee.knx.util;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
@@ -37,7 +39,7 @@ public final class LocalAddressResolver {
      * {@code preferredPeerHost} (without transmitting any packets) and falling back to
      * scanning active non-loopback IPv4 interfaces.
      */
-    public static String resolve(String preferredPeerHost, int preferredPeerPort) {
+    public static @Nullable String resolve(@Nullable String preferredPeerHost, int preferredPeerPort) {
         byte[] preferredPeerIpv4 = parseIpv4Literal(preferredPeerHost);
         if (preferredPeerIpv4 != null) {
             String probed = probeRouteAddress(preferredPeerIpv4, preferredPeerPort);
@@ -62,7 +64,9 @@ public final class LocalAddressResolver {
         return null;
     }
 
-    static String selectBestAddress(List<InterfaceAddressCandidate> candidates, byte[] preferredPeerIpv4) {
+    static @Nullable String selectBestAddress(
+            @Nullable List<? extends @Nullable InterfaceAddressCandidate> candidates,
+            byte @Nullable [] preferredPeerIpv4) {
         if (candidates == null || candidates.isEmpty()) {
             return null;
         }
@@ -81,7 +85,7 @@ public final class LocalAddressResolver {
         return bestAddress;
     }
 
-    static byte[] parseIpv4Literal(String host) {
+    static byte @Nullable [] parseIpv4Literal(@Nullable String host) {
         if (host == null) {
             return null;
         }
@@ -115,7 +119,7 @@ public final class LocalAddressResolver {
         return bytes;
     }
 
-    private static String probeRouteAddress(byte[] peerIpv4, int peerPort) {
+    private static @Nullable String probeRouteAddress(byte[] peerIpv4, int peerPort) {
         try {
             InetAddress peer = InetAddress.getByAddress(peerIpv4);
             if (!isUsableIpv4(peer)) {
@@ -168,7 +172,7 @@ public final class LocalAddressResolver {
         return candidates;
     }
 
-    private static int scoreCandidate(InterfaceAddressCandidate candidate, byte[] preferredPeerIpv4) {
+    private static int scoreCandidate(InterfaceAddressCandidate candidate, byte @Nullable [] preferredPeerIpv4) {
         boolean physical = !candidate.pointToPoint()
                 && !candidate.virtual()
                 && !isVirtualOrTunnelName(candidate.interfaceName());
@@ -184,12 +188,12 @@ public final class LocalAddressResolver {
         return 0;
     }
 
-    private static boolean sharesPrefix24(byte[] a, byte[] b) {
+    private static boolean sharesPrefix24(byte @Nullable [] a, byte @Nullable [] b) {
         return a != null && b != null && a.length == 4 && b.length == 4
                 && a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
     }
 
-    private static boolean isVirtualOrTunnelName(String name) {
+    private static boolean isVirtualOrTunnelName(@Nullable String name) {
         if (name == null || name.isBlank()) {
             return false;
         }

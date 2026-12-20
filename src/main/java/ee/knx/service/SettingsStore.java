@@ -2,6 +2,7 @@ package ee.knx.service;
 
 import ee.knx.json.Json;
 import ee.knx.util.AtomicJsonFile;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -11,7 +12,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -25,11 +25,11 @@ public final class SettingsStore {
 
     public record VacationModeData(
             boolean enabled,
-            String startAt,
-            String endAt,
+            @Nullable String startAt,
+            @Nullable String endAt,
             boolean startTriggered,
             List<String> savedHomeRooms,
-            Boolean savedCo2AutoEnabled
+            @Nullable Boolean savedCo2AutoEnabled
     ) {
         public static final VacationModeData OFF =
                 new VacationModeData(false, null, null, false, List.of(), null);
@@ -57,7 +57,7 @@ public final class SettingsStore {
         }
     }
 
-    private final Path file;
+    private final @Nullable Path file;
     private final boolean enabled;
     private final ReentrantLock fileLock = new ReentrantLock();
     private boolean co2AutoEnabled = false;
@@ -66,7 +66,7 @@ public final class SettingsStore {
     private HeatingFinetuneData heatingFinetune = HeatingFinetuneData.DEFAULT;
     private boolean hydrated = false;
 
-    public SettingsStore(Path file, boolean enabled) {
+    public SettingsStore(@Nullable Path file, boolean enabled) {
         this.file = file;
         this.enabled = enabled && file != null;
     }
@@ -155,7 +155,6 @@ public final class SettingsStore {
     }
 
     public void saveVacationMode(VacationModeData next) {
-        Objects.requireNonNull(next, "vacationMode must not be null");
         if (!enabled) {
             return;
         }
@@ -192,7 +191,6 @@ public final class SettingsStore {
     }
 
     public void saveHeatingFinetune(HeatingFinetuneData next) {
-        Objects.requireNonNull(next, "heatingFinetune must not be null");
         if (!enabled) {
             return;
         }
@@ -224,18 +222,19 @@ public final class SettingsStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        if (result.status() == AtomicJsonFile.ReadStatus.OK) {
-            this.co2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(result.root().get("co2AutoEnabled")));
-            Boolean fp = Json.asBoolean(result.root().get("fireplaceAutoEnabled"));
+        Map<String, @Nullable Object> root = result.root();
+        if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+            this.co2AutoEnabled = Boolean.TRUE.equals(Json.asBoolean(root.get("co2AutoEnabled")));
+            Boolean fp = Json.asBoolean(root.get("fireplaceAutoEnabled"));
             this.fireplaceAutoEnabled = fp != null ? fp : true;
-            this.vacationMode = parseVacationMode(Json.asObject(result.root().get("vacationMode")));
-            this.heatingFinetune = parseHeatingFinetune(Json.asObject(result.root().get("heatingFinetune")));
+            this.vacationMode = parseVacationMode(Json.asObject(root.get("vacationMode")));
+            this.heatingFinetune = parseHeatingFinetune(Json.asObject(root.get("heatingFinetune")));
         }
         hydrated = true;
         return true;
     }
 
-    private static HeatingFinetuneData parseHeatingFinetune(Map<String, Object> raw) {
+    private static HeatingFinetuneData parseHeatingFinetune(@Nullable Map<String, @Nullable Object> raw) {
         if (raw == null || raw.isEmpty()) {
             return HeatingFinetuneData.DEFAULT;
         }
@@ -247,7 +246,7 @@ public final class SettingsStore {
         return new HeatingFinetuneData(isEnabled, resolvedTarget);
     }
 
-    private static VacationModeData parseVacationMode(Map<String, Object> raw) {
+    private static VacationModeData parseVacationMode(@Nullable Map<String, @Nullable Object> raw) {
         if (raw == null || raw.isEmpty()) {
             return VacationModeData.OFF;
         }
@@ -260,7 +259,7 @@ public final class SettingsStore {
         return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedHomeRooms, savedCo2);
     }
 
-    private static String normalizeOptionalString(String s) {
+    private static @Nullable String normalizeOptionalString(@Nullable String s) {
         if (s == null) {
             return null;
         }
@@ -268,7 +267,7 @@ public final class SettingsStore {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static List<String> parseStringList(List<Object> raw) {
+    private static List<String> parseStringList(@Nullable List<@Nullable Object> raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of();
         }
@@ -314,6 +313,9 @@ public final class SettingsStore {
             hf.put("enabled", heatingFinetune.enabled());
             hf.put("targetTempC", heatingFinetune.targetTempC());
             root.put("heatingFinetune", hf);
+        }
+        if (file == null) {
+            return;
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));

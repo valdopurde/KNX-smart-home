@@ -2,6 +2,7 @@ package ee.knx.service.vallox;
 
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,15 +16,15 @@ final class ValloxSnapshot {
 
     private ValloxSnapshot() {}
 
-    static Map<String, Object> buildValloxConnection(
-            ValloxService valloxService,
+    static Map<String, @Nullable Object> buildValloxConnection(
+            @Nullable ValloxService valloxService,
             boolean demoMode,
             String defaultHost,
             int defaultPort,
             String currentMonth,
-            Map<String, Integer> valloxHeatingByMonth
+            @Nullable Map<String, Integer> valloxHeatingByMonth
     ) {
-        Map<String, Object> vallox = new LinkedHashMap<>();
+        Map<String, @Nullable Object> vallox = new LinkedHashMap<>();
         if (valloxService != null) {
             ValloxClient vc = valloxService.client();
             ValloxProtocol.ValloxData vd = valloxService.latestData();
@@ -31,8 +32,9 @@ final class ValloxSnapshot {
             vallox.put("host", demoMode ? vc.host() + " (simulated)" : vc.host());
             vallox.put("port", vc.port());
             vallox.put("error", vc.lastError());
-            if (valloxService.smartPlugClient() != null) {
-                vallox.put("smartPlugUrl", valloxService.smartPlugClient().baseUrl());
+            var plug = valloxService.smartPlugClient();
+            if (plug != null) {
+                vallox.put("smartPlugUrl", plug.baseUrl());
             }
             vallox.put("smartPlugWatts", valloxService.lastPlugWatts());
             vallox.put("smartPlugError", valloxService.lastPlugError());
@@ -101,12 +103,14 @@ final class ValloxSnapshot {
         return vallox;
     }
 
-    static Map<String, Object> buildShellyConnection(ValloxService valloxService, String defaultShellyUrl) {
-        Map<String, Object> shelly = new LinkedHashMap<>();
-        if (valloxService != null && valloxService.smartPlugClient() != null) {
+    static Map<String, @Nullable Object> buildShellyConnection(
+            @Nullable ValloxService valloxService, String defaultShellyUrl) {
+        Map<String, @Nullable Object> shelly = new LinkedHashMap<>();
+        var plug = valloxService != null ? valloxService.smartPlugClient() : null;
+        if (valloxService != null && plug != null) {
             ValloxService.FireplaceStatus fp = valloxService.evaluateFireplace();
             shelly.put("connected", valloxService.isPlugConnected());
-            shelly.put("url", valloxService.smartPlugClient().baseUrl());
+            shelly.put("url", plug.baseUrl());
             shelly.put("polling", valloxService.isPlugPollingActive());
             shelly.put("watts", valloxService.lastPlugWatts());
             shelly.put("thresholdWatts", ValloxService.SMART_PLUG_POWER_THRESHOLD_W);
@@ -124,13 +128,14 @@ final class ValloxSnapshot {
         return shelly;
     }
 
-    private static List<Map<String, Object>> buildValloxFaults(List<ValloxProtocol.ValloxFault> faults) {
+    private static List<Map<String, @Nullable Object>> buildValloxFaults(
+            @Nullable List<ValloxProtocol.ValloxFault> faults) {
         if (faults == null || faults.isEmpty()) {
             return List.of();
         }
-        List<Map<String, Object>> list = new ArrayList<>(faults.size());
+        List<Map<String, @Nullable Object>> list = new ArrayList<>(faults.size());
         for (ValloxProtocol.ValloxFault f : faults) {
-            Map<String, Object> m = new LinkedHashMap<>();
+            Map<String, @Nullable Object> m = new LinkedHashMap<>();
             m.put("slot", f.slot());
             m.put("code", f.code());
             m.put("message", f.message());

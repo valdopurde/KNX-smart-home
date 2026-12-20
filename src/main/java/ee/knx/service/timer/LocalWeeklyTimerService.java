@@ -1,6 +1,7 @@
 package ee.knx.service.timer;
 
 import ee.knx.model.WeeklyTimer;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -75,7 +76,7 @@ final class LocalWeeklyTimerService<T extends WeeklyTimer<T>> {
         return timers;
     }
 
-    TriggerRecord lastTriggerRecord(int timerId) {
+    @Nullable TriggerRecord lastTriggerRecord(int timerId) {
         return lastTriggerRecords.get(timerId);
     }
 

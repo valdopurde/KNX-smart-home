@@ -1,5 +1,7 @@
 package ee.knx.model;
 
+import org.jspecify.annotations.Nullable;
+
 public enum RoomId {
     APARTMENT("apartment", "Korter", "Apartment", "1.1.2"),
     VANNITUBA("vannituba", "Vannituba", "Bathroom", "1.1.11"),
@@ -34,7 +36,7 @@ public enum RoomId {
         return controllerPa;
     }
 
-    public static RoomId fromId(String id) {
+    public static @Nullable RoomId fromId(@Nullable String id) {
         if (id == null) return null;
         for (RoomId r : values()) {
             if (r.id.equalsIgnoreCase(id.trim())) {

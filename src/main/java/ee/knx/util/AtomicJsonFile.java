@@ -1,6 +1,7 @@
 package ee.knx.util;
 
 import ee.knx.json.Json;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -40,7 +41,7 @@ public final class AtomicJsonFile {
         IO_ERROR
     }
 
-    public record ReadResult(ReadStatus status, Map<String, Object> root) {
+    public record ReadResult(ReadStatus status, @Nullable Map<String, @Nullable Object> root) {
         public boolean isSafeToOverwrite() {
             return status != ReadStatus.IO_ERROR;
         }
@@ -48,7 +49,7 @@ public final class AtomicJsonFile {
 
     public record ReadLinesResult(
             ReadStatus status,
-            List<Map<String, Object>> objects,
+            List<Map<String, @Nullable Object>> objects,
             boolean missingTrailingNewline
     ) {
         public boolean isReadable() {
@@ -75,7 +76,7 @@ public final class AtomicJsonFile {
      *       overwrite the existing file on disk.</li>
      * </ul>
      */
-    public static ReadResult readObject(Path file, String label) {
+    public static ReadResult readObject(@Nullable Path file, String label) {
         if (file == null || !Files.exists(file)) {
             return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
         }
@@ -95,7 +96,7 @@ public final class AtomicJsonFile {
             return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
         }
         try {
-            Map<String, Object> root = Json.parseObject(content);
+            Map<String, @Nullable Object> root = Json.parseObject(content);
             return new ReadResult(ReadStatus.OK, root);
         } catch (RuntimeException ex) {
             LOG.log(Level.WARNING, label + " file " + file + " is corrupt ("
@@ -110,7 +111,7 @@ public final class AtomicJsonFile {
      * blank or malformed/truncated lines while reporting whether a non-empty file lacked a trailing
      * newline (e.g. after a mid-append power loss).
      */
-    public static ReadLinesResult readJsonLines(Path file, String label) {
+    public static ReadLinesResult readJsonLines(@Nullable Path file, String label) {
         if (file == null || !Files.exists(file)) {
             return new ReadLinesResult(ReadStatus.MISSING_OR_EMPTY, List.of(), false);
         }
@@ -128,7 +129,7 @@ public final class AtomicJsonFile {
         CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
-        List<Map<String, Object>> objects = new ArrayList<>();
+        List<Map<String, @Nullable Object>> objects = new ArrayList<>();
         int lineNo = 0;
         int start = 0;
         int len = bytes.length;
@@ -170,7 +171,7 @@ public final class AtomicJsonFile {
      * Lists direct regular files (excluding directories and symlinks) in {@code dir},
      * distinguishing missing directories from I/O errors.
      */
-    public static ListFilesResult listRegularFilesChecked(Path dir, String label) {
+    public static ListFilesResult listRegularFilesChecked(@Nullable Path dir, String label) {
         if (dir == null || !Files.exists(dir)) {
             return new ListFilesResult(ReadStatus.MISSING_OR_EMPTY, List.of());
         }
@@ -195,7 +196,7 @@ public final class AtomicJsonFile {
     /**
      * Lists direct regular files (excluding directories and symlinks) in {@code dir}.
      */
-    public static List<Path> listRegularFiles(Path dir, String label) {
+    public static List<Path> listRegularFiles(@Nullable Path dir, String label) {
         return listRegularFilesChecked(dir, label).files();
     }
 
@@ -236,7 +237,7 @@ public final class AtomicJsonFile {
         }
     }
 
-    public static void append(Path target, String content) throws IOException {
+    public static void append(Path target, @Nullable String content) throws IOException {
         if (content == null || content.isEmpty()) {
             return;
         }
@@ -264,7 +265,7 @@ public final class AtomicJsonFile {
         }
     }
 
-    private static void syncDirectoryQuietly(Path dir) {
+    private static void syncDirectoryQuietly(@Nullable Path dir) {
         if (dir == null) {
             return;
         }
@@ -275,7 +276,7 @@ public final class AtomicJsonFile {
         }
     }
 
-    private static void backupCorruptFileQuietly(Path target) {
+    private static void backupCorruptFileQuietly(@Nullable Path target) {
         if (target == null || !Files.exists(target)) {
             return;
         }

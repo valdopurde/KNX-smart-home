@@ -7,6 +7,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,16 +24,16 @@ public final class KnxBusStateStore implements FlushableStore {
 
     private static final Logger LOG = Logger.getLogger(KnxBusStateStore.class.getName());
 
-    private final Path file;
+    private final @Nullable Path file;
     private final boolean enabled;
     private final Object stateLock = new Object();
     private boolean dirty = false;
     private long revision = 0L;
-    private Map<String, GaValueState> pendingStates;
+    private @Nullable Map<String, GaValueState> pendingStates;
     private Map<String, Object> lastWrittenEntries = Map.of();
     private Map<String, Object> lastPreparedEntries = Map.of();
 
-    public KnxBusStateStore(Path file, boolean enabled) {
+    public KnxBusStateStore(@Nullable Path file, boolean enabled) {
         this.file = file;
         this.enabled = enabled && file != null;
     }
@@ -42,19 +43,20 @@ public final class KnxBusStateStore implements FlushableStore {
             return;
         }
         AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "KNX bus state");
-        if (result.status() != AtomicJsonFile.ReadStatus.OK) {
+        Map<String, @Nullable Object> root = result.root();
+        if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
             return;
         }
-        Map<String, Object> entries = Json.asObject(result.root().get("busOnlyStates"));
+        Map<String, @Nullable Object> entries = Json.asObject(root.get("busOnlyStates"));
         if (entries == null) {
             return;
         }
         Map<String, Object> retained = new LinkedHashMap<>();
         int restored = 0;
-        for (Map.Entry<String, Object> e : entries.entrySet()) {
+        for (Map.Entry<String, @Nullable Object> e : entries.entrySet()) {
             GroupAddressSpec spec = GroupAddressRegistry.byGa(e.getKey());
             if (spec == null || spec.isBaosExposed()) continue;
-            Map<String, Object> item = Json.asObject(e.getValue());
+            Map<String, @Nullable Object> item = Json.asObject(e.getValue());
             if (item == null) continue;
             Object normalized = KnxValueCodec.normalizeValue(spec.dpt(), item.get("value"));
             if (normalized == null) continue;
@@ -103,8 +105,8 @@ public final class KnxBusStateStore implements FlushableStore {
     }
 
     @Override
-    public PreparedWrite prepareWrite() {
-        if (!enabled) {
+    public @Nullable PreparedWrite prepareWrite() {
+        if (!enabled || file == null) {
             return null;
         }
         Map<String, GaValueState> target;
@@ -152,7 +154,7 @@ public final class KnxBusStateStore implements FlushableStore {
             if (st == null) continue;
             GaValueState.Snapshot snap = st.snapshot();
             if (snap.value() == null) continue;
-            Map<String, Object> item = new LinkedHashMap<>();
+            Map<String, @Nullable Object> item = new LinkedHashMap<>();
             item.put("value", snap.value());
             item.put("lastSource", snap.lastSource());
             item.put("updatedAt", snap.updatedAt() != null ? snap.updatedAt().toString() : null);

@@ -7,6 +7,7 @@ import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -35,17 +36,17 @@ final class MinuteSampler {
     private final SseHub sseHub;
     private final Clock clock;
     private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
-    private final Supplier<String> serverEndpointReader;
-    private final Supplier<Boolean> currentCellBypass;
-    private final Supplier<Boolean> currentValloxHeating;
+    private final @Nullable Supplier<@Nullable String> serverEndpointReader;
+    private final Supplier<@Nullable Boolean> currentCellBypass;
+    private final Supplier<@Nullable Boolean> currentValloxHeating;
     private final IntSupplier currentValloxHeaterWatts;
-    private final Supplier<Integer> currentFanPct;
-    private final HeatingFinetuneService heatingFinetuneService;
+    private final Supplier<@Nullable Integer> currentFanPct;
+    private final @Nullable HeatingFinetuneService heatingFinetuneService;
     private final Runnable markStateDirty;
 
     private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
-    private volatile SystemMetricsReader.SystemMetrics cachedSystemMetrics;
-    private volatile String cachedServerEndpoint;
+    private volatile SystemMetricsReader.@Nullable SystemMetrics cachedSystemMetrics;
+    private volatile @Nullable String cachedServerEndpoint;
 
     MinuteSampler(
             Map<String, GaValueState> states,
@@ -55,12 +56,12 @@ final class MinuteSampler {
             SseHub sseHub,
             Clock clock,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader,
-            Supplier<String> serverEndpointReader,
-            Supplier<Boolean> currentCellBypass,
-            Supplier<Boolean> currentValloxHeating,
+            @Nullable Supplier<@Nullable String> serverEndpointReader,
+            Supplier<@Nullable Boolean> currentCellBypass,
+            Supplier<@Nullable Boolean> currentValloxHeating,
             IntSupplier currentValloxHeaterWatts,
-            Supplier<Integer> currentFanPct,
-            HeatingFinetuneService heatingFinetuneService,
+            Supplier<@Nullable Integer> currentFanPct,
+            @Nullable HeatingFinetuneService heatingFinetuneService,
             Runnable markStateDirty
     ) {
         this.states = states;
@@ -79,11 +80,11 @@ final class MinuteSampler {
         this.markStateDirty = markStateDirty;
     }
 
-    SystemMetricsReader.SystemMetrics cachedSystemMetrics() {
+    SystemMetricsReader.@Nullable SystemMetrics cachedSystemMetrics() {
         return cachedSystemMetrics;
     }
 
-    String cachedServerEndpoint() {
+    @Nullable String cachedServerEndpoint() {
         return cachedServerEndpoint;
     }
 

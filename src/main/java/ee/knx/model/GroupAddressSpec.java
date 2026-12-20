@@ -1,6 +1,7 @@
 package ee.knx.model;
 
 import ee.knx.knx.GroupAddress;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
@@ -11,7 +12,7 @@ public record GroupAddressSpec(
         RoomId room,
         DptType dpt,
         List<Integer> baosDps,
-        Integer defaultWriteDp,
+        @Nullable Integer defaultWriteDp,
         boolean writable,
         String label,
         String notes
@@ -22,7 +23,7 @@ public record GroupAddressSpec(
             RoomId room,
             DptType dpt,
             List<Integer> baosDps,
-            Integer defaultWriteDp,
+            @Nullable Integer defaultWriteDp,
             boolean writable,
             String label,
             String notes

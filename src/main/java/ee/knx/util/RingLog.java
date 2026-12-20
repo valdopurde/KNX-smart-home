@@ -1,5 +1,7 @@
 package ee.knx.util;
 
+import org.jspecify.annotations.Nullable;
+
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -77,16 +79,17 @@ public final class RingLog<T> {
         }
     }
 
-    public List<Map<String, Object>> recentMaps(Function<T, Map<String, Object>> mapper) {
+    public List<Map<String, @Nullable Object>> recentMaps(Function<T, Map<String, @Nullable Object>> mapper) {
         return recentMapsSince(0L, mapper);
     }
 
-    public List<Map<String, Object>> recentMapsSince(long sinceSeq, Function<T, Map<String, Object>> mapper) {
+    public List<Map<String, @Nullable Object>> recentMapsSince(
+            long sinceSeq, Function<T, Map<String, @Nullable Object>> mapper) {
         List<T> items = recentSince(sinceSeq);
         if (items.isEmpty()) {
             return List.of();
         }
-        List<Map<String, Object>> list = new ArrayList<>(items.size());
+        List<Map<String, @Nullable Object>> list = new ArrayList<>(items.size());
         for (T item : items) {
             list.add(mapper.apply(item));
         }

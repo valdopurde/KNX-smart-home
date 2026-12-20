@@ -2,6 +2,7 @@ package ee.knx.service.timer;
 
 import ee.knx.model.CoolingTimer;
 import ee.knx.service.vallox.ValloxService;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -40,7 +41,7 @@ public final class CoolingTimerService {
         return delegate.timers();
     }
 
-    public TriggerResult lastTriggerResult(int timerId) {
+    public @Nullable TriggerResult lastTriggerResult(int timerId) {
         LocalWeeklyTimerService.TriggerRecord rec = delegate.lastTriggerRecord(timerId);
         return rec != null ? new TriggerResult(rec.triggeredAt(), rec.succeeded(), rec.message()) : null;
     }

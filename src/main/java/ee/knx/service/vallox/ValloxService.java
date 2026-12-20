@@ -8,6 +8,7 @@ import ee.knx.service.SettingsStore;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -73,7 +74,7 @@ public final class ValloxService implements AutoCloseable {
             int remainingMinutes,
             boolean indefinite,
             String buttonLabel,
-            String disabledReason,
+            @Nullable String disabledReason,
             boolean canExtend,
             int extendMinutes
     ) {}
@@ -85,10 +86,10 @@ public final class ValloxService implements AutoCloseable {
             boolean indefinite,
             int configuredMinutes,
             String buttonLabel,
-            String disabledReason,
-            Double lastPlugWatts,
-            String lastPlugPollAt,
-            String lastPlugError
+            @Nullable String disabledReason,
+            @Nullable Double lastPlugWatts,
+            @Nullable String lastPlugPollAt,
+            @Nullable String lastPlugError
     ) {
         @JsonProperty("fireplaceActive")
         public boolean isActive() {
@@ -98,13 +99,13 @@ public final class ValloxService implements AutoCloseable {
 
     public record TimerTriggerOutcome(boolean started, String message) {}
 
-    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted, String reason) {
+    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted, @Nullable String reason) {
         public FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {
             this(status, accepted, null);
         }
     }
 
-    public record AutoCo2Outcome(boolean changed, String logMessage) {
+    public record AutoCo2Outcome(boolean changed, @Nullable String logMessage) {
         public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
     }
 
@@ -117,11 +118,11 @@ public final class ValloxService implements AutoCloseable {
     private final Map<String, GaValueState> states;
     private final Runnable onStateChanged;
     private final ReentrantLock fireplaceAutoLock = new ReentrantLock();
-    private volatile SettingsStore settingsStore;
-    private volatile Consumer<String> onManualBoostOverride;
-    private volatile Runnable onImmediateBroadcast;
+    private volatile @Nullable SettingsStore settingsStore;
+    private volatile @Nullable Consumer<String> onManualBoostOverride;
+    private volatile @Nullable Runnable onImmediateBroadcast;
     private volatile boolean fireplaceAutoEnabled = true;
-    private volatile String lastPollError = null;
+    private volatile @Nullable String lastPollError = null;
 
     public ValloxService(
             ValloxClient valloxClient,
@@ -134,7 +135,7 @@ public final class ValloxService implements AutoCloseable {
 
     public ValloxService(
             ValloxClient valloxClient,
-            SmartPlugClient smartPlugClient,
+            @Nullable SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
@@ -144,7 +145,7 @@ public final class ValloxService implements AutoCloseable {
 
     public ValloxService(
             ValloxClient valloxClient,
-            SmartPlugClient smartPlugClient,
+            @Nullable SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
             ValloxEventLog eventLog,
@@ -155,7 +156,7 @@ public final class ValloxService implements AutoCloseable {
 
     ValloxService(
             ValloxClient valloxClient,
-            SmartPlugClient smartPlugClient,
+            @Nullable SmartPlugClient smartPlugClient,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames,
             ValloxEventLog eventLog,
@@ -170,15 +171,15 @@ public final class ValloxService implements AutoCloseable {
         this.boostControl = new BoostControlService(gateway, fireplaceMonitor, onStateChanged);
     }
 
-    public SmartPlugClient smartPlugClient() { return fireplaceMonitor.smartPlugClient(); }
+    public @Nullable SmartPlugClient smartPlugClient() { return fireplaceMonitor.smartPlugClient(); }
     public ValloxEventLog eventLog() { return gateway.eventLog(); }
     public ValloxClient client() { return gateway.client(); }
-    public ValloxProtocol.ValloxData latestData() { return gateway.latestData(); }
-    public Boolean valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
+    public ValloxProtocol.@Nullable ValloxData latestData() { return gateway.latestData(); }
+    public @Nullable Boolean valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
     public int valloxHeaterWattsForLog() { return gateway.valloxHeaterWattsForLog(); }
     public boolean isPlugConnected() { return fireplaceMonitor.isPlugConnected(); }
-    public Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
-    public String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
+    public @Nullable Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
+    public @Nullable String lastPlugError() { return fireplaceMonitor.lastPlugError(); }
     public boolean isFireplaceActive() { return gateway.isFireplaceActive(); }
     public boolean isBoostActive() { return gateway.isBoostActive(); }
     public boolean isCoolingActive() { return gateway.isCoolingRunning(); }
@@ -199,7 +200,7 @@ public final class ValloxService implements AutoCloseable {
     public void pollQuietly() {
         try {
             record PollSnapshot(
-                    ValloxProtocol.ValloxData prev,
+                    ValloxProtocol.@Nullable ValloxData prev,
                     ValloxProtocol.ValloxData next,
                     boolean startedMonitoringExternally,
                     boolean hadPollError,
@@ -224,10 +225,11 @@ public final class ValloxService implements AutoCloseable {
                 return new PollSnapshot(prev, next, startedMonitoring, hadErr, heatingChanged);
             });
             gateway.recordReadEvent(snap.next());
-            if (snap.startedMonitoringExternally()) {
+            SmartPlugClient plug = fireplaceMonitor.smartPlugClient();
+            if (snap.startedMonitoringExternally() && plug != null) {
                 LOG.info("Detected active Vallox Fireplace mode externally; starting 1-minute Shelly plug polling");
                 gateway.recordEvent("RX", "PLUG_POLL", "Fireplace active -> 1m plug poll",
-                        "url=" + fireplaceMonitor.smartPlugClient().baseUrl());
+                        "url=" + plug.baseUrl());
             }
             if (snap.next().extraTimerMinutes() > 0 && anyRoomHeating(states)) {
                 if (coolingControl.stopCoolingAndRestorePreviousProfile("room entered heating mode")) {
@@ -251,9 +253,9 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public void configureAutomationHooks(
-            SettingsStore settingsStore,
-            Consumer<String> onManualBoostOverride,
-            Runnable onImmediateBroadcast
+            @Nullable SettingsStore settingsStore,
+            @Nullable Consumer<String> onManualBoostOverride,
+            @Nullable Runnable onImmediateBroadcast
     ) {
         this.settingsStore = settingsStore;
         this.onManualBoostOverride = onManualBoostOverride;
@@ -356,16 +358,16 @@ public final class ValloxService implements AutoCloseable {
         return st;
     }
 
-    public AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
+    public AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, @Nullable BooleanSupplier shouldProceed) throws IOException {
         return boostControl.applyAutoCo2Decision(co2Ppm, shouldProceed);
     }
 
     public ValloxProtocol.ValloxData updateModeSettings(
-            String mode,
-            Integer fanSpeedPct,
-            Integer extractFanPct,
-            Integer supplyFanPct,
-            Double targetTempC
+            @Nullable String mode,
+            @Nullable Integer fanSpeedPct,
+            @Nullable Integer extractFanPct,
+            @Nullable Integer supplyFanPct,
+            @Nullable Double targetTempC
     ) throws IOException {
         ValloxGatewayService.SettingsUpdateResult res = gateway.updateModeSettings(
                 mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
@@ -423,7 +425,7 @@ public final class ValloxService implements AutoCloseable {
 
     public VentilationProfileResult onVentilationProfileSelected(
             boolean home,
-            Predicate<Boolean> afterSyncInLock
+            @Nullable Predicate<Boolean> afterSyncInLock
     ) throws IOException {
         if (!gateway.client().isConnected()) {
             gateway.setPreviousProfileHomeLocked(home);
@@ -485,7 +487,7 @@ public final class ValloxService implements AutoCloseable {
         return coolingControl.enforceSafetyStopIfHeating();
     }
 
-    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.ValloxData data) {
+    static Map<Integer, Integer> buildStartCoolingWrites(ValloxProtocol.@Nullable ValloxData data) {
         return ValloxEvaluator.buildStartCoolingWrites(data, COOLING_DURATION_MINUTES);
     }
 
@@ -509,19 +511,20 @@ public final class ValloxService implements AutoCloseable {
         return ValloxEvaluator.formatProfileLabel(data);
     }
 
-    public static Map<String, Object> toConnectionSnapshot(
-            ValloxService valloxService,
+    public static Map<String, @Nullable Object> toConnectionSnapshot(
+            @Nullable ValloxService valloxService,
             boolean demoMode,
             String defaultHost,
             int defaultPort,
             String currentMonth,
-            Map<String, Integer> valloxHeatingByMonth
+            @Nullable Map<String, Integer> valloxHeatingByMonth
     ) {
         return ValloxSnapshot.buildValloxConnection(
                 valloxService, demoMode, defaultHost, defaultPort, currentMonth, valloxHeatingByMonth);
     }
 
-    public static Map<String, Object> toShellySnapshot(ValloxService valloxService, String defaultShellyUrl) {
+    public static Map<String, @Nullable Object> toShellySnapshot(
+            @Nullable ValloxService valloxService, String defaultShellyUrl) {
         return ValloxSnapshot.buildShellyConnection(valloxService, defaultShellyUrl);
     }
 

@@ -4,6 +4,7 @@ import ee.knx.co2.Co2SensorClient;
 import ee.knx.json.Json;
 import ee.knx.json.JsonObject;
 import ee.knx.util.RingLog;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
@@ -22,16 +23,17 @@ public final class Co2EventLog {
             String time,
             long epochMs,
             String kind,
-            Double co2Ppm,
-            Double tempC,
-            Double rhPct,
+            @Nullable Double co2Ppm,
+            @Nullable Double tempC,
+            @Nullable Double rhPct,
             String summary,
             String details
     ) {}
 
     private final RingLog<Co2EventRecord> ring = new RingLog<>(MAX_EVENTS);
 
-    public Co2EventRecord recordReading(Co2SensorClient.Co2Reading reading, Instant at, String source) {
+    public Co2EventRecord recordReading(
+            Co2SensorClient.Co2Reading reading, @Nullable Instant at, @Nullable String source) {
         Instant ts = at != null ? at : Instant.now();
         Double co2 = round1(reading.co2Ppm());
         Double temp = reading.tempC() != null ? round2(reading.tempC()) : null;
@@ -57,7 +59,7 @@ public final class Co2EventLog {
         return rec;
     }
 
-    public Co2EventRecord recordError(String error, Instant at, String source) {
+    public Co2EventRecord recordError(@Nullable String error, @Nullable Instant at, @Nullable String source) {
         Instant ts = at != null ? at : Instant.now();
         Co2EventRecord rec = new Co2EventRecord(
                 RingLog.formatTime(ts),
@@ -85,11 +87,11 @@ public final class Co2EventLog {
         return ring.recentSince(sinceSeq);
     }
 
-    public List<Map<String, Object>> recentMaps() {
+    public List<Map<String, @Nullable Object>> recentMaps() {
         return ring.recentMaps(Json::toMap);
     }
 
-    public List<Map<String, Object>> recentMapsSince(long sinceSeq) {
+    public List<Map<String, @Nullable Object>> recentMapsSince(long sinceSeq) {
         return ring.recentMapsSince(sinceSeq, Json::toMap);
     }
 

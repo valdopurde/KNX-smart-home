@@ -7,6 +7,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
 import ee.knx.service.timer.WeeklySchedule;
+import org.jspecify.annotations.Nullable;
 
 import java.time.DayOfWeek;
 import java.util.ArrayList;
@@ -95,7 +96,7 @@ final class ScheduleAreaCalculator {
     static ElutubaSchedule analyzeElutubaSchedule(
             List<BaosRestClient.BaosTimer> timers,
             DayOfWeek dayOfWeek,
-            Double fallbackSetpointC
+            @Nullable Double fallbackSetpointC
     ) {
         List<Segment> window = buildWindowSegments(timers, RoomId.ELUTUBA, dayOfWeek, fallbackSetpointC);
         if (window.isEmpty()) {
@@ -145,9 +146,9 @@ final class ScheduleAreaCalculator {
             List<BaosRestClient.BaosTimer> timers,
             RoomId room,
             DayOfWeek dayOfWeek,
-            Boolean roomHome,
-            Double startTempC,
-            Double fallbackSetpointC
+            @Nullable Boolean roomHome,
+            @Nullable Double startTempC,
+            @Nullable Double fallbackSetpointC
     ) {
         if (Boolean.FALSE.equals(roomHome) || startTempC == null || !Double.isFinite(startTempC)) {
             return 0.0;
@@ -167,8 +168,8 @@ final class ScheduleAreaCalculator {
             List<BaosRestClient.BaosTimer> timers,
             DayOfWeek dayOfWeek,
             Map<String, GaValueState> states,
-            Double vannitubaStartC,
-            Double magamistubaStartC
+            @Nullable Double vannitubaStartC,
+            @Nullable Double magamistubaStartC
     ) {
         double total = 0.0;
         Boolean vanHome = GaValueState.boolVal(states, GroupAddressRegistry.GA_VANNITUBA_HOME);
@@ -185,7 +186,7 @@ final class ScheduleAreaCalculator {
             List<BaosRestClient.BaosTimer> timers,
             RoomId room,
             DayOfWeek dayOfWeek,
-            Double fallbackSetpointC
+            @Nullable Double fallbackSetpointC
     ) {
         List<BaosRestClient.BaosTimer> roomTimers = filterSetpointTimers(timers, room);
         if (roomTimers.isEmpty()) {
@@ -277,10 +278,12 @@ final class ScheduleAreaCalculator {
                 continue;
             }
             Double sp = asDouble(t.targetValue());
-            if (sp == null) {
+            Integer h = t.hour();
+            Integer m = t.minute();
+            if (sp == null || h == null || m == null) {
                 continue;
             }
-            int min = t.hour() * 60 + t.minute();
+            int min = h * 60 + m;
             int sec = t.second() != null ? t.second() : 0;
             pts.add(new TimerPoint(min, sec, sp));
         }
@@ -288,11 +291,11 @@ final class ScheduleAreaCalculator {
         return pts;
     }
 
-    private static Double resolveSetpointAtStart(
+    private static @Nullable Double resolveSetpointAtStart(
             List<BaosRestClient.BaosTimer> roomTimers,
             List<TimerPoint> todayPoints,
             DayOfWeek dow,
-            Double fallbackSetpointC
+            @Nullable Double fallbackSetpointC
     ) {
         Double sp = null;
         for (TimerPoint pt : todayPoints) {
@@ -329,7 +332,7 @@ final class ScheduleAreaCalculator {
         return false;
     }
 
-    private static Double asDouble(Object val) {
+    private static @Nullable Double asDouble(@Nullable Object val) {
         if (val instanceof Number n) {
             double d = n.doubleValue();
             return Double.isFinite(d) ? d : null;

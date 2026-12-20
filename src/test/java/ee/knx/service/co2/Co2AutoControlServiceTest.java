@@ -16,6 +16,7 @@ import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -651,8 +652,8 @@ class Co2AutoControlServiceTest {
         Path stateFile = dir.resolve("knx-state.json");
         MutableClock clock = new MutableClock(Instant.parse("2026-12-19T12:00:00Z"));
         DemoValloxClient delegate = new DemoValloxClient("127.0.0.1", 80);
-        AtomicReference<CountDownLatch> writeEnteredRef = new AtomicReference<>();
-        AtomicReference<CountDownLatch> releaseWriteRef = new AtomicReference<>();
+        AtomicReference<@Nullable CountDownLatch> writeEnteredRef = new AtomicReference<>();
+        AtomicReference<@Nullable CountDownLatch> releaseWriteRef = new AtomicReference<>();
 
         ValloxClient gatedVallox = new ValloxClient() {
             @Override public String host() { return delegate.host(); }
@@ -770,8 +771,8 @@ class Co2AutoControlServiceTest {
     }
 
     private static void runRaceAgainstManualOverride(
-            AtomicReference<CountDownLatch> writeEnteredRef,
-            AtomicReference<CountDownLatch> releaseWriteRef,
+            AtomicReference<@Nullable CountDownLatch> writeEnteredRef,
+            AtomicReference<@Nullable CountDownLatch> releaseWriteRef,
             Runnable manualAction,
             Runnable co2Action
     ) throws Exception {

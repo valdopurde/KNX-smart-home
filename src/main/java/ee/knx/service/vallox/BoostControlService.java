@@ -2,6 +2,7 @@ package ee.knx.service.vallox;
 
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -33,7 +34,7 @@ final class BoostControlService {
         return ValloxEvaluator.evaluateBoost(gateway.latestData(), gateway.client().isConnected());
     }
 
-    ValloxService.BoostStatus startBoost(Consumer<String> onManualOverride) throws IOException {
+    ValloxService.BoostStatus startBoost(@Nullable Consumer<String> onManualOverride) throws IOException {
         boolean started = gateway.inLock(() -> {
             ValloxService.BoostStatus current = evaluate();
             if (ValloxService.STATE_RUNNING.equals(current.state())) {
@@ -71,7 +72,7 @@ final class BoostControlService {
         return evaluate();
     }
 
-    ValloxService.BoostStatus extendBoost(Consumer<String> onManualOverride) throws IOException {
+    ValloxService.BoostStatus extendBoost(@Nullable Consumer<String> onManualOverride) throws IOException {
         boolean extended = gateway.inLock(() -> {
             ValloxService.BoostStatus current = evaluate();
             if (!ValloxService.STATE_RUNNING.equals(current.state())) {
@@ -103,7 +104,8 @@ final class BoostControlService {
         return evaluate();
     }
 
-    ValloxService.AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
+    ValloxService.AutoCo2Outcome applyAutoCo2Decision(
+            double co2Ppm, @Nullable BooleanSupplier shouldProceed) throws IOException {
         ValloxService.AutoCo2Outcome outcome = gateway.inLock(() -> {
             if (shouldProceed != null && !shouldProceed.getAsBoolean()) {
                 return ValloxService.AutoCo2Outcome.NO_CHANGE;

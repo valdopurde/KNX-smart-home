@@ -1,5 +1,7 @@
 package ee.knx.util;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -8,7 +10,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Objects;
 
 /**
  * Reads lightweight Linux / Raspberry Pi host metrics (CPU temperature, system uptime,
@@ -28,35 +29,35 @@ public final class SystemMetricsReader {
     private static final long DEMO_TOTAL_MEMORY_MB = 923L;
 
     public record SystemMetrics(
-            Double cpuTempC,
-            Long uptimeSeconds,
-            Long freeMemoryMb,
-            Long totalMemoryMb
+            @Nullable Double cpuTempC,
+            @Nullable Long uptimeSeconds,
+            @Nullable Long freeMemoryMb,
+            @Nullable Long totalMemoryMb
     ) {}
 
-    private record MemorySnapshot(Long freeMemoryMb, Long totalMemoryMb) {
+    private record MemorySnapshot(@Nullable Long freeMemoryMb, @Nullable Long totalMemoryMb) {
         static final MemorySnapshot EMPTY = new MemorySnapshot(null, null);
     }
 
     private final boolean demoMode;
-    private final Path thermalPath;
-    private final Path uptimePath;
-    private final Path meminfoPath;
+    private final @Nullable Path thermalPath;
+    private final @Nullable Path uptimePath;
+    private final @Nullable Path meminfoPath;
     private final Clock clock;
     private final Instant demoStartedAt;
 
     private SystemMetricsReader(
             boolean demoMode,
-            Path thermalPath,
-            Path uptimePath,
-            Path meminfoPath,
+            @Nullable Path thermalPath,
+            @Nullable Path uptimePath,
+            @Nullable Path meminfoPath,
             Clock clock
     ) {
         this.demoMode = demoMode;
         this.thermalPath = thermalPath;
         this.uptimePath = uptimePath;
         this.meminfoPath = meminfoPath;
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.clock = clock;
         this.demoStartedAt = clock.instant();
     }
 
@@ -65,7 +66,8 @@ public final class SystemMetricsReader {
                 false, DEFAULT_THERMAL_PATH, DEFAULT_UPTIME_PATH, DEFAULT_MEMINFO_PATH, Clock.systemUTC());
     }
 
-    public static SystemMetricsReader fromPaths(Path thermalPath, Path uptimePath, Path meminfoPath) {
+    public static SystemMetricsReader fromPaths(
+            @Nullable Path thermalPath, @Nullable Path uptimePath, @Nullable Path meminfoPath) {
         return new SystemMetricsReader(false, thermalPath, uptimePath, meminfoPath, Clock.systemUTC());
     }
 
@@ -89,7 +91,7 @@ public final class SystemMetricsReader {
         return new SystemMetrics(cpuTempC, uptimeSeconds, mem.freeMemoryMb(), mem.totalMemoryMb());
     }
 
-    private Double readCpuTempC() {
+    private @Nullable Double readCpuTempC() {
         if (thermalPath == null || !Files.isReadable(thermalPath)) {
             return null;
         }
@@ -112,7 +114,7 @@ public final class SystemMetricsReader {
         }
     }
 
-    private Long readUptimeSeconds() {
+    private @Nullable Long readUptimeSeconds() {
         if (uptimePath == null || !Files.isReadable(uptimePath)) {
             return null;
         }
@@ -163,7 +165,7 @@ public final class SystemMetricsReader {
         return new MemorySnapshot(freeMb, totalMb);
     }
 
-    private static Long parseMeminfoKb(String line, String prefix) {
+    private static @Nullable Long parseMeminfoKb(String line, String prefix) {
         String rest = line.substring(prefix.length()).trim();
         if (rest.isEmpty()) {
             return null;

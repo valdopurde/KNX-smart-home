@@ -8,6 +8,7 @@ import ee.knx.knx.KnxValueCodec;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -22,11 +23,11 @@ public final class KnxSnapshotBuilder {
 
     private KnxSnapshotBuilder() {}
 
-    public static Map<String, Object> buildBaosConnection(AppConfig config, BaosPoller baosPoller) {
+    public static Map<String, @Nullable Object> buildBaosConnection(AppConfig config, BaosPoller baosPoller) {
         BaosRestClient baosClient = baosPoller.client();
         BaosRestClient.DeviceInfo info = baosPoller.deviceInfo();
 
-        Map<String, Object> baos = new LinkedHashMap<>();
+        Map<String, @Nullable Object> baos = new LinkedHashMap<>();
         if (config.demoMode()) {
             baos.put("connected", true);
             baos.put("host", config.baosBaseUrl() + " (simulated)");
@@ -49,13 +50,13 @@ public final class KnxSnapshotBuilder {
         return baos;
     }
 
-    public static Map<String, Object> buildTunnelConnection(
+    public static Map<String, @Nullable Object> buildTunnelConnection(
             AppConfig config,
-            KnxTunnelClient knxTunnel,
+            @Nullable KnxTunnelClient knxTunnel,
             String currentMonth,
-            Map<String, Integer> heatingByMonth
+            @Nullable Map<String, Integer> heatingByMonth
     ) {
-        Map<String, Object> tunnel = new LinkedHashMap<>();
+        Map<String, @Nullable Object> tunnel = new LinkedHashMap<>();
         if (config.demoMode()) {
             tunnel.put("connected", true);
             tunnel.put("host", config.knxHost());
@@ -83,23 +84,23 @@ public final class KnxSnapshotBuilder {
         return tunnel;
     }
 
-    public static List<Map<String, Object>> buildRooms(
+    public static List<Map<String, @Nullable Object>> buildRooms(
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames
     ) {
-        List<Map<String, Object>> rooms = new ArrayList<>(GroupAddressRegistry.rooms().size());
+        List<Map<String, @Nullable Object>> rooms = new ArrayList<>(GroupAddressRegistry.rooms().size());
         for (GroupAddressRegistry.RoomDescriptor rd : GroupAddressRegistry.rooms()) {
             rooms.add(buildRoom(rd, states, discoveredRoomNames));
         }
         return rooms;
     }
 
-    public static List<Map<String, Object>> buildGroupAddresses(Map<String, GaValueState> states) {
-        List<Map<String, Object>> list = new ArrayList<>();
+    public static List<Map<String, @Nullable Object>> buildGroupAddresses(Map<String, GaValueState> states) {
+        List<Map<String, @Nullable Object>> list = new ArrayList<>();
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
             GaValueState st = states.get(spec.ga());
             GaValueState.Snapshot snap = st != null ? st.snapshot() : GaValueState.Snapshot.EMPTY;
-            Map<String, Object> m = new LinkedHashMap<>();
+            Map<String, @Nullable Object> m = new LinkedHashMap<>();
             m.put("ga", spec.ga());
             m.put("key", spec.key());
             m.put("room", spec.room().id());
@@ -121,13 +122,13 @@ public final class KnxSnapshotBuilder {
         return list;
     }
 
-    private static Map<String, Object> buildRoom(
+    private static Map<String, @Nullable Object> buildRoom(
             GroupAddressRegistry.RoomDescriptor rd,
             Map<String, GaValueState> states,
             Map<String, String> discoveredRoomNames
     ) {
         RoomId room = rd.room();
-        Map<String, Object> m = new LinkedHashMap<>();
+        Map<String, @Nullable Object> m = new LinkedHashMap<>();
         m.put("id", room.id());
         m.put("name", discoveredRoomNames.getOrDefault(room.id(), room.displayName()));
         m.put("englishName", room.englishName());
@@ -144,10 +145,11 @@ public final class KnxSnapshotBuilder {
         gas.put("home", rd.homeGa());
         gas.put("heating", rd.heatingGa());
 
-        if (rd.hasFloorSensor()) {
-            m.put("floorTemp", GaValueState.doubleVal(states, rd.floorTempGa()));
-            m.put("floorUpdatedAt", updatedIso(states, rd.floorTempGa()));
-            gas.put("floorTemp", rd.floorTempGa());
+        String floorTempGa = rd.floorTempGa();
+        if (floorTempGa != null) {
+            m.put("floorTemp", GaValueState.doubleVal(states, floorTempGa));
+            m.put("floorUpdatedAt", updatedIso(states, floorTempGa));
+            gas.put("floorTemp", floorTempGa);
             if (rd.setpointMirrorGa() != null) {
                 m.put("setpointMirror", GaValueState.doubleVal(states, rd.setpointMirrorGa()));
                 gas.put("setpointMirror", rd.setpointMirrorGa());
@@ -162,13 +164,13 @@ public final class KnxSnapshotBuilder {
         return m;
     }
 
-    private static String updatedIso(Map<String, GaValueState> states, String ga) {
+    private static @Nullable String updatedIso(Map<String, GaValueState> states, String ga) {
         GaValueState st = states.get(ga);
         Instant t = st != null ? st.updatedAt() : null;
         return t != null ? t.toString() : null;
     }
 
-    private static String latestUpdatedIso(Map<String, GaValueState> states, String... gas) {
+    private static @Nullable String latestUpdatedIso(Map<String, GaValueState> states, String... gas) {
         Instant latest = null;
         for (String ga : gas) {
             GaValueState st = states.get(ga);

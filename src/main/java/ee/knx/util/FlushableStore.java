@@ -1,5 +1,7 @@
 package ee.knx.util;
 
+import org.jspecify.annotations.Nullable;
+
 import java.nio.file.Path;
 import java.util.List;
 
@@ -31,7 +33,7 @@ public interface FlushableStore {
      * if nothing needs to be written (disabled, clean, or unchanged).
      * Always invoked while {@code PeriodicDiskFlusher} holds its I/O lock.
      */
-    PreparedWrite prepareWrite();
+    @Nullable PreparedWrite prepareWrite();
 
     /**
      * Context-aware variant invoked by {@code PeriodicDiskFlusher}:
@@ -40,7 +42,7 @@ public interface FlushableStore {
      * during explicit or shutdown flushes (which persist all dirty state including any active
      * in-progress bucket).
      */
-    default PreparedWrite prepareWrite(long boundaryEpochSec, boolean periodicBoundary) {
+    default @Nullable PreparedWrite prepareWrite(long boundaryEpochSec, boolean periodicBoundary) {
         return prepareWrite();
     }
 

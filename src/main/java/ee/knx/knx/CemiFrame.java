@@ -1,5 +1,7 @@
 package ee.knx.knx;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -91,7 +93,7 @@ public record CemiFrame(
     /**
      * Parse a cEMI buffer starting at offset. Returns null if not a group-addressed L_Data.ind/L_Data.con frame.
      */
-    public static CemiFrame parse(byte[] buf, int offset, int length) {
+    public static @Nullable CemiFrame parse(byte @Nullable [] buf, int offset, int length) {
         if (buf == null || offset < 0 || length < 11 || offset + length > buf.length) {
             return null;
         }

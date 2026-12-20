@@ -1,6 +1,7 @@
 package ee.knx.demo;
 
 import ee.knx.vallox.DemoValloxClient;
+import org.jspecify.annotations.Nullable;
 
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -14,7 +15,7 @@ public final class DemoFireplaceHeater {
     public static final long DEFAULT_DELAY_SECONDS = 10L;
 
     private final Object lock = new Object();
-    private ScheduledFuture<?> pendingFuture;
+    private @Nullable ScheduledFuture<?> pendingFuture;
     private long generation = 0L;
     private volatile long delayMs = TimeUnit.SECONDS.toMillis(DEFAULT_DELAY_SECONDS);
 
@@ -22,11 +23,11 @@ public final class DemoFireplaceHeater {
         this.delayMs = Math.max(0L, delayMs);
     }
 
-    public void attach(DemoValloxClient demoVallox, ScheduledExecutorService scheduler, Runnable onActivated) {
+    public void attach(DemoValloxClient demoVallox, ScheduledExecutorService scheduler, @Nullable Runnable onActivated) {
         demoVallox.setOnFireplaceActiveChanged(active -> onActiveChanged(demoVallox, active, scheduler, onActivated));
     }
 
-    public void detach(DemoValloxClient demoVallox) {
+    public void detach(@Nullable DemoValloxClient demoVallox) {
         if (demoVallox != null) {
             demoVallox.setOnFireplaceActiveChanged(null);
         }
@@ -47,7 +48,7 @@ public final class DemoFireplaceHeater {
             DemoValloxClient demoVallox,
             boolean active,
             ScheduledExecutorService scheduler,
-            Runnable onActivated
+            @Nullable Runnable onActivated
     ) {
         synchronized (lock) {
             generation++;

@@ -1,5 +1,7 @@
 package ee.knx.service.timer;
 
+import org.jspecify.annotations.Nullable;
+
 import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -31,7 +33,8 @@ public final class WeeklySchedule {
         };
     }
 
-    public static ValidatedCommon validateCommon(String rawName, List<String> rawDays, int hour, int minute) {
+    public static ValidatedCommon validateCommon(
+            @Nullable String rawName, @Nullable List<String> rawDays, int hour, int minute) {
         String name = rawName == null ? "" : rawName.trim();
         if (name.isEmpty()) {
             throw new IllegalArgumentException("Timer name is required");
@@ -52,7 +55,7 @@ public final class WeeklySchedule {
         return new ValidatedCommon(name, days, hour, minute);
     }
 
-    public static List<String> normalizeDays(List<String> rawDays) {
+    public static List<String> normalizeDays(@Nullable List<String> rawDays) {
         if (rawDays == null || rawDays.isEmpty()) {
             return List.of();
         }
@@ -68,7 +71,7 @@ public final class WeeklySchedule {
         return orderSelectedDays(selected);
     }
 
-    public static List<String> normalizeLenientDays(List<Object> rawDays) {
+    public static List<String> normalizeLenientDays(@Nullable List<@Nullable Object> rawDays) {
         if (rawDays == null || rawDays.isEmpty()) {
             return List.of();
         }

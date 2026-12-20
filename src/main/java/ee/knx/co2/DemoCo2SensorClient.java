@@ -1,5 +1,7 @@
 package ee.knx.co2;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.time.ZonedDateTime;
 
@@ -8,9 +10,9 @@ import java.time.ZonedDateTime;
  */
 public final class DemoCo2SensorClient implements Co2SensorClient {
 
-    private record OverrideState(Co2Reading reading, IOException nextError) {}
+    private record OverrideState(@Nullable Co2Reading reading, @Nullable IOException nextError) {}
 
-    private volatile OverrideState overrideState = null;
+    private volatile @Nullable OverrideState overrideState = null;
 
     @Override
     public Co2Reading readMeasurement() throws IOException {
@@ -19,7 +21,9 @@ public final class DemoCo2SensorClient implements Co2SensorClient {
             if (ov.nextError() != null) {
                 throw ov.nextError();
             }
-            return ov.reading();
+            if (ov.reading() != null) {
+                return ov.reading();
+            }
         }
         ZonedDateTime now = ZonedDateTime.now();
         int minuteOfDay = now.getHour() * 60 + now.getMinute();
@@ -46,11 +50,11 @@ public final class DemoCo2SensorClient implements Co2SensorClient {
         return Math.round(Math.max(410.0, Math.min(1200.0, base)) * 10.0) / 10.0;
     }
 
-    public void setReading(double co2Ppm, Double tempC, Double rhPct) {
+    public void setReading(double co2Ppm, @Nullable Double tempC, @Nullable Double rhPct) {
         this.overrideState = new OverrideState(new Co2Reading(co2Ppm, tempC, rhPct), null);
     }
 
-    public void setError(IOException error) {
+    public void setError(@Nullable IOException error) {
         OverrideState cur = this.overrideState;
         this.overrideState = new OverrideState(cur != null ? cur.reading() : null, error);
     }

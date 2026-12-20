@@ -1,5 +1,7 @@
 package ee.knx.web;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -35,25 +37,25 @@ public final class SseHub implements AutoCloseable {
     }
 
     public static final class Client {
-        private final String clientId;
+        private final @Nullable String clientId;
         private final OutputStream out;
         private final ArrayBlockingQueue<byte[]> queue;
-        private final AtomicReference<byte[]> pendingState = new AtomicReference<>();
-        private final AtomicReference<byte[]> pendingTempLog = new AtomicReference<>();
+        private final AtomicReference<byte @Nullable []> pendingState = new AtomicReference<>();
+        private final AtomicReference<byte @Nullable []> pendingTempLog = new AtomicReference<>();
         private final AtomicBoolean open = new AtomicBoolean(true);
         private final AtomicBoolean streamClosed = new AtomicBoolean(false);
         private final CountDownLatch closedLatch = new CountDownLatch(1);
         private final CountDownLatch writerDoneLatch = new CountDownLatch(1);
-        private volatile Thread writerThread;
+        private volatile @Nullable Thread writerThread;
         private volatile long writeStartedNs = 0L;
 
-        private Client(String clientId, OutputStream out, int queueCapacity) {
+        private Client(@Nullable String clientId, OutputStream out, int queueCapacity) {
             this.clientId = clientId;
             this.out = out;
             this.queue = new ArrayBlockingQueue<>(queueCapacity + 1);
         }
 
-        public String clientId() {
+        public @Nullable String clientId() {
             return clientId;
         }
 
@@ -76,7 +78,7 @@ public final class SseHub implements AutoCloseable {
             return enqueueCoalesced(pendingTempLog, TEMP_LOG_SIGNAL, bytes);
         }
 
-        private boolean enqueueCoalesced(AtomicReference<byte[]> slot, byte[] signal, byte[] bytes) {
+        private boolean enqueueCoalesced(AtomicReference<byte @Nullable []> slot, byte[] signal, byte[] bytes) {
             if (!open.get()) {
                 return false;
             }
@@ -153,7 +155,12 @@ public final class SseHub implements AutoCloseable {
 
         private Reservation() {}
 
-        public Client activate(String clientId, OutputStream out, String initialEvent, String initialJsonData) {
+        public @Nullable Client activate(
+                @Nullable String clientId,
+                OutputStream out,
+                @Nullable String initialEvent,
+                @Nullable String initialJsonData
+        ) {
             Client client;
             Thread writer;
             synchronized (registerLock) {
@@ -168,7 +175,9 @@ public final class SseHub implements AutoCloseable {
                 client = createClientLocked(clientId, out, initialEvent, initialJsonData);
                 writer = client.writerThread;
             }
-            writer.start();
+            if (writer != null) {
+                writer.start();
+            }
             notifyClientsChanged(true);
             return client;
         }
@@ -191,7 +200,7 @@ public final class SseHub implements AutoCloseable {
     private int reservedSlots = 0;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
-    private volatile ClientCountListener onClientsChanged;
+    private volatile @Nullable ClientCountListener onClientsChanged;
     private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "sse-heartbeat");
         t.setDaemon(true);
@@ -239,7 +248,7 @@ public final class SseHub implements AutoCloseable {
         return clients.size();
     }
 
-    public void setOnClientsChanged(ClientCountListener onClientsChanged) {
+    public void setOnClientsChanged(@Nullable ClientCountListener onClientsChanged) {
         this.onClientsChanged = onClientsChanged;
     }
 
@@ -259,7 +268,7 @@ public final class SseHub implements AutoCloseable {
         }
     }
 
-    public Reservation tryReserve() {
+    public @Nullable Reservation tryReserve() {
         synchronized (registerLock) {
             if (closed.get() || clients.size() + reservedSlots >= maxClients) {
                 return null;
@@ -282,11 +291,17 @@ public final class SseHub implements AutoCloseable {
      * assigns {@code writerThread} before starting it, and enforces {@code maxClients} and shutdown state.
      * Returns {@code null} if the hub is closed or at capacity.
      */
-    public Client tryRegister(OutputStream out, String initialEvent, String initialJsonData) {
+    public @Nullable Client tryRegister(
+            OutputStream out, @Nullable String initialEvent, @Nullable String initialJsonData) {
         return tryRegister(null, out, initialEvent, initialJsonData);
     }
 
-    public Client tryRegister(String clientId, OutputStream out, String initialEvent, String initialJsonData) {
+    public @Nullable Client tryRegister(
+            @Nullable String clientId,
+            OutputStream out,
+            @Nullable String initialEvent,
+            @Nullable String initialJsonData
+    ) {
         Client client;
         Thread writer;
         synchronized (registerLock) {
@@ -296,12 +311,19 @@ public final class SseHub implements AutoCloseable {
             client = createClientLocked(clientId, out, initialEvent, initialJsonData);
             writer = client.writerThread;
         }
-        writer.start();
+        if (writer != null) {
+            writer.start();
+        }
         notifyClientsChanged(true);
         return client;
     }
 
-    private Client createClientLocked(String clientId, OutputStream out, String initialEvent, String initialJsonData) {
+    private Client createClientLocked(
+            @Nullable String clientId,
+            OutputStream out,
+            @Nullable String initialEvent,
+            @Nullable String initialJsonData
+    ) {
         Client client = new Client(clientId, out, clientQueueCapacity);
         if (initialEvent != null && initialJsonData != null) {
             // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
@@ -363,7 +385,7 @@ public final class SseHub implements AutoCloseable {
         }
     }
 
-    public boolean unregisterById(String clientId) {
+    public boolean unregisterById(@Nullable String clientId) {
         if (clientId == null || clientId.isEmpty()) {
             return false;
         }
@@ -377,7 +399,7 @@ public final class SseHub implements AutoCloseable {
         return anyRemoved;
     }
 
-    public void sendEvent(Client client, String eventName, String jsonData) {
+    public void sendEvent(@Nullable Client client, String eventName, String jsonData) {
         if (client == null || !client.isOpen()) {
             return;
         }

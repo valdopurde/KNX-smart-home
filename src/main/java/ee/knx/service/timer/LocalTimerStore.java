@@ -6,6 +6,7 @@ import ee.knx.model.ValloxTempTimer;
 import ee.knx.model.WeeklyTimer;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.vallox.ValloxProtocol;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -31,27 +32,35 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
 
     @FunctionalInterface
     public interface TimerItemParser<T extends WeeklyTimer<T>> {
-        T parse(int id, String name, boolean enabled, Map<String, Object> rawMap, List<String> days, int hour, int minute);
+        @Nullable T parse(
+                int id,
+                String name,
+                boolean enabled,
+                Map<String, @Nullable Object> rawMap,
+                List<String> days,
+                int hour,
+                int minute
+        );
     }
 
-    private final Path file;
+    private final @Nullable Path file;
     private final boolean enabled;
     private final String label;
     private final TimerItemParser<T> itemParser;
     private final ReentrantLock fileLock = new ReentrantLock();
 
-    public LocalTimerStore(Path file, boolean enabled, String label, TimerItemParser<T> itemParser) {
+    public LocalTimerStore(@Nullable Path file, boolean enabled, String label, TimerItemParser<T> itemParser) {
         this.file = file;
         this.enabled = enabled && file != null;
         this.label = label;
         this.itemParser = itemParser;
     }
 
-    public static LocalTimerStore<CoolingTimer> coolingTimers(Path file, boolean enabled) {
+    public static LocalTimerStore<CoolingTimer> coolingTimers(@Nullable Path file, boolean enabled) {
         return new LocalTimerStore<>(file, enabled, "Cooling", LocalTimerStore::parseCoolingItem);
     }
 
-    public static LocalTimerStore<ValloxTempTimer> valloxTempTimers(Path file, boolean enabled) {
+    public static LocalTimerStore<ValloxTempTimer> valloxTempTimers(@Nullable Path file, boolean enabled) {
         return new LocalTimerStore<>(file, enabled, "Vallox target temp", LocalTimerStore::parseValloxTempItem);
     }
 
@@ -62,10 +71,11 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         fileLock.lock();
         try {
             AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, label + " timers");
-            if (result.status() != AtomicJsonFile.ReadStatus.OK) {
+            Map<String, @Nullable Object> root = result.root();
+            if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
                 return List.of();
             }
-            List<T> timers = parseWeeklyTimers(result.root().get("timers"), itemParser);
+            List<T> timers = parseWeeklyTimers(root.get("timers"), itemParser);
             if (!timers.isEmpty()) {
                 LOG.info("Restored " + timers.size() + " " + label + " timer(s) from " + file);
             }
@@ -76,7 +86,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     }
 
     public void save(List<T> timers) {
-        if (!enabled) {
+        if (!enabled || file == null) {
             return;
         }
         fileLock.lock();
@@ -93,8 +103,8 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         }
     }
 
-    private static CoolingTimer parseCoolingItem(
-            int id, String name, boolean enabled, Map<String, Object> m, List<String> days, int hour, int minute
+    private static @Nullable CoolingTimer parseCoolingItem(
+            int id, String name, boolean enabled, Map<String, @Nullable Object> m, List<String> days, int hour, int minute
     ) {
         Integer duration = Json.asInt(m.get("durationMinutes"));
         if (duration == null
@@ -105,8 +115,8 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         return new CoolingTimer(id, name, enabled, duration, days, hour, minute);
     }
 
-    private static ValloxTempTimer parseValloxTempItem(
-            int id, String name, boolean enabled, Map<String, Object> m, List<String> days, int hour, int minute
+    private static @Nullable ValloxTempTimer parseValloxTempItem(
+            int id, String name, boolean enabled, Map<String, @Nullable Object> m, List<String> days, int hour, int minute
     ) {
         Double tempC = Json.asDouble(m.get("targetTempC"));
         if (tempC == null) {
@@ -116,8 +126,9 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         return new ValloxTempTimer(id, name, enabled, rounded, days, hour, minute);
     }
 
-    private static <T extends WeeklyTimer<T>> List<T> parseWeeklyTimers(Object raw, TimerItemParser<T> parser) {
-        List<Object> list = Json.asList(raw);
+    private static <T extends WeeklyTimer<T>> List<T> parseWeeklyTimers(
+            @Nullable Object raw, TimerItemParser<T> parser) {
+        List<@Nullable Object> list = Json.asList(raw);
         if (list == null || list.isEmpty()) {
             return List.of();
         }
@@ -125,7 +136,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         Set<Integer> seenIds = new HashSet<>();
         for (Object item : list) {
             try {
-                Map<String, Object> m = Json.asObject(item);
+                Map<String, @Nullable Object> m = Json.asObject(item);
                 if (m == null) continue;
                 Integer id = Json.asInt(m.get("id"));
                 String name = Json.asString(m.get("name"));

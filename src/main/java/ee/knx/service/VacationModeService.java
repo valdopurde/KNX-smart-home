@@ -5,6 +5,7 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.service.co2.Co2AutoControlService;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -70,8 +71,8 @@ public final class VacationModeService {
     @JsonObject
     public record VacationStatus(
             boolean enabled,
-            String startAt,
-            String endAt,
+            @Nullable String startAt,
+            @Nullable String endAt,
             boolean startTriggered,
             Phase phase
     ) {}
@@ -89,31 +90,30 @@ public final class VacationModeService {
     private final Object stateMonitor = new Object();
 
     private volatile boolean enabled = false;
-    private LocalDateTime startAt = null;
-    private LocalDateTime endAt = null;
+    private @Nullable LocalDateTime startAt = null;
+    private @Nullable LocalDateTime endAt = null;
     private boolean startTriggered = false;
     private List<String> savedHomeRooms = List.of();
-    private Boolean savedCo2AutoEnabled = null;
-    private Instant nextRetryAfter = null;
+    private @Nullable Boolean savedCo2AutoEnabled = null;
+    private @Nullable Instant nextRetryAfter = null;
 
     public VacationModeService(
             SettingsStore settingsStore,
             Map<String, GaValueState> states,
             RoomModeWriter roomModeWriter,
             Co2AutoControlService co2AutoControlService,
-            Runnable onStateChanged,
+            @Nullable Runnable onStateChanged,
             Clock clock,
             ZoneId zoneId,
             long roomWriteStaggerMs
     ) {
-        this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore must not be null");
-        this.states = Objects.requireNonNull(states, "states must not be null");
-        this.roomModeWriter = Objects.requireNonNull(roomModeWriter, "roomModeWriter must not be null");
-        this.co2AutoControlService = Objects.requireNonNull(
-                co2AutoControlService, "co2AutoControlService must not be null");
+        this.settingsStore = settingsStore;
+        this.states = states;
+        this.roomModeWriter = roomModeWriter;
+        this.co2AutoControlService = co2AutoControlService;
         this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
-        this.zoneId = Objects.requireNonNull(zoneId, "zoneId must not be null");
+        this.clock = clock;
+        this.zoneId = zoneId;
         this.roomWriteStaggerMs = Math.max(0L, roomWriteStaggerMs);
     }
 
@@ -159,7 +159,8 @@ public final class VacationModeService {
         }
     }
 
-    public VacationStatus update(boolean nextEnabled, String rawStartAt, String rawEndAt) throws IOException {
+    public VacationStatus update(
+            boolean nextEnabled, @Nullable String rawStartAt, @Nullable String rawEndAt) throws IOException {
         boolean changed;
         transitionLock.lock();
         try {
@@ -227,7 +228,7 @@ public final class VacationModeService {
         return true;
     }
 
-    private boolean enableOrUpdateLocked(String rawStartAt, String rawEndAt) {
+    private boolean enableOrUpdateLocked(@Nullable String rawStartAt, @Nullable String rawEndAt) {
         LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), zoneId);
         if (enabled && startTriggered) {
             LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
@@ -385,11 +386,11 @@ public final class VacationModeService {
 
     private void persistAndApplyLocked(
             boolean nextEnabled,
-            LocalDateTime nextStart,
-            LocalDateTime nextEnd,
+            @Nullable LocalDateTime nextStart,
+            @Nullable LocalDateTime nextEnd,
             boolean nextTriggered,
             List<String> nextSavedRooms,
-            Boolean nextSavedCo2
+            @Nullable Boolean nextSavedCo2
     ) {
         List<String> roomsCopy = nextSavedRooms != null ? List.copyOf(nextSavedRooms) : List.of();
         settingsStore.saveVacationMode(new SettingsStore.VacationModeData(
@@ -424,7 +425,7 @@ public final class VacationModeService {
         return List.copyOf(out);
     }
 
-    private static LocalDateTime parseRequiredMinute(String raw, String fieldLabel) {
+    private static LocalDateTime parseRequiredMinute(@Nullable String raw, String fieldLabel) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException(fieldLabel + " is required");
         }
@@ -436,14 +437,14 @@ public final class VacationModeService {
         return parsed;
     }
 
-    private static LocalDateTime parseOptionalLenient(String raw) {
+    private static @Nullable LocalDateTime parseOptionalLenient(@Nullable String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         return parseMinute(raw.trim());
     }
 
-    private static LocalDateTime parseMinute(String text) {
+    private static @Nullable LocalDateTime parseMinute(String text) {
         try {
             LocalDateTime dt = LocalDateTime.parse(text);
             if (dt.getSecond() != 0 || dt.getNano() != 0) {
@@ -455,7 +456,7 @@ public final class VacationModeService {
         }
     }
 
-    private static String formatMinute(LocalDateTime dt) {
+    private static @Nullable String formatMinute(@Nullable LocalDateTime dt) {
         return dt != null ? MINUTE_FORMAT.format(dt) : null;
     }
 }

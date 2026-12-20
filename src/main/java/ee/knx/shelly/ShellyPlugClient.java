@@ -2,6 +2,7 @@ package ee.knx.shelly;
 
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.URI;
@@ -26,11 +27,11 @@ public final class ShellyPlugClient implements SmartPlugClient {
     private final boolean ownsHttpClient;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    public ShellyPlugClient(String baseUrl) {
+    public ShellyPlugClient(@Nullable String baseUrl) {
         this(baseUrl, null);
     }
 
-    public ShellyPlugClient(String baseUrl, HttpClient sharedHttp) {
+    public ShellyPlugClient(@Nullable String baseUrl, @Nullable HttpClient sharedHttp) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, DEFAULT_BASE_URL);
         this.statusUri = URI.create(this.baseUrl + SWITCH_STATUS_PATH);
         this.ownsHttpClient = (sharedHttp == null);
@@ -55,7 +56,7 @@ public final class ShellyPlugClient implements SmartPlugClient {
             if (resp.statusCode() != 200) {
                 throw new IOException("Shelly plug HTTP " + resp.statusCode() + " from " + statusUri);
             }
-            Map<String, Object> obj = Json.parseObject(resp.body());
+            Map<String, @Nullable Object> obj = Json.parseObject(resp.body());
             Boolean output = Json.asBoolean(obj.get("output"));
             Double apower = Json.asDouble(obj.get("apower"));
             if (apower == null || !Double.isFinite(apower)) {

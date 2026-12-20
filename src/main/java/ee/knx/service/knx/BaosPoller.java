@@ -8,6 +8,7 @@ import ee.knx.model.GroupAddressSpec;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.vallox.ValloxService;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -36,13 +37,13 @@ public final class BaosPoller implements AutoCloseable {
     private final Runnable onStateChanged;
     private final ReentrantLock pollLock = new ReentrantLock();
 
-    private volatile BaosRestClient baosClient;
-    private volatile BaosRestClient.DeviceInfo deviceInfo;
+    private volatile @Nullable BaosRestClient baosClient;
+    private volatile BaosRestClient.@Nullable DeviceInfo deviceInfo;
     private volatile String apartmentTitle = "KNX Apartment";
     private volatile boolean baosDiscovered = false;
     private volatile boolean structuredViewDiscovered = false;
-    private volatile Boolean lastBaosConnected;
-    private volatile String lastBaosError;
+    private volatile @Nullable Boolean lastBaosConnected;
+    private volatile @Nullable String lastBaosError;
 
     public BaosPoller(
             Map<String, GaValueState> states,
@@ -70,11 +71,11 @@ public final class BaosPoller implements AutoCloseable {
         this.deviceInfo = info;
     }
 
-    public BaosRestClient client() {
+    public @Nullable BaosRestClient client() {
         return baosClient;
     }
 
-    public BaosRestClient.DeviceInfo deviceInfo() {
+    public BaosRestClient.@Nullable DeviceInfo deviceInfo() {
         return deviceInfo;
     }
 
@@ -135,7 +136,7 @@ public final class BaosPoller implements AutoCloseable {
             }
             Map<String, GaValueState.Snapshot> prePollSnapshots = snapshotBaosStates();
             Instant pollStartedAt = Instant.now();
-            Map<Integer, Object> values = client.readAllValues();
+            Map<Integer, @Nullable Object> values = client.readAllValues();
             stateChanged |= applyDatapointValuesLocked(values, prePollSnapshots, pollStartedAt);
             try {
                 BaosRestClient.DeviceInfo prevInfo = this.deviceInfo;
@@ -196,7 +197,7 @@ public final class BaosPoller implements AutoCloseable {
     }
 
     private boolean applyDatapointValuesLocked(
-            Map<Integer, Object> values,
+            Map<Integer, @Nullable Object> values,
             Map<String, GaValueState.Snapshot> prePollSnapshots,
             Instant pollStartedAt
     ) {
