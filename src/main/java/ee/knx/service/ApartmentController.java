@@ -257,7 +257,7 @@ public final class ApartmentController implements AutoCloseable {
                         : SystemMetricsReader.linux()::read);
         Supplier<String> serverEndpointReader = b.serverEndpointReader != null
                 ? b.serverEndpointReader
-                : () -> LocalAddressResolver.resolve(config.httpBind(), config.knxHost(), config.knxPort());
+                : () -> LocalAddressResolver.resolve(config.knxHost(), config.knxPort());
         this.minuteSampler = new MinuteSampler(
                 states, heatingStatsStore, roomTempLogService, diskFlusher, sseHub, b.clock,
                 metricsReader, serverEndpointReader,

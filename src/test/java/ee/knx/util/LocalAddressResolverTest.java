@@ -7,30 +7,10 @@ import java.net.InetAddress;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LocalAddressResolverTest {
-
-    @Test
-    void returnsExplicitNonWildcardBindAddressDirectly() {
-        assertEquals("192.168.0.50", LocalAddressResolver.resolve("192.168.0.50", "192.168.0.18", 3671));
-        assertEquals("127.0.0.1", LocalAddressResolver.resolve("127.0.0.1", "192.168.0.18", 3671));
-        assertEquals("127.0.0.1", LocalAddressResolver.resolve("localhost", "192.168.0.18", 3671));
-        assertEquals("::1", LocalAddressResolver.resolve("[::1]", "192.168.0.18", 3671));
-    }
-
-    @Test
-    void detectsWildcardBindAddresses() {
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress(null));
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress("   "));
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress("0.0.0.0"));
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress("::"));
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress("[::]"));
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress("0:0:0:0:0:0:0:0"));
-        assertNull(LocalAddressResolver.normalizeExplicitBindAddress("*"));
-    }
 
     @Test
     void prefersPhysicalLanInterfaceMatchingPeerSubnetOverOtherNicsAndTunnels() throws Exception {
@@ -93,7 +73,6 @@ class LocalAddressResolverTest {
         assertNull(LocalAddressResolver.parseIpv4Literal("192.168.0.256"));
         assertNull(LocalAddressResolver.parseIpv4Literal("192.168.0"));
         assertNull(LocalAddressResolver.parseIpv4Literal(""));
-        assertFalse(LocalAddressResolver.isWildcardBind("192.168.0.105"));
     }
 
     private static LocalAddressResolver.InterfaceAddressCandidate candidate(

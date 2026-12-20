@@ -33,19 +33,11 @@ public final class LocalAddressResolver {
     private LocalAddressResolver() {}
 
     /**
-     * Resolves the server's own IP address.
-     *
-     * <p>When {@code bindAddress} is a specific non-wildcard address (for example {@code 192.168.0.50}
-     * or {@code 127.0.0.1}), that address is returned directly. When bound to a wildcard address
-     * ({@code 0.0.0.0} or {@code ::}), probes the local routing table toward {@code preferredPeerHost}
-     * (without transmitting any packets) and falls back to scanning active non-loopback IPv4 interfaces.
+     * Resolves the server's own IPv4 address by probing the local routing table toward
+     * {@code preferredPeerHost} (without transmitting any packets) and falling back to
+     * scanning active non-loopback IPv4 interfaces.
      */
-    public static String resolve(String bindAddress, String preferredPeerHost, int preferredPeerPort) {
-        String explicit = normalizeExplicitBindAddress(bindAddress);
-        if (explicit != null) {
-            return explicit;
-        }
-
+    public static String resolve(String preferredPeerHost, int preferredPeerPort) {
         byte[] preferredPeerIpv4 = parseIpv4Literal(preferredPeerHost);
         if (preferredPeerIpv4 != null) {
             String probed = probeRouteAddress(preferredPeerIpv4, preferredPeerPort);
@@ -68,33 +60,6 @@ public final class LocalAddressResolver {
             // Fall through to null.
         }
         return null;
-    }
-
-    static String normalizeExplicitBindAddress(String bindAddress) {
-        if (bindAddress == null) {
-            return null;
-        }
-        String trimmed = bindAddress.trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() > 2) {
-            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
-        }
-        if (isWildcardBind(trimmed)) {
-            return null;
-        }
-        if ("localhost".equalsIgnoreCase(trimmed)) {
-            return "127.0.0.1";
-        }
-        return trimmed;
-    }
-
-    static boolean isWildcardBind(String addr) {
-        return "0.0.0.0".equals(addr)
-                || "::".equals(addr)
-                || "0:0:0:0:0:0:0:0".equals(addr)
-                || "*".equals(addr);
     }
 
     static String selectBestAddress(List<InterfaceAddressCandidate> candidates, byte[] preferredPeerIpv4) {
