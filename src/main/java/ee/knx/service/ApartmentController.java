@@ -33,6 +33,7 @@ import ee.knx.service.vallox.ValloxService;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.shelly.ShellyPlugClient;
 import ee.knx.shelly.SmartPlugClient;
+import ee.knx.util.LocalAddressResolver;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
@@ -81,6 +82,7 @@ public final class ApartmentController implements AutoCloseable {
         private Co2SensorClient co2SensorClient;
         private Clock clock = Clock.systemUTC();
         private Supplier<SystemMetricsReader.SystemMetrics> metricsReader;
+        private Supplier<String> serverEndpointReader;
 
         private Builder(AppConfig config, SseHub sseHub) {
             this.config = Objects.requireNonNull(config, "config must not be null");
@@ -109,6 +111,11 @@ public final class ApartmentController implements AutoCloseable {
 
         public Builder metricsReader(Supplier<SystemMetricsReader.SystemMetrics> metricsReader) {
             this.metricsReader = metricsReader;
+            return this;
+        }
+
+        public Builder serverEndpointReader(Supplier<String> serverEndpointReader) {
+            this.serverEndpointReader = serverEndpointReader;
             return this;
         }
 
@@ -248,8 +255,12 @@ public final class ApartmentController implements AutoCloseable {
                 : (config.demoMode()
                         ? SystemMetricsReader.demo(b.clock)::read
                         : SystemMetricsReader.linux()::read);
+        Supplier<String> serverEndpointReader = b.serverEndpointReader != null
+                ? b.serverEndpointReader
+                : () -> LocalAddressResolver.resolve(config.httpBind(), config.knxHost(), config.knxPort());
         this.minuteSampler = new MinuteSampler(
-                states, heatingStatsStore, roomTempLogService, diskFlusher, sseHub, b.clock, metricsReader,
+                states, heatingStatsStore, roomTempLogService, diskFlusher, sseHub, b.clock,
+                metricsReader, serverEndpointReader,
                 this::currentCellBypass, this::currentValloxHeating, this::currentValloxHeaterWatts,
                 this::currentFanPct, this::markStateDirty);
         this.snapshotBuilder = new SnapshotBuilder(new SnapshotBuilder.Sources(
@@ -258,7 +269,7 @@ public final class ApartmentController implements AutoCloseable {
                 valloxService::isFireplaceAutoEnabled, vacationModeService, timerService,
                 coolingTimerService, valloxTempTimerService, roomTempLogService,
                 heatingStatsStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount,
-                () -> this.uiHash, minuteSampler::cachedSystemMetrics));
+                () -> this.uiHash, minuteSampler::cachedServerEndpoint, minuteSampler::cachedSystemMetrics));
         this.broadcaster = new StateBroadcaster(sseHub, snapshotBuilder, roomTempLogService, sideEffects);
         this.sseHub.setOnClientsChanged(broadcaster::onSseClientsChanged);
     }

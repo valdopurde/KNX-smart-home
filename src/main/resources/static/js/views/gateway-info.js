@@ -292,10 +292,12 @@ export function formatUptime(uptimeSeconds) {
 
 export function formatServerDisplay(server = {}) {
   const data = server && typeof server === "object" ? server : {};
+  const endpointText = typeof data.endpoint === "string" && data.endpoint.trim()
+    ? data.endpoint.trim()
+    : "—";
   const clientCount = typeof data.clients === "number" && Number.isFinite(data.clients)
     ? String(data.clients)
     : "—";
-  const uiHash = typeof data.uiHash === "string" && data.uiHash ? data.uiHash : "—";
   const cpuTempText = typeof data.cpuTempC === "number" && Number.isFinite(data.cpuTempC)
     ? `${data.cpuTempC.toFixed(1)} °C`
     : "—";
@@ -313,8 +315,8 @@ export function formatServerDisplay(server = {}) {
     : "—";
 
   return [
+    { label: "Endpoint", value: endpointText },
     { label: "Clients", value: clientCount },
-    { label: "UI Build", value: uiHash, mono: true },
     { label: "CPU Temp", value: cpuTempText },
     { label: "Uptime", value: uptimeText },
     { label: "Free Memory", value: freeMemText }

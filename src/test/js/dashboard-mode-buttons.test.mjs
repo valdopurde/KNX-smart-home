@@ -867,7 +867,7 @@ describe("Home view Home and Away buttons", () => {
       "SCD30 CO₂ Sensor",
       "BAOS 777 REST Gateway",
       "KNXnet/IP Tunnelling",
-      "Server",
+      "Java 21 Server",
       "Estimated Monthly Heating Cost"
     ]) {
       assert.equal(renderMechTitleHtml(title).includes("mech-fallback"), false, `Unexpected fallback glyph in "${title}"`);

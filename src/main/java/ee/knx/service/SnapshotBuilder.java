@@ -60,6 +60,7 @@ public final class SnapshotBuilder {
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
             Supplier<String> uiHashSupplier,
+            Supplier<String> serverEndpointSupplier,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsSupplier
     ) {}
 
@@ -180,6 +181,8 @@ public final class SnapshotBuilder {
 
     private Map<String, Object> buildServer(int activeClients) {
         Map<String, Object> server = new LinkedHashMap<>();
+        String endpoint = s.serverEndpointSupplier() != null ? s.serverEndpointSupplier().get() : null;
+        server.put("endpoint", endpoint != null && !endpoint.isBlank() ? endpoint : null);
         server.put("clients", Math.max(0, activeClients));
         String hash = s.uiHashSupplier() != null ? s.uiHashSupplier().get() : null;
         if (hash != null && !hash.isBlank()) {

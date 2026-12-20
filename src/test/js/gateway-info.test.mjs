@@ -510,8 +510,9 @@ describe("Info tab Server card display", () => {
     assert.equal(formatUptime(null), "—");
   });
 
-  it("formats Clients, UI Build, CPU Temp, Uptime, and Free Memory rows", () => {
+  it("formats Endpoint, Clients, CPU Temp, Uptime, and Free Memory rows without UI Build", () => {
     const rows = formatServerDisplay({
+      endpoint: "192.168.0.105",
       clients: 2,
       uiHash: "a1b2c3d4e5f60708",
       cpuTempC: 47.2,
@@ -521,16 +522,17 @@ describe("Info tab Server card display", () => {
     });
 
     assert.deepEqual(rows, [
+      { label: "Endpoint", value: "192.168.0.105" },
       { label: "Clients", value: "2" },
-      { label: "UI Build", value: "a1b2c3d4e5f60708", mono: true },
       { label: "CPU Temp", value: "47.2 °C" },
       { label: "Uptime", value: "14d 6h 22m" },
       { label: "Free Memory", value: "612 / 923 MB" }
     ]);
   });
 
-  it("falls back cleanly when host metrics or total memory are unavailable", () => {
+  it("falls back cleanly when endpoint, host metrics, or total memory are unavailable", () => {
     const partial = formatServerDisplay({
+      endpoint: "   ",
       clients: 1,
       uiHash: "deadbeef12345678",
       cpuTempC: null,
@@ -539,20 +541,23 @@ describe("Info tab Server card display", () => {
       totalMemoryMb: null
     });
     const byLabel = Object.fromEntries(partial.map((r) => [r.label, r.value]));
+    assert.equal(byLabel["Endpoint"], "—");
+    assert.equal(byLabel["UI Build"], undefined);
     assert.equal(byLabel["CPU Temp"], "—");
     assert.equal(byLabel["Uptime"], "—");
     assert.equal(byLabel["Free Memory"], "512 MB");
 
     const empty = formatServerDisplay({});
     const emptyByLabel = Object.fromEntries(empty.map((r) => [r.label, r.value]));
+    assert.equal(emptyByLabel["Endpoint"], "—");
     assert.equal(emptyByLabel["Clients"], "—");
-    assert.equal(emptyByLabel["UI Build"], "—");
+    assert.equal(emptyByLabel["UI Build"], undefined);
     assert.equal(emptyByLabel["CPU Temp"], "—");
     assert.equal(emptyByLabel["Uptime"], "—");
     assert.equal(emptyByLabel["Free Memory"], "—");
   });
 
-  it("renders Pi CPU temp, uptime, and free memory into server-info-dl", () => {
+  it("renders server endpoint, clients, CPU temp, uptime, and free memory into server-info-dl", () => {
     const prevDocument = globalThis.document;
     const elements = new Map();
     const makeEl = () => ({ className: "", textContent: "", innerHTML: "" });
@@ -583,6 +588,7 @@ describe("Info tab Server card display", () => {
         { connected: true },
         { connected: true },
         {
+          endpoint: "192.168.0.105",
           clients: 3,
           uiHash: "0123456789abcdef",
           cpuTempC: 48.5,
@@ -593,8 +599,10 @@ describe("Info tab Server card display", () => {
         { connected: true }
       );
       const html = elements.get("server-info-dl").innerHTML;
+      assert.ok(html.startsWith("<dt>Endpoint</dt><dd>192.168.0.105</dd>"), `Expected Endpoint as first row, got: ${html}`);
       assert.match(html, /<dt>Clients<\/dt><dd>3<\/dd>/);
-      assert.match(html, /<dt>UI Build<\/dt><dd class="mono">0123456789abcdef<\/dd>/);
+      assert.doesNotMatch(html, /UI Build/);
+      assert.doesNotMatch(html, /0123456789abcdef/);
       assert.match(html, /<dt>CPU Temp<\/dt><dd>48\.5 °C<\/dd>/);
       assert.match(html, /<dt>Uptime<\/dt><dd>3d 4h 15m<\/dd>/);
       assert.match(html, /<dt>Free Memory<\/dt><dd>598 \/ 923 MB<\/dd>/);

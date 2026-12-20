@@ -585,6 +585,7 @@ class WebServerIntegrationTest {
                     assertNotNull(sseInitial.get("roomTempLog"), "Initial SSE state must include 7-day roomTempLog");
                     Map<String, Object> sseServer = Json.asObject(sseInitial.get("server"));
                     assertNotNull(sseServer, "Initial SSE state must include server info");
+                    assertEquals("127.0.0.1", sseServer.get("endpoint"), "Initial SSE state must expose server.endpoint");
                     assertEquals(1, Json.asInt(sseServer.get("clients")), "Joining SSE client must be counted as active");
                     assertEquals(uiHash, sseServer.get("uiHash"), "Initial SSE state must include matching server.uiHash");
                     assertTrue(Json.asDouble(sseServer.get("cpuTempC")) > 0.0, "Demo server info must include cpuTempC");

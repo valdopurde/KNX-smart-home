@@ -34,6 +34,7 @@ final class MinuteSampler {
     private final SseHub sseHub;
     private final Clock clock;
     private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
+    private final Supplier<String> serverEndpointReader;
     private final Supplier<Boolean> currentCellBypass;
     private final Supplier<Boolean> currentValloxHeating;
     private final IntSupplier currentValloxHeaterWatts;
@@ -42,6 +43,7 @@ final class MinuteSampler {
 
     private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
     private volatile SystemMetricsReader.SystemMetrics cachedSystemMetrics;
+    private volatile String cachedServerEndpoint;
 
     MinuteSampler(
             Map<String, GaValueState> states,
@@ -51,6 +53,7 @@ final class MinuteSampler {
             SseHub sseHub,
             Clock clock,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader,
+            Supplier<String> serverEndpointReader,
             Supplier<Boolean> currentCellBypass,
             Supplier<Boolean> currentValloxHeating,
             IntSupplier currentValloxHeaterWatts,
@@ -64,6 +67,7 @@ final class MinuteSampler {
         this.sseHub = sseHub;
         this.clock = clock;
         this.systemMetricsReader = systemMetricsReader;
+        this.serverEndpointReader = serverEndpointReader;
         this.currentCellBypass = currentCellBypass;
         this.currentValloxHeating = currentValloxHeating;
         this.currentValloxHeaterWatts = currentValloxHeaterWatts;
@@ -73,6 +77,10 @@ final class MinuteSampler {
 
     SystemMetricsReader.SystemMetrics cachedSystemMetrics() {
         return cachedSystemMetrics;
+    }
+
+    String cachedServerEndpoint() {
+        return cachedServerEndpoint;
     }
 
     void refreshSystemMetricsNow() {
@@ -129,8 +137,11 @@ final class MinuteSampler {
 
     private boolean refreshSystemMetrics(long bucket) {
         SystemMetricsReader.SystemMetrics next = systemMetricsReader.get();
-        boolean changed = !Objects.equals(cachedSystemMetrics, next);
+        String nextEndpoint = serverEndpointReader != null ? serverEndpointReader.get() : null;
+        boolean changed = !Objects.equals(cachedSystemMetrics, next)
+                || !Objects.equals(cachedServerEndpoint, nextEndpoint);
         cachedSystemMetrics = next;
+        cachedServerEndpoint = nextEndpoint;
         lastSystemMetricsBucket = bucket;
         return changed;
     }

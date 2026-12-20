@@ -831,6 +831,7 @@ class ApartmentControllerTest {
             int n = readCount.incrementAndGet();
             return new SystemMetricsReader.SystemMetrics(45.0 + n, 1000L * n, 600L - n, 923L);
         };
+        java.util.function.Supplier<String> endpointReader = () -> "192.168.0." + (100 + readCount.get());
 
         AppConfig cfg = new AppConfig(
                 "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
@@ -841,12 +842,14 @@ class ApartmentControllerTest {
                      .valloxClient(new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80))
                      .clock(mutableClock)
                      .metricsReader(reader)
+                     .serverEndpointReader(endpointReader)
                      .build()) {
             ctrl.start();
             assertEquals(1, readCount.get(), "Startup should populate initial system metrics once");
 
             // Repeated snapshots serve from memory without re-reading host metrics
             Map<String, Object> server1 = Json.asObject(ctrl.snapshot().get("server"));
+            assertEquals("192.168.0.101", server1.get("endpoint"));
             assertEquals(46.0, Json.asDouble(server1.get("cpuTempC")), 0.001);
             assertEquals(1000, Json.asInt(server1.get("uptimeSeconds")));
             assertEquals(599, Json.asInt(server1.get("freeMemoryMb")));
@@ -890,6 +893,7 @@ class ApartmentControllerTest {
                 assertTrue(ctrl.flushPendingState());
                 assertEquals(3, readCount.get(), "20-second broadcast must serve cached system metrics from memory");
                 Map<String, Object> serverAfter = Json.asObject(ctrl.snapshot().get("server"));
+                assertEquals("192.168.0.103", serverAfter.get("endpoint"));
                 assertEquals(48.0, Json.asDouble(serverAfter.get("cpuTempC")), 0.001);
                 assertEquals(3000, Json.asInt(serverAfter.get("uptimeSeconds")));
                 assertEquals(597, Json.asInt(serverAfter.get("freeMemoryMb")));
