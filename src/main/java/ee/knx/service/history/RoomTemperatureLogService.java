@@ -87,47 +87,76 @@ public final class RoomTemperatureLogService implements FlushableStore {
             @Nullable Integer fanPct,
             @Nullable Integer co2Ppm
     ) {
-        public TempSample(
-                long bucketEpochSec, @Nullable Double vannituba, @Nullable Double elutuba, @Nullable Double magamistuba) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, null, null, null, null);
+        public static Builder builder(Instant timestamp) {
+            return new Builder(alignToBucket(timestamp.getEpochSecond()));
         }
 
-        public TempSample(
-                long bucketEpochSec,
-                @Nullable Double vannituba,
-                @Nullable Double elutuba,
-                @Nullable Double magamistuba,
-                @Nullable Boolean cellBypass
-        ) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, null, null, null);
-        }
-
-        public TempSample(
-                long bucketEpochSec,
-                @Nullable Double vannituba,
-                @Nullable Double elutuba,
-                @Nullable Double magamistuba,
-                @Nullable Boolean cellBypass,
-                @Nullable Boolean valloxHeating
-        ) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null);
-        }
-
-        public TempSample(
-                long bucketEpochSec,
-                @Nullable Double vannituba,
-                @Nullable Double elutuba,
-                @Nullable Double magamistuba,
-                @Nullable Boolean cellBypass,
-                @Nullable Boolean valloxHeating,
-                @Nullable Integer fanPct
-        ) {
-            this(bucketEpochSec, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null);
+        public static Builder builder(long bucketEpochSec) {
+            return new Builder(alignToBucket(bucketEpochSec));
         }
 
         public boolean hasAnyReading() {
             return vannituba != null || elutuba != null || magamistuba != null
                     || cellBypass != null || valloxHeating != null || fanPct != null || co2Ppm != null;
+        }
+
+        /**
+         * Fluent builder for sparse {@link TempSample} instances without positional {@code null} arguments.
+         */
+        public static final class Builder {
+            private final long bucketEpochSec;
+            private @Nullable Double vannituba;
+            private @Nullable Double elutuba;
+            private @Nullable Double magamistuba;
+            private @Nullable Boolean cellBypass;
+            private @Nullable Boolean valloxHeating;
+            private @Nullable Integer fanPct;
+            private @Nullable Integer co2Ppm;
+
+            private Builder(long bucketEpochSec) {
+                this.bucketEpochSec = bucketEpochSec;
+            }
+
+            public Builder vannituba(double value) {
+                this.vannituba = value;
+                return this;
+            }
+
+            public Builder elutuba(double value) {
+                this.elutuba = value;
+                return this;
+            }
+
+            public Builder magamistuba(double value) {
+                this.magamistuba = value;
+                return this;
+            }
+
+            public Builder cellBypass(boolean value) {
+                this.cellBypass = value;
+                return this;
+            }
+
+            public Builder valloxHeating(boolean value) {
+                this.valloxHeating = value;
+                return this;
+            }
+
+            public Builder fanPct(int value) {
+                this.fanPct = value;
+                return this;
+            }
+
+            public Builder co2Ppm(int value) {
+                this.co2Ppm = value;
+                return this;
+            }
+
+            public TempSample build() {
+                return new TempSample(
+                        bucketEpochSec, vannituba, elutuba, magamistuba,
+                        cellBypass, valloxHeating, fanPct, co2Ppm);
+            }
         }
     }
 
@@ -422,7 +451,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
      * Returns true if a new 10-minute bucket was added or an existing bucket was updated.
      */
     public boolean recordFromStates(Map<String, GaValueState> states, Instant now) {
-        return recordFromStates(states, null, null, null, null, now).changed();
+        return recordFromStates(states, null, null, null, now).changed();
     }
 
     public RecordResult recordFromStates(
@@ -430,17 +459,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
             @Nullable Boolean cellBypass,
             @Nullable Boolean valloxHeating,
             @Nullable Integer fanPct,
-            Instant now
-    ) {
-        return recordFromStates(states, cellBypass, valloxHeating, fanPct, null, now);
-    }
-
-    public RecordResult recordFromStates(
-            Map<String, GaValueState> states,
-            @Nullable Boolean cellBypass,
-            @Nullable Boolean valloxHeating,
-            @Nullable Integer fanPct,
-            @Nullable Integer co2Ppm,
             Instant now
     ) {
         GroupAddressRegistry.RoomDescriptor bath = GroupAddressRegistry.room(ee.knx.model.RoomId.VANNITUBA);
@@ -451,85 +469,32 @@ public final class RoomTemperatureLogService implements FlushableStore {
         Double vannituba = higherBathroomTemp(bathAir, bathFloor);
         Double elutuba = cleanTemp(GaValueState.doubleVal(states, living.airTempGa()));
         Double magamistuba = cleanTemp(GaValueState.doubleVal(states, bed.airTempGa()));
-        return recordSampleInternal(
-                now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm);
+        return recordBucket(now, new TempSample(
+                alignToBucket(now.getEpochSecond()),
+                vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null));
     }
 
     public RecordResult recordCo2(Instant now, @Nullable Integer co2Ppm) {
-        return recordSampleInternal(now, null, null, null, null, null, null, co2Ppm);
+        return recordBucket(now, new TempSample(
+                alignToBucket(now.getEpochSecond()),
+                null, null, null, null, null, null, co2Ppm));
     }
 
-    public boolean recordSample(
-            Instant now, @Nullable Double vannituba, @Nullable Double elutuba, @Nullable Double magamistuba) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, null, null, null, null).changed();
+    public boolean recordSample(TempSample sample) {
+        return recordBucket(Instant.ofEpochSecond(sample.bucketEpochSec()), sample).changed();
     }
 
-    public boolean recordSample(
-            Instant now,
-            @Nullable Double vannituba,
-            @Nullable Double elutuba,
-            @Nullable Double magamistuba,
-            @Nullable Boolean cellBypass
-    ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, null, null, null).changed();
-    }
-
-    public boolean recordSample(
-            Instant now,
-            @Nullable Double vannituba,
-            @Nullable Double elutuba,
-            @Nullable Double magamistuba,
-            @Nullable Boolean cellBypass,
-            @Nullable Boolean valloxHeating
-    ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, null, null).changed();
-    }
-
-    public boolean recordSample(
-            Instant now,
-            @Nullable Double vannituba,
-            @Nullable Double elutuba,
-            @Nullable Double magamistuba,
-            @Nullable Boolean cellBypass,
-            @Nullable Boolean valloxHeating,
-            @Nullable Integer fanPct
-    ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, null).changed();
-    }
-
-    public boolean recordSample(
-            Instant now,
-            @Nullable Double vannituba,
-            @Nullable Double elutuba,
-            @Nullable Double magamistuba,
-            @Nullable Boolean cellBypass,
-            @Nullable Boolean valloxHeating,
-            @Nullable Integer fanPct,
-            @Nullable Integer co2Ppm
-    ) {
-        return recordSampleInternal(now, vannituba, elutuba, magamistuba, cellBypass, valloxHeating, fanPct, co2Ppm).changed();
-    }
-
-    RecordResult recordSampleInternal(
-            Instant now,
-            @Nullable Double vannituba,
-            @Nullable Double elutuba,
-            @Nullable Double magamistuba,
-            @Nullable Boolean cellBypass,
-            @Nullable Boolean valloxHeating,
-            @Nullable Integer fanPct,
-            @Nullable Integer co2Ppm
-    ) {
+    private RecordResult recordBucket(Instant now, TempSample raw) {
         long bucket = alignToBucket(now.getEpochSecond());
         TempSample incoming = new TempSample(
                 bucket,
-                cleanTemp(vannituba),
-                cleanTemp(elutuba),
-                cleanTemp(magamistuba),
-                cellBypass,
-                valloxHeating,
-                cleanFanPct(fanPct),
-                cleanCo2Ppm(co2Ppm)
+                cleanTemp(raw.vannituba()),
+                cleanTemp(raw.elutuba()),
+                cleanTemp(raw.magamistuba()),
+                raw.cellBypass(),
+                raw.valloxHeating(),
+                cleanFanPct(raw.fanPct()),
+                cleanCo2Ppm(raw.co2Ppm())
         );
 
         boolean changed;

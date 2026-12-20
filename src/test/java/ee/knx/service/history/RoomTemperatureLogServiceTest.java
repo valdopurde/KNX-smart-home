@@ -12,6 +12,7 @@ import ee.knx.logging.Co2EventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.ApartmentController;
 import ee.knx.service.PeriodicDiskFlusher;
+import ee.knx.service.history.RoomTemperatureLogService.TempSample;
 import ee.knx.web.SseHub;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -107,7 +108,8 @@ class RoomTemperatureLogServiceTest {
             // Write 1,020 samples spaced 10 minutes apart (170 hours total > 168h / 7 days).
             for (int i = 0; i < 1020; i++) {
                 Instant ts = base.plusSeconds(i * 600L);
-                writer.recordSampleInternal(ts, 24.0 + (i % 5) * 0.1, 21.5, 20.0, null, null, null, null);
+                writer.recordSample(TempSample.builder(ts)
+                        .vannituba(24.0 + (i % 5) * 0.1).elutuba(21.5).magamistuba(20.0).build());
             }
             new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
@@ -252,7 +254,8 @@ class RoomTemperatureLogServiceTest {
                     try {
                         for (int i = 0; i < bucketsPerThread; i++) {
                             Instant ts = base.plusSeconds((tid * bucketsPerThread + i) * 600L);
-                            svc.recordSample(ts, 24.0 + (i % 3) * 0.1, 21.5, 20.0);
+                            svc.recordSample(TempSample.builder(ts)
+                                    .vannituba(24.0 + (i % 3) * 0.1).elutuba(21.5).magamistuba(20.0).build());
                             flusher.flushAllDirty();
                         }
                     } catch (Throwable ex) {
@@ -308,7 +311,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(0, svc.size());
             assertFalse(Files.exists(dir.resolve("knx-temp-log.json.corrupt")),
                     "Legacy knx-temp-log.json must be ignored rather than read or backed up");
-            svc.recordSample(now, 24.1, 21.5, 20.0);
+            svc.recordSample(TempSample.builder(now).vannituba(24.1).elutuba(21.5).magamistuba(20.0).build());
             new PeriodicDiskFlusher().flushStore("roomTempLog", svc);
 
             // 2. Far-future timestamps (>1h ahead) in daily .jsonl are ignored when loading from disk
@@ -340,30 +343,37 @@ class RoomTemperatureLogServiceTest {
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
             Instant b0 = Instant.parse("2026-12-02T10:02:00Z"); // 10:00 bucket
-            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false, false));
+            assertTrue(writer.recordSample(TempSample.builder(b0)
+                    .vannituba(24.0).elutuba(21.5).magamistuba(20.0).cellBypass(false).valloxHeating(false).build()));
             assertEquals(Boolean.FALSE, writer.recentMaps(b0).get(0).get("cellBypass"));
             assertEquals(Boolean.FALSE, writer.recentMaps(b0).get(0).get("valloxHeating"));
 
             // Same 10-minute bucket: Cell enters Bypass (Cooling) -> upgrades bucket to true
-            assertTrue(writer.recordSample(b0.plusSeconds(120), 24.0, 21.5, 20.0, true, false));
+            assertTrue(writer.recordSample(TempSample.builder(b0.plusSeconds(120))
+                    .vannituba(24.0).elutuba(21.5).magamistuba(20.0).cellBypass(true).valloxHeating(false).build()));
             assertEquals(Boolean.TRUE, writer.recentMaps(b0.plusSeconds(120)).get(0).get("cellBypass"));
 
             // Still same 10-minute bucket: Cell returns to Heat Recovery -> Bypass remains sticky for that bucket
-            assertFalse(writer.recordSample(b0.plusSeconds(300), 24.0, 21.5, 20.0, false, false));
+            assertFalse(writer.recordSample(TempSample.builder(b0.plusSeconds(300))
+                    .vannituba(24.0).elutuba(21.5).magamistuba(20.0).cellBypass(false).valloxHeating(false).build()));
             assertEquals(Boolean.TRUE, writer.recentMaps(b0.plusSeconds(300)).get(0).get("cellBypass"));
 
             // Next 10-minute bucket (10:10): Heat Recovery + Vallox heater turns ON mid-bucket and stays sticky
             Instant b1 = Instant.parse("2026-12-02T10:11:00Z");
-            assertTrue(writer.recordSample(b1, 24.0, 21.4, 20.0, false, false));
+            assertTrue(writer.recordSample(TempSample.builder(b1)
+                    .vannituba(24.0).elutuba(21.4).magamistuba(20.0).cellBypass(false).valloxHeating(false).build()));
             assertEquals(Boolean.FALSE, writer.recentMaps(b1).get(1).get("valloxHeating"));
-            assertTrue(writer.recordSample(b1.plusSeconds(120), 24.0, 21.4, 20.0, false, true));
-            assertFalse(writer.recordSample(b1.plusSeconds(240), 24.0, 21.4, 20.0, false, false));
+            assertTrue(writer.recordSample(TempSample.builder(b1.plusSeconds(120))
+                    .vannituba(24.0).elutuba(21.4).magamistuba(20.0).cellBypass(false).valloxHeating(true).build()));
+            assertFalse(writer.recordSample(TempSample.builder(b1.plusSeconds(240))
+                    .vannituba(24.0).elutuba(21.4).magamistuba(20.0).cellBypass(false).valloxHeating(false).build()));
             assertEquals(Boolean.FALSE, writer.recentMaps(b1.plusSeconds(240)).get(1).get("cellBypass"));
             assertEquals(Boolean.TRUE, writer.recentMaps(b1.plusSeconds(240)).get(1).get("valloxHeating"));
 
             // Vallox-only sample (no room temps yet) still creates a valid bucket
             Instant b2 = Instant.parse("2026-12-02T10:22:00Z");
-            assertTrue(writer.recordSample(b2, null, null, null, true, false));
+            assertTrue(writer.recordSample(TempSample.builder(b2)
+                    .cellBypass(true).valloxHeating(false).build()));
             new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
             // Reload from disk and verify all 3 buckets preserved cellBypass and valloxHeating
@@ -421,7 +431,8 @@ class RoomTemperatureLogServiceTest {
         assertNull(svc.deltaSince(rev0), "No delta expected when revision unchanged");
 
         // Update current 10-minute bucket -> delta contains strictly 1 bucket (not all 1,008)
-        svc.recordSample(base.plusSeconds(120), 25.9, 21.8, 20.4, true, false);
+        svc.recordSample(TempSample.builder(base.plusSeconds(120))
+                .vannituba(25.9).elutuba(21.8).magamistuba(20.4).cellBypass(true).valloxHeating(false).build());
         RoomTemperatureLogService.Delta d1 = svc.deltaSince(rev0);
         assertNotNull(d1);
         assertFalse(d1.fullSnapshot());
@@ -431,8 +442,10 @@ class RoomTemperatureLogServiceTest {
 
         // Roll over across 2 new buckets before next flush -> delta contains strictly those 2 buckets
         long rev1 = d1.revision();
-        svc.recordSample(base.plusSeconds(600), 25.7, 21.7, 20.3, false, false);
-        svc.recordSample(base.plusSeconds(1200), 25.6, 21.6, 20.2, false, true);
+        svc.recordSample(TempSample.builder(base.plusSeconds(600))
+                .vannituba(25.7).elutuba(21.7).magamistuba(20.3).cellBypass(false).valloxHeating(false).build());
+        svc.recordSample(TempSample.builder(base.plusSeconds(1200))
+                .vannituba(25.6).elutuba(21.6).magamistuba(20.2).cellBypass(false).valloxHeating(true).build());
         RoomTemperatureLogService.Delta d2 = svc.deltaSince(rev1);
         assertNotNull(d2);
         assertFalse(d2.fullSnapshot());
@@ -498,17 +511,19 @@ class RoomTemperatureLogServiceTest {
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
             Instant b0 = Instant.parse("2026-12-06T10:02:00Z"); // 10:00 bucket
-            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false, false, 48));
+            assertTrue(writer.recordSample(TempSample.builder(b0)
+                    .vannituba(24.0).elutuba(21.5).magamistuba(20.0).cellBypass(false).valloxHeating(false).fanPct(48).build()));
             assertEquals(48, Json.asInt(writer.recentMaps(b0).get(0).get("fanPct")));
 
             // Later in the same 10-minute bucket, fanPct changes -> updated to latest reading (30%)
-            assertTrue(writer.recordSample(b0.plusSeconds(120), 24.0, 21.5, 20.0, false, false, 30));
+            assertTrue(writer.recordSample(TempSample.builder(b0.plusSeconds(120))
+                    .vannituba(24.0).elutuba(21.5).magamistuba(20.0).cellBypass(false).valloxHeating(false).fanPct(30).build()));
             assertEquals(30, Json.asInt(writer.recentMaps(b0.plusSeconds(120)).get(0).get("fanPct")));
 
             // Next bucket with fan-only sample (no room temps) + out-of-range value rejected
             Instant b1 = Instant.parse("2026-12-06T10:12:00Z");
-            assertTrue(writer.recordSample(b1, null, null, null, null, null, 65));
-            assertFalse(writer.recordSample(b1.plusSeconds(60), null, null, null, null, null, 150));
+            assertTrue(writer.recordSample(TempSample.builder(b1).fanPct(65).build()));
+            assertFalse(writer.recordSample(TempSample.builder(b1.plusSeconds(60)).fanPct(150).build()));
             new PeriodicDiskFlusher().flushStore("roomTempLog", writer);
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(logFile, true);
@@ -558,7 +573,9 @@ class RoomTemperatureLogServiceTest {
             RoomTemperatureLogService writer = new RoomTemperatureLogService(logFile, true);
 
             Instant b0 = Instant.parse("2026-12-11T10:02:00Z"); // 10:00 bucket
-            assertTrue(writer.recordSample(b0, 24.0, 21.5, 20.0, false, false, 48, 615));
+            assertTrue(writer.recordSample(TempSample.builder(b0)
+                    .vannituba(24.0).elutuba(21.5).magamistuba(20.0)
+                    .cellBypass(false).valloxHeating(false).fanPct(48).co2Ppm(615).build()));
             assertEquals(615, Json.asInt(writer.recentMaps(b0).get(0).get("co2Ppm")));
 
             // Standalone CO2 update in the same bucket updates co2Ppm without erasing room temps or fanPct
@@ -635,15 +652,21 @@ class RoomTemperatureLogServiceTest {
 
                 // First tick initializes 10:00 bucket; multiple updates inside 10:00..10:09 stay in memory
                 Instant t0 = Instant.parse("2026-12-14T10:01:00Z");
-                svc.recordSample(t0, 24.0, 21.0, 20.0, false, false, 40, 500);
+                svc.recordSample(TempSample.builder(t0)
+                        .vannituba(24.0).elutuba(21.0).magamistuba(20.0)
+                        .cellBypass(false).valloxHeating(false).fanPct(40).co2Ppm(500).build());
                 assertFalse(flusher.onTick(t0, false));
-                svc.recordSample(Instant.parse("2026-12-14T10:05:00Z"), 24.5, 21.2, 20.1, true, false, 45, 550);
+                svc.recordSample(TempSample.builder(Instant.parse("2026-12-14T10:05:00Z"))
+                        .vannituba(24.5).elutuba(21.2).magamistuba(20.1)
+                        .cellBypass(true).valloxHeating(false).fanPct(45).co2Ppm(550).build());
                 assertFalse(flusher.onTick(Instant.parse("2026-12-14T10:09:00Z"), false));
                 assertFalse(Files.exists(dailyFile), "No disk write before 10-minute rollover");
 
                 // Rollover to 10:10: new active 10:10 bucket recorded first (like MinuteSampler), then flusher ticks
                 Instant t1 = Instant.parse("2026-12-14T10:10:00Z");
-                svc.recordSample(t1, 24.6, 21.3, 20.1, false, false, 48, 560);
+                svc.recordSample(TempSample.builder(t1)
+                        .vannituba(24.6).elutuba(21.3).magamistuba(20.1)
+                        .cellBypass(false).valloxHeating(false).fanPct(48).co2Ppm(560).build());
                 assertTrue(flusher.onTick(t1, false));
 
                 // Strictly 1 line written: finalized 10:00 bucket ONLY (active 10:10 bucket stays in memory)
@@ -658,13 +681,17 @@ class RoomTemperatureLogServiceTest {
                 assertEquals(550, Json.asInt(line0.get("co2Ppm")));
 
                 // More updates during 10:10..10:19 update active bucket in memory only
-                svc.recordSample(Instant.parse("2026-12-14T10:15:00Z"), 25.1, 21.6, 20.3, false, true, 52, 620);
+                svc.recordSample(TempSample.builder(Instant.parse("2026-12-14T10:15:00Z"))
+                        .vannituba(25.1).elutuba(21.6).magamistuba(20.3)
+                        .cellBypass(false).valloxHeating(true).fanPct(52).co2Ppm(620).build());
                 assertFalse(flusher.onTick(Instant.parse("2026-12-14T10:19:00Z"), false));
                 assertEquals(1, Files.readAllLines(dailyFile).size());
 
                 // Rollover to 10:20: appends finalized 10:10 bucket (strictly 1 line), holds 10:20 in memory
                 Instant t2 = Instant.parse("2026-12-14T10:20:00Z");
-                svc.recordSample(t2, 25.2, 21.7, 20.4, false, false, 50, 640);
+                svc.recordSample(TempSample.builder(t2)
+                        .vannituba(25.2).elutuba(21.7).magamistuba(20.4)
+                        .cellBypass(false).valloxHeating(false).fanPct(50).co2Ppm(640).build());
                 assertTrue(flusher.onTick(t2, false));
 
                 List<String> linesAfterSecondRollover = Files.readAllLines(dailyFile);
@@ -677,7 +704,9 @@ class RoomTemperatureLogServiceTest {
                 assertEquals(620, Json.asInt(line1.get("co2Ppm")));
 
                 // Update active 10:20 bucket at 10:24, then shutdown (try-with-resources close())
-                svc.recordSample(Instant.parse("2026-12-14T10:24:00Z"), 25.4, 21.8, 20.5, false, false, 55, 680);
+                svc.recordSample(TempSample.builder(Instant.parse("2026-12-14T10:24:00Z"))
+                        .vannituba(25.4).elutuba(21.8).magamistuba(20.5)
+                        .cellBypass(false).valloxHeating(false).fanPct(55).co2Ppm(680).build());
             }
 
             // Shutdown must flush the active in-progress 10:20 bucket as line 3
@@ -742,12 +771,12 @@ class RoomTemperatureLogServiceTest {
 
                 // 23:45Z -> initializes flusher bucket
                 Instant t2345 = Instant.parse("2026-12-14T23:45:00Z");
-                svc.recordSample(t2345, 24.0, 21.5, 20.0);
+                svc.recordSample(TempSample.builder(t2345).vannituba(24.0).elutuba(21.5).magamistuba(20.0).build());
                 flusher.onTick(t2345, false);
 
                 // 23:50Z rollover -> appends 23:40Z to Dec 14, deletes Dec 06 (< Dec 07), keeps Dec 07 & Dec 08
                 Instant t2350 = Instant.parse("2026-12-14T23:50:00Z");
-                svc.recordSample(t2350, 24.1, 21.5, 20.0);
+                svc.recordSample(TempSample.builder(t2350).vannituba(24.1).elutuba(21.5).magamistuba(20.0).build());
                 flusher.onTick(t2350, false);
 
                 assertTrue(Files.exists(day14File));
@@ -758,7 +787,7 @@ class RoomTemperatureLogServiceTest {
 
                 // 00:00Z midnight rollover -> appends 23:50Z to Dec 14, deletes Dec 07 (< Dec 08), holds 00:00Z in memory
                 Instant t0000 = Instant.parse("2026-12-15T00:00:00Z");
-                svc.recordSample(t0000, 24.2, 21.4, 19.9);
+                svc.recordSample(TempSample.builder(t0000).vannituba(24.2).elutuba(21.4).magamistuba(19.9).build());
                 flusher.onTick(t0000, false);
 
                 assertEquals(2, Files.readAllLines(day14File).size(),
@@ -769,7 +798,7 @@ class RoomTemperatureLogServiceTest {
 
                 // 00:10Z rollover -> creates Dec 15 file with finalized 00:00Z bucket
                 Instant t0010 = Instant.parse("2026-12-15T00:10:00Z");
-                svc.recordSample(t0010, 24.3, 21.3, 19.8);
+                svc.recordSample(TempSample.builder(t0010).vannituba(24.3).elutuba(21.3).magamistuba(19.8).build());
                 flusher.onTick(t0010, false);
 
                 assertTrue(Files.exists(day15File), "New Dec 15 daily file must be created on 00:10Z rollover");
@@ -815,7 +844,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(validDailyTs, ((Number) svc.recentMaps(now).get(0).get("ts")).longValue());
 
             // Appending a new bucket must insert a leading newline so it does not glue onto the torn line
-            svc.recordSample(Instant.ofEpochSecond(newTs), 24.4, 21.8, 20.2);
+            svc.recordSample(TempSample.builder(newTs).vannituba(24.4).elutuba(21.8).magamistuba(20.2).build());
             new PeriodicDiskFlusher().flushStore("roomTempLog", svc);
 
             RoomTemperatureLogService reader = new RoomTemperatureLogService(legacyFile, true);
@@ -853,7 +882,7 @@ class RoomTemperatureLogServiceTest {
             assertEquals(0, svc.size());
 
             // Recording a new bucket and flushing while the file is still unreadable must defer without corrupting
-            svc.recordSample(Instant.ofEpochSecond(newTs), 24.4, 21.8, 20.2);
+            svc.recordSample(TempSample.builder(newTs).vannituba(24.4).elutuba(21.8).magamistuba(20.2).build());
             assertTrue(svc.isDirty());
             PeriodicDiskFlusher flusher = new PeriodicDiskFlusher();
             flusher.flushStore("roomTempLog", svc);
@@ -881,7 +910,7 @@ class RoomTemperatureLogServiceTest {
             dirRetrySvc.loadFromDisk(now);
             assertEquals(0, dirRetrySvc.size());
             long thirdTs = Instant.parse("2026-12-14T09:20:00Z").getEpochSecond();
-            dirRetrySvc.recordSample(Instant.ofEpochSecond(thirdTs), 24.5, 21.9, 20.3);
+            dirRetrySvc.recordSample(TempSample.builder(thirdTs).vannituba(24.5).elutuba(21.9).magamistuba(20.3).build());
             flusher.flushStore("roomTempLog", dirRetrySvc);
             assertTrue(dirRetrySvc.isDirty(), "Unreadable directory must defer flush");
 
