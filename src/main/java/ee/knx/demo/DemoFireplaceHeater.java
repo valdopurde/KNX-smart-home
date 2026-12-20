@@ -23,13 +23,13 @@ public final class DemoFireplaceHeater {
         this.delayMs = Math.max(0L, delayMs);
     }
 
-    public void attach(DemoValloxClient demoVallox, ScheduledExecutorService scheduler, @Nullable Runnable onActivated) {
+    public void attach(DemoValloxClient demoVallox, ScheduledExecutorService scheduler, Runnable onActivated) {
         demoVallox.setOnFireplaceActiveChanged(active -> onActiveChanged(demoVallox, active, scheduler, onActivated));
     }
 
     public void detach(@Nullable DemoValloxClient demoVallox) {
         if (demoVallox != null) {
-            demoVallox.setOnFireplaceActiveChanged(null);
+            demoVallox.setOnFireplaceActiveChanged(active -> {});
         }
         cancel();
     }
@@ -48,7 +48,7 @@ public final class DemoFireplaceHeater {
             DemoValloxClient demoVallox,
             boolean active,
             ScheduledExecutorService scheduler,
-            @Nullable Runnable onActivated
+            Runnable onActivated
     ) {
         synchronized (lock) {
             generation++;
@@ -70,7 +70,7 @@ public final class DemoFireplaceHeater {
                     pendingFuture = null;
                     activated = demoVallox.activateFireplaceDemoHeater();
                 }
-                if (activated && onActivated != null) {
+                if (activated) {
                     onActivated.run();
                 }
             }, currentDelayMs, TimeUnit.MILLISECONDS);

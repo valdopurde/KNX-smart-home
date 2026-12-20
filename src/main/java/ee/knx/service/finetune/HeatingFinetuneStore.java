@@ -94,8 +94,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
             @Nullable String computedAt
     ) {}
 
-    private final @Nullable Path stateFile;
-    private final @Nullable Path historyFile;
+    private final Path stateFile;
+    private final Path historyFile;
     private final boolean enabled;
     private final Object lock = new Object();
 
@@ -114,10 +114,10 @@ public final class HeatingFinetuneStore implements FlushableStore {
     private long persistedHistoryRev = 0L;
     private volatile boolean hydrated = false;
 
-    public HeatingFinetuneStore(@Nullable Path stateFile, @Nullable Path historyFile, boolean enabled) {
+    public HeatingFinetuneStore(Path stateFile, Path historyFile, boolean enabled) {
         this.stateFile = stateFile;
         this.historyFile = historyFile;
-        this.enabled = enabled && stateFile != null && historyFile != null;
+        this.enabled = enabled;
     }
 
     public void loadFromDisk() {
@@ -346,7 +346,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
     @Override
     public @Nullable PreparedWrite prepareWrite() {
-        if (!enabled || stateFile == null || historyFile == null) {
+        if (!enabled) {
             return null;
         }
         if (!hydrated) {

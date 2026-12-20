@@ -89,7 +89,7 @@ public final class Co2AutoControlService {
     public Co2AutoControlService(
             SettingsStore settingsStore,
             ValloxService valloxService,
-            @Nullable Runnable onStateChanged
+            Runnable onStateChanged
     ) {
         this(settingsStore, valloxService, onStateChanged, Clock.systemUTC());
     }
@@ -97,12 +97,12 @@ public final class Co2AutoControlService {
     public Co2AutoControlService(
             SettingsStore settingsStore,
             ValloxService valloxService,
-            @Nullable Runnable onStateChanged,
+            Runnable onStateChanged,
             Clock clock
     ) {
         this.settingsStore = settingsStore;
         this.valloxService = valloxService;
-        this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
+        this.onStateChanged = onStateChanged;
         this.clock = clock;
     }
 

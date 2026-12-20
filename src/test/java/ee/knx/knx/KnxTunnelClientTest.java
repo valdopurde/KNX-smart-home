@@ -63,7 +63,7 @@ class KnxTunnelClientTest {
                     received.add(frame.destination().sub());
                     allDone.countDown();
                 },
-                null
+                status -> {}
         );
 
         // Start client (workerThread may fail/backoff in background while dispatchThread drains frameQueue)

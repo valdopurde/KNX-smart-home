@@ -23,7 +23,9 @@ import java.util.TreeMap;
  */
 public final class HeatingStatsStore implements FlushableStore {
 
-    private final @Nullable Path file;
+    private static final Path DISABLED_PATH = Path.of("disabled");
+
+    private final Path file;
     private final boolean enabled;
     private final Object lock = new Object();
     private final NavigableMap<String, Integer> heatingMinutesByMonth = new TreeMap<>();
@@ -32,9 +34,13 @@ public final class HeatingStatsStore implements FlushableStore {
     private long revision = 0L;
     private volatile boolean hydrated = false;
 
-    public HeatingStatsStore(@Nullable Path file, boolean enabled) {
+    public static HeatingStatsStore disabled() {
+        return new HeatingStatsStore(DISABLED_PATH, false);
+    }
+
+    public HeatingStatsStore(Path file, boolean enabled) {
         this.file = file;
-        this.enabled = enabled && file != null;
+        this.enabled = enabled;
     }
 
     public void loadFromDisk() {
@@ -96,7 +102,7 @@ public final class HeatingStatsStore implements FlushableStore {
 
     @Override
     public @Nullable PreparedWrite prepareWrite() {
-        if (!enabled || file == null || !ensureHydratedForWrite()) {
+        if (!enabled || !ensureHydratedForWrite()) {
             return null;
         }
         Map<String, Integer> heatingSnap;

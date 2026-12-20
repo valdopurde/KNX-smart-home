@@ -423,7 +423,7 @@ class RoomTemperatureLogServiceTest {
 
     @Test
     void returnsOnlyChangedBucketsInDeltaSince() {
-        RoomTemperatureLogService svc = new RoomTemperatureLogService(null, false);
+        RoomTemperatureLogService svc = RoomTemperatureLogService.inMemory();
         Instant base = Instant.parse("2026-12-03T10:00:00Z");
         svc.initDemoHistory(base);
         long rev0 = svc.revision();

@@ -49,7 +49,7 @@ public final class KnxWriteRouter {
     private final @Nullable KnxBusHandler busHandler;
     private final Supplier<@Nullable KnxTunnelClient> tunnelSupplier;
     private final Consumer<TelegramLog.TelegramRecord> onTelegram;
-    private final @Nullable Consumer<Boolean> onManualVentilationSelected;
+    private final Consumer<Boolean> onManualVentilationSelected;
     private final Runnable onStateChanged;
 
     public KnxWriteRouter(
@@ -65,7 +65,7 @@ public final class KnxWriteRouter {
             @Nullable KnxBusHandler busHandler,
             Supplier<@Nullable KnxTunnelClient> tunnelSupplier,
             Consumer<TelegramLog.TelegramRecord> onTelegram,
-            @Nullable Consumer<Boolean> onManualVentilationSelected,
+            Consumer<Boolean> onManualVentilationSelected,
             Runnable onStateChanged
     ) {
         this.config = config;
@@ -215,9 +215,7 @@ public final class KnxWriteRouter {
                     demoVallox.setBaseProfileHome(ventHome);
                 }
                 valloxService.onVentilationProfileSelected(ventHome, stopped -> {
-                    if (onManualVentilationSelected != null) {
-                        onManualVentilationSelected.accept(ventHome);
-                    }
+                    onManualVentilationSelected.accept(ventHome);
                     return true;
                 });
             }
@@ -295,16 +293,14 @@ public final class KnxWriteRouter {
             boolean pausedInLock = false;
             try {
                 valloxService.onVentilationProfileSelected(ventHome, stopped -> {
-                    if (onManualVentilationSelected != null) {
-                        onManualVentilationSelected.accept(ventHome);
-                    }
+                    onManualVentilationSelected.accept(ventHome);
                     return true;
                 });
                 pausedInLock = true;
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "KNX 5/0/3 write succeeded, but Vallox profile sync failed: " + ex.getMessage());
             }
-            if (!pausedInLock && onManualVentilationSelected != null) {
+            if (!pausedInLock) {
                 onManualVentilationSelected.accept(ventHome);
             }
         }

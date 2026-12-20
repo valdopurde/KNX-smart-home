@@ -43,24 +43,24 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         );
     }
 
-    private final @Nullable Path file;
+    private final Path file;
     private final boolean enabled;
     private final String label;
     private final TimerItemParser<T> itemParser;
     private final ReentrantLock fileLock = new ReentrantLock();
 
-    public LocalTimerStore(@Nullable Path file, boolean enabled, String label, TimerItemParser<T> itemParser) {
+    public LocalTimerStore(Path file, boolean enabled, String label, TimerItemParser<T> itemParser) {
         this.file = file;
-        this.enabled = enabled && file != null;
+        this.enabled = enabled;
         this.label = label;
         this.itemParser = itemParser;
     }
 
-    public static LocalTimerStore<CoolingTimer> coolingTimers(@Nullable Path file, boolean enabled) {
+    public static LocalTimerStore<CoolingTimer> coolingTimers(Path file, boolean enabled) {
         return new LocalTimerStore<>(file, enabled, "Cooling", LocalTimerStore::parseCoolingItem);
     }
 
-    public static LocalTimerStore<ValloxTempTimer> valloxTempTimers(@Nullable Path file, boolean enabled) {
+    public static LocalTimerStore<ValloxTempTimer> valloxTempTimers(Path file, boolean enabled) {
         return new LocalTimerStore<>(file, enabled, "Vallox target temp", LocalTimerStore::parseValloxTempItem);
     }
 
@@ -86,7 +86,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     }
 
     public void save(List<T> timers) {
-        if (!enabled || file == null) {
+        if (!enabled) {
             return;
         }
         fileLock.lock();

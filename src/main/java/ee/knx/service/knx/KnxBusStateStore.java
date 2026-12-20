@@ -25,7 +25,9 @@ public final class KnxBusStateStore implements FlushableStore {
 
     private static final Logger LOG = Logger.getLogger(KnxBusStateStore.class.getName());
 
-    private final @Nullable Path file;
+    private static final Path DISABLED_PATH = Path.of("disabled");
+
+    private final Path file;
     private final boolean enabled;
     private final Object stateLock = new Object();
     private boolean dirty = false;
@@ -34,9 +36,13 @@ public final class KnxBusStateStore implements FlushableStore {
     private Map<String, Object> lastWrittenEntries = Map.of();
     private Map<String, Object> lastPreparedEntries = Map.of();
 
-    public KnxBusStateStore(@Nullable Path file, boolean enabled) {
+    public static KnxBusStateStore disabled() {
+        return new KnxBusStateStore(DISABLED_PATH, false);
+    }
+
+    public KnxBusStateStore(Path file, boolean enabled) {
         this.file = file;
-        this.enabled = enabled && file != null;
+        this.enabled = enabled;
     }
 
     public void loadInto(Map<String, GaValueState> states) {
@@ -107,7 +113,7 @@ public final class KnxBusStateStore implements FlushableStore {
 
     @Override
     public @Nullable PreparedWrite prepareWrite() {
-        if (!enabled || file == null) {
+        if (!enabled) {
             return null;
         }
         Map<String, GaValueState> target;

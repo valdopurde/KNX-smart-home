@@ -36,12 +36,12 @@ final class MinuteSampler {
     private final SseHub sseHub;
     private final Clock clock;
     private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
-    private final @Nullable Supplier<@Nullable String> serverEndpointReader;
+    private final Supplier<@Nullable String> serverEndpointReader;
     private final Supplier<@Nullable Boolean> currentCellBypass;
     private final Supplier<@Nullable Boolean> currentValloxHeating;
     private final IntSupplier currentValloxHeaterWatts;
     private final Supplier<@Nullable Integer> currentFanPct;
-    private final @Nullable HeatingFinetuneService heatingFinetuneService;
+    private final HeatingFinetuneService heatingFinetuneService;
     private final Runnable markStateDirty;
 
     private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
@@ -56,12 +56,12 @@ final class MinuteSampler {
             SseHub sseHub,
             Clock clock,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader,
-            @Nullable Supplier<@Nullable String> serverEndpointReader,
+            Supplier<@Nullable String> serverEndpointReader,
             Supplier<@Nullable Boolean> currentCellBypass,
             Supplier<@Nullable Boolean> currentValloxHeating,
             IntSupplier currentValloxHeaterWatts,
             Supplier<@Nullable Integer> currentFanPct,
-            @Nullable HeatingFinetuneService heatingFinetuneService,
+            HeatingFinetuneService heatingFinetuneService,
             Runnable markStateDirty
     ) {
         this.states = states;
@@ -124,9 +124,7 @@ final class MinuteSampler {
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                 states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now);
 
-        if (heatingFinetuneService != null) {
-            heatingFinetuneService.onMinuteSample(now, asyncFlush);
-        }
+        heatingFinetuneService.onMinuteSample(now, asyncFlush);
 
         boolean bucketRolled = diskFlusher.onTick(now, asyncFlush);
 
@@ -146,7 +144,7 @@ final class MinuteSampler {
 
     private boolean refreshSystemMetrics(long bucket) {
         SystemMetricsReader.SystemMetrics next = systemMetricsReader.get();
-        String nextEndpoint = serverEndpointReader != null ? serverEndpointReader.get() : null;
+        String nextEndpoint = serverEndpointReader.get();
         boolean changed = !Objects.equals(cachedSystemMetrics, next)
                 || !Objects.equals(cachedServerEndpoint, nextEndpoint);
         cachedSystemMetrics = next;

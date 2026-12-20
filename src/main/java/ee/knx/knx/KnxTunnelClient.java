@@ -59,21 +59,16 @@ public final class KnxTunnelClient implements AutoCloseable {
 
     private final String host;
     private final int port;
-    private final @Nullable Consumer<CemiFrame> onFrame;
-    private final @Nullable Consumer<TunnelStatus> onStatus;
+    private final Consumer<CemiFrame> onFrame;
+    private final Consumer<TunnelStatus> onStatus;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Object sendLock = new Object();
     private final Object lifecycleLock = new Object();
     private final LinkedBlockingQueue<CemiFrame> frameQueue = new LinkedBlockingQueue<>(MAX_QUEUED_FRAMES);
 
-    private volatile @Nullable DatagramSocket socket;
-    private volatile @Nullable InetSocketAddress remoteAddress;
-    private volatile @Nullable InetSocketAddress dataAddress;
-    private volatile byte @Nullable [] localHpai;
-    private volatile int channelId = -1;
-    private volatile @Nullable String tunnelAddress;
-    private volatile boolean connected;
+    private volatile @Nullable SocketBinding pendingSocket;
+    private volatile @Nullable ActiveSession activeSession;
     private volatile @Nullable String lastError;
     private volatile @Nullable String forcedDisconnectReason;
     private volatile long reconnectBackoffMs = 2_000L;
@@ -91,6 +86,22 @@ public final class KnxTunnelClient implements AutoCloseable {
     private volatile @Nullable Thread workerThread;
     private volatile @Nullable Thread dispatchThread;
 
+    private record SocketBinding(
+            DatagramSocket socket,
+            InetSocketAddress remoteAddress,
+            byte[] localHpai
+    ) {}
+
+    private record ActiveSession(
+            DatagramSocket socket,
+            InetSocketAddress remoteAddress,
+            InetSocketAddress dataAddress,
+            byte[] localHpai,
+            int channelId,
+            @Nullable String tunnelAddress,
+            long generation
+    ) {}
+
     private static final class PendingAck {
         final int channelId;
         final int seq;
@@ -105,8 +116,8 @@ public final class KnxTunnelClient implements AutoCloseable {
     public KnxTunnelClient(
             String host,
             int port,
-            @Nullable Consumer<CemiFrame> onFrame,
-            @Nullable Consumer<TunnelStatus> onStatus
+            Consumer<CemiFrame> onFrame,
+            Consumer<TunnelStatus> onStatus
     ) {
         this.host = host;
         this.port = port;
@@ -123,19 +134,23 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     public boolean isConnected() {
-        return connected;
+        return activeSession != null;
     }
 
     public TunnelStatus status() {
         synchronized (lifecycleLock) {
-            return new TunnelStatus(
-                    connected,
-                    host,
-                    port,
-                    channelId >= 0 ? channelId : null,
-                    tunnelAddress,
-                    lastError
-            );
+            ActiveSession session = this.activeSession;
+            if (session != null) {
+                return new TunnelStatus(
+                        true,
+                        host,
+                        port,
+                        session.channelId(),
+                        session.tunnelAddress(),
+                        lastError
+                );
+            }
+            return new TunnelStatus(false, host, port, null, null, lastError);
         }
     }
 
@@ -161,19 +176,20 @@ public final class KnxTunnelClient implements AutoCloseable {
         boolean interruptedFailure = false;
 
         synchronized (sendLock) {
-            DatagramSocket sock = this.socket;
-            InetSocketAddress dataTarget = this.dataAddress != null ? this.dataAddress : this.remoteAddress;
-            int chan = this.channelId;
-            long gen = this.sessionGeneration;
-            if (!connected || sock == null || sock.isClosed() || dataTarget == null || chan < 0) {
+            ActiveSession session = this.activeSession;
+            if (session == null || session.socket().isClosed()) {
                 throw new IOException("KNXnet/IP tunnel is not connected");
             }
+            DatagramSocket sock = session.socket();
+            InetSocketAddress dataTarget = session.dataAddress();
+            int chan = session.channelId();
+            long gen = session.generation();
             int seq = sendSeq & 0xFF;
             byte[] packet = buildTunnelingRequest(chan, seq, cemi);
 
             IOException lastEx = null;
             for (int attempt = 0; attempt < 2; attempt++) {
-                if (!connected || this.sessionGeneration != gen || sock.isClosed()) {
+                if (this.activeSession != session || sock.isClosed()) {
                     throw lastEx != null ? lastEx : new IOException("KNXnet/IP tunnel disconnected during send");
                 }
                 PendingAck ack = new PendingAck(chan, seq);
@@ -236,12 +252,10 @@ public final class KnxTunnelClient implements AutoCloseable {
                 if (frame == null) {
                     continue;
                 }
-                if (onFrame != null) {
-                    try {
-                        onFrame.accept(frame);
-                    } catch (Exception ex) {
-                        LOG.log(Level.WARNING, "Error in KNX frame listener", ex);
-                    }
+                try {
+                    onFrame.accept(frame);
+                } catch (Exception ex) {
+                    LOG.log(Level.WARNING, "Error in KNX frame listener", ex);
                 }
             } catch (InterruptedException ie) {
                 if (!running.get()) {
@@ -253,7 +267,7 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     void enqueueFrame(@Nullable CemiFrame frame) {
-        if (frame == null || onFrame == null) {
+        if (frame == null) {
             return;
         }
         if (!frameQueue.offer(frame)) {
@@ -326,10 +340,7 @@ public final class KnxTunnelClient implements AutoCloseable {
                 sock.close();
                 return;
             }
-            this.socket = sock;
-            this.remoteAddress = remote;
-            this.dataAddress = remote;
-            this.localHpai = hpai;
+            this.pendingSocket = new SocketBinding(sock, remote, hpai);
         }
 
         // CONNECT_REQUEST (0x0205): TUNNEL_CONNECTION (0x04), TUNNEL_LINKLAYER (0x02)
@@ -358,21 +369,22 @@ public final class KnxTunnelClient implements AutoCloseable {
             newTunnelAddr = PhysicalAddress.fromBytes(buf[18], buf[19]).toString();
         }
 
+        ActiveSession session;
         synchronized (lifecycleLock) {
             synchronized (sendLock) {
-                if (!running.get() || sock.isClosed() || this.socket != sock) {
+                SocketBinding pending = this.pendingSocket;
+                if (!running.get() || sock.isClosed() || pending == null || pending.socket() != sock) {
                     sendDisconnectQuietly(sock, newChan, remote, hpai);
                     sock.close();
                     return;
                 }
-                this.channelId = newChan;
-                this.tunnelAddress = newTunnelAddr;
-                this.dataAddress = resolvedDataAddr;
+                long nextGen = ++this.sessionGeneration;
+                session = new ActiveSession(sock, remote, resolvedDataAddr, hpai, newChan, newTunnelAddr, nextGen);
+                this.pendingSocket = null;
+                this.activeSession = session;
                 this.sendSeq = 0;
-                this.sessionGeneration++;
                 this.forcedDisconnectReason = null;
                 this.lastError = null;
-                this.connected = true;
             }
         }
         this.expectedRecvSeq = 0;
@@ -386,7 +398,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         notifyStatus();
 
         long lastHeartbeatSentNs = nowNs;
-        while (running.get() && connected) {
+        while (running.get() && this.activeSession == session) {
             long currentNs = System.nanoTime();
             if (currentNs - lastHeartbeatOkNs > HEARTBEAT_TIMEOUT_NS) {
                 throw new IOException("KNXnet/IP heartbeat timeout");
@@ -418,7 +430,7 @@ public final class KnxTunnelClient implements AutoCloseable {
             int pktFrameLen = readU16(buf, 4);
             int svc = readU16(buf, 2);
             switch (svc) {
-                case SVC_TUNNELING_REQUEST -> handleTunnelingRequest(sock, pkt, buf, pktFrameLen);
+                case SVC_TUNNELING_REQUEST -> handleTunnelingRequest(session, pkt, buf, pktFrameLen);
                 case SVC_TUNNELING_ACK -> handleTunnelingAck(buf, pktFrameLen);
                 case SVC_CONNECTIONSTATE_RESPONSE -> {
                     if (pktFrameLen >= 8 && (buf[6] & 0xFF) == newChan) {
@@ -506,7 +518,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         return InboundSeqAction.DISCARD_NO_ACK;
     }
 
-    private void handleTunnelingRequest(DatagramSocket sock, DatagramPacket pkt, byte[] buf, int pktLen) throws IOException {
+    private void handleTunnelingRequest(ActiveSession session, DatagramPacket pkt, byte[] buf, int pktLen) throws IOException {
         if (pktLen < 10) {
             return;
         }
@@ -515,7 +527,7 @@ public final class KnxTunnelClient implements AutoCloseable {
             return;
         }
         int reqChan = buf[7] & 0xFF;
-        if (reqChan != channelId) {
+        if (reqChan != session.channelId()) {
             return;
         }
         int seq = buf[8] & 0xFF;
@@ -526,7 +538,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         }
 
         byte[] ack = makeFrame(SVC_TUNNELING_ACK, new byte[] {0x04, (byte) reqChan, (byte) seq, 0x00});
-        sock.send(new DatagramPacket(ack, ack.length, pkt.getSocketAddress()));
+        session.socket().send(new DatagramPacket(ack, ack.length, pkt.getSocketAddress()));
 
         if (action == InboundSeqAction.DUPLICATE_ACK_ONLY) {
             return;
@@ -563,16 +575,10 @@ public final class KnxTunnelClient implements AutoCloseable {
                 this.forcedDisconnectReason = forcedReason;
                 this.lastError = forcedReason;
             }
-            boolean wasConnected = connected;
-            connected = false;
-            DatagramSocket sock = this.socket;
-            InetSocketAddress remote = this.remoteAddress;
-            byte[] hpai = this.localHpai;
-            int chan = this.channelId;
-            this.channelId = -1;
-            this.tunnelAddress = null;
-            this.dataAddress = null;
-            this.socket = null;
+            ActiveSession session = this.activeSession;
+            SocketBinding pendingSock = this.pendingSocket;
+            this.activeSession = null;
+            this.pendingSocket = null;
 
             PendingAck pending = this.pendingAck;
             this.pendingAck = null;
@@ -580,16 +586,18 @@ public final class KnxTunnelClient implements AutoCloseable {
                 pending.status.completeExceptionally(new IOException("KNXnet/IP tunnel disconnected"));
             }
 
-            if (sock != null && !sock.isClosed()) {
+            if (session != null && !session.socket().isClosed()) {
                 try {
-                    if (wasConnected && chan >= 0 && remote != null && hpai != null) {
-                        sendDisconnectQuietly(sock, chan, remote, hpai);
-                    }
+                    sendDisconnectQuietly(
+                            session.socket(), session.channelId(), session.remoteAddress(), session.localHpai());
                 } finally {
-                    sock.close();
+                    session.socket().close();
                 }
             }
-            shouldNotify = wasConnected || sock != null;
+            if (pendingSock != null && !pendingSock.socket().isClosed()) {
+                pendingSock.socket().close();
+            }
+            shouldNotify = session != null || pendingSock != null;
         }
         if (shouldNotify) {
             notifyStatus();
@@ -609,12 +617,10 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     private void notifyStatus() {
-        if (onStatus != null) {
-            try {
-                onStatus.accept(status());
-            } catch (Exception ex) {
-                LOG.log(Level.WARNING, "Error in tunnel status listener", ex);
-            }
+        try {
+            onStatus.accept(status());
+        } catch (Exception ex) {
+            LOG.log(Level.WARNING, "Error in tunnel status listener", ex);
         }
     }
 

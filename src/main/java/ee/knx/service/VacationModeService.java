@@ -86,15 +86,33 @@ public final class VacationModeService {
     private final ZoneId zoneId;
     private final long roomWriteStaggerMs;
 
-    private final ReentrantLock transitionLock = new ReentrantLock();
-    private final Object stateMonitor = new Object();
+    private record SavedState(List<String> homeRooms, boolean co2AutoEnabled) {
+        SavedState {
+            homeRooms = List.copyOf(homeRooms);
+        }
+    }
 
-    private volatile boolean enabled = false;
-    private @Nullable LocalDateTime startAt = null;
-    private @Nullable LocalDateTime endAt = null;
-    private boolean startTriggered = false;
-    private List<String> savedHomeRooms = List.of();
-    private @Nullable Boolean savedCo2AutoEnabled = null;
+    private sealed interface ModeState permits ModeState.Off, ModeState.Scheduled, ModeState.Active {
+        record Off(@Nullable LocalDateTime lastStartAt, @Nullable LocalDateTime lastEndAt) implements ModeState {
+            static final Off EMPTY = new Off(null, null);
+        }
+
+        record Scheduled(
+                LocalDateTime startAt,
+                LocalDateTime endAt,
+                @Nullable SavedState pendingRestore
+        ) implements ModeState {}
+
+        record Active(
+                LocalDateTime startAt,
+                LocalDateTime endAt,
+                SavedState saved
+        ) implements ModeState {}
+    }
+
+    private final ReentrantLock transitionLock = new ReentrantLock();
+
+    private volatile ModeState state = ModeState.Off.EMPTY;
     private @Nullable Instant nextRetryAfter = null;
 
     public VacationModeService(
@@ -102,7 +120,7 @@ public final class VacationModeService {
             Map<String, GaValueState> states,
             RoomModeWriter roomModeWriter,
             Co2AutoControlService co2AutoControlService,
-            @Nullable Runnable onStateChanged,
+            Runnable onStateChanged,
             Clock clock,
             ZoneId zoneId,
             long roomWriteStaggerMs
@@ -111,7 +129,7 @@ public final class VacationModeService {
         this.states = states;
         this.roomModeWriter = roomModeWriter;
         this.co2AutoControlService = co2AutoControlService;
-        this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
+        this.onStateChanged = onStateChanged;
         this.clock = clock;
         this.zoneId = zoneId;
         this.roomWriteStaggerMs = Math.max(0L, roomWriteStaggerMs);
@@ -121,42 +139,46 @@ public final class VacationModeService {
         SettingsStore.VacationModeData data = settingsStore.loadVacationMode();
         LocalDateTime parsedStart = parseOptionalLenient(data.startAt());
         LocalDateTime parsedEnd = parseOptionalLenient(data.endAt());
-        boolean restoredEnabled = data.enabled() && parsedStart != null && parsedEnd != null;
-        boolean restoredTriggered = restoredEnabled && data.startTriggered();
-        List<String> restoredRooms = restoredEnabled ? sanitizeSavedRooms(data.savedHomeRooms()) : List.of();
-        Boolean restoredCo2 = restoredEnabled ? data.savedCo2AutoEnabled() : null;
+        ModeState restored;
+        if (data.enabled() && parsedStart != null && parsedEnd != null) {
+            List<String> rooms = sanitizeSavedRooms(data.savedHomeRooms());
+            Boolean co2 = data.savedCo2AutoEnabled();
+            if (data.startTriggered()) {
+                restored = new ModeState.Active(parsedStart, parsedEnd,
+                        new SavedState(rooms, Boolean.TRUE.equals(co2)));
+            } else {
+                SavedState pending = co2 != null ? new SavedState(rooms, co2) : null;
+                restored = new ModeState.Scheduled(parsedStart, parsedEnd, pending);
+            }
+        } else {
+            restored = new ModeState.Off(parsedStart, parsedEnd);
+        }
 
         transitionLock.lock();
         try {
-            synchronized (stateMonitor) {
-                this.enabled = restoredEnabled;
-                this.startAt = parsedStart;
-                this.endAt = parsedEnd;
-                this.startTriggered = restoredTriggered;
-                this.savedHomeRooms = restoredRooms;
-                this.savedCo2AutoEnabled = restoredCo2;
-                this.nextRetryAfter = null;
-            }
+            this.state = restored;
+            this.nextRetryAfter = null;
         } finally {
             transitionLock.unlock();
         }
-        if (restoredEnabled) {
-            LOG.info("Restored Vacation Mode state: " + (restoredTriggered ? Phase.ACTIVE : Phase.SCHEDULED)
-                    + " (" + formatMinute(parsedStart) + " -> " + formatMinute(parsedEnd) + ")");
+        switch (restored) {
+            case ModeState.Scheduled s -> LOG.info("Restored Vacation Mode state: " + Phase.SCHEDULED
+                    + " (" + formatMinute(s.startAt()) + " -> " + formatMinute(s.endAt()) + ")");
+            case ModeState.Active a -> LOG.info("Restored Vacation Mode state: " + Phase.ACTIVE
+                    + " (" + formatMinute(a.startAt()) + " -> " + formatMinute(a.endAt()) + ")");
+            case ModeState.Off ignored -> {}
         }
     }
 
     public VacationStatus status() {
-        synchronized (stateMonitor) {
-            Phase phase = !enabled ? Phase.OFF : (startTriggered ? Phase.ACTIVE : Phase.SCHEDULED);
-            return new VacationStatus(
-                    enabled,
-                    formatMinute(startAt),
-                    formatMinute(endAt),
-                    startTriggered,
-                    phase
-            );
-        }
+        return switch (this.state) {
+            case ModeState.Off off -> new VacationStatus(
+                    false, formatMinute(off.lastStartAt()), formatMinute(off.lastEndAt()), false, Phase.OFF);
+            case ModeState.Scheduled s -> new VacationStatus(
+                    true, formatMinute(s.startAt()), formatMinute(s.endAt()), false, Phase.SCHEDULED);
+            case ModeState.Active a -> new VacationStatus(
+                    true, formatMinute(a.startAt()), formatMinute(a.endAt()), true, Phase.ACTIVE);
+        };
     }
 
     public VacationStatus update(
@@ -179,15 +201,16 @@ public final class VacationModeService {
     }
 
     public boolean checkAndRun() {
-        if (!enabled) {
+        if (this.state instanceof ModeState.Off) {
             return false;
         }
         if (!transitionLock.tryLock()) {
             return false;
         }
-        boolean changed = false;
+        boolean changed;
         try {
-            if (!enabled || startAt == null || endAt == null) {
+            ModeState current = this.state;
+            if (current instanceof ModeState.Off) {
                 return false;
             }
             Instant nowInstant = clock.instant();
@@ -195,15 +218,19 @@ public final class VacationModeService {
                 return false;
             }
             LocalDateTime now = LocalDateTime.ofInstant(nowInstant, zoneId);
-            if (!startTriggered) {
-                if (!now.isBefore(endAt)) {
-                    changed = expireUnstartedLocked();
-                } else if (!now.isBefore(startAt)) {
-                    changed = triggerStartLocked(nowInstant);
+            changed = switch (current) {
+                case ModeState.Off ignored -> false;
+                case ModeState.Scheduled s -> {
+                    if (!now.isBefore(s.endAt())) {
+                        yield expireUnstartedLocked(s);
+                    }
+                    if (!now.isBefore(s.startAt())) {
+                        yield triggerStartLocked(s, nowInstant);
+                    }
+                    yield false;
                 }
-            } else if (!now.isBefore(endAt)) {
-                changed = triggerEndLocked(nowInstant);
-            }
+                case ModeState.Active a -> !now.isBefore(a.endAt()) && triggerEndLocked(a, nowInstant);
+            };
         } finally {
             transitionLock.unlock();
         }
@@ -214,27 +241,34 @@ public final class VacationModeService {
     }
 
     private boolean disableLocked() throws IOException {
-        if (!enabled) {
-            return false;
-        }
-        boolean needsRestore = startTriggered || savedCo2AutoEnabled != null;
-        if (needsRestore) {
-            restorePreVacationStateLocked("manual disable");
-        } else {
-            LOG.info("Vacation Mode disabled before start");
-        }
-        persistAndApplyLocked(false, startAt, endAt, false, List.of(), null);
-        nextRetryAfter = null;
-        return true;
+        return switch (this.state) {
+            case ModeState.Off ignored -> false;
+            case ModeState.Scheduled s -> {
+                if (s.pendingRestore() != null) {
+                    restorePreVacationStateLocked(s.pendingRestore(), "manual disable");
+                } else {
+                    LOG.info("Vacation Mode disabled before start");
+                }
+                persistAndApplyLocked(new ModeState.Off(s.startAt(), s.endAt()));
+                nextRetryAfter = null;
+                yield true;
+            }
+            case ModeState.Active a -> {
+                restorePreVacationStateLocked(a.saved(), "manual disable");
+                persistAndApplyLocked(new ModeState.Off(a.startAt(), a.endAt()));
+                nextRetryAfter = null;
+                yield true;
+            }
+        };
     }
 
     private boolean enableOrUpdateLocked(@Nullable String rawStartAt, @Nullable String rawEndAt) {
         LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), zoneId);
-        if (enabled && startTriggered) {
+        if (this.state instanceof ModeState.Active active) {
             LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
             if (rawStartAt != null && !rawStartAt.isBlank()) {
                 LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
-                if (!Objects.equals(parsedStart, startAt)) {
+                if (!Objects.equals(parsedStart, active.startAt())) {
                     throw new IllegalArgumentException(
                             "Cannot change start date/time while Vacation Mode is active");
                 }
@@ -242,13 +276,13 @@ public final class VacationModeService {
             if (!parsedEnd.isAfter(now)) {
                 throw new IllegalArgumentException("End date/time must be in the future");
             }
-            if (startAt != null && !parsedEnd.isAfter(startAt)) {
+            if (!parsedEnd.isAfter(active.startAt())) {
                 throw new IllegalArgumentException("End date/time must be after start date/time");
             }
-            if (Objects.equals(endAt, parsedEnd)) {
+            if (Objects.equals(active.endAt(), parsedEnd)) {
                 return false;
             }
-            persistAndApplyLocked(true, startAt, parsedEnd, true, savedHomeRooms, savedCo2AutoEnabled);
+            persistAndApplyLocked(new ModeState.Active(active.startAt(), parsedEnd, active.saved()));
             nextRetryAfter = null;
             LOG.info("Updated active Vacation Mode end date/time to " + formatMinute(parsedEnd));
             return true;
@@ -262,19 +296,21 @@ public final class VacationModeService {
         if (!parsedEnd.isAfter(parsedStart)) {
             throw new IllegalArgumentException("End date/time must be after start date/time");
         }
-        if (enabled && !startTriggered && Objects.equals(startAt, parsedStart) && Objects.equals(endAt, parsedEnd)) {
+        if (this.state instanceof ModeState.Scheduled s
+                && Objects.equals(s.startAt(), parsedStart)
+                && Objects.equals(s.endAt(), parsedEnd)) {
             return false;
         }
-        persistAndApplyLocked(true, parsedStart, parsedEnd, false, List.of(), null);
+        persistAndApplyLocked(new ModeState.Scheduled(parsedStart, parsedEnd, null));
         nextRetryAfter = null;
         LOG.info("Scheduled Vacation Mode: " + formatMinute(parsedStart) + " -> " + formatMinute(parsedEnd));
         return true;
     }
 
-    private boolean expireUnstartedLocked() {
-        if (savedCo2AutoEnabled != null) {
+    private boolean expireUnstartedLocked(ModeState.Scheduled s) {
+        if (s.pendingRestore() != null) {
             try {
-                restorePreVacationStateLocked("window expired after partial start");
+                restorePreVacationStateLocked(s.pendingRestore(), "window expired after partial start");
             } catch (IOException ex) {
                 nextRetryAfter = clock.instant().plusSeconds(RETRY_BACKOFF_SECONDS);
                 LOG.log(Level.WARNING,
@@ -282,23 +318,23 @@ public final class VacationModeService {
                 return false;
             }
         } else {
-            LOG.info("Vacation Mode window (" + formatMinute(startAt) + " -> " + formatMinute(endAt)
+            LOG.info("Vacation Mode window (" + formatMinute(s.startAt()) + " -> " + formatMinute(s.endAt())
                     + ") already passed before starting; disabling without changing rooms");
         }
-        persistAndApplyLocked(false, startAt, endAt, false, List.of(), null);
+        persistAndApplyLocked(new ModeState.Off(s.startAt(), s.endAt()));
         nextRetryAfter = null;
         return true;
     }
 
-    private boolean triggerStartLocked(Instant nowInstant) {
-        if (savedCo2AutoEnabled == null) {
-            List<String> homeRooms = captureCurrentHomeRooms();
-            boolean prevCo2 = co2AutoControlService.isEnabled();
-            persistAndApplyLocked(true, startAt, endAt, false, homeRooms, prevCo2);
+    private boolean triggerStartLocked(ModeState.Scheduled scheduled, Instant nowInstant) {
+        SavedState saved = scheduled.pendingRestore();
+        if (saved == null) {
+            saved = new SavedState(captureCurrentHomeRooms(), co2AutoControlService.isEnabled());
+            persistAndApplyLocked(new ModeState.Scheduled(scheduled.startAt(), scheduled.endAt(), saved));
         }
 
         try {
-            writeRoomsStaggered(savedHomeRooms, false);
+            writeRoomsStaggered(saved.homeRooms(), false);
         } catch (IOException ex) {
             nextRetryAfter = nowInstant.plusSeconds(RETRY_BACKOFF_SECONDS);
             LOG.log(Level.WARNING, "Vacation Mode start room switch failed; will retry in "
@@ -312,18 +348,18 @@ public final class VacationModeService {
             enabledCo2 = true;
         }
 
-        persistAndApplyLocked(true, startAt, endAt, true, savedHomeRooms, savedCo2AutoEnabled);
+        persistAndApplyLocked(new ModeState.Active(scheduled.startAt(), scheduled.endAt(), saved));
         nextRetryAfter = null;
         LOG.info("Vacation Mode started (rooms set Away: "
-                + (savedHomeRooms.isEmpty() ? "none" : String.join(", ", savedHomeRooms))
+                + (saved.homeRooms().isEmpty() ? "none" : String.join(", ", saved.homeRooms()))
                 + (enabledCo2 ? "; enabled Auto CO2" : "; Auto CO2 already enabled")
-                + "; ends " + formatMinute(endAt) + ")");
+                + "; ends " + formatMinute(scheduled.endAt()) + ")");
         return true;
     }
 
-    private boolean triggerEndLocked(Instant nowInstant) {
+    private boolean triggerEndLocked(ModeState.Active active, Instant nowInstant) {
         try {
-            restorePreVacationStateLocked("end date reached");
+            restorePreVacationStateLocked(active.saved(), "end date reached");
         } catch (IOException ex) {
             nextRetryAfter = nowInstant.plusSeconds(RETRY_BACKOFF_SECONDS);
             LOG.log(Level.WARNING, "Vacation Mode end room restore failed; will retry in "
@@ -331,20 +367,20 @@ public final class VacationModeService {
             return false;
         }
 
-        persistAndApplyLocked(false, startAt, endAt, false, List.of(), null);
+        persistAndApplyLocked(new ModeState.Off(active.startAt(), active.endAt()));
         nextRetryAfter = null;
         return true;
     }
 
-    private void restorePreVacationStateLocked(String reason) throws IOException {
-        writeRoomsStaggered(savedHomeRooms, true);
+    private void restorePreVacationStateLocked(SavedState saved, String reason) throws IOException {
+        writeRoomsStaggered(saved.homeRooms(), true);
         boolean restoredCo2Off = false;
-        if (Boolean.FALSE.equals(savedCo2AutoEnabled) && co2AutoControlService.isEnabled()) {
+        if (!saved.co2AutoEnabled() && co2AutoControlService.isEnabled()) {
             co2AutoControlService.setEnabled(false);
             restoredCo2Off = true;
         }
         LOG.info("Vacation Mode ended (" + reason + "; restored Home rooms: "
-                + (savedHomeRooms.isEmpty() ? "none" : String.join(", ", savedHomeRooms))
+                + (saved.homeRooms().isEmpty() ? "none" : String.join(", ", saved.homeRooms()))
                 + (restoredCo2Off ? "; restored Auto CO2 OFF" : "") + ")");
     }
 
@@ -384,31 +420,20 @@ public final class VacationModeService {
         }
     }
 
-    private void persistAndApplyLocked(
-            boolean nextEnabled,
-            @Nullable LocalDateTime nextStart,
-            @Nullable LocalDateTime nextEnd,
-            boolean nextTriggered,
-            List<String> nextSavedRooms,
-            @Nullable Boolean nextSavedCo2
-    ) {
-        List<String> roomsCopy = nextSavedRooms != null ? List.copyOf(nextSavedRooms) : List.of();
-        settingsStore.saveVacationMode(new SettingsStore.VacationModeData(
-                nextEnabled,
-                formatMinute(nextStart),
-                formatMinute(nextEnd),
-                nextTriggered,
-                roomsCopy,
-                nextSavedCo2
-        ));
-        synchronized (stateMonitor) {
-            this.enabled = nextEnabled;
-            this.startAt = nextStart;
-            this.endAt = nextEnd;
-            this.startTriggered = nextTriggered;
-            this.savedHomeRooms = roomsCopy;
-            this.savedCo2AutoEnabled = nextSavedCo2;
-        }
+    private void persistAndApplyLocked(ModeState next) {
+        SettingsStore.VacationModeData data = switch (next) {
+            case ModeState.Off off -> new SettingsStore.VacationModeData(
+                    false, formatMinute(off.lastStartAt()), formatMinute(off.lastEndAt()), false, List.of(), null);
+            case ModeState.Scheduled s -> new SettingsStore.VacationModeData(
+                    true, formatMinute(s.startAt()), formatMinute(s.endAt()), false,
+                    s.pendingRestore() != null ? s.pendingRestore().homeRooms() : List.of(),
+                    s.pendingRestore() != null ? s.pendingRestore().co2AutoEnabled() : null);
+            case ModeState.Active a -> new SettingsStore.VacationModeData(
+                    true, formatMinute(a.startAt()), formatMinute(a.endAt()), true,
+                    a.saved().homeRooms(), a.saved().co2AutoEnabled());
+        };
+        settingsStore.saveVacationMode(data);
+        this.state = next;
     }
 
     private static List<String> sanitizeSavedRooms(List<String> raw) {

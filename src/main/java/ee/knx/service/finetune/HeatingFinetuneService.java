@@ -113,9 +113,9 @@ public final class HeatingFinetuneService {
             Map<String, GaValueState> states,
             Supplier<ValloxProtocol.@Nullable ValloxData> valloxDataSupplier,
             Supplier<List<BaosRestClient.BaosTimer>> timersSupplier,
-            @Nullable Runnable onStateChanged,
-            @Nullable Clock clock,
-            @Nullable ZoneId zoneId
+            Runnable onStateChanged,
+            Clock clock,
+            ZoneId zoneId
     ) {
         this.settingsStore = settingsStore;
         this.store = store;
@@ -123,9 +123,9 @@ public final class HeatingFinetuneService {
         this.states = states;
         this.valloxDataSupplier = valloxDataSupplier;
         this.timersSupplier = timersSupplier;
-        this.onStateChanged = onStateChanged != null ? onStateChanged : () -> {};
-        this.clock = clock != null ? clock : Clock.systemUTC();
-        this.zoneId = zoneId != null ? zoneId : ZoneId.systemDefault();
+        this.onStateChanged = onStateChanged;
+        this.clock = clock;
+        this.zoneId = zoneId;
     }
 
     public void loadFromStore() {

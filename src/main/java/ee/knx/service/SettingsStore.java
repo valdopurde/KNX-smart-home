@@ -57,7 +57,9 @@ public final class SettingsStore {
         }
     }
 
-    private final @Nullable Path file;
+    private static final Path DISABLED_PATH = Path.of("disabled");
+
+    private final Path file;
     private final boolean enabled;
     private final ReentrantLock fileLock = new ReentrantLock();
     private boolean co2AutoEnabled = false;
@@ -66,9 +68,13 @@ public final class SettingsStore {
     private HeatingFinetuneData heatingFinetune = HeatingFinetuneData.DEFAULT;
     private boolean hydrated = false;
 
-    public SettingsStore(@Nullable Path file, boolean enabled) {
+    public static SettingsStore disabled() {
+        return new SettingsStore(DISABLED_PATH, false);
+    }
+
+    public SettingsStore(Path file, boolean enabled) {
         this.file = file;
-        this.enabled = enabled && file != null;
+        this.enabled = enabled;
     }
 
     public boolean loadCo2AutoEnabled() {
@@ -313,9 +319,6 @@ public final class SettingsStore {
             hf.put("enabled", heatingFinetune.enabled());
             hf.put("targetTempC", heatingFinetune.targetTempC());
             root.put("heatingFinetune", hf);
-        }
-        if (file == null) {
-            return;
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));

@@ -168,9 +168,11 @@ public final class RoomTemperatureLogService implements FlushableStore {
         }
     }
 
-    private final @Nullable Path dailyDir;
-    private final @Nullable String dailyPrefix;
-    private final @Nullable Pattern dailyFilePattern;
+    private static final Path DISABLED_PATH = Path.of("disabled");
+
+    private final Path dailyDir;
+    private final String dailyPrefix;
+    private final Pattern dailyFilePattern;
     private final boolean diskEnabled;
     private final Object dataLock = new Object();
     private final NavigableMap<Long, StoredSample> samples = new TreeMap<>();
@@ -188,20 +190,19 @@ public final class RoomTemperatureLogService implements FlushableStore {
     private long pendingCleanupDay = Long.MIN_VALUE;
     private @Nullable List<TempSample> cachedRecentSamples = null;
 
-    public RoomTemperatureLogService(@Nullable Path baseFile, boolean diskEnabled) {
-        this.diskEnabled = diskEnabled && baseFile != null;
-        if (baseFile != null) {
-            Path abs = baseFile.toAbsolutePath().normalize();
-            this.dailyDir = abs.getParent();
-            String prefix = dailyFilePrefix(baseFile);
-            this.dailyPrefix = prefix;
-            this.dailyFilePattern = Pattern.compile(
-                    "^" + Pattern.quote(prefix) + "(\\d{4}-\\d{2}-\\d{2})\\.jsonl$");
-        } else {
-            this.dailyDir = null;
-            this.dailyPrefix = null;
-            this.dailyFilePattern = null;
-        }
+    public static RoomTemperatureLogService inMemory() {
+        return new RoomTemperatureLogService(DISABLED_PATH, false);
+    }
+
+    public RoomTemperatureLogService(Path baseFile, boolean diskEnabled) {
+        this.diskEnabled = diskEnabled;
+        Path abs = baseFile.toAbsolutePath().normalize();
+        Path parent = abs.getParent();
+        this.dailyDir = parent != null ? parent : abs;
+        String prefix = dailyFilePrefix(baseFile);
+        this.dailyPrefix = prefix;
+        this.dailyFilePattern = Pattern.compile(
+                "^" + Pattern.quote(prefix) + "(\\d{4}-\\d{2}-\\d{2})\\.jsonl$");
     }
 
     public static String dailyFilePrefix(@Nullable Path baseFile) {
@@ -421,7 +422,7 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     private @Nullable LocalDate matchDailyFileDate(@Nullable Path path) {
-        if (path == null || dailyFilePattern == null) {
+        if (path == null) {
             return null;
         }
         Path fileName = path.getFileName();
@@ -440,9 +441,6 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     private Path dailyFile(LocalDate utcDate) {
-        if (dailyDir == null || dailyPrefix == null) {
-            throw new IllegalStateException("Daily file directory not configured");
-        }
         return dailyDir.resolve(dailyPrefix + utcDate + DAILY_FILE_SUFFIX).normalize();
     }
 

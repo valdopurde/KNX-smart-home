@@ -50,7 +50,7 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile List<ValloxProtocol.ValloxFault> faults = List.of();
     private boolean fireplaceDemoHeaterActive = false;
     private boolean fireplaceDemoAdjustActive = false;
-    private volatile @Nullable Consumer<Boolean> onFireplaceActiveChanged = null;
+    private volatile Consumer<Boolean> onFireplaceActiveChanged = active -> {};
 
     public DemoValloxClient(String host, int port) {
         this.host = host;
@@ -228,7 +228,7 @@ public final class DemoValloxClient implements ValloxClient {
         return changed;
     }
 
-    public void setOnFireplaceActiveChanged(@Nullable Consumer<Boolean> listener) {
+    public void setOnFireplaceActiveChanged(Consumer<Boolean> listener) {
         this.onFireplaceActiveChanged = listener;
     }
 
@@ -246,10 +246,7 @@ public final class DemoValloxClient implements ValloxClient {
         if (active == null) {
             return;
         }
-        Consumer<Boolean> listener = this.onFireplaceActiveChanged;
-        if (listener != null) {
-            listener.accept(active);
-        }
+        this.onFireplaceActiveChanged.accept(active);
     }
 
     public synchronized void setBaseProfileHome(boolean home) {

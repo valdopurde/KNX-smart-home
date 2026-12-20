@@ -120,8 +120,8 @@ public final class ValloxService implements AutoCloseable {
     private final Runnable onStateChanged;
     private final ReentrantLock fireplaceAutoLock = new ReentrantLock();
     private volatile @Nullable SettingsStore settingsStore;
-    private volatile @Nullable Consumer<String> onManualBoostOverride;
-    private volatile @Nullable Runnable onImmediateBroadcast;
+    private volatile Consumer<String> onManualBoostOverride = reason -> {};
+    private volatile Runnable onImmediateBroadcast = () -> {};
     private volatile boolean fireplaceAutoEnabled = true;
     private volatile @Nullable String lastPollError = null;
 
@@ -254,9 +254,9 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public void configureAutomationHooks(
-            @Nullable SettingsStore settingsStore,
-            @Nullable Consumer<String> onManualBoostOverride,
-            @Nullable Runnable onImmediateBroadcast
+            SettingsStore settingsStore,
+            Consumer<String> onManualBoostOverride,
+            Runnable onImmediateBroadcast
     ) {
         this.settingsStore = settingsStore;
         this.onManualBoostOverride = onManualBoostOverride;
@@ -359,7 +359,7 @@ public final class ValloxService implements AutoCloseable {
         return st;
     }
 
-    public AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, @Nullable BooleanSupplier shouldProceed) throws IOException {
+    public AutoCo2Outcome applyAutoCo2Decision(double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
         return boostControl.applyAutoCo2Decision(co2Ppm, shouldProceed);
     }
 
@@ -402,10 +402,7 @@ public final class ValloxService implements AutoCloseable {
     }
 
     private void notifyImmediate() {
-        Runnable hook = this.onImmediateBroadcast;
-        if (hook != null) {
-            hook.run();
-        }
+        this.onImmediateBroadcast.run();
     }
 
     public FireplaceStatus startFireplaceFromApi() throws IOException {

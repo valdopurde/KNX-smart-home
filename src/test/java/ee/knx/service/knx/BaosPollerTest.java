@@ -118,7 +118,7 @@ class BaosPollerTest {
             Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
             Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
             TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
-            RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
+            RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
 
             try (ValloxService cooling = new ValloxService(vallox, states, discoveredRoomNames, () -> {});
@@ -208,7 +208,7 @@ class BaosPollerTest {
             Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
             Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
             TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
-            RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
+            RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
 
             try (ValloxService cooling = new ValloxService(vallox, states, discoveredRoomNames, () -> {});

@@ -2,7 +2,6 @@ package ee.knx.service.vallox;
 
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.vallox.ValloxProtocol;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -34,13 +33,11 @@ final class BoostControlService {
         return ValloxEvaluator.evaluateBoost(gateway.latestData(), gateway.client().isConnected());
     }
 
-    ValloxService.BoostStatus startBoost(@Nullable Consumer<String> onManualOverride) throws IOException {
+    ValloxService.BoostStatus startBoost(Consumer<String> onManualOverride) throws IOException {
         boolean started = gateway.inLock(() -> {
             ValloxService.BoostStatus current = evaluate();
             if (ValloxService.STATE_RUNNING.equals(current.state())) {
-                if (onManualOverride != null) {
-                    onManualOverride.accept("Boost");
-                }
+                onManualOverride.accept("Boost");
                 return false;
             }
             if (!ValloxService.STATE_ENABLED.equals(current.state())) {
@@ -54,9 +51,7 @@ final class BoostControlService {
                     data, ValloxService.BOOST_DURATION_MINUTES);
             ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
             fireplaceMonitor.stopPlugPollingAndResetFailures();
-            if (onManualOverride != null) {
-                onManualOverride.accept("Boost");
-            }
+            onManualOverride.accept("Boost");
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,
                             "UI: Start Boost %dmin (fan=%d%%, target=%.1f°C)",
@@ -72,7 +67,7 @@ final class BoostControlService {
         return evaluate();
     }
 
-    ValloxService.BoostStatus extendBoost(@Nullable Consumer<String> onManualOverride) throws IOException {
+    ValloxService.BoostStatus extendBoost(Consumer<String> onManualOverride) throws IOException {
         boolean extended = gateway.inLock(() -> {
             ValloxService.BoostStatus current = evaluate();
             if (!ValloxService.STATE_RUNNING.equals(current.state())) {
@@ -88,9 +83,7 @@ final class BoostControlService {
             ValloxProtocol.ValloxData data = gateway.latestData();
             Map<Integer, Integer> writes = ValloxEvaluator.buildStartBoostWrites(data, targetMinutes);
             ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
-            if (onManualOverride != null) {
-                onManualOverride.accept("Boost extend");
-            }
+            onManualOverride.accept("Boost extend");
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,
                             "UI: Extend Boost +%dmin (%dmin -> %dmin)",
@@ -105,9 +98,9 @@ final class BoostControlService {
     }
 
     ValloxService.AutoCo2Outcome applyAutoCo2Decision(
-            double co2Ppm, @Nullable BooleanSupplier shouldProceed) throws IOException {
+            double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
         ValloxService.AutoCo2Outcome outcome = gateway.inLock(() -> {
-            if (shouldProceed != null && !shouldProceed.getAsBoolean()) {
+            if (!shouldProceed.getAsBoolean()) {
                 return ValloxService.AutoCo2Outcome.NO_CHANGE;
             }
             if (!gateway.client().isConnected()) {

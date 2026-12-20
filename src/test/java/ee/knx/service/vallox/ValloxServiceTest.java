@@ -192,7 +192,7 @@ class ValloxServiceTest {
             @Override public Instant instant() { return nowRef.get(); }
         };
 
-        RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
+        RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
         AtomicInteger stateChanges = new AtomicInteger();
         AtomicReference<ValloxService> svcRef = new AtomicReference<>();
         try (ValloxService svc = new ValloxService(

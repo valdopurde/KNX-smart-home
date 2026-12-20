@@ -22,8 +22,8 @@ public final class Co2SensorService implements AutoCloseable {
 
     private final Co2SensorClient client;
     private final Co2EventLog eventLog;
-    private final @Nullable BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading;
-    private final @Nullable Runnable onStateChanged;
+    private final BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading;
+    private final Runnable onStateChanged;
     private final ReentrantLock pollLock = new ReentrantLock();
 
     private volatile Co2SensorClient.@Nullable Co2Reading latestReading;
@@ -33,20 +33,20 @@ public final class Co2SensorService implements AutoCloseable {
 
     public Co2SensorService(
             Co2SensorClient client,
-            @Nullable BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
-            @Nullable Runnable onStateChanged
+            BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
+            Runnable onStateChanged
     ) {
         this(client, new Co2EventLog(), onReading, onStateChanged);
     }
 
     public Co2SensorService(
             Co2SensorClient client,
-            @Nullable Co2EventLog eventLog,
-            @Nullable BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
-            @Nullable Runnable onStateChanged
+            Co2EventLog eventLog,
+            BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading,
+            Runnable onStateChanged
     ) {
         this.client = client;
-        this.eventLog = eventLog != null ? eventLog : new Co2EventLog();
+        this.eventLog = eventLog;
         this.onReading = onReading;
         this.onStateChanged = onStateChanged;
     }
@@ -123,12 +123,8 @@ public final class Co2SensorService implements AutoCloseable {
                 LOG.info("CO2 sensor connected (" + client.sourceDescription() + "): "
                         + String.format(Locale.ROOT, "%.1f", reading.co2Ppm()) + " ppm");
             }
-            if (onReading != null) {
-                onReading.accept(reading, now);
-            }
-            if (onStateChanged != null) {
-                onStateChanged.run();
-            }
+            onReading.accept(reading, now);
+            onStateChanged.run();
             return true;
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
@@ -138,9 +134,7 @@ public final class Co2SensorService implements AutoCloseable {
             eventLog.recordError(err, Instant.now(), client.sourceDescription());
             if (errorChanged) {
                 LOG.log(Level.WARNING, "CO2 sensor poll failed (" + client.sourceDescription() + "): " + err);
-                if (onStateChanged != null) {
-                    onStateChanged.run();
-                }
+                onStateChanged.run();
             }
             return false;
         } finally {

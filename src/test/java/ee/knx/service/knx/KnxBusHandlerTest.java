@@ -73,8 +73,8 @@ class KnxBusHandlerTest {
         Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
         Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
         TelegramLog telegramLog = new TelegramLog();
-        KnxBusStateStore busStateStore = new KnxBusStateStore(null, false);
-        RoomTemperatureLogService tempLog = new RoomTemperatureLogService(null, false);
+        KnxBusStateStore busStateStore = KnxBusStateStore.disabled();
+        RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
         DemoSimulator demoSim = new DemoSimulator(states, telegramLog, () -> {});
         DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
         TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
@@ -87,7 +87,7 @@ class KnxBusHandlerTest {
             baosPoller.attachClient(baosClient);
             valloxService.pollQuietly();
 
-            SettingsStore settingsStore = new SettingsStore(null, false);
+            SettingsStore settingsStore = SettingsStore.disabled();
             Co2AutoControlService co2Auto = new Co2AutoControlService(
                     settingsStore, valloxService, () -> {}, Clock.systemUTC());
             KnxBusHandler busHandler = new KnxBusHandler(
