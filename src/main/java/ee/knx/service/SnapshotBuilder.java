@@ -10,6 +10,7 @@ import ee.knx.logging.ValloxEventLog;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.co2.Co2SensorService;
+import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.knx.BaosPoller;
@@ -50,6 +51,7 @@ public final class SnapshotBuilder {
             Co2AutoControlService co2AutoControlService,
             BooleanSupplier fireplaceAutoEnabledSupplier,
             VacationModeService vacationModeService,
+            HeatingFinetuneService heatingFinetuneService,
             TimerService timerService,
             CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
@@ -242,6 +244,9 @@ public final class SnapshotBuilder {
         m.put("fireplaceAuto", Map.of("enabled", fireplaceAutoEnabled));
         if (s.vacationModeService() != null) {
             m.put("vacationMode", s.vacationModeService().status());
+        }
+        if (s.heatingFinetuneService() != null) {
+            m.put("heatingFinetune", s.heatingFinetuneService().status());
         }
         m.put("ventilationHeating", ventHeating);
         return m;

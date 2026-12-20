@@ -282,7 +282,56 @@
             </div>
           </article>
         </div>
-        <div id="settings-modes-grid" class="settings-grid mt-16"></div>
+        <div id="settings-modes-grid" class="settings-grid mt-16">
+          <article id="settings-heating-finetune-card" class="card settings-mode-card settings-finetune-card">
+            <div class="card-head card-head-flush">
+              <div>
+                <div class="card-label">Heating Finetune</div>
+                <div class="card-sub">Observe mode · Elutuba 23:00 target</div>
+              </div>
+              <div class="settings-auto-controls">
+                <label id="switch-heating-finetune" class="switch switch-finetune" aria-label="Toggle Heating Finetune">
+                  <input id="toggle-heating-finetune" type="checkbox">
+                  <span class="switch-flag switch-flag-on" aria-hidden="true">ON</span>
+                  <span class="switch-flag switch-flag-off" aria-hidden="true">OFF</span>
+                  <span class="switch-handle" aria-hidden="true">
+                    <span class="switch-grip"></span>
+                    <span class="switch-grip"></span>
+                  </span>
+                </label>
+              </div>
+            </div>
+            <div class="settings-field-list">
+              <div class="settings-control-box finetune-prediction-box">
+                <div class="settings-control-head">
+                  <span class="temp-label">Predicted Elutuba End Time</span>
+                  <span id="finetune-delta-pill" class="finetune-delta hidden"></span>
+                </div>
+                <div id="finetune-predicted-time" class="settings-control-val finetune-predicted-val">Disabled</div>
+                <div id="finetune-meta" class="card-sub finetune-meta"></div>
+              </div>
+              <div class="settings-control-box">
+                <div class="settings-control-head">
+                  <span class="temp-label">Elutuba 23:00 Target</span>
+                </div>
+                <div class="settings-control-row">
+                  <button id="btn-finetune-target-dec" type="button" class="step-btn step-btn-sm" aria-label="Decrease Elutuba 23:00 Target">−</button>
+                  <div id="finetune-target-val" class="settings-control-val">20.8 °C</div>
+                  <button id="btn-finetune-target-inc" type="button" class="step-btn step-btn-sm" aria-label="Increase Elutuba 23:00 Target">+</button>
+                </div>
+                <input id="slider-finetune-target" class="sp-slider" type="range" min="18" max="24" step="0.1" value="20.8" aria-label="Elutuba 23:00 Target Temperature">
+                <div class="slider-ticks"><span>18°</span><span>21°</span><span>24°</span></div>
+              </div>
+            </div>
+            <div class="settings-actions">
+              <span id="finetune-stats" class="card-sub"></span>
+              <div class="settings-actions-btns">
+                <button id="btn-finetune-exclude" type="button" class="small-btn" disabled>Exclude today</button>
+                <button id="btn-finetune-save" type="button" class="action-btn action-primary-sm" disabled>Save</button>
+              </div>
+            </div>
+          </article>
+        </div>
         <article id="settings-vacation-card" class="card settings-vacation-card mt-16">
           <div class="card-head card-head-flush">
             <div>

@@ -693,6 +693,12 @@
   --sw-border: var(--vacation-border);
 }
 
+.switch.switch-finetune {
+  --sw-col: var(--heat);
+  --sw-soft: var(--heat-soft);
+  --sw-border: var(--heat-border);
+}
+
 /* Shared tables, KV lists & tooltip trigger */
 .table-wrap {
   overflow-x: auto;

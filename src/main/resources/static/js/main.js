@@ -102,7 +102,8 @@ function renderState(nextState) {
     vallox,
     mergedState.apartment?.co2Auto || {},
     mergedState.apartment?.fireplaceAuto || {},
-    mergedState.apartment?.vacationMode || {}
+    mergedState.apartment?.vacationMode || {},
+    mergedState.apartment?.heatingFinetune || {}
   );
   renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
 }
@@ -168,7 +169,8 @@ initSettings(getState, (updatedValloxFields) => {
     mergedVallox,
     state.apartment?.co2Auto || {},
     state.apartment?.fireplaceAuto || {},
-    state.apartment?.vacationMode || {}
+    state.apartment?.vacationMode || {},
+    state.apartment?.heatingFinetune || {}
   );
   renderGatewayInfo(
     state.connections.baosRest || {},
@@ -193,7 +195,8 @@ initSettings(getState, (updatedValloxFields) => {
     state.connections?.vallox || {},
     updatedCo2Auto,
     nextApartment.fireplaceAuto || {},
-    nextApartment.vacationMode || {}
+    nextApartment.vacationMode || {},
+    nextApartment.heatingFinetune || {}
   );
 }, (updatedFireplaceAuto) => {
   if (!state) return;
@@ -209,7 +212,8 @@ initSettings(getState, (updatedValloxFields) => {
     state.connections?.vallox || {},
     nextApartment.co2Auto || {},
     updatedFireplaceAuto,
-    nextApartment.vacationMode || {}
+    nextApartment.vacationMode || {},
+    nextApartment.heatingFinetune || {}
   );
 }, (updatedVacationMode) => {
   if (!state) return;
@@ -226,7 +230,25 @@ initSettings(getState, (updatedValloxFields) => {
     state.connections?.vallox || {},
     nextApartment.co2Auto || {},
     nextApartment.fireplaceAuto || {},
-    updatedVacationMode
+    updatedVacationMode,
+    nextApartment.heatingFinetune || {}
+  );
+}, (updatedHeatingFinetune) => {
+  if (!state) return;
+  const nextApartment = {
+    ...(state.apartment || {}),
+    heatingFinetune: updatedHeatingFinetune
+  };
+  state = {
+    ...state,
+    apartment: nextApartment
+  };
+  renderSettings(
+    state.connections?.vallox || {},
+    nextApartment.co2Auto || {},
+    nextApartment.fireplaceAuto || {},
+    nextApartment.vacationMode || {},
+    updatedHeatingFinetune
   );
 });
 initTimers(getState);

@@ -242,6 +242,14 @@ public record AppConfig(
         return stateSiblingFile("knx-heating-stats.json", "heating.json");
     }
 
+    public Path heatingFinetuneStateFile() {
+        return stateSiblingFile("knx-finetune-state.json", "finetune-state.json");
+    }
+
+    public Path heatingFinetuneHistoryFile() {
+        return stateSiblingFile("knx-finetune-history.jsonl", "finetune-history.jsonl");
+    }
+
     private Path stateSiblingFile(String standardName, String customSuffix) {
         if (stateFile == null || stateFile.getFileName() == null) {
             return Path.of(standardName);

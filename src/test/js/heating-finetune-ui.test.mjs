@@ -1,0 +1,214 @@
+import { describe, it, beforeEach, after } from "node:test";
+import assert from "node:assert/strict";
+
+function createClassList() {
+  const set = new Set();
+  return {
+    add(...cls) { cls.forEach((c) => set.add(c)); },
+    remove(...cls) { cls.forEach((c) => set.delete(c)); },
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) { set.add(c); return true; }
+      set.delete(c); return false;
+    },
+    contains(c) { return set.has(c); }
+  };
+}
+
+function createFakeEl(tagName = "div") {
+  const listeners = new Map();
+  const attrs = new Map();
+  const classList = createClassList();
+  const el = {
+    tagName: tagName.toUpperCase(),
+    checked: false,
+    disabled: false,
+    value: "",
+    textContent: "",
+    children: [],
+    classList,
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    addEventListener(type, fn) {
+      const list = listeners.get(type) || [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    async dispatch(type) {
+      const list = listeners.get(type) || [];
+      for (const fn of list) {
+        await fn({ target: el });
+      }
+    },
+    appendChild(child) { this.children.push(child); return child; },
+    remove() {}
+  };
+  return el;
+}
+
+const byId = new Map([
+  ["toggle-heating-finetune", createFakeEl("input")],
+  ["finetune-predicted-time", createFakeEl("div")],
+  ["finetune-delta-pill", createFakeEl("span")],
+  ["finetune-meta", createFakeEl("div")],
+  ["finetune-target-val", createFakeEl("div")],
+  ["slider-finetune-target", createFakeEl("input")],
+  ["btn-finetune-target-dec", createFakeEl("button")],
+  ["btn-finetune-target-inc", createFakeEl("button")],
+  ["btn-finetune-exclude", createFakeEl("button")],
+  ["btn-finetune-save", createFakeEl("button")],
+  ["finetune-stats", createFakeEl("span")],
+  ["toast-container", createFakeEl("div")]
+]);
+
+globalThis.document = {
+  title: "",
+  getElementById(id) { return byId.get(id) || null; },
+  createElement(tag) { return createFakeEl(tag); },
+  querySelector() { return null; }
+};
+
+const realFetch = globalThis.fetch;
+let fetchCalls = [];
+let nextResponse = { ok: true, enabled: true, targetTempC: 20.8, waitingForCycle: true, excludeCurrentDay: false };
+globalThis.fetch = async (url, opts = {}) => {
+  fetchCalls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : undefined });
+  return {
+    ok: true,
+    status: 200,
+    async json() { return nextResponse; }
+  };
+};
+
+let currentState = {
+  apartment: {
+    heatingFinetune: {
+      enabled: false,
+      targetTempC: 20.8,
+      waitingForCycle: false,
+      excludeCurrentDay: false,
+      trainedDays: 0,
+      excludedDays: 0
+    }
+  },
+  connections: { vallox: {} }
+};
+
+const { initSettings, renderSettings, formatFinetuneDelta } =
+  await import("../../main/resources/static/js/views/settings.js");
+
+initSettings(() => currentState, null, null, null, null, (res) => {
+  currentState = {
+    ...currentState,
+    apartment: {
+      ...currentState.apartment,
+      heatingFinetune: res
+    }
+  };
+});
+
+describe("Heating Finetune Settings UI", () => {
+  beforeEach(() => {
+    fetchCalls = [];
+    currentState = {
+      apartment: {
+        heatingFinetune: {
+          enabled: false,
+          targetTempC: 20.8,
+          waitingForCycle: false,
+          excludeCurrentDay: false,
+          trainedDays: 0,
+          excludedDays: 0
+        }
+      },
+      connections: { vallox: {} }
+    };
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("shows Disabled when off and Waiting for 05:30 cycle when enabled for the first time", async () => {
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+    assert.equal(byId.get("finetune-predicted-time").textContent, "Disabled");
+    assert.equal(byId.get("btn-finetune-exclude").disabled, true);
+
+    nextResponse = {
+      ok: true,
+      enabled: true,
+      targetTempC: 20.8,
+      waitingForCycle: true,
+      excludeCurrentDay: false,
+      trainedDays: 0,
+      excludedDays: 0
+    };
+    const toggle = byId.get("toggle-heating-finetune");
+    toggle.checked = true;
+    await toggle.dispatch("change");
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, "/api/apartment/heating-finetune");
+    assert.deepEqual(fetchCalls[0].body, { enabled: true });
+    assert.equal(byId.get("finetune-predicted-time").textContent, "Waiting for 05:30 cycle");
+    assert.equal(byId.get("btn-finetune-exclude").disabled, false);
+  });
+
+  it("renders predicted end time, delta, weather metadata, target save, and exclude-today toggle", async () => {
+    currentState.apartment.heatingFinetune = {
+      enabled: true,
+      targetTempC: 20.8,
+      waitingForCycle: false,
+      excludeCurrentDay: false,
+      predictionDate: "2026-12-20",
+      predictedEndMin: 620,
+      predictedEndTime: "10:20",
+      currentScheduledEndMin: 645,
+      currentScheduledEndTime: "10:45",
+      deltaMinutes: -25,
+      startTempElutubaC: 20.3,
+      calibratedOutTempC: 1.1,
+      valloxOffsetC: 0.7,
+      valloxOffsetSamples: 5,
+      forecastSolarSouthKwh: 1.8,
+      trainedDays: 14,
+      excludedDays: 1,
+      maeC: 0.18
+    };
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+
+    assert.equal(byId.get("finetune-predicted-time").textContent, "10:20");
+    assert.equal(byId.get("finetune-delta-pill").textContent, "−25 min vs 10:45");
+    assert.match(byId.get("finetune-meta").textContent, /05:30: 20\.3°C/);
+    assert.match(byId.get("finetune-meta").textContent, /Out: \+1\.1°C \(\+0\.7°C off\)/);
+    assert.match(byId.get("finetune-meta").textContent, /Sun: 1\.8 kWh\/m²/);
+    assert.equal(byId.get("finetune-stats").textContent, "14 days · MAE ±0.18°C · 1 excl");
+
+    // Stepper bumps target temp 20.8 -> 20.9 and enables Save
+    assert.equal(byId.get("btn-finetune-save").disabled, true);
+    await byId.get("btn-finetune-target-inc").dispatch("click");
+    assert.equal(byId.get("finetune-target-val").textContent, "20.9 °C");
+    assert.equal(byId.get("btn-finetune-save").disabled, false);
+
+    nextResponse = { ...currentState.apartment.heatingFinetune, targetTempC: 20.9 };
+    await byId.get("btn-finetune-save").dispatch("click");
+    assert.deepEqual(fetchCalls[0].body, { targetTempC: 20.9 });
+
+    // Exclude today button toggles excludeCurrentDay
+    nextResponse = { ...currentState.apartment.heatingFinetune, targetTempC: 20.9, excludeCurrentDay: true };
+    await byId.get("btn-finetune-exclude").dispatch("click");
+    assert.deepEqual(fetchCalls[1].body, { excludeCurrentDay: true });
+    assert.equal(byId.get("btn-finetune-exclude").textContent, "Today excluded");
+    assert.equal(byId.get("btn-finetune-exclude").classList.contains("is-excluded"), true);
+  });
+
+  it("formats delta pills cleanly", () => {
+    assert.equal(formatFinetuneDelta(-25, "10:45"), "−25 min vs 10:45");
+    assert.equal(formatFinetuneDelta(15, "10:45"), "+15 min vs 10:45");
+    assert.equal(formatFinetuneDelta(0, "10:45"), "On schedule (10:45)");
+  });
+});

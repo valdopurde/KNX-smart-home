@@ -48,12 +48,22 @@ public final class SettingsStore {
         }
     }
 
+    public record HeatingFinetuneData(boolean enabled, double targetTempC) {
+        public static final double DEFAULT_TARGET_TEMP_C = 20.8;
+        public static final HeatingFinetuneData DEFAULT = new HeatingFinetuneData(false, DEFAULT_TARGET_TEMP_C);
+
+        boolean isEmptyDefault() {
+            return !enabled && Math.abs(targetTempC - DEFAULT_TARGET_TEMP_C) < 1e-6;
+        }
+    }
+
     private final Path file;
     private final boolean enabled;
     private final ReentrantLock fileLock = new ReentrantLock();
     private boolean co2AutoEnabled = false;
     private boolean fireplaceAutoEnabled = true;
     private VacationModeData vacationMode = VacationModeData.OFF;
+    private HeatingFinetuneData heatingFinetune = HeatingFinetuneData.DEFAULT;
     private boolean hydrated = false;
 
     public SettingsStore(Path file, boolean enabled) {
@@ -169,6 +179,43 @@ public final class SettingsStore {
         }
     }
 
+    public HeatingFinetuneData loadHeatingFinetune() {
+        if (!enabled) {
+            return HeatingFinetuneData.DEFAULT;
+        }
+        fileLock.lock();
+        try {
+            return hydrateLocked() ? heatingFinetune : HeatingFinetuneData.DEFAULT;
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
+    public void saveHeatingFinetune(HeatingFinetuneData next) {
+        Objects.requireNonNull(next, "heatingFinetune must not be null");
+        if (!enabled) {
+            return;
+        }
+        fileLock.lock();
+        try {
+            if (!hydrateLocked()) {
+                throw new UncheckedIOException(new IOException(
+                        "Cannot persist Heating Finetune setting because existing settings file "
+                                + file + " could not be read"));
+            }
+            HeatingFinetuneData prev = this.heatingFinetune;
+            this.heatingFinetune = next;
+            try {
+                writeLocked();
+            } catch (RuntimeException ex) {
+                this.heatingFinetune = prev;
+                throw ex;
+            }
+        } finally {
+            fileLock.unlock();
+        }
+    }
+
     private boolean hydrateLocked() {
         if (hydrated) {
             return true;
@@ -182,9 +229,22 @@ public final class SettingsStore {
             Boolean fp = Json.asBoolean(result.root().get("fireplaceAutoEnabled"));
             this.fireplaceAutoEnabled = fp != null ? fp : true;
             this.vacationMode = parseVacationMode(Json.asObject(result.root().get("vacationMode")));
+            this.heatingFinetune = parseHeatingFinetune(Json.asObject(result.root().get("heatingFinetune")));
         }
         hydrated = true;
         return true;
+    }
+
+    private static HeatingFinetuneData parseHeatingFinetune(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return HeatingFinetuneData.DEFAULT;
+        }
+        boolean isEnabled = Boolean.TRUE.equals(Json.asBoolean(raw.get("enabled")));
+        Double target = Json.asDouble(raw.get("targetTempC"));
+        double resolvedTarget = (target != null && Double.isFinite(target))
+                ? target
+                : HeatingFinetuneData.DEFAULT_TARGET_TEMP_C;
+        return new HeatingFinetuneData(isEnabled, resolvedTarget);
     }
 
     private static VacationModeData parseVacationMode(Map<String, Object> raw) {
@@ -248,6 +308,12 @@ public final class SettingsStore {
                 vm.put("savedCo2AutoEnabled", vacationMode.savedCo2AutoEnabled());
             }
             root.put("vacationMode", vm);
+        }
+        if (heatingFinetune != null && !heatingFinetune.isEmptyDefault()) {
+            Map<String, Object> hf = new LinkedHashMap<>();
+            hf.put("enabled", heatingFinetune.enabled());
+            hf.put("targetTempC", heatingFinetune.targetTempC());
+            root.put("heatingFinetune", hf);
         }
         try {
             AtomicJsonFile.write(file, Json.stringify(root));

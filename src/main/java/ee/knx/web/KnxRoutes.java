@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
 import ee.knx.model.RoomId;
 import ee.knx.service.VacationModeService;
+import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.knx.KnxWriteRouter;
 
 import java.io.IOException;
@@ -19,11 +20,18 @@ final class KnxRoutes {
 
     private final KnxWriteRouter writeRouter;
     private final VacationModeService vacationModeService;
+    private final HeatingFinetuneService heatingFinetuneService;
     private final Runnable refreshAll;
 
-    KnxRoutes(KnxWriteRouter writeRouter, VacationModeService vacationModeService, Runnable refreshAll) {
+    KnxRoutes(
+            KnxWriteRouter writeRouter,
+            VacationModeService vacationModeService,
+            HeatingFinetuneService heatingFinetuneService,
+            Runnable refreshAll
+    ) {
         this.writeRouter = writeRouter;
         this.vacationModeService = vacationModeService;
+        this.heatingFinetuneService = heatingFinetuneService;
         this.refreshAll = refreshAll;
     }
 
@@ -101,6 +109,22 @@ final class KnxRoutes {
                 String startAt = Json.asString(body.get("startAt"));
                 String endAt = Json.asString(body.get("endAt"));
                 HttpIO.sendOk(ex, 200, vacationModeService.update(enabled, startAt, endAt));
+                return true;
+            }
+            case "/api/apartment/heating-finetune" -> {
+                Map<String, Object> body = HttpIO.readJsonBody(ex);
+                Boolean enabled = body.containsKey("enabled") ? Json.asBoolean(body.get("enabled")) : null;
+                Double targetTempC = body.containsKey("targetTempC") ? Json.asDouble(body.get("targetTempC")) : null;
+                Boolean excludeCurrentDay = body.containsKey("excludeCurrentDay")
+                        ? Json.asBoolean(body.get("excludeCurrentDay"))
+                        : null;
+                if (enabled == null && targetTempC == null && excludeCurrentDay == null) {
+                    HttpIO.sendError(ex, 400,
+                            "At least one of 'enabled', 'targetTempC', or 'excludeCurrentDay' is required");
+                    return true;
+                }
+                HttpIO.sendOk(ex, 200,
+                        heatingFinetuneService.updateSettings(enabled, targetTempC, excludeCurrentDay));
                 return true;
             }
             default -> {

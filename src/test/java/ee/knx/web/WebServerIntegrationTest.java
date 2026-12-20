@@ -812,6 +812,47 @@ class WebServerIntegrationTest {
         }
     }
 
+    @Test
+    void heatingFinetuneEndpointUpdatesSettingsAndExcludeFlag() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 60, true);
+        SseHub sse = new SseHub();
+        try (ApartmentController controller = new ApartmentController(cfg, sse);
+             WebServer server = WebServer.createInMemory(controller, sse)) {
+            controller.start();
+
+            Map<String, Object> initial = getJson(server, "/api/state?slim=1");
+            Map<String, Object> initialHf = Json.asObject(
+                    Json.asObject(initial.get("apartment")).get("heatingFinetune"));
+            assertNotNull(initialHf);
+            assertEquals(Boolean.FALSE, initialHf.get("enabled"));
+            assertEquals(20.8, Json.asDouble(initialHf.get("targetTempC")), 0.01);
+
+            // Empty payload -> 400
+            assertEquals(400, postJson(server, "/api/apartment/heating-finetune", "{}").statusCode());
+
+            // Out-of-range targetTempC -> 400
+            assertEquals(400, postJson(server, "/api/apartment/heating-finetune",
+                    "{\"targetTempC\":30.0}").statusCode());
+
+            // Enable -> waitingForCycle = true
+            TestResponse enabled = postJson(server, "/api/apartment/heating-finetune", "{\"enabled\":true}");
+            assertEquals(200, enabled.statusCode());
+            Map<String, Object> enabledObj = Json.parseObject(enabled.body());
+            assertEquals(Boolean.TRUE, enabledObj.get("enabled"));
+            assertEquals(Boolean.TRUE, enabledObj.get("waitingForCycle"));
+
+            // Update targetTempC + excludeCurrentDay
+            TestResponse updated = postJson(server, "/api/apartment/heating-finetune",
+                    "{\"targetTempC\":21.2,\"excludeCurrentDay\":true}");
+            assertEquals(200, updated.statusCode());
+            Map<String, Object> updatedObj = Json.parseObject(updated.body());
+            assertEquals(21.2, Json.asDouble(updatedObj.get("targetTempC")), 0.01);
+            assertEquals(Boolean.TRUE, updatedObj.get("excludeCurrentDay"));
+        }
+    }
+
     private static TestResponse send(
             WebServer server, String method, String path, Map<String, String> headers, String body) {
         InMemoryHttpExchange ex = InMemoryHttpExchange.buffered(method, path, headers, body);

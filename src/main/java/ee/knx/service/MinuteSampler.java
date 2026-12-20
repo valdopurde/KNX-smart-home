@@ -2,6 +2,7 @@ package ee.knx.service;
 
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.util.SystemMetricsReader;
@@ -39,6 +40,7 @@ final class MinuteSampler {
     private final Supplier<Boolean> currentValloxHeating;
     private final IntSupplier currentValloxHeaterWatts;
     private final Supplier<Integer> currentFanPct;
+    private final HeatingFinetuneService heatingFinetuneService;
     private final Runnable markStateDirty;
 
     private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
@@ -58,6 +60,7 @@ final class MinuteSampler {
             Supplier<Boolean> currentValloxHeating,
             IntSupplier currentValloxHeaterWatts,
             Supplier<Integer> currentFanPct,
+            HeatingFinetuneService heatingFinetuneService,
             Runnable markStateDirty
     ) {
         this.states = states;
@@ -72,6 +75,7 @@ final class MinuteSampler {
         this.currentValloxHeating = currentValloxHeating;
         this.currentValloxHeaterWatts = currentValloxHeaterWatts;
         this.currentFanPct = currentFanPct;
+        this.heatingFinetuneService = heatingFinetuneService;
         this.markStateDirty = markStateDirty;
     }
 
@@ -118,6 +122,10 @@ final class MinuteSampler {
 
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                 states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now);
+
+        if (heatingFinetuneService != null) {
+            heatingFinetuneService.onMinuteSample(now, asyncFlush);
+        }
 
         boolean bucketRolled = diskFlusher.onTick(now, asyncFlush);
 
