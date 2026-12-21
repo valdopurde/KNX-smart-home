@@ -369,7 +369,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
             revSnap = revision;
             stateRoot = new JsonMap();
             stateRoot.put("savedAt", Instant.now().toString());
-            stateRoot.put("valloxOffsetC", valloxOffsetC);
+            stateRoot.put("valloxOffsetC", round4(valloxOffsetC));
             stateRoot.put("valloxOffsetSamples", valloxOffsetSamples);
             if (excludeCurrentDay) {
                 stateRoot.put("excludeCurrentDay", true);
@@ -381,10 +381,10 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 stateRoot.put("lastEveningDate", lastEveningDate);
             }
             if (activeDay != null) {
-                stateRoot.put("activeDay", activeDay);
+                stateRoot.put("activeDay", roundForDisk(activeDay));
             }
             if (prediction != null) {
-                stateRoot.put("prediction", prediction);
+                stateRoot.put("prediction", roundForDisk(prediction));
             }
         }
 
@@ -392,7 +392,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         if (!appendsSnap.isEmpty()) {
             StringBuilder sb = new StringBuilder(appendsSnap.size() * 320);
             for (DailyRecord rec : appendsSnap) {
-                sb.append(Json.stringify(rec)).append('\n');
+                sb.append(Json.stringify(roundForDisk(rec))).append('\n');
             }
             ops.add(new FileOperation(historyFile, sb.toString(), WriteMode.APPEND));
         }
@@ -411,6 +411,81 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 stateDirty = false;
             }
         }
+    }
+
+    private static double round4(double v) {
+        return Double.isFinite(v) ? Math.round(v * 10_000.0) / 10_000.0 : v;
+    }
+
+    private static @Nullable Double round4(@Nullable Double v) {
+        if (v == null || !Double.isFinite(v)) {
+            return v;
+        }
+        return Double.valueOf(Math.round(v * 10_000.0) / 10_000.0);
+    }
+
+    private static DailyRecord roundForDisk(DailyRecord r) {
+        return new DailyRecord(
+                r.date(),
+                round4(r.tStartElutuba()),
+                round4(r.tEndElutuba()),
+                round4(r.targetTempC()),
+                r.elutubaEndMin(),
+                round4(r.elutubaArea()),
+                round4(r.otherArea()),
+                round4(r.valloxOutTempC()),
+                round4(r.openMeteoOutTempC()),
+                round4(r.usedOutTempC()),
+                round4(r.valloxOffsetC()),
+                round4(r.outRhPct()),
+                round4(r.inRh530Pct()),
+                round4(r.solarSouthKwh()),
+                r.predictedEndMin(),
+                round4(r.predictedEndTempC()),
+                r.excluded()
+        );
+    }
+
+    private static ActiveDayState roundForDisk(ActiveDayState a) {
+        return new ActiveDayState(
+                a.date(),
+                round4(a.tStartElutuba()),
+                round4(a.tStartVannituba()),
+                round4(a.tStartMagamistuba()),
+                round4(a.inRh530Pct()),
+                round4(a.valloxOutTempSum()),
+                a.valloxOutTempCount(),
+                round4(a.forecastOutTempC()),
+                round4(a.forecastOutRhPct()),
+                round4(a.forecastSolarSouthKwh()),
+                round4(a.tEndElutuba2300()),
+                a.elutubaEndMin(),
+                round4(a.elutubaArea()),
+                round4(a.otherArea()),
+                a.predictedEndMin(),
+                round4(a.predictedEndTempC()),
+                a.currentScheduledEndMin()
+        );
+    }
+
+    private static PredictionState roundForDisk(PredictionState p) {
+        return new PredictionState(
+                p.date(),
+                p.predictedEndMin(),
+                p.predictedEndTime(),
+                p.currentScheduledEndMin(),
+                p.currentScheduledEndTime(),
+                p.deltaMinutes(),
+                round4(p.startTempElutubaC()),
+                round4(p.forecastOutTempC()),
+                round4(p.calibratedOutTempC()),
+                round4(p.valloxOffsetC()),
+                round4(p.forecastOutRhPct()),
+                round4(p.startInRhPct()),
+                round4(p.forecastSolarSouthKwh()),
+                round4(p.targetTempC()),
+                p.computedAt()
+        );
     }
 
     private static @Nullable String cleanOptionalDate(@Nullable String raw) {

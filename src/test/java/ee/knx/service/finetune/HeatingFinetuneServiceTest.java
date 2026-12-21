@@ -178,6 +178,64 @@ class HeatingFinetuneServiceTest {
         assertEquals("2026-12-22", reloaded.status().predictionDate());
     }
 
+    @Test
+    void persistsFloatingPointValuesRoundedToFourDecimalPlaces(@TempDir Path dir) throws Exception {
+        Path stateFile = dir.resolve("knx-finetune-state.json");
+        Path historyFile = dir.resolve("knx-finetune-history.jsonl");
+        HeatingFinetuneStore store = new HeatingFinetuneStore(stateFile, historyFile, true);
+
+        HeatingFinetuneStore.DailyRecord rec = new HeatingFinetuneStore.DailyRecord(
+                "2026-12-20",
+                20.23456, 21.12994, 20.8,
+                645, 1.4783333333333268, 35.02966666666669,
+                3.111111, 3.865714285714285, 3.111111, 0.754603,
+                95.71428571428571, 38.444, 0.011399999999999999,
+                620, 22.140191428571427, false
+        );
+        HeatingFinetuneStore.ActiveDayState active = new HeatingFinetuneStore.ActiveDayState(
+                "2026-12-21",
+                20.81234, 22.22346, 19.55671, 39.12349,
+                142.333333, 40,
+                3.865714285714285, 95.71428571428571, 0.011399999999999999,
+                21.00612, 645, 1.4783333333333268, 35.02966666666669,
+                620, 22.140191428571427, 645
+        );
+        HeatingFinetuneStore.PredictionState pred = new HeatingFinetuneStore.PredictionState(
+                "2026-12-21",
+                620, "10:20", 645, "10:45", -25,
+                20.81234, 3.865714285714285, 4.620317, 0.754603,
+                95.71428571428571, 39.12349, 0.011399999999999999, 20.8,
+                "2026-12-21T03:30:00Z"
+        );
+
+        store.commitDailyCycle(rec, 0.754603, 1, "2026-12-21", active, pred);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("heatingFinetune", store);
+            flusher.flushAllDirty();
+        }
+
+        String stateJson = Files.readString(stateFile);
+        String historyLine = Files.readString(historyFile).trim();
+
+        // Exclude quoted string values (e.g. ISO timestamp "savedAt") when checking numeric precision
+        java.util.regex.Pattern quotedStrings = java.util.regex.Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"");
+        java.util.regex.Pattern overFourDecimals = java.util.regex.Pattern.compile("\\d+\\.\\d{5,}");
+        String stateNumbersOnly = quotedStrings.matcher(stateJson).replaceAll("\"\"");
+        String historyNumbersOnly = quotedStrings.matcher(historyLine).replaceAll("\"\"");
+        assertFalse(overFourDecimals.matcher(stateNumbersOnly).find(),
+                "Expected <= 4 decimal places in state JSON: " + stateJson);
+        assertFalse(overFourDecimals.matcher(historyNumbersOnly).find(),
+                "Expected <= 4 decimal places in history JSONL: " + historyLine);
+
+        assertTrue(stateJson.contains("\"forecastOutTempC\":3.8657"), stateJson);
+        assertTrue(stateJson.contains("\"forecastOutRhPct\":95.7143"), stateJson);
+        assertTrue(stateJson.contains("\"forecastSolarSouthKwh\":0.0114"), stateJson);
+        assertTrue(stateJson.contains("\"elutubaArea\":1.4783"), stateJson);
+        assertTrue(stateJson.contains("\"otherArea\":35.0297"), stateJson);
+        assertTrue(stateJson.contains("\"predictedEndTempC\":22.1402"), stateJson);
+        assertTrue(stateJson.contains("\"valloxOffsetC\":0.7546"), stateJson);
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

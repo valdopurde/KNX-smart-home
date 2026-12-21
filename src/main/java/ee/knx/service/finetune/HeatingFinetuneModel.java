@@ -5,34 +5,37 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 
 /**
- * Pure-Java physics-informed Bayesian Ridge Regression predicting Elutuba's 23:00 temperature from
- * 05:30 starting conditions, scheduled heating demand areas, outdoor/indoor humidity, calibrated
- * outdoor temperature, and vertical south-facing solar radiation.
+ * Pure-Java physics-informed Bayesian Ridge Regression predicting Elutuba's daytime temperature
+ * change ({@code T_23:00 - T_05:30}) from Newtonian envelope heat loss ({@code T_inside - T_outside}),
+ * scheduled heating demand areas, outdoor/indoor humidity, and vertical south-facing solar radiation.
  *
- * <p>Regularizes weights toward physical priors so early days (1–20) stay stable while smoothly
- * converging to the apartment's learned thermal dynamics as history accumulates.
+ * <p>Modeling {@code ΔT = T_23:00 - T_05:30} with {@code (T_start - T_out)} directly encodes
+ * Newton's Law of Cooling: natural daytime heat loss scales with the inside-to-outside temperature
+ * difference (mild ~0.2–0.3 °C drop above 0 °C outside, larger losses in deep frost) while smoothly
+ * converging to the apartment's real thermal parameters as daily history accumulates.
  */
 final class HeatingFinetuneModel {
 
-    static final int FEATURE_COUNT = 8;
-    static final double TEMP_START_CENTER = 20.5;
+    static final int FEATURE_COUNT = 7;
+    static final double OTHER_AREA_CENTER = 20.0;
+    static final double OUTDOOR_RH_CENTER = 80.0;
+    static final double INDOOR_RH_CENTER = 40.0;
     static final double DECAY_PER_DAY = 0.985;
     static final double MIN_ELUTUBA_AREA_SLOPE = 0.05; // Prevent noisy data from inverting heating direction
 
-    // Physical priors for:
-    // [0] intercept (°C at centered baseline)
-    // [1] (tStartElutuba - 20.5) (°C/°C)
-    // [2] elutubaArea (°C per °C·h)
-    // [3] otherArea (°C per °C·h)
-    // [4] outdoorTempC (°C/°C)
-    // [5] outdoorRhPct / 100
-    // [6] indoorRh530Pct / 100
-    // [7] solarSouthKwh (°C per kWh/m²)
+    // Physical priors for ΔT = T_23:00 - T_05:30:
+    // [0] intercept (°C: baseline internal gains + normal Vannituba warmth over 17.5h)
+    // [1] (tStartElutuba - outdoorTempC) (°C lost per °C of inside-outside delta; negative = cooling)
+    // [2] elutubaArea (°C gained per °C·h of Elutuba scheduled demand)
+    // [3] (otherArea - 20.0) (°C per °C·h deviation from typical Vannituba baseline)
+    // [4] (outdoorRhPct - 80.0) / 100
+    // [5] (indoorRh530Pct - 40.0) / 100
+    // [6] solarSouthKwh (°C gained per kWh/m² on vertical south windows)
     private static final double[] PRIOR_MEAN = {
-            20.10, 0.65, 0.25, 0.04, 0.05, -0.10, 0.00, 0.25
+            0.35, -0.032, 0.25, 0.00, -0.08, 0.00, 0.25
     };
     private static final double[] PRIOR_LAMBDA = {
-            0.15, 2.0, 3.0, 4.0, 3.0, 5.0, 5.0, 3.0
+            0.25, 2.5, 2.5, 4.0, 5.0, 5.0, 3.0
     };
 
     record Features(
@@ -47,12 +50,11 @@ final class HeatingFinetuneModel {
         double[] toVector() {
             return new double[] {
                     1.0,
-                    tStartElutuba - TEMP_START_CENTER,
+                    tStartElutuba - outdoorTempC,
                     elutubaArea,
-                    otherArea,
-                    outdoorTempC,
-                    outdoorRhPct / 100.0,
-                    indoorRh530Pct / 100.0,
+                    otherArea - OTHER_AREA_CENTER,
+                    (outdoorRhPct - OUTDOOR_RH_CENTER) / 100.0,
+                    (indoorRh530Pct - INDOOR_RH_CENTER) / 100.0,
                     solarSouthKwh
             };
         }
@@ -66,7 +68,7 @@ final class HeatingFinetuneModel {
             return new FittedModel(PRIOR_MEAN.clone(), 0, null);
         }
 
-        double predictEndTemp(Features f) {
+        double predictDeltaTemp(Features f) {
             double[] x = f.toVector();
             double sum = 0.0;
             for (int i = 0; i < FEATURE_COUNT; i++) {
@@ -75,21 +77,26 @@ final class HeatingFinetuneModel {
             return sum;
         }
 
+        double predictEndTemp(Features f) {
+            return f.tStartElutuba() + predictDeltaTemp(f);
+        }
+
         /**
          * Algebraically solves for the required Elutuba scheduled heating area (°C·h) to reach
          * {@code targetTempC} at 23:00 given the other known 05:30 &amp; forecast features.
          */
         double solveRequiredElutubaArea(double targetTempC, Features fWithoutArea) {
             double[] x = fWithoutArea.toVector();
-            double baselineWithoutElutuba = 0.0;
+            double unheatedDeltaT = 0.0;
             for (int i = 0; i < FEATURE_COUNT; i++) {
                 if (i == 2) {
                     continue;
                 }
-                baselineWithoutElutuba += weights[i] * x[i];
+                unheatedDeltaT += weights[i] * x[i];
             }
+            double desiredDeltaT = targetTempC - fWithoutArea.tStartElutuba();
             double slope = Math.max(MIN_ELUTUBA_AREA_SLOPE, weights[2]);
-            double required = (targetTempC - baselineWithoutElutuba) / slope;
+            double required = (desiredDeltaT - unheatedDeltaT) / slope;
             return Math.max(0.0, required);
         }
     }
@@ -100,7 +107,7 @@ final class HeatingFinetuneModel {
      * Fits weighted Bayesian Ridge Regression across {@code samples} ordered chronologically
      * (oldest first, newest last).
      */
-    static FittedModel fit(List<Sample> samples) {
+    static FittedModel fit(@Nullable List<Sample> samples) {
         if (samples == null || samples.isEmpty()) {
             return FittedModel.priorOnly();
         }
@@ -119,7 +126,7 @@ final class HeatingFinetuneModel {
             double ageDays = (n - 1) - idx;
             double recencyWeight = Math.pow(DECAY_PER_DAY, ageDays);
             double[] x = s.features().toVector();
-            double y = s.actualEndTempC();
+            double y = s.actualEndTempC() - s.features().tStartElutuba();
             for (int r = 0; r < FEATURE_COUNT; r++) {
                 double wxr = recencyWeight * x[r];
                 b[r] += wxr * y;
