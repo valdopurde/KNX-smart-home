@@ -694,9 +694,9 @@
 }
 
 .switch.switch-finetune {
-  --sw-col: var(--heat);
-  --sw-soft: var(--heat-soft);
-  --sw-border: var(--heat-border);
+  --sw-col: var(--finetune);
+  --sw-soft: var(--finetune-soft);
+  --sw-border: var(--finetune-border);
 }
 
 /* Shared tables, KV lists & tooltip trigger */
