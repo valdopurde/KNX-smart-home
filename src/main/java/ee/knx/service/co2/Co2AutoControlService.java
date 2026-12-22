@@ -34,18 +34,15 @@ public final class Co2AutoControlService {
 
     public static final double AWAY_ENTRY_CO2_PPM = 450.0;
     public static final double AWAY_EXIT_CO2_PPM = 480.0;
-    public static final double ENTRY_CO2_PPM = 800.0;
-    public static final double EXIT_CO2_PPM = 760.0;
+    public static final double ENTRY_CO2_PPM = 810.0;
+    public static final double EXIT_CO2_PPM = 765.0;
     public static final int INITIAL_BOOST_MINUTES = 27;
     public static final int EXTEND_THRESHOLD_MINUTES = 5;
     public static final int EXTEND_ADD_MINUTES = 25;
     public static final int MANUAL_OVERRIDE_PAUSE_MINUTES = 30;
 
     public enum PauseReason {
-        OFFLINE("offline"),
-        FIREPLACE("fireplace"),
-        COOLING("cooling"),
-        MANUAL("manual");
+        OFFLINE("offline"), FIREPLACE("fireplace"), COOLING("cooling"), MANUAL("manual");
 
         private final String jsonValue;
 
@@ -67,14 +64,9 @@ public final class Co2AutoControlService {
     public static final String PILL_PAUSED = "Auto (Paused)";
 
     @JsonObject
-    public record AutoStatus(
-            boolean enabled,
-            boolean paused,
-            @Nullable PauseReason pauseReason,
-            int manualPauseRemainingMinutes,
-            @Nullable String manualPauseUntil,
-            @Nullable String pillLabel
-    ) {}
+    public record AutoStatus(boolean enabled, boolean paused, @Nullable PauseReason pauseReason, int manualPauseRemainingMinutes,
+            @Nullable String manualPauseUntil, @Nullable String pillLabel) {
+    }
 
     private final SettingsStore settingsStore;
     private final ValloxService valloxService;
@@ -86,20 +78,11 @@ public final class Co2AutoControlService {
     private volatile @Nullable Instant manualPauseUntil = null;
     private boolean manualPauseLogPending = false;
 
-    public Co2AutoControlService(
-            SettingsStore settingsStore,
-            ValloxService valloxService,
-            Runnable onStateChanged
-    ) {
+    public Co2AutoControlService(SettingsStore settingsStore, ValloxService valloxService, Runnable onStateChanged) {
         this(settingsStore, valloxService, onStateChanged, Clock.systemUTC());
     }
 
-    public Co2AutoControlService(
-            SettingsStore settingsStore,
-            ValloxService valloxService,
-            Runnable onStateChanged,
-            Clock clock
-    ) {
+    public Co2AutoControlService(SettingsStore settingsStore, ValloxService valloxService, Runnable onStateChanged, Clock clock) {
         this.settingsStore = settingsStore;
         this.valloxService = valloxService;
         this.onStateChanged = onStateChanged;
@@ -163,8 +146,7 @@ public final class Co2AutoControlService {
             stateLock.unlock();
         }
         String suffix = (reason != null && !reason.isBlank()) ? (" (" + reason + ")") : "";
-        LOG.info("Auto CO2 paused for " + MANUAL_OVERRIDE_PAUSE_MINUTES
-                + " min due to manual mode change" + suffix);
+        LOG.info("Auto CO2 paused for " + MANUAL_OVERRIDE_PAUSE_MINUTES + " min due to manual mode change" + suffix);
         return true;
     }
 
@@ -236,14 +218,7 @@ public final class Co2AutoControlService {
         }
         boolean paused = pauseReason != null;
         String pillLabel = paused ? PILL_PAUSED : PILL_ACTIVE;
-        return new AutoStatus(
-                true,
-                paused,
-                pauseReason,
-                manualRemainingMin,
-                manualPauseUntilStr,
-                pillLabel
-        );
+        return new AutoStatus(true, paused, pauseReason, manualRemainingMin, manualPauseUntilStr, pillLabel);
     }
 
     /**
@@ -264,8 +239,7 @@ public final class Co2AutoControlService {
         }
 
         try {
-            ValloxService.AutoCo2Outcome outcome = valloxService.applyAutoCo2Decision(
-                    reading.co2Ppm(), this::canRunAutomaticControl);
+            ValloxService.AutoCo2Outcome outcome = valloxService.applyAutoCo2Decision(reading.co2Ppm(), this::canRunAutomaticControl);
             if (outcome.changed()) {
                 if (outcome.logMessage() != null && !outcome.logMessage().isBlank()) {
                     LOG.info(outcome.logMessage());

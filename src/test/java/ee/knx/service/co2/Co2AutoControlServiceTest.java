@@ -147,7 +147,7 @@ class Co2AutoControlServiceTest {
                          .valloxClient(vallox).smartPlugClient(plug).co2SensorClient(co2).clock(clock).build()) {
                 ctrl.start();
 
-                // Disabled by default -> > 800 ppm does nothing
+                // Disabled by default -> > 810 ppm does nothing
                 assertFalse(ctrl.co2AutoControlService().isEnabled());
                 Co2AutoControlService.AutoStatus offStatus = ctrl.co2AutoControlService().evaluate();
                 assertFalse(offStatus.enabled());
@@ -164,12 +164,12 @@ class Co2AutoControlServiceTest {
                 assertFalse(onStatus.paused());
                 assertEquals("Auto", onStatus.pillLabel());
 
-                // Boundary 800.0 ppm does NOT enter Boost (must be > 800)
-                co2.setReading(800.0, 22.0, 45.0);
+                // Boundary 810.0 ppm does NOT enter Boost (must be > 810)
+                co2.setReading(810.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
 
-                // > 800 ppm enters Boost for 27 minutes
+                // > 810 ppm enters Boost for 27 minutes
                 long appSeqBeforeEntry = logs.latestSeq();
                 co2.setReading(815.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
@@ -188,24 +188,24 @@ class Co2AutoControlServiceTest {
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(5, vallox.readTables().boostTimerMinutes());
 
-                // Tick down 1 more minute -> 4 min left (< 5) and CO2 == 760.0 (>= 760) -> extend +25 min (4 -> 29)
+                // Tick down 1 more minute -> 4 min left (< 5) and CO2 == 765.0 (>= 765) -> extend +25 min (4 -> 29)
                 long appSeqBeforeExtend = logs.latestSeq();
                 vallox.tickMinute();
                 ctrl.valloxService().pollQuietly();
                 assertEquals(4, vallox.readTables().boostTimerMinutes());
-                co2.setReading(760.0, 22.0, 45.0);
+                co2.setReading(765.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(29, vallox.readTables().boostTimerMinutes());
                 assertTrue(logs.recentSince(appSeqBeforeExtend).stream()
                         .anyMatch(r -> r.message().contains("Extended Boost +25 min (4 -> 29 min")));
 
-                // Still at 760.0 ppm with 29 min left -> stays in Boost
+                // Still at 765.0 ppm with 29 min left -> stays in Boost
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(29, vallox.readTables().boostTimerMinutes());
 
-                // CO2 drops < 760 ppm -> early exit back to Home mode
+                // CO2 drops < 765 ppm -> early exit back to Home mode
                 long appSeqBeforeExit = logs.latestSeq();
-                co2.setReading(759.4, 22.0, 45.0);
+                co2.setReading(764.4, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
@@ -224,13 +224,13 @@ class Co2AutoControlServiceTest {
                 assertEquals(0, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_AWAY, vallox.readTables().state());
 
-                // CO2 > 800 while in Away enters Boost for 27 min and switches base profile to Home
+                // CO2 > 810 while in Away enters Boost for 27 min and switches base profile to Home
                 co2.setReading(840.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(27, vallox.readTables().boostTimerMinutes());
                 assertEquals(ValloxProtocol.STATE_HOME, vallox.readTables().state());
 
-                // CO2 < 760 returns to Home and snapshot reports ventilationHome == true
+                // CO2 < 765 returns to Home and snapshot reports ventilationHome == true
                 Thread.sleep(5);
                 co2.setReading(710.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
@@ -270,7 +270,7 @@ class Co2AutoControlServiceTest {
                 ctrl.start();
                 ctrl.co2AutoControlService().setEnabled(true);
 
-                // Auto switches to Boost when CO2 > 800
+                // Auto switches to Boost when CO2 > 810
                 co2.setReading(860.0, 22.0, 45.0);
                 ctrl.co2SensorService().pollQuietly();
                 assertEquals(27, vallox.readTables().boostTimerMinutes());

@@ -59,7 +59,8 @@ class BaosRestClientHttpTest {
             }
             if ("/rest/datapoints/descriptions".equals(path)) {
                 return StubResponse.json(200,
-                        "{\"datapoints_descriptions\":[{\"id\":5,\"datapoint_type\":\"9.001\",\"communication_flags\":{\"is_transmit\":true}}]}");
+                        "{\"datapoints_descriptions\":[{\"id\":5,\"datapoint_type\":\"9.001\","
+                                + "\"communication_flags\":{\"is_transmit\":true}}]}");
             }
             if ("/rest/datapoints/addresses".equals(path)) {
                 return StubResponse.json(200,
@@ -75,7 +76,8 @@ class BaosRestClientHttpTest {
             }
             if ("/rest/serveritems/values".equals(path)) {
                 return StubResponse.json(200,
-                        "{\"serveritems_values\":[{\"name\":\"BusConnectionState\",\"value\":true},{\"name\":\"ConfiguredDatapoints\",\"value\":20},{\"name\":\"MaxDatapoints\",\"value\":250}]}");
+                        "{\"serveritems_values\":[{\"name\":\"BusConnectionState\",\"value\":true},"
+                                + "{\"name\":\"ConfiguredDatapoints\",\"value\":20},{\"name\":\"MaxDatapoints\",\"value\":250}]}");
             }
             return StubResponse.json(404, "{}");
         });
@@ -124,8 +126,12 @@ class BaosRestClientHttpTest {
             if ("/rest/timers".equals(path) && "GET".equals(method)) {
                 return StubResponse.json(200, """
                         {"timers":[
-                          {"id":5,"enabled":true,"configuration":{"description":"B","trigger":{"type":"cron","parameters":{"hour":8,"minute":0,"second":0,"day_of_week":"mon"}},"job":{"parameters":{"id":5,"value":22}}}},
-                          {"id":2,"enabled":false,"configuration":{"description":"A","trigger":{"type":"cron","parameters":{"hour":7,"minute":0,"second":35,"day_of_week":"mon"}},"job":{"parameters":{"id":5,"value":24}}}}
+                          {"id":5,"enabled":true,"configuration":{"description":"B",
+                            "trigger":{"type":"cron","parameters":{"hour":8,"minute":0,"second":0,"day_of_week":"mon"}},
+                            "job":{"parameters":{"id":5,"value":22}}}},
+                          {"id":2,"enabled":false,"configuration":{"description":"A",
+                            "trigger":{"type":"cron","parameters":{"hour":7,"minute":0,"second":35,"day_of_week":"mon"}},
+                            "job":{"parameters":{"id":5,"value":24}}}}
                         ]}""");
             }
             if ("/rest/timers".equals(path) && "POST".equals(method)) {
@@ -135,7 +141,9 @@ class BaosRestClientHttpTest {
                 return StubResponse.json(200, """
                         {"id":9,"enabled":false,"configuration":{
                           "description":"Created",
-                          "trigger":{"type":"cron","parameters":{"hour":7,"minute":0,"second":35,"day_of_week":"mon","start_date":"2026-11-25 07:00:00","end_date":""}},
+                          "trigger":{"type":"cron","parameters":{
+                            "hour":7,"minute":0,"second":35,"day_of_week":"mon",
+                            "start_date":"2026-11-25 07:00:00","end_date":""}},
                           "job":{"type":"set_datapoint_value","parameters":{"id":5,"value":24.0}}
                         }}""");
             }

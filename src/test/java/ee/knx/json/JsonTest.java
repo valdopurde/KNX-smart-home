@@ -142,7 +142,8 @@ class JsonTest {
         SimpleDto dto = new SimpleDto("living", 3, true, null, List.of("mon", "tue"), "secret");
         String json = Json.stringify(dto);
         assertEquals(
-                "{\"name\":\"living\",\"count\":3,\"active\":true,\"optionalTemp\":null,\"tags\":[\"mon\",\"tue\"],\"summary\":\"living:3\"}",
+                "{\"name\":\"living\",\"count\":3,\"active\":true,\"optionalTemp\":null,"
+                        + "\"tags\":[\"mon\",\"tue\"],\"summary\":\"living:3\"}",
                 json
         );
 

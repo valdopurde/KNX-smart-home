@@ -267,9 +267,12 @@ class ApartmentControllerTest {
             List<JsonMap> timers = Json.asList(ctrl.snapshot().get("timers")).stream()
                     .map(Json::asObject)
                     .toList();
-            int sec1 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id1).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
-            int sec2 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id2).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
-            int sec3 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id3).mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
+            int sec1 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id1)
+                    .mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
+            int sec2 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id2)
+                    .mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
+            int sec3 = timers.stream().filter(m -> Json.asInt(m.get("id")) == id3)
+                    .mapToInt(m -> Json.asInt(m.get("second"))).findFirst().orElseThrow();
 
             assertEquals(35, sec1); // 5/1/7 deterministic base slot
             assertEquals(40, sec2); // shifted +5s away from id1
@@ -369,7 +372,8 @@ class ApartmentControllerTest {
                 // 20-second scheduled flush emits one coalesced state + single-bucket roomTempLogDelta
                 assertTrue(ctrl.flushPendingState());
                 long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
-                while (System.nanoTime() < deadline && !sseOut.toString(java.nio.charset.StandardCharsets.UTF_8).contains("roomTempLogDelta")) {
+                while (System.nanoTime() < deadline
+                        && !sseOut.toString(java.nio.charset.StandardCharsets.UTF_8).contains("roomTempLogDelta")) {
                     Thread.sleep(10);
                 }
                 String delivered = sseOut.toString(java.nio.charset.StandardCharsets.UTF_8);

@@ -67,7 +67,8 @@ class PersistenceGuardTest {
     );
 
     private static final Pattern SCHEDULER_CREATION_PATTERN = Pattern.compile(
-            "Executors\\.new(?:SingleThread)?Scheduled|new\\s+ScheduledThreadPoolExecutor\\s*\\(|new\\s+java\\.util\\.Timer\\s*\\(|new\\s+Timer\\s*\\("
+            "Executors\\.new(?:SingleThread)?Scheduled|new\\s+ScheduledThreadPoolExecutor\\s*\\("
+                    + "|new\\s+java\\.util\\.Timer\\s*\\(|new\\s+Timer\\s*\\("
     );
 
     private static final Pattern FLUSHABLE_STORE_IMPL_PATTERN = Pattern.compile(

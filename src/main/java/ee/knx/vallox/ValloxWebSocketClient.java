@@ -307,7 +307,8 @@ public final class ValloxWebSocketClient implements ValloxClient {
                 throw new IOException("Invalid Vallox WebSocket frame length: " + len);
             }
             if (opcode >= 0x08 && (!fin || len > 125)) {
-                throw new IOException("Invalid WebSocket control frame from Vallox (opcode=" + opcode + ", fin=" + fin + ", len=" + len + ")");
+                throw new IOException("Invalid WebSocket control frame from Vallox"
+                        + " (opcode=" + opcode + ", fin=" + fin + ", len=" + len + ")");
             }
             byte[] payload = readFully(transport, in, (int) len, deadlineNs);
 

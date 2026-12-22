@@ -300,7 +300,8 @@ class BaosPollerTest {
         @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest r, HttpResponse.BodyHandler<T> h) {
             throw new UnsupportedOperationException();
         }
-        @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest r, HttpResponse.BodyHandler<T> h, HttpResponse.PushPromiseHandler<T> p) {
+        @Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                HttpRequest r, HttpResponse.BodyHandler<T> h, HttpResponse.PushPromiseHandler<T> p) {
             throw new UnsupportedOperationException();
         }
         @Override public Optional<CookieHandler> cookieHandler() { return Optional.empty(); }

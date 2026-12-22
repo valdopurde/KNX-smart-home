@@ -501,7 +501,8 @@ class WebServerIntegrationTest {
                     "{\"enabled\":false}").statusCode());
 
             assertEquals(200, putJson(server, "/api/vallox-temp-timers/" + vxTimerId,
-                    "{\"name\":\"Vallox Evening Edited\",\"targetTemp\":15.0,\"days\":[\"sat\",\"sun\"],\"hour\":22,\"minute\":30}").statusCode());
+                    "{\"name\":\"Vallox Evening Edited\",\"targetTemp\":15.0,"
+                            + "\"days\":[\"sat\",\"sun\"],\"hour\":22,\"minute\":30}").statusCode());
 
             Map<String, Object> vxStateAfterEdit = getJson(server, "/api/state");
             Map<String, Object> editedVx = Json.asList(vxStateAfterEdit.get("valloxTempTimers")).stream()
