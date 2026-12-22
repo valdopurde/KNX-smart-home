@@ -53,7 +53,6 @@ function createFakeEl(tagName = "div") {
 const byId = new Map([
   ["toggle-heating-finetune", createFakeEl("input")],
   ["finetune-predicted-time", createFakeEl("div")],
-  ["finetune-delta-pill", createFakeEl("span")],
   ["finetune-meta", createFakeEl("div")],
   ["finetune-target-val", createFakeEl("div")],
   ["slider-finetune-target", createFakeEl("input")],
@@ -98,7 +97,7 @@ let currentState = {
   connections: { vallox: {} }
 };
 
-const { initSettings, renderSettings, formatFinetuneDelta } =
+const { initSettings, renderSettings } =
   await import("../../main/resources/static/js/views/settings.js");
 
 initSettings(() => currentState, null, null, null, null, (res) => {
@@ -158,7 +157,7 @@ describe("Heating Finetune Settings UI", () => {
     assert.equal(byId.get("btn-finetune-exclude").disabled, false);
   });
 
-  it("renders predicted end time, delta, weather metadata, target save, and exclude-today toggle", async () => {
+  it("renders predicted end time, weather metadata, target save, and exclude-today toggle", async () => {
     currentState.apartment.heatingFinetune = {
       enabled: true,
       targetTempC: 20.8,
@@ -182,10 +181,7 @@ describe("Heating Finetune Settings UI", () => {
     renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
 
     assert.equal(byId.get("finetune-predicted-time").textContent, "10:20");
-    assert.equal(byId.get("finetune-delta-pill").textContent, "−25 min vs 10:45");
-    assert.match(byId.get("finetune-meta").textContent, /05:30: 20\.3°C/);
-    assert.match(byId.get("finetune-meta").textContent, /Out: \+1\.1°C \(\+0\.7°C off\)/);
-    assert.match(byId.get("finetune-meta").textContent, /Sun: 1\.8 kWh\/m²/);
+    assert.equal(byId.get("finetune-meta").textContent, "05:30: 20.3°C · Out: +1.1°C · Sun: 1.8 kWh/m²");
     assert.equal(byId.get("finetune-stats").textContent, "14 days · MAE ±0.18°C · 1 excl");
 
     // Stepper bumps target temp 20.8 -> 20.9 and enables Save
@@ -237,11 +233,5 @@ describe("Heating Finetune Settings UI", () => {
     assert.deepEqual(fetchCalls[2].body, { excludeCurrentDay: false });
     assert.equal(excludeBtn.textContent, "Exclude today");
     assert.equal(excludeBtn.classList.contains("is-excluded"), false);
-  });
-
-  it("formats delta pills cleanly", () => {
-    assert.equal(formatFinetuneDelta(-25, "10:45"), "−25 min vs 10:45");
-    assert.equal(formatFinetuneDelta(15, "10:45"), "+15 min vs 10:45");
-    assert.equal(formatFinetuneDelta(0, "10:45"), "On schedule (10:45)");
   });
 });

@@ -166,16 +166,6 @@
   color: var(--text-muted);
 }
 
-.finetune-delta {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 2px 6px;
-  border: 1px solid var(--heat-border);
-  background: var(--heat-soft);
-  color: var(--heat);
-}
-
 .finetune-meta {
   font-size: 0.72rem;
   line-height: 1.4;

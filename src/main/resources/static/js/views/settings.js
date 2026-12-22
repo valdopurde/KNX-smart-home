@@ -444,18 +444,6 @@ export function clampFinetuneTarget(raw) {
   return Math.min(FINETUNE_TARGET_MAX, Math.max(FINETUNE_TARGET_MIN, rounded));
 }
 
-export function formatFinetuneDelta(deltaMinutes, currentScheduledEndTime) {
-  if (typeof deltaMinutes !== "number" || Number.isNaN(deltaMinutes)) {
-    return "";
-  }
-  const base = currentScheduledEndTime ? ` vs ${currentScheduledEndTime}` : "";
-  if (deltaMinutes === 0) {
-    return currentScheduledEndTime ? `On schedule (${currentScheduledEndTime})` : "On schedule";
-  }
-  const sign = deltaMinutes > 0 ? "+" : "−";
-  return `${sign}${Math.abs(Math.round(deltaMinutes))} min${base}`;
-}
-
 function getLiveHeatingFinetune() {
   return getStateRef()?.apartment?.heatingFinetune || {};
 }
@@ -488,7 +476,6 @@ function formatSignedTemp(val, decimals = 1) {
 function renderHeatingFinetuneCard(live = {}) {
   const toggle = $("toggle-heating-finetune");
   const predEl = $("finetune-predicted-time");
-  const deltaEl = $("finetune-delta-pill");
   const metaEl = $("finetune-meta");
   const targetValEl = $("finetune-target-val");
   const slider = $("slider-finetune-target");
@@ -522,16 +509,6 @@ function renderHeatingFinetuneCard(live = {}) {
     }
   }
 
-  if (deltaEl) {
-    if (enabled && !waiting && typeof live.deltaMinutes === "number") {
-      deltaEl.textContent = formatFinetuneDelta(live.deltaMinutes, live.currentScheduledEndTime);
-      deltaEl.classList?.remove("hidden");
-    } else {
-      deltaEl.textContent = "";
-      deltaEl.classList?.add("hidden");
-    }
-  }
-
   if (metaEl) {
     if (enabled && live.lastError) {
       metaEl.textContent = live.lastError;
@@ -543,10 +520,7 @@ function renderHeatingFinetuneCard(live = {}) {
         parts.push(`05:30: ${live.startTempElutubaC.toFixed(1)}°C`);
       }
       if (typeof live.calibratedOutTempC === "number") {
-        const off = typeof live.valloxOffsetC === "number" && (live.valloxOffsetSamples || 0) > 0
-          ? ` (${formatSignedTemp(live.valloxOffsetC, 1)} off)`
-          : "";
-        parts.push(`Out: ${formatSignedTemp(live.calibratedOutTempC, 1)}${off}`);
+        parts.push(`Out: ${formatSignedTemp(live.calibratedOutTempC, 1)}`);
       }
       if (typeof live.forecastSolarSouthKwh === "number") {
         parts.push(`Sun: ${live.forecastSolarSouthKwh.toFixed(1)} kWh/m²`);
