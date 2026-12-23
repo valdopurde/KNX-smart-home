@@ -85,7 +85,7 @@ let onHeatingFinetuneChangedRef = null;
 const modeState = new Map();
 
 const FINETUNE_TARGET_MIN = 18.0;
-const FINETUNE_TARGET_MAX = 24.0;
+const FINETUNE_TARGET_MAX = 22.0;
 const FINETUNE_TARGET_DEFAULT = 20.8;
 const FINETUNE_EXCLUDE_CONFIRM_MS = 4000;
 
@@ -93,6 +93,7 @@ const finetuneState = {
   draftTarget: FINETUNE_TARGET_DEFAULT,
   touchedTarget: false,
   savingToggle: false,
+  savingMode: false,
   savingTarget: false,
   savingExclude: false,
   confirmingExclude: false,
@@ -475,7 +476,10 @@ function formatSignedTemp(val, decimals = 1) {
 
 function renderHeatingFinetuneCard(live = {}) {
   const toggle = $("toggle-heating-finetune");
+  const observeBtn = $("btn-finetune-observe");
+  const controlBtn = $("btn-finetune-control");
   const predEl = $("finetune-predicted-time");
+  const controlStatusEl = $("finetune-control-status");
   const metaEl = $("finetune-meta");
   const targetValEl = $("finetune-target-val");
   const slider = $("slider-finetune-target");
@@ -487,13 +491,26 @@ function renderHeatingFinetuneCard(live = {}) {
   if (!toggle && !predEl && !slider && !saveBtn) return;
 
   const enabled = Boolean(live.enabled);
+  const controlMode = Boolean(live.controlMode);
   const waiting = enabled && (Boolean(live.waitingForCycle) || !live.predictedEndTime);
   const excluded = Boolean(live.excludeCurrentDay);
-  const busy = finetuneState.savingToggle || finetuneState.savingTarget || finetuneState.savingExclude;
+  const busy = finetuneState.savingToggle || finetuneState.savingMode
+    || finetuneState.savingTarget || finetuneState.savingExclude;
 
   if (toggle && !finetuneState.savingToggle) {
     toggle.checked = enabled;
     toggle.disabled = busy;
+  }
+
+  if (observeBtn) {
+    observeBtn.classList?.toggle("active-observe", !controlMode);
+    observeBtn.disabled = !enabled || busy;
+    observeBtn.setAttribute?.("aria-pressed", String(!controlMode));
+  }
+  if (controlBtn) {
+    controlBtn.classList?.toggle("active-control", controlMode);
+    controlBtn.disabled = !enabled || busy;
+    controlBtn.setAttribute?.("aria-pressed", String(controlMode));
   }
 
   if (predEl) {
@@ -506,6 +523,25 @@ function renderHeatingFinetuneCard(live = {}) {
     } else {
       predEl.textContent = live.predictedEndTime;
       predEl.classList?.remove("is-muted");
+    }
+  }
+
+  if (controlStatusEl) {
+    if (enabled && controlMode && !waiting) {
+      if (live.controlCutoffTriggered) {
+        const execTime = live.controlCutoffExecutedTime || live.controlCutoffTime || live.predictedEndTime;
+        controlStatusEl.textContent = `Elutuba set Away at ${execTime}`;
+        controlStatusEl.classList?.remove("hidden");
+      } else if (live.controlCutoffTime) {
+        controlStatusEl.textContent = `Scheduled: Elutuba → Away at ${live.controlCutoffTime}`;
+        controlStatusEl.classList?.remove("hidden");
+      } else {
+        controlStatusEl.textContent = "";
+        controlStatusEl.classList?.add("hidden");
+      }
+    } else {
+      controlStatusEl.textContent = "";
+      controlStatusEl.classList?.add("hidden");
     }
   }
 
@@ -581,13 +617,41 @@ function renderHeatingFinetuneCard(live = {}) {
 function bindHeatingFinetuneCard() {
   if (finetuneState.bound) return;
   const toggle = $("toggle-heating-finetune");
+  const observeBtn = $("btn-finetune-observe");
+  const controlBtn = $("btn-finetune-control");
   const slider = $("slider-finetune-target");
   const decBtn = $("btn-finetune-target-dec");
   const incBtn = $("btn-finetune-target-inc");
   const excludeBtn = $("btn-finetune-exclude");
   const saveBtn = $("btn-finetune-save");
-  if (!toggle && !slider && !saveBtn && !excludeBtn) return;
+  if (!toggle && !observeBtn && !controlBtn && !slider && !saveBtn && !excludeBtn) return;
   finetuneState.bound = true;
+
+  const selectControlMode = async (nextControlMode) => {
+    const live = getLiveHeatingFinetune();
+    if (!live.enabled || finetuneState.savingMode || Boolean(live.controlMode) === nextControlMode) {
+      return;
+    }
+    finetuneState.savingMode = true;
+    renderHeatingFinetuneCard(live);
+    try {
+      const res = await apiPost("/api/apartment/heating-finetune", { controlMode: nextControlMode });
+      onHeatingFinetuneChangedRef?.(res);
+      toast(nextControlMode ? "Heating Finetune: Control mode" : "Heating Finetune: Observe mode");
+    } catch (e) {
+      toast(e.message, "err");
+    } finally {
+      finetuneState.savingMode = false;
+      renderHeatingFinetuneCard(getLiveHeatingFinetune());
+    }
+  };
+
+  if (observeBtn) {
+    observeBtn.addEventListener("click", () => selectControlMode(false));
+  }
+  if (controlBtn) {
+    controlBtn.addEventListener("click", () => selectControlMode(true));
+  }
 
   if (toggle) {
     toggle.addEventListener("change", async () => {

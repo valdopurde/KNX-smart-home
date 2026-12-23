@@ -52,7 +52,10 @@ function createFakeEl(tagName = "div") {
 
 const byId = new Map([
   ["toggle-heating-finetune", createFakeEl("input")],
+  ["btn-finetune-observe", createFakeEl("button")],
+  ["btn-finetune-control", createFakeEl("button")],
   ["finetune-predicted-time", createFakeEl("div")],
+  ["finetune-control-status", createFakeEl("div")],
   ["finetune-meta", createFakeEl("div")],
   ["finetune-target-val", createFakeEl("div")],
   ["slider-finetune-target", createFakeEl("input")],
@@ -233,5 +236,65 @@ describe("Heating Finetune Settings UI", () => {
     assert.deepEqual(fetchCalls[2].body, { excludeCurrentDay: false });
     assert.equal(excludeBtn.textContent, "Exclude today");
     assert.equal(excludeBtn.classList.contains("is-excluded"), false);
+  });
+
+  it("gates Observe/Control 2-way sub-toggle on master switch and renders control cutoff status", async () => {
+    // Master OFF -> both mode buttons disabled
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+    const observeBtn = byId.get("btn-finetune-observe");
+    const controlBtn = byId.get("btn-finetune-control");
+    const statusEl = byId.get("finetune-control-status");
+    assert.equal(observeBtn.disabled, true);
+    assert.equal(controlBtn.disabled, true);
+    assert.equal(observeBtn.classList.contains("active-observe"), true);
+    assert.equal(controlBtn.classList.contains("active-control"), false);
+
+    // Master ON in Observe mode -> sub-toggle unlocked, clicking Control posts { controlMode: true }
+    currentState.apartment.heatingFinetune = {
+      enabled: true,
+      controlMode: false,
+      targetTempC: 20.8,
+      waitingForCycle: false,
+      predictedEndMin: 555,
+      predictedEndTime: "09:15",
+      trainedDays: 5,
+      excludedDays: 0
+    };
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+    assert.equal(observeBtn.disabled, false);
+    assert.equal(controlBtn.disabled, false);
+    assert.equal(statusEl.classList.contains("hidden"), true);
+
+    nextResponse = {
+      ...currentState.apartment.heatingFinetune,
+      controlMode: true,
+      controlCutoffMin: 555,
+      controlCutoffTime: "09:15",
+      controlCutoffTriggered: false
+    };
+    await controlBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(fetchCalls[0].body, { controlMode: true });
+    assert.equal(controlBtn.classList.contains("active-control"), true);
+    assert.equal(observeBtn.classList.contains("active-observe"), false);
+    assert.equal(statusEl.textContent, "Scheduled: Elutuba → Away at 09:15");
+    assert.equal(statusEl.classList.contains("hidden"), false);
+
+    // Executed state updates readout cleanly
+    currentState.apartment.heatingFinetune = {
+      ...nextResponse,
+      controlCutoffTriggered: true,
+      controlCutoffExecutedTime: "09:15"
+    };
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+    assert.equal(statusEl.textContent, "Elutuba set Away at 09:15");
+
+    // Clicking Observe posts { controlMode: false }
+    nextResponse = { ...currentState.apartment.heatingFinetune, controlMode: false, controlCutoffTime: null };
+    await observeBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 2);
+    assert.deepEqual(fetchCalls[1].body, { controlMode: false });
+    assert.equal(observeBtn.classList.contains("active-observe"), true);
+    assert.equal(statusEl.classList.contains("hidden"), true);
   });
 });

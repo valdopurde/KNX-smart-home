@@ -20,7 +20,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -373,6 +375,151 @@ class HeatingFinetuneServiceTest {
         assertNull(service.status().lastError());
         assertEquals("2026-12-30", service.status().predictionDate());
         assertEquals(20.1, service.status().startTempElutubaC(), 0.01);
+    }
+
+    @Test
+    void controlModeSetsHomeAt0530SchedulesAwayCutoffTruncatesTrainingAreaAndHandlesManualModeSwitches(
+            @TempDir Path dir) throws Exception {
+        Path settingsFile = dir.resolve("settings.json");
+        Path stateFile = dir.resolve("state.json");
+        Path historyFile = dir.resolve("history.jsonl");
+        SettingsStore settingsStore = new SettingsStore(settingsFile, true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(stateFile, historyFile, true);
+
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.2);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, false); // Left Away from yesterday
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        // BAOS final setback extended to 15:00 as hardware safety ceiling for Control Mode
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 20.5, 5, 30),
+                timer(2, 8, 21.0, 6, 30),
+                timer(3, 8, 21.5, 8, 25),
+                timer(4, 8, 21.0, 9, 20),
+                timer(5, 8, 20.0, 15, 0),
+                timer(6, 5, 24.0, 6, 0),
+                timer(7, 5, 22.0, 22, 0)
+        );
+        AtomicReference<ValloxProtocol.ValloxData> valloxRef = new AtomicReference<>(valloxData(1.0, 40));
+        AtomicReference<WeatherClient.WeatherBundle> weatherRef = new AtomicReference<>();
+        List<String> modeWrites = new ArrayList<>();
+        HeatingFinetuneService.RoomModeWriter modeWriter = (room, home) -> {
+            modeWrites.add(room.id() + ":" + (home ? "HOME" : "AWAY"));
+            setGa(states, GroupAddressRegistry.roomHomeGa(room), home);
+        };
+
+        LocalDate d1 = LocalDate.of(2026, 12, 24);
+        AtomicReference<Instant> clockNow = new AtomicReference<>(
+                ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant());
+        Clock mutableClock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return Clock.fixed(clockNow.get(), zone);
+            }
+
+            @Override
+            public Instant instant() {
+                return clockNow.get();
+            }
+        };
+
+        HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, (today, z) -> weatherRef.get(),
+                states, valloxRef::get, () -> timers, modeWriter, () -> {}, mutableClock, TALLINN);
+        service.loadFromStore();
+
+        // Enable Finetune + Control mode before 05:30 cycle
+        HeatingFinetuneService.FinetuneStatus enabledCtrl = service.updateSettings(true, true, null, null);
+        assertTrue(enabledCtrl.enabled());
+        assertTrue(enabledCtrl.controlMode());
+        assertTrue(enabledCtrl.waitingForCycle());
+
+        // 05:30 runs: sets Elutuba HOME and arms predicted cutoff (< 15:00)
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), 0.0, 80.0, 1.0),
+                new WeatherClient.DayWeatherSummary(d1, 1.0, 80.0, 1.2)));
+        service.onMinuteSample(clockNow.get(), false);
+
+        HeatingFinetuneService.FinetuneStatus morningStatus = service.status();
+        assertEquals(List.of("elutuba:HOME"), modeWrites);
+        assertTrue(Boolean.TRUE.equals(GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME)));
+        assertNotNull(morningStatus.controlCutoffMin());
+        int cutoffMin = morningStatus.controlCutoffMin();
+        assertTrue(cutoffMin > 5 * 60 + 30 && cutoffMin < 15 * 60,
+                "Expected cutoff between 05:30 and 15:00, got " + cutoffMin);
+        assertFalse(morningStatus.controlCutoffTriggered());
+
+        // 5 minutes before cutoff: stays HOME
+        clockNow.set(ZonedDateTime.of(d1, LocalTime.of(cutoffMin / 60, cutoffMin % 60), TALLINN)
+                .minusMinutes(5).toInstant());
+        assertFalse(service.checkAndRunControlActions());
+        assertEquals(List.of("elutuba:HOME"), modeWrites);
+
+        // At exact cutoff minute: sets Elutuba AWAY
+        clockNow.set(ZonedDateTime.of(d1, LocalTime.of(cutoffMin / 60, cutoffMin % 60), TALLINN).toInstant());
+        assertTrue(service.checkAndRunControlActions());
+        assertEquals(List.of("elutuba:HOME", "elutuba:AWAY"), modeWrites);
+        assertTrue(service.status().controlCutoffTriggered());
+        assertEquals(ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin), service.status().controlCutoffExecutedTime());
+
+        // At 23:00: training snapshot must record effective cutoffMin (NOT BAOS 15:00!) and truncated area
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.85);
+        Instant d1Evening = ZonedDateTime.of(d1, LocalTime.of(23, 0), TALLINN).toInstant();
+        clockNow.set(d1Evening);
+        service.onMinuteSample(d1Evening, false);
+
+        HeatingFinetuneStore.ActiveDayState afterEvening = finetuneStore.activeDay();
+        assertNotNull(afterEvening);
+        assertEquals(cutoffMin, afterEvening.elutubaEndMin());
+        ScheduleAreaCalculator.ElutubaSchedule fullSched =
+                ScheduleAreaCalculator.analyzeElutubaSchedule(timers, d1.getDayOfWeek(), 20.5);
+        double truncatedArea = fullSched.scheduledAreaUpTo(20.2, cutoffMin);
+        assertEquals(truncatedArea, afterEvening.elutubaArea(), 0.001);
+        assertTrue(afterEvening.elutubaArea() < fullSched.scheduledArea(20.2),
+                "Control mode truncated area must be strictly less than full 15:00 BAOS schedule area");
+
+        // Switching Control -> Observe restores Elutuba HOME
+        HeatingFinetuneService.FinetuneStatus observeStatus = service.updateSettings(null, false, null, null);
+        assertFalse(observeStatus.controlMode());
+        assertEquals(List.of("elutuba:HOME", "elutuba:AWAY", "elutuba:HOME"), modeWrites);
+        assertTrue(Boolean.TRUE.equals(GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME)));
+
+        // Day 2: run 05:30 in Observe mode, then switch Observe -> Control at 07:00 -> immediately arms today's cutoff
+        LocalDate d2 = d1.plusDays(1);
+        modeWrites.clear();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.3);
+        clockNow.set(ZonedDateTime.of(d2, LocalTime.of(5, 30), TALLINN).toInstant());
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1, 1.0, 80.0, 1.2),
+                new WeatherClient.DayWeatherSummary(d2, 0.5, 80.0, 1.0)));
+        service.onMinuteSample(clockNow.get(), false);
+        assertTrue(modeWrites.isEmpty(), "Observe mode must not write room modes at 05:30");
+        assertNull(service.status().controlCutoffMin());
+
+        // Flip to Control mode at 07:00 -> arms today's predicted cutoff immediately
+        clockNow.set(ZonedDateTime.of(d2, LocalTime.of(7, 0), TALLINN).toInstant());
+        HeatingFinetuneService.FinetuneStatus armed = service.updateSettings(null, true, null, null);
+        assertTrue(armed.controlMode());
+        assertEquals(armed.predictedEndMin(), armed.controlCutoffMin());
+        assertFalse(armed.controlCutoffTriggered());
+
+        // Verify controlMode persists across reload
+        HeatingFinetuneService reloaded = new HeatingFinetuneService(
+                new SettingsStore(settingsFile, true),
+                new HeatingFinetuneStore(stateFile, historyFile, true),
+                (today, z) -> weatherRef.get(),
+                states, valloxRef::get, () -> timers, modeWriter, () -> {}, mutableClock, TALLINN);
+        reloaded.loadFromStore();
+        assertTrue(reloaded.isControlMode());
     }
 
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {

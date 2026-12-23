@@ -475,6 +475,23 @@ describe("schedule-chart pure scheduling logic", () => {
     assert.equal(resolveLegendHidden(FAN_PCT_ID, updatedRooms, overrides, disabledVxTimers), false);
     assert.equal(resolveLegendHidden(CO2_PPM_ID, updatedRooms, overrides, disabledVxTimers), false);
     assert.deepEqual(collectHiddenLegendIds(updatedRooms, overrides, disabledVxTimers), ["cooling", "vannituba"]);
+
+    // Heating Finetune Control mode: Elutuba stays visible by default even when Away, while Magamistuba stays hidden
+    const controlAwayRooms = [
+      { id: "vannituba", name: "Vannituba", home: true },
+      { id: "elutuba", name: "Elutuba", home: false },
+      { id: "magamistuba", name: "Magamistuba", home: false }
+    ];
+    const emptyOverrides = new Map();
+    const controlOn = { enabled: true, controlMode: true };
+    const observeOn = { enabled: true, controlMode: false };
+    assert.equal(isRoomHiddenByDefault(controlAwayRooms[1], observeOn), true);
+    assert.equal(isRoomHiddenByDefault(controlAwayRooms[1], controlOn), false);
+    assert.equal(isRoomHiddenByDefault(controlAwayRooms[2], controlOn), true);
+    assert.deepEqual(collectHiddenLegendIds(controlAwayRooms, emptyOverrides, activeVxTimers, observeOn),
+      ["elutuba", "magamistuba"]);
+    assert.deepEqual(collectHiddenLegendIds(controlAwayRooms, emptyOverrides, activeVxTimers, controlOn),
+      ["magamistuba"]);
   });
 
   it("builds 10-minute Fan % series, splits outage gaps, builds % polyline, and resolves hover point", () => {

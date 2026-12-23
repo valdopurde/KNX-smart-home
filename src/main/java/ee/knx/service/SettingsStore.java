@@ -41,12 +41,17 @@ public final class SettingsStore {
         }
     }
 
-    public record HeatingFinetuneData(boolean enabled, double targetTempC) {
+    public record HeatingFinetuneData(boolean enabled, boolean controlMode, double targetTempC) {
         public static final double DEFAULT_TARGET_TEMP_C = 20.8;
-        public static final HeatingFinetuneData DEFAULT = new HeatingFinetuneData(false, DEFAULT_TARGET_TEMP_C);
+        public static final HeatingFinetuneData DEFAULT =
+                new HeatingFinetuneData(false, false, DEFAULT_TARGET_TEMP_C);
+
+        public HeatingFinetuneData(boolean enabled, double targetTempC) {
+            this(enabled, false, targetTempC);
+        }
 
         boolean isEmptyDefault() {
-            return !enabled && Math.abs(targetTempC - DEFAULT_TARGET_TEMP_C) < 1e-6;
+            return !enabled && !controlMode && Math.abs(targetTempC - DEFAULT_TARGET_TEMP_C) < 1e-6;
         }
     }
 
@@ -238,11 +243,12 @@ public final class SettingsStore {
             return HeatingFinetuneData.DEFAULT;
         }
         boolean isEnabled = Boolean.TRUE.equals(raw.getBoolean("enabled"));
+        boolean isControlMode = Boolean.TRUE.equals(raw.getBoolean("controlMode"));
         Double target = raw.getDouble("targetTempC");
         double resolvedTarget = (target != null && Double.isFinite(target))
                 ? target
                 : HeatingFinetuneData.DEFAULT_TARGET_TEMP_C;
-        return new HeatingFinetuneData(isEnabled, resolvedTarget);
+        return new HeatingFinetuneData(isEnabled, isControlMode, resolvedTarget);
     }
 
     private static VacationModeData parseVacationMode(@Nullable JsonMap raw) {
@@ -296,6 +302,9 @@ public final class SettingsStore {
         if (heatingFinetune != null && !heatingFinetune.isEmptyDefault()) {
             JsonMap hf = new JsonMap();
             hf.put("enabled", heatingFinetune.enabled());
+            if (heatingFinetune.controlMode()) {
+                hf.put("controlMode", true);
+            }
             hf.put("targetTempC", heatingFinetune.targetTempC());
             root.put("heatingFinetune", hf);
         }

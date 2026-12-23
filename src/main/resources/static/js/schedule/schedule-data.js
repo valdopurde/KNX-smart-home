@@ -28,7 +28,10 @@ export function resolveScheduleDay(selectedDay, lastTodayKey, currentTodayKey) {
   return { selectedDay, lastTodayKey, rolledOver: false };
 }
 
-export function isRoomHiddenByDefault(room) {
+export function isRoomHiddenByDefault(room, heatingFinetune = null) {
+  if (room?.id === "elutuba" && heatingFinetune?.enabled === true && heatingFinetune?.controlMode === true) {
+    return false;
+  }
   return room?.home === false;
 }
 
@@ -36,7 +39,7 @@ export function isValloxTargetHiddenByDefault(valloxTempTimers) {
   return !Array.isArray(valloxTempTimers) || !valloxTempTimers.some((t) => t && t.enabled === true);
 }
 
-export function resolveLegendHidden(toggleId, rooms, overrides, valloxTempTimers = []) {
+export function resolveLegendHidden(toggleId, rooms, overrides, valloxTempTimers = [], heatingFinetune = null) {
   if (overrides && overrides.has(toggleId)) {
     return Boolean(overrides.get(toggleId));
   }
@@ -44,19 +47,19 @@ export function resolveLegendHidden(toggleId, rooms, overrides, valloxTempTimers
     return isValloxTargetHiddenByDefault(valloxTempTimers);
   }
   const room = Array.isArray(rooms) ? rooms.find((r) => r && r.id === toggleId) : null;
-  return isRoomHiddenByDefault(room);
+  return isRoomHiddenByDefault(room, heatingFinetune);
 }
 
-export function collectHiddenLegendIds(rooms, overrides, valloxTempTimers = []) {
+export function collectHiddenLegendIds(rooms, overrides, valloxTempTimers = [], heatingFinetune = null) {
   const hidden = new Set();
   if (Array.isArray(rooms)) {
     for (const r of rooms) {
-      if (r && r.id && resolveLegendHidden(r.id, rooms, overrides, valloxTempTimers)) {
+      if (r && r.id && resolveLegendHidden(r.id, rooms, overrides, valloxTempTimers, heatingFinetune)) {
         hidden.add(r.id);
       }
     }
   }
-  if (resolveLegendHidden(VALLOX_TARGET_ID, rooms, overrides, valloxTempTimers)) {
+  if (resolveLegendHidden(VALLOX_TARGET_ID, rooms, overrides, valloxTempTimers, heatingFinetune)) {
     hidden.add(VALLOX_TARGET_ID);
   }
   if (overrides) {

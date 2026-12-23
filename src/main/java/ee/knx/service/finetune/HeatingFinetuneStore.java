@@ -68,10 +68,54 @@ public final class HeatingFinetuneStore implements FlushableStore {
             @Nullable Double otherArea,
             @Nullable Integer predictedEndMin,
             @Nullable Double predictedEndTempC,
-            @Nullable Integer currentScheduledEndMin
+            @Nullable Integer currentScheduledEndMin,
+            boolean controlStartHomeApplied,
+            @Nullable Integer controlCutoffMin,
+            boolean controlCutoffTriggered,
+            @Nullable Integer controlCutoffExecutedMin
     ) {
+        public ActiveDayState(
+                String date,
+                @Nullable Double tStartElutuba,
+                @Nullable Double tStartVannituba,
+                @Nullable Double tStartMagamistuba,
+                @Nullable Double inRh530Pct,
+                double valloxOutTempSum,
+                int valloxOutTempCount,
+                @Nullable Double forecastOutTempC,
+                @Nullable Double forecastOutRhPct,
+                @Nullable Double forecastSolarSouthKwh,
+                @Nullable Double tEndElutuba2300,
+                @Nullable Integer elutubaEndMin,
+                @Nullable Double elutubaArea,
+                @Nullable Double otherArea,
+                @Nullable Integer predictedEndMin,
+                @Nullable Double predictedEndTempC,
+                @Nullable Integer currentScheduledEndMin
+        ) {
+            this(date, tStartElutuba, tStartVannituba, tStartMagamistuba, inRh530Pct,
+                    valloxOutTempSum, valloxOutTempCount, forecastOutTempC, forecastOutRhPct,
+                    forecastSolarSouthKwh, tEndElutuba2300, elutubaEndMin, elutubaArea, otherArea,
+                    predictedEndMin, predictedEndTempC, currentScheduledEndMin,
+                    false, null, false, null);
+        }
+
         public @Nullable Double valloxOutTempAvg() {
             return valloxOutTempCount > 0 ? valloxOutTempSum / valloxOutTempCount : null;
+        }
+
+        ActiveDayState withControlState(
+                boolean nextStartHomeApplied,
+                @Nullable Integer nextCutoffMin,
+                boolean nextCutoffTriggered,
+                @Nullable Integer nextCutoffExecutedMin
+        ) {
+            return new ActiveDayState(
+                    date, tStartElutuba, tStartVannituba, tStartMagamistuba, inRh530Pct,
+                    valloxOutTempSum, valloxOutTempCount, forecastOutTempC, forecastOutRhPct,
+                    forecastSolarSouthKwh, tEndElutuba2300, elutubaEndMin, elutubaArea, otherArea,
+                    predictedEndMin, predictedEndTempC, currentScheduledEndMin,
+                    nextStartHomeApplied, nextCutoffMin, nextCutoffTriggered, nextCutoffExecutedMin);
         }
     }
 
@@ -239,7 +283,11 @@ public final class HeatingFinetuneStore implements FlushableStore {
                     activeDay.otherArea(),
                     activeDay.predictedEndMin(),
                     activeDay.predictedEndTempC(),
-                    activeDay.currentScheduledEndMin()
+                    activeDay.currentScheduledEndMin(),
+                    activeDay.controlStartHomeApplied(),
+                    activeDay.controlCutoffMin(),
+                    activeDay.controlCutoffTriggered(),
+                    activeDay.controlCutoffExecutedMin()
             );
         }
     }
@@ -273,7 +321,11 @@ public final class HeatingFinetuneStore implements FlushableStore {
                     otherArea,
                     activeDay.predictedEndMin(),
                     activeDay.predictedEndTempC(),
-                    activeDay.currentScheduledEndMin()
+                    activeDay.currentScheduledEndMin(),
+                    activeDay.controlStartHomeApplied(),
+                    activeDay.controlCutoffMin(),
+                    activeDay.controlCutoffTriggered(),
+                    activeDay.controlCutoffExecutedMin()
             );
             lastEveningDate = date;
             markDirtyLocked();
@@ -313,6 +365,23 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 this.activeDay = updatedActiveDay;
             }
             this.prediction = updatedPrediction;
+            markDirtyLocked();
+        }
+    }
+
+    void updateControlState(
+            String date,
+            boolean startHomeApplied,
+            @Nullable Integer cutoffMin,
+            boolean cutoffTriggered,
+            @Nullable Integer cutoffExecutedMin
+    ) {
+        synchronized (lock) {
+            if (activeDay == null || !date.equals(activeDay.date())) {
+                return;
+            }
+            activeDay = activeDay.withControlState(
+                    startHomeApplied, cutoffMin, cutoffTriggered, cutoffExecutedMin);
             markDirtyLocked();
         }
     }
@@ -490,7 +559,11 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 round4(a.otherArea()),
                 a.predictedEndMin(),
                 round4(a.predictedEndTempC()),
-                a.currentScheduledEndMin()
+                a.currentScheduledEndMin(),
+                a.controlStartHomeApplied(),
+                a.controlCutoffMin(),
+                a.controlCutoffTriggered(),
+                a.controlCutoffExecutedMin()
         );
     }
 
@@ -584,7 +657,11 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 obj.getDouble("otherArea"),
                 obj.getInt("predictedEndMin"),
                 obj.getDouble("predictedEndTempC"),
-                obj.getInt("currentScheduledEndMin")
+                obj.getInt("currentScheduledEndMin"),
+                Boolean.TRUE.equals(obj.getBoolean("controlStartHomeApplied")),
+                obj.getInt("controlCutoffMin"),
+                Boolean.TRUE.equals(obj.getBoolean("controlCutoffTriggered")),
+                obj.getInt("controlCutoffExecutedMin")
         );
     }
 

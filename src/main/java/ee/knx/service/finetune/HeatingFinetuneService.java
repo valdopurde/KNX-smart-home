@@ -4,6 +4,7 @@ import ee.knx.baos.BaosRestClient;
 import ee.knx.json.JsonObject;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
+import ee.knx.model.RoomId;
 import ee.knx.service.SettingsStore;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.weather.WeatherClient;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -48,13 +50,20 @@ public final class HeatingFinetuneService {
     static final LocalTime CYCLE_RETRY_DEADLINE = LocalTime.of(11, 0);
     static final LocalTime EVENING_CAPTURE_TIME = LocalTime.of(23, 0);
     static final long RETRY_BACKOFF_SECONDS = 15L * 60L;
+    static final long CONTROL_RETRY_BACKOFF_SECONDS = 60L;
     static final double OFFSET_EWMA_ALPHA = 0.15;
     static final int MIN_VALLOX_SAMPLES_FOR_OFFSET = 60;
     private static final double DEFAULT_INDOOR_RH_PCT = 40.0;
 
+    @FunctionalInterface
+    public interface RoomModeWriter {
+        void setRoomMode(RoomId room, boolean home) throws IOException;
+    }
+
     @JsonObject(omitNulls = true)
     public record FinetuneStatus(
             boolean enabled,
+            boolean controlMode,
             double targetTempC,
             boolean waitingForCycle,
             boolean excludeCurrentDay,
@@ -64,6 +73,10 @@ public final class HeatingFinetuneService {
             @Nullable Integer currentScheduledEndMin,
             @Nullable String currentScheduledEndTime,
             @Nullable Integer deltaMinutes,
+            @Nullable Integer controlCutoffMin,
+            @Nullable String controlCutoffTime,
+            boolean controlCutoffTriggered,
+            @Nullable String controlCutoffExecutedTime,
             @Nullable Double startTempElutubaC,
             @Nullable Double forecastOutTempC,
             @Nullable Double calibratedOutTempC,
@@ -84,11 +97,13 @@ public final class HeatingFinetuneService {
     private final Map<String, GaValueState> states;
     private final Supplier<ValloxProtocol.@Nullable ValloxData> valloxDataSupplier;
     private final Supplier<List<BaosRestClient.BaosTimer>> timersSupplier;
+    private final RoomModeWriter roomModeWriter;
     private final Runnable onStateChanged;
     private final Clock clock;
     private final ZoneId zoneId;
 
     private final Object modelLock = new Object();
+    private final ReentrantLock controlLock = new ReentrantLock();
     private final AtomicBoolean cycleInFlight = new AtomicBoolean(false);
 
     private record PendingStartReadings(
@@ -100,11 +115,13 @@ public final class HeatingFinetuneService {
     ) {}
 
     private volatile boolean enabled = false;
+    private volatile boolean controlMode = false;
     private volatile double targetTempC = DEFAULT_TARGET_TEMP_C;
     private volatile HeatingFinetuneModel.FittedModel fittedModel = HeatingFinetuneModel.FittedModel.priorOnly();
     private volatile int excludedDaysCount = 0;
     private volatile @Nullable String lastError = null;
     private volatile @Nullable Instant nextRetryAfter = null;
+    private volatile @Nullable Instant nextControlRetryAfter = null;
     private volatile @Nullable PendingStartReadings pendingStartReadings = null;
 
     public HeatingFinetuneService(
@@ -118,12 +135,29 @@ public final class HeatingFinetuneService {
             Clock clock,
             ZoneId zoneId
     ) {
+        this(settingsStore, store, weatherClient, states, valloxDataSupplier, timersSupplier,
+                (room, home) -> {}, onStateChanged, clock, zoneId);
+    }
+
+    public HeatingFinetuneService(
+            SettingsStore settingsStore,
+            HeatingFinetuneStore store,
+            WeatherClient weatherClient,
+            Map<String, GaValueState> states,
+            Supplier<ValloxProtocol.@Nullable ValloxData> valloxDataSupplier,
+            Supplier<List<BaosRestClient.BaosTimer>> timersSupplier,
+            RoomModeWriter roomModeWriter,
+            Runnable onStateChanged,
+            Clock clock,
+            ZoneId zoneId
+    ) {
         this.settingsStore = settingsStore;
         this.store = store;
         this.weatherClient = weatherClient;
         this.states = states;
         this.valloxDataSupplier = valloxDataSupplier;
         this.timersSupplier = timersSupplier;
+        this.roomModeWriter = roomModeWriter;
         this.onStateChanged = onStateChanged;
         this.clock = clock;
         this.zoneId = zoneId;
@@ -132,6 +166,7 @@ public final class HeatingFinetuneService {
     public void loadFromStore() {
         SettingsStore.HeatingFinetuneData cfg = settingsStore.loadHeatingFinetune();
         this.enabled = cfg.enabled();
+        this.controlMode = cfg.controlMode();
         this.targetTempC = sanitizeTargetTemp(cfg.targetTempC());
         store.loadFromDisk();
         refitModelFromStore();
@@ -141,8 +176,17 @@ public final class HeatingFinetuneService {
         return enabled;
     }
 
+    public boolean isControlMode() {
+        return controlMode;
+    }
+
     public FinetuneStatus setEnabled(boolean nextEnabled) {
-        return updateSettings(nextEnabled, null, null);
+        try {
+            return updateSettings(nextEnabled, null, null, null);
+        } catch (IOException ex) {
+            // setEnabled only toggles master enabled (never writes KNX room modes)
+            throw new IllegalStateException("Unexpected I/O error toggling Heating Finetune", ex);
+        }
     }
 
     public double targetTempC() {
@@ -151,11 +195,24 @@ public final class HeatingFinetuneService {
 
     public FinetuneStatus status() {
         HeatingFinetuneStore.PredictionState pred = store.prediction();
+        HeatingFinetuneStore.ActiveDayState active = store.activeDay();
         HeatingFinetuneModel.FittedModel model = this.fittedModel;
         boolean isEnabled = this.enabled;
+        boolean isControl = this.controlMode;
         boolean waiting = isEnabled && pred == null;
+        Integer cutoffMin = null;
+        boolean cutoffTriggered = false;
+        Integer cutoffExecMin = null;
+        if (isEnabled && isControl && active != null && pred != null && pred.date().equals(active.date())) {
+            cutoffMin = active.controlCutoffMin();
+            cutoffTriggered = active.controlCutoffTriggered();
+            if (cutoffTriggered) {
+                cutoffExecMin = active.controlCutoffExecutedMin();
+            }
+        }
         return new FinetuneStatus(
                 isEnabled,
+                isControl,
                 round1(this.targetTempC),
                 waiting,
                 store.isExcludeCurrentDay(),
@@ -165,6 +222,10 @@ public final class HeatingFinetuneService {
                 pred != null ? pred.currentScheduledEndMin() : null,
                 pred != null ? pred.currentScheduledEndTime() : null,
                 pred != null ? pred.deltaMinutes() : null,
+                cutoffMin,
+                cutoffMin != null ? ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin) : null,
+                cutoffTriggered,
+                cutoffExecMin != null ? ScheduleAreaCalculator.formatMinuteOfDay(cutoffExecMin) : null,
                 pred != null ? round1(pred.startTempElutubaC()) : null,
                 pred != null ? round1(pred.forecastOutTempC()) : null,
                 pred != null ? round1(pred.calibratedOutTempC()) : null,
@@ -181,21 +242,50 @@ public final class HeatingFinetuneService {
     }
 
     public FinetuneStatus updateSettings(
-            @Nullable Boolean nextEnabled, @Nullable Double nextTargetTempC, @Nullable Boolean nextExcludeCurrentDay) {
-        boolean resolvedEnabled = nextEnabled != null ? nextEnabled : this.enabled;
+            @Nullable Boolean nextEnabled,
+            @Nullable Double nextTargetTempC,
+            @Nullable Boolean nextExcludeCurrentDay
+    ) throws IOException {
+        return updateSettings(nextEnabled, null, nextTargetTempC, nextExcludeCurrentDay);
+    }
+
+    public FinetuneStatus updateSettings(
+            @Nullable Boolean nextEnabled,
+            @Nullable Boolean nextControlMode,
+            @Nullable Double nextTargetTempC,
+            @Nullable Boolean nextExcludeCurrentDay
+    ) throws IOException {
+        boolean prevEnabled = this.enabled;
+        boolean prevControlMode = this.controlMode;
+        boolean resolvedEnabled = nextEnabled != null ? nextEnabled : prevEnabled;
+        boolean resolvedControlMode = nextControlMode != null ? nextControlMode : prevControlMode;
         double resolvedTarget = nextTargetTempC != null
                 ? validateTargetTemp(nextTargetTempC)
                 : this.targetTempC;
 
-        boolean cfgChanged = (resolvedEnabled != this.enabled)
+        // Perform explicit Control <-> Observe KNX room mode actions before persisting config
+        // so a KNX write failure leaves persisted state clean and surfaces a clear error.
+        if (resolvedEnabled && prevEnabled && prevControlMode != resolvedControlMode) {
+            if (resolvedControlMode) {
+                armControlModeForTodayIfReady();
+            } else {
+                disarmControlModeAndRestoreHome();
+            }
+        }
+
+        boolean cfgChanged = (resolvedEnabled != prevEnabled)
+                || (resolvedControlMode != prevControlMode)
                 || Math.abs(resolvedTarget - this.targetTempC) > 1e-6;
         if (cfgChanged) {
-            settingsStore.saveHeatingFinetune(new SettingsStore.HeatingFinetuneData(resolvedEnabled, resolvedTarget));
+            settingsStore.saveHeatingFinetune(
+                    new SettingsStore.HeatingFinetuneData(resolvedEnabled, resolvedControlMode, resolvedTarget));
             this.enabled = resolvedEnabled;
+            this.controlMode = resolvedControlMode;
             this.targetTempC = resolvedTarget;
             if (!resolvedEnabled) {
                 this.lastError = null;
                 this.nextRetryAfter = null;
+                this.nextControlRetryAfter = null;
                 this.pendingStartReadings = null;
                 store.onDisabled();
             }
@@ -207,10 +297,87 @@ public final class HeatingFinetuneService {
 
         if (this.enabled && nextTargetTempC != null) {
             recomputeCurrentPredictionForTarget(resolvedTarget);
+            if (this.controlMode) {
+                // If lowering target temp moved the cutoff into the past, apply immediately
+                checkAndRunControlActions();
+            }
         }
 
         onStateChanged.run();
         return status();
+    }
+
+    /**
+     * Periodically invoked (~15s) to execute due Control Mode Elutuba Away cutoffs and retry any
+     * deferred 05:30 Home writes after transient KNX tunnel drops.
+     */
+    public boolean checkAndRunControlActions() {
+        if (!enabled || !controlMode) {
+            return false;
+        }
+        if (!controlLock.tryLock()) {
+            return false;
+        }
+        boolean changed = false;
+        try {
+            if (!enabled || !controlMode) {
+                return false;
+            }
+            Instant nowInstant = clock.instant();
+            Instant retryAfter = this.nextControlRetryAfter;
+            if (retryAfter != null && nowInstant.isBefore(retryAfter)) {
+                return false;
+            }
+            ZonedDateTime localNow = nowInstant.atZone(zoneId);
+            String todayStr = localNow.toLocalDate().toString();
+            int curMin = localNow.getHour() * 60 + localNow.getMinute();
+
+            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            if (active == null || !todayStr.equals(active.date()) || active.controlCutoffMin() == null) {
+                return false;
+            }
+            int cutoffMin = active.controlCutoffMin();
+            if (!active.controlCutoffTriggered() && curMin >= cutoffMin) {
+                try {
+                    writeElutubaModeIfNeeded(false);
+                    store.updateControlState(todayStr, active.controlStartHomeApplied(), cutoffMin, true, curMin);
+                    this.nextControlRetryAfter = null;
+                    this.lastError = null;
+                    changed = true;
+                    LOG.info("Heating finetune Control mode: set Elutuba Away at "
+                            + ScheduleAreaCalculator.formatMinuteOfDay(curMin)
+                            + " (scheduled " + ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin) + ")");
+                } catch (IOException ex) {
+                    this.nextControlRetryAfter = nowInstant.plusSeconds(CONTROL_RETRY_BACKOFF_SECONDS);
+                    this.lastError = "Control mode Away write failed: " + ex.getMessage();
+                    LOG.log(Level.WARNING, "Heating finetune Control mode Away write failed; retrying in "
+                            + CONTROL_RETRY_BACKOFF_SECONDS + "s: " + ex.getMessage());
+                    changed = true;
+                }
+            } else if (!active.controlStartHomeApplied() && !active.controlCutoffTriggered() && curMin < cutoffMin) {
+                try {
+                    writeElutubaModeIfNeeded(true);
+                    store.updateControlState(todayStr, true, cutoffMin, false, null);
+                    this.nextControlRetryAfter = null;
+                    this.lastError = null;
+                    changed = true;
+                    LOG.info("Heating finetune Control mode: set Elutuba Home for morning heating (cutoff "
+                            + ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin) + ")");
+                } catch (IOException ex) {
+                    this.nextControlRetryAfter = nowInstant.plusSeconds(CONTROL_RETRY_BACKOFF_SECONDS);
+                    this.lastError = "Control mode Home write failed: " + ex.getMessage();
+                    LOG.log(Level.WARNING, "Heating finetune Control mode Home write failed; retrying in "
+                            + CONTROL_RETRY_BACKOFF_SECONDS + "s: " + ex.getMessage());
+                    changed = true;
+                }
+            }
+        } finally {
+            controlLock.unlock();
+        }
+        if (changed) {
+            onStateChanged.run();
+        }
+        return changed;
     }
 
     /**
@@ -308,15 +475,19 @@ public final class HeatingFinetuneService {
         Double elSp = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT);
         ScheduleAreaCalculator.ElutubaSchedule elSched =
                 ScheduleAreaCalculator.analyzeElutubaSchedule(timers, today.getDayOfWeek(), elSp);
-        double elArea = elSched.scheduledArea(tStartEl);
+        int effectiveEndMin = elSched.currentEndMin();
+        if (active.controlCutoffTriggered() && active.controlCutoffExecutedMin() != null) {
+            effectiveEndMin = Math.min(effectiveEndMin, active.controlCutoffExecutedMin());
+        }
+        double elArea = elSched.scheduledAreaUpTo(tStartEl, effectiveEndMin);
         double otherArea = ScheduleAreaCalculator.computeOtherRoomsArea(
                 timers, today.getDayOfWeek(), states, active.tStartVannituba(), active.tStartMagamistuba());
 
-        store.recordEveningSnapshot(todayStr, tEndEl, elSched.currentEndMin(), elArea, otherArea);
+        store.recordEveningSnapshot(todayStr, tEndEl, effectiveEndMin, elArea, otherArea);
         LOG.info(String.format(
                 java.util.Locale.ROOT,
                 "Heating finetune 23:00 snapshot [%s]: T_end=%.2f°C, Elutuba end=%s (area=%.2f°C·h), other=%.2f°C·h",
-                todayStr, tEndEl, ScheduleAreaCalculator.formatMinuteOfDay(elSched.currentEndMin()),
+                todayStr, tEndEl, ScheduleAreaCalculator.formatMinuteOfDay(effectiveEndMin),
                 elArea, otherArea));
     }
 
@@ -326,6 +497,8 @@ public final class HeatingFinetuneService {
         try {
             weather = weatherClient.fetchDaytimeWeather(today, zoneId);
         } catch (IOException ex) {
+            // In Control mode, ensure Elutuba starts heating at 05:30 even if Open-Meteo is offline
+            ensureElutubaHomeOnMorningFallback();
             this.lastError = "Open-Meteo fetch failed: " + ex.getMessage();
             this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
             LOG.log(Level.WARNING, "Heating finetune weather fetch failed, retrying in 15m: " + ex.getMessage());
@@ -334,6 +507,7 @@ public final class HeatingFinetuneService {
         }
 
         if (weather == null || weather.today() == null) {
+            ensureElutubaHomeOnMorningFallback();
             this.lastError = "Open-Meteo returned no forecast for " + todayStr;
             this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
             onStateChanged.run();
@@ -481,6 +655,49 @@ public final class HeatingFinetuneService {
                 todayWeather.solarSouthKwhM2()
         ));
 
+        boolean isControl = this.controlMode;
+        int curMin = now.atZone(zoneId).getHour() * 60 + now.atZone(zoneId).getMinute();
+        boolean controlStartHomeApplied = false;
+        Integer controlCutoffMin = isControl ? predictedEndMin : null;
+        boolean controlCutoffTriggered = false;
+        Integer controlCutoffExecutedMin = null;
+        String controlWriteError = null;
+
+        if (isControl) {
+            controlLock.lock();
+            try {
+                if (curMin >= predictedEndMin) {
+                    // Predicted end is 05:30 (skip heating) or already passed during retry -> ensure Away
+                    try {
+                        writeElutubaModeIfNeeded(false);
+                        controlCutoffTriggered = true;
+                        controlCutoffExecutedMin = curMin;
+                        this.nextControlRetryAfter = null;
+                        LOG.info("Heating finetune Control mode [" + todayStr
+                                + "]: skipped Elutuba heating (predicted end "
+                                + ScheduleAreaCalculator.formatMinuteOfDay(predictedEndMin) + ")");
+                    } catch (IOException ex) {
+                        controlWriteError = "Control mode Away write failed: " + ex.getMessage();
+                        this.nextControlRetryAfter = now.plusSeconds(CONTROL_RETRY_BACKOFF_SECONDS);
+                        LOG.log(Level.WARNING, controlWriteError);
+                    }
+                } else {
+                    // Normal morning start: set Elutuba Home at 05:30 and arm cutoff at predictedEndMin
+                    try {
+                        writeElutubaModeIfNeeded(true);
+                        controlStartHomeApplied = true;
+                        this.nextControlRetryAfter = null;
+                    } catch (IOException ex) {
+                        controlWriteError = "Control mode Home write failed: " + ex.getMessage();
+                        this.nextControlRetryAfter = now.plusSeconds(CONTROL_RETRY_BACKOFF_SECONDS);
+                        LOG.log(Level.WARNING, controlWriteError);
+                    }
+                }
+            } finally {
+                controlLock.unlock();
+            }
+        }
+
         HeatingFinetuneStore.ActiveDayState nextActive = new HeatingFinetuneStore.ActiveDayState(
                 todayStr,
                 tStartEl,
@@ -498,7 +715,11 @@ public final class HeatingFinetuneService {
                 otherArea,
                 predictedEndMin,
                 predictedEndTemp,
-                elSched.currentEndMin()
+                elSched.currentEndMin(),
+                controlStartHomeApplied,
+                controlCutoffMin,
+                controlCutoffTriggered,
+                controlCutoffExecutedMin
         );
         HeatingFinetuneStore.PredictionState nextPred = new HeatingFinetuneStore.PredictionState(
                 todayStr,
@@ -523,20 +744,90 @@ public final class HeatingFinetuneService {
                     finalizedYesterday, nextOffset, nextOffsetSamples, todayStr, nextActive, nextPred);
             this.fittedModel = nextModel;
             this.excludedDaysCount = countExcluded(store.historySnapshot());
-            this.lastError = null;
+            this.lastError = controlWriteError;
             this.nextRetryAfter = null;
             this.pendingStartReadings = null;
         }
 
         LOG.info(String.format(
                 java.util.Locale.ROOT,
-                "Heating finetune 05:30 cycle [%s]: predicted Elutuba end=%s (%+d min vs %s), "
+                "Heating finetune 05:30 cycle [%s]%s: predicted Elutuba end=%s (%+d min vs %s), "
                         + "T_start=%.1f°C, out=%.1f°C (off %+.2f°C), sun=%.2f kWh/m², trained=%dd",
-                todayStr, nextPred.predictedEndTime(), nextPred.deltaMinutes(),
+                todayStr, isControl ? " [Control]" : "", nextPred.predictedEndTime(), nextPred.deltaMinutes(),
                 nextPred.currentScheduledEndTime(), tStartEl, calibratedOutTemp, nextOffset,
                 todayWeather.solarSouthKwhM2(), nextModel.trainedDays()));
 
         onStateChanged.run();
+    }
+
+    private void armControlModeForTodayIfReady() throws IOException {
+        controlLock.lock();
+        try {
+            ZonedDateTime localNow = clock.instant().atZone(zoneId);
+            String todayStr = localNow.toLocalDate().toString();
+            int curMin = localNow.getHour() * 60 + localNow.getMinute();
+            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            HeatingFinetuneStore.PredictionState pred = store.prediction();
+            if (active == null || pred == null
+                    || !todayStr.equals(active.date()) || !todayStr.equals(pred.date())) {
+                return;
+            }
+            int cutoffMin = pred.predictedEndMin();
+            if (curMin >= cutoffMin) {
+                writeElutubaModeIfNeeded(false);
+                store.updateControlState(todayStr, active.controlStartHomeApplied(), cutoffMin, true, curMin);
+                this.nextControlRetryAfter = null;
+                LOG.info("Heating finetune Control mode armed: cutoff "
+                        + ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin)
+                        + " already reached, set Elutuba Away at "
+                        + ScheduleAreaCalculator.formatMinuteOfDay(curMin));
+            } else {
+                writeElutubaModeIfNeeded(true);
+                store.updateControlState(todayStr, true, cutoffMin, false, null);
+                this.nextControlRetryAfter = null;
+                LOG.info("Heating finetune Control mode armed: Elutuba Home, scheduled Away at "
+                        + ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin));
+            }
+        } finally {
+            controlLock.unlock();
+        }
+    }
+
+    private void disarmControlModeAndRestoreHome() throws IOException {
+        controlLock.lock();
+        try {
+            this.nextControlRetryAfter = null;
+            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            if (active != null && (active.controlCutoffMin() != null || active.controlCutoffTriggered())) {
+                store.updateControlState(active.date(), active.controlStartHomeApplied(), null, false, null);
+            }
+            writeElutubaModeIfNeeded(true);
+            LOG.info("Heating finetune switched to Observe mode: restored Elutuba Home");
+        } finally {
+            controlLock.unlock();
+        }
+    }
+
+    private void ensureElutubaHomeOnMorningFallback() {
+        if (!controlMode) {
+            return;
+        }
+        controlLock.lock();
+        try {
+            writeElutubaModeIfNeeded(true);
+        } catch (IOException ex) {
+            LOG.log(Level.WARNING, "Heating finetune Control mode fallback Home write failed: " + ex.getMessage());
+        } finally {
+            controlLock.unlock();
+        }
+    }
+
+    private void writeElutubaModeIfNeeded(boolean targetHome) throws IOException {
+        Boolean current = GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME);
+        if (Boolean.valueOf(targetHome).equals(current)) {
+            return;
+        }
+        roomModeWriter.setRoomMode(RoomId.ELUTUBA, targetHome);
     }
 
     private void recomputeCurrentPredictionForTarget(double newTargetTempC) {
@@ -566,6 +857,10 @@ public final class HeatingFinetuneService {
                 active.forecastOutRhPct(), inRh, active.forecastSolarSouthKwh()));
         int predEndMin = elSched.solveEndMinute(reqArea, active.tStartElutuba());
 
+        Integer nextCutoffMin = active.controlCutoffMin();
+        if (this.controlMode && !active.controlCutoffTriggered()) {
+            nextCutoffMin = predEndMin;
+        }
         HeatingFinetuneStore.ActiveDayState updatedActive = new HeatingFinetuneStore.ActiveDayState(
                 active.date(),
                 active.tStartElutuba(),
@@ -583,7 +878,11 @@ public final class HeatingFinetuneService {
                 otherArea,
                 predEndMin,
                 active.predictedEndTempC(),
-                elSched.currentEndMin()
+                elSched.currentEndMin(),
+                active.controlStartHomeApplied(),
+                nextCutoffMin,
+                active.controlCutoffTriggered(),
+                active.controlCutoffExecutedMin()
         );
         HeatingFinetuneStore.PredictionState updatedPred = new HeatingFinetuneStore.PredictionState(
                 active.date(),

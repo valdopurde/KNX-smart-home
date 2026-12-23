@@ -45,11 +45,22 @@ final class ScheduleAreaCalculator {
             boolean hasCutoffTimer
     ) {
         double scheduledArea(double startTempC) {
+            return scheduledAreaUpTo(startTempC, currentEndMin);
+        }
+
+        double scheduledAreaUpTo(double startTempC, int maxEndMin) {
+            if (maxEndMin <= START_MINUTE) {
+                return 0.0;
+            }
             double area = 0.0;
             for (Segment seg : activeSegments) {
+                if (seg.startMin() >= maxEndMin) {
+                    break;
+                }
+                int segEnd = Math.min(seg.endMin(), maxEndMin);
                 double diff = seg.setpointC() - startTempC;
-                if (diff > 0.0) {
-                    area += seg.durationHours() * diff;
+                if (diff > 0.0 && segEnd > seg.startMin()) {
+                    area += ((segEnd - seg.startMin()) / 60.0) * diff;
                 }
             }
             return area;

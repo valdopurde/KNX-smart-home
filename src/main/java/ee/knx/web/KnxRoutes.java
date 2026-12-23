@@ -113,17 +113,18 @@ final class KnxRoutes {
             case "/api/apartment/heating-finetune" -> {
                 JsonMap body = HttpIO.readJsonBody(ex);
                 Boolean enabled = body.containsKey("enabled") ? body.getBoolean("enabled") : null;
+                Boolean controlMode = body.containsKey("controlMode") ? body.getBoolean("controlMode") : null;
                 Double targetTempC = body.containsKey("targetTempC") ? body.getDouble("targetTempC") : null;
                 Boolean excludeCurrentDay = body.containsKey("excludeCurrentDay")
                         ? body.getBoolean("excludeCurrentDay")
                         : null;
-                if (enabled == null && targetTempC == null && excludeCurrentDay == null) {
+                if (enabled == null && controlMode == null && targetTempC == null && excludeCurrentDay == null) {
                     HttpIO.sendError(ex, 400,
-                            "At least one of 'enabled', 'targetTempC', or 'excludeCurrentDay' is required");
+                            "At least one of 'enabled', 'controlMode', 'targetTempC', or 'excludeCurrentDay' is required");
                     return true;
                 }
                 HttpIO.sendOk(ex, 200,
-                        heatingFinetuneService.updateSettings(enabled, targetTempC, excludeCurrentDay));
+                        heatingFinetuneService.updateSettings(enabled, controlMode, targetTempC, excludeCurrentDay));
                 return true;
             }
             default -> {

@@ -82,7 +82,8 @@ export function renderScheduleChartFromState(st) {
     st.valloxTempTimers || [],
     st.connections?.vallox || null,
     st.roomTempLog || [],
-    st.server?.timeZone
+    st.server?.timeZone,
+    st.apartment?.heatingFinetune || null
   );
 }
 
@@ -255,7 +256,8 @@ export function renderScheduleChart(
   valloxTempTimers = [],
   valloxInfo = null,
   roomTempLog = [],
-  timeZone
+  timeZone,
+  heatingFinetune = null
 ) {
   const svg = $("schedule-chart");
   const wrap = $("schedule-chart-wrap");
@@ -277,7 +279,7 @@ export function renderScheduleChart(
 
   const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
   const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
-  const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides, valloxTempTimers);
+  const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune);
   const baseSig = JSON.stringify({
     W,
     H,
@@ -328,7 +330,12 @@ export function renderScheduleChart(
     const color = resolveRoomColor(room.id, roomColorMap, idx).color;
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
     const tempSeries = buildRoomTempSeries(roomTempLog, room.id, selectedScheduleDay, nowMs, tz);
-    return { ...built, tempSeries, color, hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides) };
+    return {
+      ...built,
+      tempSeries,
+      color,
+      hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune)
+    };
   });
 
   const valloxBuilt = buildValloxTempSchedule(valloxInfo, valloxTempTimers, selectedScheduleDay, isToday, curMin);

@@ -147,6 +147,46 @@
   color: var(--finetune);
 }
 
+.finetune-mode-segmented .seg-btn {
+  padding: 5px 8px;
+  font-size: 0.72rem;
+}
+
+.finetune-mode-segmented .seg-btn.active-observe::after,
+.finetune-mode-segmented .seg-btn.active-control::after {
+  content: "■";
+  opacity: 1;
+}
+
+.finetune-mode-segmented .seg-btn.active-observe {
+  background: var(--vacation-soft);
+  border-color: var(--vacation-border);
+  color: var(--vacation);
+  cursor: default;
+}
+
+.finetune-mode-segmented .seg-btn.active-observe::after {
+  opacity: 0.8;
+}
+
+.finetune-mode-segmented .seg-btn.active-control {
+  background: var(--finetune-soft);
+  border-color: var(--finetune);
+  color: var(--finetune);
+  cursor: default;
+}
+
+.finetune-mode-segmented .seg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.finetune-control-status {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--finetune);
+}
+
 .finetune-prediction-box {
   display: flex;
   flex-direction: column;
@@ -199,6 +239,36 @@
   border-color: var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.settings-finetune-card .settings-actions {
+  gap: 6px;
+}
+
+.settings-finetune-card #finetune-stats {
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.settings-finetune-card .settings-actions-btns {
+  flex-shrink: 0;
+  gap: 5px;
+}
+
+.settings-finetune-card #btn-finetune-exclude {
+  padding: 5px 7px;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.settings-finetune-card #btn-finetune-save {
+  padding: 5px 9px;
+  font-size: 0.68rem;
+  white-space: nowrap;
 }
 
 .settings-field-list {

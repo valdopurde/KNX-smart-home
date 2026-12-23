@@ -68,6 +68,13 @@ class ScheduleAreaCalculatorTest {
 
         // Requiring extreme area clamps cleanly at 15:00
         assertEquals(ScheduleAreaCalculator.MAX_PREDICTED_END_MIN, sched.solveEndMinute(99.0, 20.2));
+
+        // scheduledAreaUpTo truncates cleanly for Control mode Away cutoffs (e.g. BAOS ends 15:00, Control cut 09:20)
+        double expectedUpTo0920 = (60.0 / 60.0) * 0.3
+                + (115.0 / 60.0) * 0.8
+                + (55.0 / 60.0) * 1.3;
+        assertEquals(expectedUpTo0920, sched.scheduledAreaUpTo(20.2, 9 * 60 + 20), 0.001);
+        assertEquals(0.0, sched.scheduledAreaUpTo(20.2, 5 * 60 + 30), 0.001);
     }
 
     @Test

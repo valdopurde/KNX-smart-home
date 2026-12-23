@@ -190,6 +190,7 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean vacationCheckInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean finetuneControlCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
     private volatile @Nullable KnxTunnelClient knxTunnel;
     private volatile @Nullable String uiHash;
@@ -267,7 +268,8 @@ public final class ApartmentController implements AutoCloseable {
         this.heatingFinetuneService = new HeatingFinetuneService(
                 settingsStore, heatingFinetuneStore, weatherClient, states,
                 () -> valloxService.client().isConnected() ? valloxService.latestData() : null,
-                timerService::timers, this::broadcastStateImmediate, b.clock, ZoneId.systemDefault());
+                timerService::timers, writeRouter::setRoomMode, this::broadcastStateImmediate,
+                b.clock, ZoneId.systemDefault());
         this.vacationModeService = new VacationModeService(
                 settingsStore, states, writeRouter::setRoomMode, co2AutoControlService,
                 heatingFinetuneService, this::broadcastStateImmediate, b.clock, ZoneId.systemDefault(),
@@ -523,6 +525,17 @@ public final class ApartmentController implements AutoCloseable {
                     LOG.log(Level.WARNING, "Vacation Mode scheduler error: " + ex.getMessage());
                 } finally {
                     vacationCheckInFlight.set(false);
+                }
+            });
+        }
+        if (finetuneControlCheckInFlight.compareAndSet(false, true)) {
+            Thread.ofVirtual().name("knx-finetune-control").start(() -> {
+                try {
+                    heatingFinetuneService.checkAndRunControlActions();
+                } catch (Exception ex) {
+                    LOG.log(Level.WARNING, "Heating Finetune Control scheduler error: " + ex.getMessage());
+                } finally {
+                    finetuneControlCheckInFlight.set(false);
                 }
             });
         }

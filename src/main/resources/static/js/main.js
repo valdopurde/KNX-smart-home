@@ -243,6 +243,7 @@ initSettings(getState, (updatedValloxFields) => {
     ...state,
     apartment: nextApartment
   };
+  renderScheduleChartFromState(state);
   renderSettings(
     state.connections?.vallox || {},
     nextApartment.co2Auto || {},
