@@ -6,7 +6,7 @@
 
     <groupId>ee.knx</groupId>
     <artifactId>knx-control</artifactId>
-    <version>2.6.0</version>
+    <version>2.7.0</version>
     <packaging>jar</packaging>
 
     <name>KNX Apartment Control</name>
