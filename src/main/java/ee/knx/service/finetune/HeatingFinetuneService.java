@@ -45,10 +45,10 @@ public final class HeatingFinetuneService {
     public static final double DEFAULT_TARGET_TEMP_C = 20.8;
     public static final double MIN_TARGET_TEMP_C = 16.0;
     public static final double MAX_TARGET_TEMP_C = 25.0;
-    static final LocalTime CYCLE_TIME = LocalTime.of(5, 30);
-    static final LocalTime CYCLE_START_WINDOW_END = LocalTime.of(5, 45);
+    static final LocalTime CYCLE_TIME = LocalTime.of(5, 29);
+    static final LocalTime CYCLE_START_WINDOW_END = LocalTime.of(5, 44);
     static final LocalTime CYCLE_RETRY_DEADLINE = LocalTime.of(11, 0);
-    static final LocalTime EVENING_CAPTURE_TIME = LocalTime.of(23, 0);
+    static final LocalTime EVENING_CAPTURE_TIME = LocalTime.of(22, 59);
     static final long RETRY_BACKOFF_SECONDS = 15L * 60L;
     static final long CONTROL_RETRY_BACKOFF_SECONDS = 60L;
     static final double OFFSET_EWMA_ALPHA = 0.15;
@@ -337,10 +337,12 @@ public final class HeatingFinetuneService {
                 return false;
             }
             int cutoffMin = active.controlCutoffMin();
-            if (!active.controlCutoffTriggered() && curMin >= cutoffMin) {
+            boolean skipOrDue = cutoffMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN || curMin >= cutoffMin;
+            if (!active.controlCutoffTriggered() && skipOrDue) {
                 try {
                     writeElutubaModeIfNeeded(false);
-                    store.updateControlState(todayStr, active.controlStartHomeApplied(), cutoffMin, true, curMin);
+                    int executedMin = Math.max(curMin, ScheduleAreaCalculator.MIN_PREDICTED_END_MIN);
+                    store.updateControlState(todayStr, active.controlStartHomeApplied(), cutoffMin, true, executedMin);
                     this.nextControlRetryAfter = null;
                     this.lastError = null;
                     changed = true;
@@ -486,7 +488,7 @@ public final class HeatingFinetuneService {
         store.recordEveningSnapshot(todayStr, tEndEl, effectiveEndMin, elArea, otherArea);
         LOG.info(String.format(
                 java.util.Locale.ROOT,
-                "Heating finetune 23:00 snapshot [%s]: T_end=%.2f°C, Elutuba end=%s (area=%.2f°C·h), other=%.2f°C·h",
+                "Heating finetune 22:59 snapshot [%s]: T_end=%.2f°C, Elutuba end=%s (area=%.2f°C·h), other=%.2f°C·h",
                 todayStr, tEndEl, ScheduleAreaCalculator.formatMinuteOfDay(effectiveEndMin),
                 elArea, otherArea));
     }
@@ -666,12 +668,12 @@ public final class HeatingFinetuneService {
         if (isControl) {
             controlLock.lock();
             try {
-                if (curMin >= predictedEndMin) {
+                if (predictedEndMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN || curMin >= predictedEndMin) {
                     // Predicted end is 05:30 (skip heating) or already passed during retry -> ensure Away
                     try {
                         writeElutubaModeIfNeeded(false);
                         controlCutoffTriggered = true;
-                        controlCutoffExecutedMin = curMin;
+                        controlCutoffExecutedMin = Math.max(curMin, ScheduleAreaCalculator.MIN_PREDICTED_END_MIN);
                         this.nextControlRetryAfter = null;
                         LOG.info("Heating finetune Control mode [" + todayStr
                                 + "]: skipped Elutuba heating (predicted end "
@@ -682,7 +684,7 @@ public final class HeatingFinetuneService {
                         LOG.log(Level.WARNING, controlWriteError);
                     }
                 } else {
-                    // Normal morning start: set Elutuba Home at 05:30 and arm cutoff at predictedEndMin
+                    // Normal morning start: set Elutuba Home at 05:29 and arm cutoff at predictedEndMin
                     try {
                         writeElutubaModeIfNeeded(true);
                         controlStartHomeApplied = true;
@@ -751,7 +753,7 @@ public final class HeatingFinetuneService {
 
         LOG.info(String.format(
                 java.util.Locale.ROOT,
-                "Heating finetune 05:30 cycle [%s]%s: predicted Elutuba end=%s (%+d min vs %s), "
+                "Heating finetune 05:29 cycle [%s]%s: predicted Elutuba end=%s (%+d min vs %s), "
                         + "T_start=%.1f°C, out=%.1f°C (off %+.2f°C), sun=%.2f kWh/m², trained=%dd",
                 todayStr, isControl ? " [Control]" : "", nextPred.predictedEndTime(), nextPred.deltaMinutes(),
                 nextPred.currentScheduledEndTime(), tStartEl, calibratedOutTemp, nextOffset,

@@ -443,7 +443,8 @@ class HeatingFinetuneServiceTest {
         assertTrue(enabledCtrl.controlMode());
         assertTrue(enabledCtrl.waitingForCycle());
 
-        // 05:30 runs: sets Elutuba HOME and arms predicted cutoff (< 15:00)
+        // 05:29 runs (so 05:30:00 disk flusher immediately persists it): sets Elutuba HOME and arms cutoff (< 15:00)
+        clockNow.set(ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant());
         weatherRef.set(new WeatherClient.WeatherBundle(
                 new WeatherClient.DayWeatherSummary(d1.minusDays(1), 0.0, 80.0, 1.0),
                 new WeatherClient.DayWeatherSummary(d1, 1.0, 80.0, 1.2)));
@@ -471,9 +472,9 @@ class HeatingFinetuneServiceTest {
         assertTrue(service.status().controlCutoffTriggered());
         assertEquals(ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin), service.status().controlCutoffExecutedTime());
 
-        // At 23:00: training snapshot must record effective cutoffMin (NOT BAOS 15:00!) and truncated area
+        // At 22:59 (so 23:00:00 disk flusher immediately persists it): records effective cutoffMin & truncated area
         setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.85);
-        Instant d1Evening = ZonedDateTime.of(d1, LocalTime.of(23, 0), TALLINN).toInstant();
+        Instant d1Evening = ZonedDateTime.of(d1, LocalTime.of(22, 59), TALLINN).toInstant();
         clockNow.set(d1Evening);
         service.onMinuteSample(d1Evening, false);
 
