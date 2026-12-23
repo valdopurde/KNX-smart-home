@@ -140,6 +140,10 @@ public final class HeatingFinetuneService {
         return enabled;
     }
 
+    public FinetuneStatus setEnabled(boolean nextEnabled) {
+        return updateSettings(nextEnabled, null, null);
+    }
+
     public double targetTempC() {
         return targetTempC;
     }

@@ -5,6 +5,7 @@ import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.finetune.HeatingFinetuneService;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -25,12 +26,12 @@ import java.util.logging.Logger;
 /**
  * Stateful one-shot Vacation Mode scheduler:
  * <ul>
- *   <li>When enabled and {@code startAt} passes, snapshots the current Auto CO₂ setting, switches
- *       all rooms to Away (staggered for KNX bus reliability), and ensures Auto CO₂ mode control is
- *       enabled.</li>
+ *   <li>When enabled and {@code startAt} passes, snapshots the current Auto CO₂ and Heating
+ *       Finetune settings, switches all rooms to Away (staggered for KNX bus reliability), ensures
+ *       Auto CO₂ mode control is enabled, and turns Heating Finetune OFF.</li>
  *   <li>When {@code endAt} passes or Vacation Mode is manually turned OFF while active, sets
- *       Vannituba and Elutuba to Home, restores Auto CO₂ if Vacation Mode turned it ON, and
- *       disables Vacation Mode.</li>
+ *       Vannituba and Elutuba to Home, restores Auto CO₂ if Vacation Mode turned it ON, restores
+ *       Heating Finetune if Vacation Mode turned it OFF, and disables Vacation Mode.</li>
  * </ul>
  */
 public final class VacationModeService {
@@ -85,10 +86,13 @@ public final class VacationModeService {
     private final Map<String, GaValueState> states;
     private final RoomModeWriter roomModeWriter;
     private final Co2AutoControlService co2AutoControlService;
+    private final HeatingFinetuneService heatingFinetuneService;
     private final Runnable onStateChanged;
     private final Clock clock;
     private final ZoneId zoneId;
     private final long roomWriteStaggerMs;
+
+    private record SavedAutomationState(boolean co2AutoEnabled, boolean heatingFinetuneEnabled) {}
 
     private sealed interface ModeState permits ModeState.Off, ModeState.Scheduled, ModeState.Active {
         record Off(@Nullable LocalDateTime lastStartAt, @Nullable LocalDateTime lastEndAt) implements ModeState {
@@ -98,13 +102,13 @@ public final class VacationModeService {
         record Scheduled(
                 LocalDateTime startAt,
                 LocalDateTime endAt,
-                @Nullable Boolean pendingSavedCo2AutoEnabled
+                @Nullable SavedAutomationState pendingSaved
         ) implements ModeState {}
 
         record Active(
                 LocalDateTime startAt,
                 LocalDateTime endAt,
-                boolean savedCo2AutoEnabled
+                SavedAutomationState saved
         ) implements ModeState {}
     }
 
@@ -118,6 +122,7 @@ public final class VacationModeService {
             Map<String, GaValueState> states,
             RoomModeWriter roomModeWriter,
             Co2AutoControlService co2AutoControlService,
+            HeatingFinetuneService heatingFinetuneService,
             Runnable onStateChanged,
             Clock clock,
             ZoneId zoneId,
@@ -127,6 +132,7 @@ public final class VacationModeService {
         this.states = states;
         this.roomModeWriter = roomModeWriter;
         this.co2AutoControlService = co2AutoControlService;
+        this.heatingFinetuneService = heatingFinetuneService;
         this.onStateChanged = onStateChanged;
         this.clock = clock;
         this.zoneId = zoneId;
@@ -140,10 +146,15 @@ public final class VacationModeService {
         ModeState restored;
         if (data.enabled() && parsedStart != null && parsedEnd != null) {
             Boolean co2 = data.savedCo2AutoEnabled();
+            Boolean finetune = data.savedHeatingFinetuneEnabled();
             if (data.startTriggered()) {
-                restored = new ModeState.Active(parsedStart, parsedEnd, Boolean.TRUE.equals(co2));
+                restored = new ModeState.Active(parsedStart, parsedEnd,
+                        new SavedAutomationState(Boolean.TRUE.equals(co2), Boolean.TRUE.equals(finetune)));
             } else {
-                restored = new ModeState.Scheduled(parsedStart, parsedEnd, co2);
+                SavedAutomationState pending = (co2 != null || finetune != null)
+                        ? new SavedAutomationState(Boolean.TRUE.equals(co2), Boolean.TRUE.equals(finetune))
+                        : null;
+                restored = new ModeState.Scheduled(parsedStart, parsedEnd, pending);
             }
         } else {
             restored = new ModeState.Off(parsedStart, parsedEnd);
@@ -239,8 +250,8 @@ public final class VacationModeService {
         return switch (this.state) {
             case ModeState.Off ignored -> false;
             case ModeState.Scheduled s -> {
-                if (s.pendingSavedCo2AutoEnabled() != null) {
-                    endVacationLocked(s.pendingSavedCo2AutoEnabled(), "manual disable");
+                if (s.pendingSaved() != null) {
+                    endVacationLocked(s.pendingSaved(), "manual disable");
                 } else {
                     LOG.info("Vacation Mode disabled before start");
                 }
@@ -249,7 +260,7 @@ public final class VacationModeService {
                 yield true;
             }
             case ModeState.Active a -> {
-                endVacationLocked(a.savedCo2AutoEnabled(), "manual disable");
+                endVacationLocked(a.saved(), "manual disable");
                 persistAndApplyLocked(new ModeState.Off(a.startAt(), a.endAt()));
                 nextRetryAfter = null;
                 yield true;
@@ -277,7 +288,7 @@ public final class VacationModeService {
             if (Objects.equals(active.endAt(), parsedEnd)) {
                 return false;
             }
-            persistAndApplyLocked(new ModeState.Active(active.startAt(), parsedEnd, active.savedCo2AutoEnabled()));
+            persistAndApplyLocked(new ModeState.Active(active.startAt(), parsedEnd, active.saved()));
             nextRetryAfter = null;
             LOG.info("Updated active Vacation Mode end date/time to " + formatMinute(parsedEnd));
             return true;
@@ -303,9 +314,9 @@ public final class VacationModeService {
     }
 
     private boolean expireUnstartedLocked(ModeState.Scheduled s) {
-        if (s.pendingSavedCo2AutoEnabled() != null) {
+        if (s.pendingSaved() != null) {
             try {
-                endVacationLocked(s.pendingSavedCo2AutoEnabled(), "window expired after partial start");
+                endVacationLocked(s.pendingSaved(), "window expired after partial start");
             } catch (IOException ex) {
                 nextRetryAfter = clock.instant().plusSeconds(RETRY_BACKOFF_SECONDS);
                 LOG.log(Level.WARNING,
@@ -322,10 +333,12 @@ public final class VacationModeService {
     }
 
     private boolean triggerStartLocked(ModeState.Scheduled scheduled, Instant nowInstant) {
-        Boolean savedCo2 = scheduled.pendingSavedCo2AutoEnabled();
-        if (savedCo2 == null) {
-            savedCo2 = co2AutoControlService.isEnabled();
-            persistAndApplyLocked(new ModeState.Scheduled(scheduled.startAt(), scheduled.endAt(), savedCo2));
+        SavedAutomationState saved = scheduled.pendingSaved();
+        if (saved == null) {
+            saved = new SavedAutomationState(
+                    co2AutoControlService.isEnabled(),
+                    heatingFinetuneService.isEnabled());
+            persistAndApplyLocked(new ModeState.Scheduled(scheduled.startAt(), scheduled.endAt(), saved));
         }
 
         List<RoomId> writtenAway;
@@ -344,18 +357,25 @@ public final class VacationModeService {
             enabledCo2 = true;
         }
 
-        persistAndApplyLocked(new ModeState.Active(scheduled.startAt(), scheduled.endAt(), savedCo2));
+        boolean disabledFinetune = false;
+        if (heatingFinetuneService.isEnabled()) {
+            heatingFinetuneService.setEnabled(false);
+            disabledFinetune = true;
+        }
+
+        persistAndApplyLocked(new ModeState.Active(scheduled.startAt(), scheduled.endAt(), saved));
         nextRetryAfter = null;
         LOG.info("Vacation Mode started (rooms set Away: "
                 + formatRoomIds(writtenAway)
                 + (enabledCo2 ? "; enabled Auto CO2" : "; Auto CO2 already enabled")
+                + (disabledFinetune ? "; disabled Heating Finetune" : "; Heating Finetune already disabled")
                 + "; ends " + formatMinute(scheduled.endAt()) + ")");
         return true;
     }
 
     private boolean triggerEndLocked(ModeState.Active active, Instant nowInstant) {
         try {
-            endVacationLocked(active.savedCo2AutoEnabled(), "end date reached");
+            endVacationLocked(active.saved(), "end date reached");
         } catch (IOException ex) {
             nextRetryAfter = nowInstant.plusSeconds(RETRY_BACKOFF_SECONDS);
             LOG.log(Level.WARNING, "Vacation Mode end room switch failed; will retry in "
@@ -368,16 +388,22 @@ public final class VacationModeService {
         return true;
     }
 
-    private void endVacationLocked(boolean savedCo2AutoEnabled, String reason) throws IOException {
+    private void endVacationLocked(SavedAutomationState saved, String reason) throws IOException {
         List<RoomId> writtenHome = writeRoomsStaggered(END_HOME_ROOMS, true);
         boolean restoredCo2Off = false;
-        if (!savedCo2AutoEnabled && co2AutoControlService.isEnabled()) {
+        if (!saved.co2AutoEnabled() && co2AutoControlService.isEnabled()) {
             co2AutoControlService.setEnabled(false);
             restoredCo2Off = true;
         }
+        boolean restoredFinetuneOn = false;
+        if (saved.heatingFinetuneEnabled() && !heatingFinetuneService.isEnabled()) {
+            heatingFinetuneService.setEnabled(true);
+            restoredFinetuneOn = true;
+        }
         LOG.info("Vacation Mode ended (" + reason + "; Home rooms set: "
                 + formatRoomIds(writtenHome)
-                + (restoredCo2Off ? "; restored Auto CO2 OFF" : "") + ")");
+                + (restoredCo2Off ? "; restored Auto CO2 OFF" : "")
+                + (restoredFinetuneOn ? "; restored Heating Finetune ON" : "") + ")");
     }
 
     private List<RoomId> writeRoomsStaggered(List<RoomId> rooms, boolean targetHome) throws IOException {
@@ -409,13 +435,14 @@ public final class VacationModeService {
     private void persistAndApplyLocked(ModeState next) {
         SettingsStore.VacationModeData data = switch (next) {
             case ModeState.Off off -> new SettingsStore.VacationModeData(
-                    false, formatMinute(off.lastStartAt()), formatMinute(off.lastEndAt()), false, null);
+                    false, formatMinute(off.lastStartAt()), formatMinute(off.lastEndAt()), false, null, null);
             case ModeState.Scheduled s -> new SettingsStore.VacationModeData(
                     true, formatMinute(s.startAt()), formatMinute(s.endAt()), false,
-                    s.pendingSavedCo2AutoEnabled());
+                    s.pendingSaved() != null ? s.pendingSaved().co2AutoEnabled() : null,
+                    s.pendingSaved() != null ? s.pendingSaved().heatingFinetuneEnabled() : null);
             case ModeState.Active a -> new SettingsStore.VacationModeData(
                     true, formatMinute(a.startAt()), formatMinute(a.endAt()), true,
-                    a.savedCo2AutoEnabled());
+                    a.saved().co2AutoEnabled(), a.saved().heatingFinetuneEnabled());
         };
         settingsStore.saveVacationMode(data);
         this.state = next;

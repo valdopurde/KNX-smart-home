@@ -264,14 +264,14 @@ public final class ApartmentController implements AutoCloseable {
                 () -> this.knxTunnel, rec -> {},
                 home -> co2AutoControlService.pauseForManualOverride(home ? "Home" : "Away"),
                 this::broadcastStateImmediate);
-        this.vacationModeService = new VacationModeService(
-                settingsStore, states, writeRouter::setRoomMode, co2AutoControlService,
-                this::broadcastStateImmediate, b.clock, ZoneId.systemDefault(),
-                config.demoMode() ? 0L : VacationModeService.DEFAULT_ROOM_WRITE_STAGGER_MS);
         this.heatingFinetuneService = new HeatingFinetuneService(
                 settingsStore, heatingFinetuneStore, weatherClient, states,
                 () -> valloxService.client().isConnected() ? valloxService.latestData() : null,
                 timerService::timers, this::broadcastStateImmediate, b.clock, ZoneId.systemDefault());
+        this.vacationModeService = new VacationModeService(
+                settingsStore, states, writeRouter::setRoomMode, co2AutoControlService,
+                heatingFinetuneService, this::broadcastStateImmediate, b.clock, ZoneId.systemDefault(),
+                config.demoMode() ? 0L : VacationModeService.DEFAULT_ROOM_WRITE_STAGGER_MS);
         this.diskFlusher.register("busState", busStateStore);
         this.diskFlusher.register("heatingStats", heatingStatsStore);
         this.diskFlusher.register("heatingFinetune", heatingFinetuneStore);
@@ -331,8 +331,8 @@ public final class ApartmentController implements AutoCloseable {
         coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
         co2AutoControlService.loadFromStore();
-        vacationModeService.loadFromStore();
         heatingFinetuneService.loadFromStore();
+        vacationModeService.loadFromStore();
         valloxService.loadFireplaceAutoSetting();
     }
 

@@ -977,7 +977,7 @@ function renderVacationModeCard(live = {}, { syncInputs = true } = {}) {
     } else if (liveEnabled && live.startAt && live.endAt) {
       statusSub.textContent = `Scheduled · ${formatVacationDisplayTime(live.startAt)} → ${formatVacationDisplayTime(live.endAt)}`;
     } else {
-      statusSub.textContent = "Sets all rooms to Away and enables Auto CO₂; sets Vannituba & Elutuba to Home on end";
+      statusSub.textContent = "Sets all rooms to Away, enables Auto CO₂, and pauses Heating Finetune; sets Vannituba & Elutuba to Home on end";
     }
   }
   if (hintEl) {

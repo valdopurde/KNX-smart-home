@@ -25,17 +25,19 @@ public final class SettingsStore {
             @Nullable String startAt,
             @Nullable String endAt,
             boolean startTriggered,
-            @Nullable Boolean savedCo2AutoEnabled
+            @Nullable Boolean savedCo2AutoEnabled,
+            @Nullable Boolean savedHeatingFinetuneEnabled
     ) {
         public static final VacationModeData OFF =
-                new VacationModeData(false, null, null, false, null);
+                new VacationModeData(false, null, null, false, null, null);
 
         boolean isEmptyDefault() {
             return !enabled
                     && startAt == null
                     && endAt == null
                     && !startTriggered
-                    && savedCo2AutoEnabled == null;
+                    && savedCo2AutoEnabled == null
+                    && savedHeatingFinetuneEnabled == null;
         }
     }
 
@@ -252,7 +254,8 @@ public final class SettingsStore {
         String endAt = normalizeOptionalString(raw.getString("endAt"));
         boolean startTriggered = Boolean.TRUE.equals(raw.getBoolean("startTriggered"));
         Boolean savedCo2 = raw.getBoolean("savedCo2AutoEnabled");
-        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedCo2);
+        Boolean savedHeatingFinetune = raw.getBoolean("savedHeatingFinetuneEnabled");
+        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedCo2, savedHeatingFinetune);
     }
 
     private static @Nullable String normalizeOptionalString(@Nullable String s) {
@@ -284,6 +287,9 @@ public final class SettingsStore {
             }
             if (vacationMode.savedCo2AutoEnabled() != null) {
                 vm.put("savedCo2AutoEnabled", vacationMode.savedCo2AutoEnabled());
+            }
+            if (vacationMode.savedHeatingFinetuneEnabled() != null) {
+                vm.put("savedHeatingFinetuneEnabled", vacationMode.savedHeatingFinetuneEnabled());
             }
             root.put("vacationMode", vm);
         }

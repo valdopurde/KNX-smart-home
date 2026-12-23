@@ -5,6 +5,8 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
 import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.finetune.HeatingFinetuneService;
+import ee.knx.service.finetune.HeatingFinetuneStore;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.vallox.DemoValloxClient;
@@ -77,6 +79,7 @@ class VacationModeServiceTest {
         final Map<String, GaValueState> states = new LinkedHashMap<>();
         final MutableClock clock;
         final Co2AutoControlService co2Auto;
+        final HeatingFinetuneService heatingFinetune;
         final List<WriteCall> writes = new ArrayList<>();
         final AtomicInteger stateChanges = new AtomicInteger(0);
         RoomId failNextRoom = null;
@@ -99,11 +102,17 @@ class VacationModeServiceTest {
                     () -> {}
             );
             this.co2Auto = new Co2AutoControlService(settingsStore, valloxService, () -> {}, clock);
+            HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                    dir.resolve("finetune-state.json"), dir.resolve("finetune-history.jsonl"), false);
+            this.heatingFinetune = new HeatingFinetuneService(
+                    settingsStore, finetuneStore, (today, z) -> null, states,
+                    () -> null, List::of, () -> {}, clock, TEST_ZONE);
             this.service = new VacationModeService(
                     settingsStore,
                     states,
                     this::writeRoom,
                     co2Auto,
+                    heatingFinetune,
                     stateChanges::incrementAndGet,
                     clock,
                     TEST_ZONE,
@@ -187,7 +196,9 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.VANNITUBA, true);
         fx.setRoomState(RoomId.ELUTUBA, false); // Away before vacation — will still be set Home at end
         fx.setRoomState(RoomId.MAGAMISTUBA, true); // Home before vacation — stays Away at end
+        fx.heatingFinetune.updateSettings(true, 21.2, null);
         assertFalse(fx.co2Auto.isEnabled());
+        assertTrue(fx.heatingFinetune.isEnabled());
 
         fx.service.update(true, "2026-12-20T10:30", "2026-12-22T18:00");
 
@@ -195,8 +206,9 @@ class VacationModeServiceTest {
         fx.clock.advance(Duration.ofMinutes(29));
         assertFalse(fx.service.checkAndRun());
         assertTrue(fx.writes.isEmpty());
+        assertTrue(fx.heatingFinetune.isEnabled(), "Heating Finetune stays ON until vacation starts");
 
-        // At start: all non-Away rooms switched Away, Auto CO2 turned ON
+        // At start: all non-Away rooms switched Away, Auto CO2 turned ON, Heating Finetune turned OFF
         fx.clock.advance(Duration.ofMinutes(1));
         assertTrue(fx.service.checkAndRun());
         assertEquals(2, fx.writes.size());
@@ -208,6 +220,8 @@ class VacationModeServiceTest {
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertTrue(fx.co2Auto.isEnabled(), "Auto CO2 must be enabled at vacation start");
+        assertFalse(fx.heatingFinetune.isEnabled(), "Heating Finetune must be turned OFF at vacation start");
+        assertEquals(21.2, fx.heatingFinetune.targetTempC(), 1e-6, "Heating Finetune target temp must be preserved");
         assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
         assertFalse(Files.readString(fx.settingsFile).contains("savedHomeRooms"),
                 "Pre-vacation room states must not be persisted");
@@ -222,7 +236,7 @@ class VacationModeServiceTest {
         // Put Vannituba back to Away to test full end switch
         fx.setRoomState(RoomId.VANNITUBA, false);
 
-        // At end: Vannituba & Elutuba are set Home; Magamistuba stays Away; Auto CO2 restored OFF
+        // At end: Vannituba & Elutuba are set Home; Magamistuba stays Away; Auto CO2 OFF; Heating Finetune ON
         fx.clock.set(Instant.parse("2026-12-22T16:00:00Z")); // 18:00 Tallinn
         assertTrue(fx.service.checkAndRun());
         assertEquals(4, fx.writes.size());
@@ -234,6 +248,9 @@ class VacationModeServiceTest {
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertFalse(fx.co2Auto.isEnabled(), "Auto CO2 must be restored to OFF because it was OFF before vacation");
+        assertTrue(fx.heatingFinetune.isEnabled(),
+                "Heating Finetune must be restored to ON because it was ON before vacation");
+        assertEquals(21.2, fx.heatingFinetune.targetTempC(), 1e-6);
 
         VacationModeService.VacationStatus ended = fx.service.status();
         assertFalse(ended.enabled());
@@ -268,6 +285,7 @@ class VacationModeServiceTest {
         Fixture fx = new Fixture(dir, base, 0L);
 
         fx.co2Auto.setEnabled(true);
+        assertFalse(fx.heatingFinetune.isEnabled());
         fx.setRoomState(RoomId.VANNITUBA, false);
         fx.setRoomState(RoomId.ELUTUBA, false);
         fx.setRoomState(RoomId.MAGAMISTUBA, true);
@@ -280,8 +298,10 @@ class VacationModeServiceTest {
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertTrue(fx.co2Auto.isEnabled());
+        assertFalse(fx.heatingFinetune.isEnabled());
 
-        // Manually disable while active -> sets Vannituba & Elutuba Home, keeps Magamistuba Away, keeps Auto CO2 ON
+        // Manually disable while active -> sets Vannituba & Elutuba Home, keeps Magamistuba Away,
+        // keeps Auto CO2 ON, keeps Heating Finetune OFF (was OFF before vacation)
         VacationModeService.VacationStatus off = fx.service.update(false, null, null);
         assertFalse(off.enabled());
         assertEquals(VacationModeService.Phase.OFF, off.phase());
@@ -289,6 +309,27 @@ class VacationModeServiceTest {
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertTrue(fx.co2Auto.isEnabled(), "Auto CO2 was ON before vacation so it must stay ON");
+        assertFalse(fx.heatingFinetune.isEnabled(), "Heating Finetune was OFF before vacation so it must stay OFF");
+    }
+
+    @Test
+    void restoresHeatingFinetuneOnManualDisableWhenItWasEnabledBeforeVacation(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.heatingFinetune.setEnabled(true);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+
+        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+        assertTrue(fx.service.checkAndRun());
+        assertFalse(fx.heatingFinetune.isEnabled());
+
+        fx.service.update(false, null, null);
+        assertTrue(fx.heatingFinetune.isEnabled(),
+                "Manual disable while active must restore Heating Finetune ON");
     }
 
     @Test
@@ -296,6 +337,7 @@ class VacationModeServiceTest {
         Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
         Fixture fx = new Fixture(dir, base, 0L);
 
+        fx.heatingFinetune.setEnabled(true);
         fx.setRoomState(RoomId.VANNITUBA, true);
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, false);
@@ -323,6 +365,7 @@ class VacationModeServiceTest {
         assertEquals(2, fx.writes.size());
         assertEquals(RoomId.ELUTUBA, fx.writes.get(1).room());
         assertFalse(fx.writes.get(1).home());
+        assertFalse(fx.heatingFinetune.isEnabled());
 
         // Simulate Pi restart while active -> loads persisted state from knx-settings.json
         Fixture restarted = new Fixture(dir, fx.clock.instant().plus(Duration.ofHours(2)), 0L);
@@ -330,19 +373,24 @@ class VacationModeServiceTest {
         restarted.setRoomState(RoomId.ELUTUBA, false);
         restarted.setRoomState(RoomId.MAGAMISTUBA, false);
         restarted.co2Auto.loadFromStore();
+        restarted.heatingFinetune.loadFromStore();
         restarted.service.loadFromStore();
 
         assertEquals(VacationModeService.Phase.ACTIVE, restarted.service.status().phase());
+        assertFalse(restarted.heatingFinetune.isEnabled());
         assertFalse(restarted.service.checkAndRun(), "Must not re-trigger start after restart");
         assertTrue(restarted.writes.isEmpty());
 
-        // Advance past end date -> sets Vannituba and Elutuba Home, leaves Magamistuba Away
+        // Advance past end date -> sets Vannituba and Elutuba Home, leaves Magamistuba Away,
+        // restores Auto CO2 OFF and Heating Finetune ON
         restarted.clock.set(Instant.parse("2026-12-21T08:15:00Z")); // 10:15 Tallinn
         assertTrue(restarted.service.checkAndRun());
         assertEquals(Boolean.TRUE, restarted.roomState(RoomId.VANNITUBA));
         assertEquals(Boolean.TRUE, restarted.roomState(RoomId.ELUTUBA));
         assertEquals(Boolean.FALSE, restarted.roomState(RoomId.MAGAMISTUBA));
         assertFalse(restarted.co2Auto.isEnabled());
+        assertTrue(restarted.heatingFinetune.isEnabled(),
+                "Saved Heating Finetune ON state must survive restart and be restored at end");
         assertEquals(VacationModeService.Phase.OFF, restarted.service.status().phase());
     }
 
