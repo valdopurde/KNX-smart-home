@@ -44,6 +44,7 @@ public final class HeatingFinetuneService {
     public static final double MIN_TARGET_TEMP_C = 16.0;
     public static final double MAX_TARGET_TEMP_C = 25.0;
     static final LocalTime CYCLE_TIME = LocalTime.of(5, 30);
+    static final LocalTime CYCLE_START_WINDOW_END = LocalTime.of(5, 45);
     static final LocalTime CYCLE_RETRY_DEADLINE = LocalTime.of(11, 0);
     static final LocalTime EVENING_CAPTURE_TIME = LocalTime.of(23, 0);
     static final long RETRY_BACKOFF_SECONDS = 15L * 60L;
@@ -195,6 +196,8 @@ public final class HeatingFinetuneService {
             if (!resolvedEnabled) {
                 this.lastError = null;
                 this.nextRetryAfter = null;
+                this.pendingStartReadings = null;
+                store.onDisabled();
             }
         }
 
@@ -237,9 +240,12 @@ public final class HeatingFinetuneService {
             captureEveningSnapshot(today);
         }
 
-        // 3. Morning 05:30 cycle (once per day, with retry until 11:00 if weather fetch failed)
-        if (!time.isBefore(CYCLE_TIME) && time.isBefore(CYCLE_RETRY_DEADLINE)
-                && !todayStr.equals(store.lastCycleDate())) {
+        // 3. Morning 05:30 cycle: start fresh only within 05:30–05:45, or retry until 11:00 if 05:30 already started
+        boolean inFreshStartWindow = !time.isBefore(CYCLE_TIME) && time.isBefore(CYCLE_START_WINDOW_END);
+        PendingStartReadings pendingStart = this.pendingStartReadings;
+        boolean hasPendingRetry = pendingStart != null && todayStr.equals(pendingStart.date());
+        boolean inRetryWindow = hasPendingRetry && !time.isBefore(CYCLE_TIME) && time.isBefore(CYCLE_RETRY_DEADLINE);
+        if ((inFreshStartWindow || inRetryWindow) && !todayStr.equals(store.lastCycleDate())) {
             Instant retryAfter = this.nextRetryAfter;
             if (retryAfter != null && now.isBefore(retryAfter)) {
                 return;
@@ -344,12 +350,16 @@ public final class HeatingFinetuneService {
         if (prevDay != null && !todayStr.equals(prevDay.date())
                 && prevDay.tStartElutuba() != null && prevDay.tEndElutuba2300() != null
                 && prevDay.elutubaEndMin() != null && prevDay.elutubaArea() != null && prevDay.otherArea() != null) {
-            WeatherClient.DayWeatherSummary yWeather = weather.yesterday();
+            WeatherClient.DayWeatherSummary rawYesterday = weather.yesterday();
+            WeatherClient.DayWeatherSummary yWeather =
+                    (rawYesterday != null && prevDay.date().equals(rawYesterday.date().toString()))
+                            ? rawYesterday
+                            : null;
             Double omOutTemp = yWeather != null ? yWeather.avgTempC() : prevDay.forecastOutTempC();
             Double vxOutTemp = prevDay.valloxOutTempAvg();
 
-            // Update rolling Vallox <-> Open-Meteo offset if yesterday wasn't excluded and both sources have good data
-            if (!excluded && vxOutTemp != null && omOutTemp != null
+            // Update rolling Vallox <-> Open-Meteo offset only when Open-Meteo yesterday matches prevDay's date
+            if (!excluded && yWeather != null && vxOutTemp != null && omOutTemp != null
                     && prevDay.valloxOutTempCount() >= MIN_VALLOX_SAMPLES_FOR_OFFSET) {
                 double diff = vxOutTemp - omOutTemp;
                 if (nextOffsetSamples == 0) {

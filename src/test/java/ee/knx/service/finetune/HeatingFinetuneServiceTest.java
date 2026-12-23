@@ -12,16 +12,19 @@ import ee.knx.weather.WeatherClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -234,6 +237,142 @@ class HeatingFinetuneServiceTest {
         assertTrue(stateJson.contains("\"otherArea\":35.0297"), stateJson);
         assertTrue(stateJson.contains("\"predictedEndTempC\":22.1402"), stateJson);
         assertTrue(stateJson.contains("\"valloxOffsetC\":0.7546"), stateJson);
+    }
+
+    @Test
+    void vacationModeTransitionsClearStalePredictionPreventCorruptTrainingAndPredictFirstMorning(@TempDir Path dir)
+            throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.3);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 20.5, 5, 30),
+                timer(2, 8, 21.0, 6, 30),
+                timer(3, 8, 21.5, 8, 25),
+                timer(4, 8, 21.0, 9, 20),
+                timer(5, 8, 20.0, 10, 45),
+                timer(6, 5, 24.0, 6, 0),
+                timer(7, 5, 22.0, 22, 0)
+        );
+        AtomicReference<ValloxProtocol.ValloxData> valloxRef = new AtomicReference<>(valloxData(2.0, 38));
+        AtomicReference<WeatherClient.WeatherBundle> weatherRef = new AtomicReference<>();
+        AtomicBoolean failWeather = new AtomicBoolean(false);
+        WeatherClient weatherClient = (today, z) -> {
+            if (failWeather.get()) {
+                throw new IOException("simulated offline");
+            }
+            return weatherRef.get();
+        };
+
+        HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, weatherClient,
+                states, valloxRef::get, () -> timers, () -> {}, Clock.systemUTC(), TALLINN);
+        service.loadFromStore();
+        service.setEnabled(true);
+
+        // --- Scenario A: Same-day Vacation (10:00 -> 20:00) discards unfinished day & clears stale prediction ---
+        LocalDate d1 = LocalDate.of(2026, 12, 23);
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), 0.0, 80.0, 1.0),
+                new WeatherClient.DayWeatherSummary(d1, 0.5, 78.0, 1.4)));
+        service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant(), false);
+        assertNotNull(service.status().predictedEndTime());
+
+        // Vacation starts at 10:00 -> disables Heating Finetune
+        service.setEnabled(false);
+        assertNull(service.status().predictedEndTime());
+
+        // Vacation ends at 20:00 -> re-enables Heating Finetune: must show Waiting for 05:30 cycle (no stale pred)
+        service.setEnabled(true);
+        assertTrue(service.status().waitingForCycle());
+        assertNull(service.status().predictedEndTime());
+
+        // 23:00 on the same partial day must NOT capture a snapshot
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 18.2);
+        service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(23, 0), TALLINN).toInstant(), false);
+
+        // Next morning (Dec 24 05:30): fresh prediction works immediately, Dec 23 partial day was NOT trained
+        LocalDate d2 = d1.plusDays(1);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.4);
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1, 0.5, 78.0, 1.4),
+                new WeatherClient.DayWeatherSummary(d2, 1.0, 80.0, 1.2)));
+        service.onMinuteSample(ZonedDateTime.of(d2, LocalTime.of(5, 30), TALLINN).toInstant(), false);
+        assertEquals(0, service.status().trainedDays(), "Same-day vacation day must not be trained");
+        assertEquals("2026-12-24", service.status().predictionDate());
+        assertNotNull(service.status().predictedEndTime());
+
+        // --- Scenario B: Multi-day Vacation starting AFTER 23:00 preserves Dec 24 without mixing Dec 28 weather ---
+        for (int m = 1; m <= 70; m++) {
+            service.onMinuteSample(
+                    ZonedDateTime.of(d2, LocalTime.of(5, 30), TALLINN).plusMinutes(m).toInstant(), false);
+        }
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.9);
+        service.onMinuteSample(ZonedDateTime.of(d2, LocalTime.of(23, 0), TALLINN).toInstant(), false);
+
+        // Vacation starts at 23:30 on Dec 24, ends Dec 28 at 08:00 AM (inside 05:45-11:00!)
+        service.setEnabled(false);
+        LocalDate dReturn = LocalDate.of(2026, 12, 28);
+        service.setEnabled(true);
+        assertTrue(service.status().waitingForCycle());
+
+        // --- Scenario C: Re-enabling at 08:00 AM must NOT fire a late "05:30" cycle ---
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(dReturn.minusDays(1), -10.0, 90.0, 0.1),
+                new WeatherClient.DayWeatherSummary(dReturn, -9.0, 88.0, 0.2)));
+        service.onMinuteSample(ZonedDateTime.of(dReturn, LocalTime.of(8, 1), TALLINN).toInstant(), false);
+        assertTrue(service.status().waitingForCycle(),
+                "Enabling at 08:00 must wait for next 05:30 instead of firing a late cycle");
+        assertNull(service.status().predictedEndTime());
+
+        // First real morning back (Dec 29 05:30): weather.yesterday is Dec 28 (-9.0°C), NOT Dec 24 (1.0°C)!
+        LocalDate dFirstMorning = dReturn.plusDays(1);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.2);
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(dReturn, -9.0, 88.0, 0.2),
+                new WeatherClient.DayWeatherSummary(dFirstMorning, -4.0, 82.0, 0.6)));
+        service.onMinuteSample(ZonedDateTime.of(dFirstMorning, LocalTime.of(5, 30), TALLINN).toInstant(), false);
+
+        HeatingFinetuneService.FinetuneStatus firstMorningStatus = service.status();
+        assertFalse(firstMorningStatus.waitingForCycle());
+        assertEquals("2026-12-29", firstMorningStatus.predictionDate());
+        assertNotNull(firstMorningStatus.predictedEndTime());
+        assertEquals(1, firstMorningStatus.trainedDays(), "Complete pre-vacation Dec 24 day should be trained");
+        assertEquals(0, firstMorningStatus.valloxOffsetSamples(),
+                "Must NOT update Vallox offset by comparing Dec 24 Vallox temp against Dec 28 Open-Meteo temp");
+        assertEquals(0.0, firstMorningStatus.valloxOffsetC(), 0.001);
+
+        // Verify Dec 24 record used Dec 24's own saved weather (1.0°C, 1.2 kWh), NOT Dec 28's (-9.0°C, 0.2 kWh)
+        HeatingFinetuneStore.DailyRecord savedDec24 = finetuneStore.historySnapshot().get(0);
+        assertEquals("2026-12-24", savedDec24.date());
+        assertEquals(1.0, savedDec24.openMeteoOutTempC(), 0.01);
+        assertEquals(1.2, savedDec24.solarSouthKwh(), 0.01);
+
+        // --- Scenario D: Genuine 05:30 weather failure STILL retries at 06:00 using captured 05:30 temp ---
+        LocalDate dRetry = dFirstMorning.plusDays(1);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.1);
+        failWeather.set(true);
+        service.onMinuteSample(ZonedDateTime.of(dRetry, LocalTime.of(5, 30), TALLINN).toInstant(), false);
+        assertNotNull(service.status().lastError());
+
+        // Room warms up to 21.2 by 06:00, weather recovers -> retry must succeed and keep 05:30's 20.1°C!
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 21.2);
+        failWeather.set(false);
+        weatherRef.set(new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(dFirstMorning, -4.0, 82.0, 0.6),
+                new WeatherClient.DayWeatherSummary(dRetry, -2.0, 80.0, 0.9)));
+        service.onMinuteSample(ZonedDateTime.of(dRetry, LocalTime.of(6, 0), TALLINN).toInstant(), false);
+        assertNull(service.status().lastError());
+        assertEquals("2026-12-30", service.status().predictionDate());
+        assertEquals(20.1, service.status().startTempElutubaC(), 0.01);
     }
 
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {

@@ -327,6 +327,32 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
+    /**
+     * Clears any stale prediction readout (so re-enabling shows "Waiting for 05:30 cycle") and
+     * discards an unfinished intraday {@code activeDay} so mid-day disables (e.g. Vacation Mode)
+     * cannot later record a partial AWAY day at 23:00. A completed 23:00 snapshot is preserved so
+     * a full normal day finished right before disabling is not lost.
+     */
+    void onDisabled() {
+        synchronized (lock) {
+            boolean changed = false;
+            if (this.prediction != null) {
+                this.prediction = null;
+                changed = true;
+            }
+            if (this.activeDay != null && this.activeDay.tEndElutuba2300() == null) {
+                this.activeDay = null;
+                changed = true;
+                if (this.excludeCurrentDay) {
+                    this.excludeCurrentDay = false;
+                }
+            }
+            if (changed) {
+                markDirtyLocked();
+            }
+        }
+    }
+
     private void markDirtyLocked() {
         revision++;
         if (enabled) {
