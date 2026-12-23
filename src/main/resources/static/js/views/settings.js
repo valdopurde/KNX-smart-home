@@ -977,7 +977,7 @@ function renderVacationModeCard(live = {}, { syncInputs = true } = {}) {
     } else if (liveEnabled && live.startAt && live.endAt) {
       statusSub.textContent = `Scheduled · ${formatVacationDisplayTime(live.startAt)} → ${formatVacationDisplayTime(live.endAt)}`;
     } else {
-      statusSub.textContent = "Sets Home rooms to Away and enables Auto CO₂ during the scheduled period";
+      statusSub.textContent = "Sets all rooms to Away and enables Auto CO₂; sets Vannituba & Elutuba to Home on end";
     }
   }
   if (hintEl) {
@@ -1033,7 +1033,7 @@ function bindVacationModeCard() {
       const res = await apiPost("/api/apartment/vacation-mode", { enabled: false });
       syncVacationFromLive(res, true);
       onVacationModeChangedRef?.(res);
-      toast(wasActive ? "Vacation Mode disabled · Rooms restored" : "Vacation Mode disabled");
+      toast(wasActive ? "Vacation Mode disabled · Vannituba & Elutuba set to Home" : "Vacation Mode disabled");
     } catch (e) {
       vacationState.draftEnabled = true;
       toggle.checked = true;

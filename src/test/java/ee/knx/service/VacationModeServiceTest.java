@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -179,13 +180,13 @@ class VacationModeServiceTest {
     }
 
     @Test
-    void switchesOnlyHomeRoomsAwayEnablesCo2AndRestoresOriginalStatesAtEnd(@TempDir Path dir) throws Exception {
+    void switchesAllRoomsAwayEnablesCo2AndSetsVannitubaAndElutubaHomeAtEnd(@TempDir Path dir) throws Exception {
         Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
         Fixture fx = new Fixture(dir, base, 0L);
 
         fx.setRoomState(RoomId.VANNITUBA, true);
-        fx.setRoomState(RoomId.ELUTUBA, false); // Already Away — must stay untouched!
-        fx.setRoomState(RoomId.MAGAMISTUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, false); // Away before vacation — will still be set Home at end
+        fx.setRoomState(RoomId.MAGAMISTUBA, true); // Home before vacation — stays Away at end
         assertFalse(fx.co2Auto.isEnabled());
 
         fx.service.update(true, "2026-12-20T10:30", "2026-12-22T18:00");
@@ -195,7 +196,7 @@ class VacationModeServiceTest {
         assertFalse(fx.service.checkAndRun());
         assertTrue(fx.writes.isEmpty());
 
-        // At start: only Vannituba & Magamistuba switched Away, Auto CO2 turned ON
+        // At start: all non-Away rooms switched Away, Auto CO2 turned ON
         fx.clock.advance(Duration.ofMinutes(1));
         assertTrue(fx.service.checkAndRun());
         assertEquals(2, fx.writes.size());
@@ -208,6 +209,8 @@ class VacationModeServiceTest {
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertTrue(fx.co2Auto.isEnabled(), "Auto CO2 must be enabled at vacation start");
         assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
+        assertFalse(Files.readString(fx.settingsFile).contains("savedHomeRooms"),
+                "Pre-vacation room states must not be persisted");
 
         // One-time trigger: manually turning Vannituba Home mid-vacation is NOT overwritten
         fx.setRoomState(RoomId.VANNITUBA, true);
@@ -216,20 +219,20 @@ class VacationModeServiceTest {
         assertEquals(2, fx.writes.size());
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
 
-        // Put Vannituba back to Away to test full restore at end
+        // Put Vannituba back to Away to test full end switch
         fx.setRoomState(RoomId.VANNITUBA, false);
 
-        // At end: only Vannituba & Magamistuba restored Home; Elutuba stays Away; Auto CO2 restored OFF
+        // At end: Vannituba & Elutuba are set Home; Magamistuba stays Away; Auto CO2 restored OFF
         fx.clock.set(Instant.parse("2026-12-22T16:00:00Z")); // 18:00 Tallinn
         assertTrue(fx.service.checkAndRun());
         assertEquals(4, fx.writes.size());
         assertEquals(RoomId.VANNITUBA, fx.writes.get(2).room());
         assertTrue(fx.writes.get(2).home());
-        assertEquals(RoomId.MAGAMISTUBA, fx.writes.get(3).room());
+        assertEquals(RoomId.ELUTUBA, fx.writes.get(3).room());
         assertTrue(fx.writes.get(3).home());
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
-        assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA), "Originally Away room must remain Away");
-        assertEquals(Boolean.TRUE, fx.roomState(RoomId.MAGAMISTUBA));
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertFalse(fx.co2Auto.isEnabled(), "Auto CO2 must be restored to OFF because it was OFF before vacation");
 
         VacationModeService.VacationStatus ended = fx.service.status();
@@ -239,15 +242,35 @@ class VacationModeServiceTest {
     }
 
     @Test
-    void preservesAutoCo2OnIfAlreadyEnabledBeforeVacationAndRestoresOnManualDisable(@TempDir Path dir)
+    void switchesUnknownRoomsToAwayAtStart(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        // All rooms start with unknown (null) state
+        assertNull(fx.roomState(RoomId.VANNITUBA));
+        assertNull(fx.roomState(RoomId.ELUTUBA));
+        assertNull(fx.roomState(RoomId.MAGAMISTUBA));
+
+        fx.service.update(true, "2026-12-20T10:10", "2026-12-20T11:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+        assertTrue(fx.service.checkAndRun());
+
+        assertEquals(3, fx.writes.size());
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
+    }
+
+    @Test
+    void preservesAutoCo2OnIfAlreadyEnabledBeforeVacationAndSetsHomeRoomsOnManualDisable(@TempDir Path dir)
             throws Exception {
         Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
         Fixture fx = new Fixture(dir, base, 0L);
 
         fx.co2Auto.setEnabled(true);
-        fx.setRoomState(RoomId.VANNITUBA, true);
-        fx.setRoomState(RoomId.ELUTUBA, true);
-        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+        fx.setRoomState(RoomId.VANNITUBA, false);
+        fx.setRoomState(RoomId.ELUTUBA, false);
+        fx.setRoomState(RoomId.MAGAMISTUBA, true);
 
         fx.service.update(true, "2026-12-20T10:15", "2026-12-21T10:15");
         fx.clock.advance(Duration.ofMinutes(15));
@@ -255,9 +278,10 @@ class VacationModeServiceTest {
         assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
         assertEquals(Boolean.FALSE, fx.roomState(RoomId.ELUTUBA));
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.MAGAMISTUBA));
         assertTrue(fx.co2Auto.isEnabled());
 
-        // Manually disable while active -> restores originally-Home rooms, keeps Auto CO2 ON
+        // Manually disable while active -> sets Vannituba & Elutuba Home, keeps Magamistuba Away, keeps Auto CO2 ON
         VacationModeService.VacationStatus off = fx.service.update(false, null, null);
         assertFalse(off.enabled());
         assertEquals(VacationModeService.Phase.OFF, off.phase());
@@ -268,7 +292,7 @@ class VacationModeServiceTest {
     }
 
     @Test
-    void retriesPartialStartFailureWithoutLosingOriginalSnapshotAndSurvivesRestart(@TempDir Path dir) throws Exception {
+    void retriesPartialStartFailureAndSurvivesRestart(@TempDir Path dir) throws Exception {
         Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
         Fixture fx = new Fixture(dir, base, 0L);
 
@@ -300,7 +324,7 @@ class VacationModeServiceTest {
         assertEquals(RoomId.ELUTUBA, fx.writes.get(1).room());
         assertFalse(fx.writes.get(1).home());
 
-        // Simulate Pi restart while active -> loads persisted snapshot from knx-settings.json
+        // Simulate Pi restart while active -> loads persisted state from knx-settings.json
         Fixture restarted = new Fixture(dir, fx.clock.instant().plus(Duration.ofHours(2)), 0L);
         restarted.setRoomState(RoomId.VANNITUBA, false);
         restarted.setRoomState(RoomId.ELUTUBA, false);
@@ -312,7 +336,7 @@ class VacationModeServiceTest {
         assertFalse(restarted.service.checkAndRun(), "Must not re-trigger start after restart");
         assertTrue(restarted.writes.isEmpty());
 
-        // Advance past end date -> restores BOTH originally-Home rooms (even though Vannituba was Away on retry!)
+        // Advance past end date -> sets Vannituba and Elutuba Home, leaves Magamistuba Away
         restarted.clock.set(Instant.parse("2026-12-21T08:15:00Z")); // 10:15 Tallinn
         assertTrue(restarted.service.checkAndRun());
         assertEquals(Boolean.TRUE, restarted.roomState(RoomId.VANNITUBA));

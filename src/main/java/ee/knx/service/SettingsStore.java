@@ -1,7 +1,6 @@
 package ee.knx.service;
 
 import ee.knx.json.Json;
-import ee.knx.json.JsonList;
 import ee.knx.json.JsonMap;
 import ee.knx.util.AtomicJsonFile;
 import org.jspecify.annotations.Nullable;
@@ -10,8 +9,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -28,22 +25,16 @@ public final class SettingsStore {
             @Nullable String startAt,
             @Nullable String endAt,
             boolean startTriggered,
-            List<String> savedHomeRooms,
             @Nullable Boolean savedCo2AutoEnabled
     ) {
         public static final VacationModeData OFF =
-                new VacationModeData(false, null, null, false, List.of(), null);
-
-        public VacationModeData {
-            savedHomeRooms = savedHomeRooms != null ? List.copyOf(savedHomeRooms) : List.of();
-        }
+                new VacationModeData(false, null, null, false, null);
 
         boolean isEmptyDefault() {
             return !enabled
                     && startAt == null
                     && endAt == null
                     && !startTriggered
-                    && savedHomeRooms.isEmpty()
                     && savedCo2AutoEnabled == null;
         }
     }
@@ -260,9 +251,8 @@ public final class SettingsStore {
         String startAt = normalizeOptionalString(raw.getString("startAt"));
         String endAt = normalizeOptionalString(raw.getString("endAt"));
         boolean startTriggered = Boolean.TRUE.equals(raw.getBoolean("startTriggered"));
-        List<String> savedHomeRooms = parseStringList(raw.getList("savedHomeRooms"));
         Boolean savedCo2 = raw.getBoolean("savedCo2AutoEnabled");
-        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedHomeRooms, savedCo2);
+        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedCo2);
     }
 
     private static @Nullable String normalizeOptionalString(@Nullable String s) {
@@ -271,20 +261,6 @@ public final class SettingsStore {
         }
         String trimmed = s.trim();
         return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static List<String> parseStringList(@Nullable JsonList raw) {
-        if (raw == null || raw.isEmpty()) {
-            return List.of();
-        }
-        List<String> out = new ArrayList<>(raw.size());
-        for (Object item : raw) {
-            String val = normalizeOptionalString(Json.asString(item));
-            if (val != null) {
-                out.add(val);
-            }
-        }
-        return List.copyOf(out);
     }
 
     private void writeLocked() {
@@ -305,9 +281,6 @@ public final class SettingsStore {
             }
             if (vacationMode.startTriggered()) {
                 vm.put("startTriggered", true);
-            }
-            if (!vacationMode.savedHomeRooms().isEmpty()) {
-                vm.put("savedHomeRooms", vacationMode.savedHomeRooms());
             }
             if (vacationMode.savedCo2AutoEnabled() != null) {
                 vm.put("savedCo2AutoEnabled", vacationMode.savedCo2AutoEnabled());
