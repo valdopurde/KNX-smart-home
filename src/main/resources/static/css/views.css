@@ -181,16 +181,29 @@
   cursor: not-allowed;
 }
 
+.finetune-predicted-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .finetune-control-status {
   font-size: 0.72rem;
   font-weight: 600;
   color: var(--finetune);
+  text-align: right;
+  white-space: nowrap;
 }
 
 .finetune-prediction-box {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.finetune-prediction-box .settings-control-head {
+  margin-bottom: 0;
 }
 
 .finetune-predicted-val {
