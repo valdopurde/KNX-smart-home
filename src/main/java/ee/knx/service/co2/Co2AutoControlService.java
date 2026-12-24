@@ -34,8 +34,8 @@ public final class Co2AutoControlService {
 
     public static final double AWAY_ENTRY_CO2_PPM = 450.0;
     public static final double AWAY_EXIT_CO2_PPM = 480.0;
-    public static final double ENTRY_CO2_PPM = 810.0;
-    public static final double EXIT_CO2_PPM = 765.0;
+    public static final double ENTRY_CO2_PPM = 822.0;
+    public static final double EXIT_CO2_PPM = 770.0;
     public static final int INITIAL_BOOST_MINUTES = 27;
     public static final int EXTEND_THRESHOLD_MINUTES = 5;
     public static final int EXTEND_ADD_MINUTES = 25;
