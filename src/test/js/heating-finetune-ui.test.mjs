@@ -28,6 +28,7 @@ function createFakeEl(tagName = "div") {
     disabled: false,
     value: "",
     textContent: "",
+    innerHTML: "",
     children: [],
     classList,
     setAttribute(k, v) { attrs.set(k, String(v)); },
@@ -100,7 +101,7 @@ let currentState = {
   connections: { vallox: {} }
 };
 
-const { initSettings, renderSettings } =
+const { initSettings, renderSettings, classifyFinetuneMae } =
   await import("../../main/resources/static/js/views/settings.js");
 
 initSettings(() => currentState, null, null, null, null, (res) => {
@@ -185,7 +186,10 @@ describe("Heating Finetune Settings UI", () => {
 
     assert.equal(byId.get("finetune-predicted-time").textContent, "10:20");
     assert.equal(byId.get("finetune-meta").textContent, "05:30: 20.3°C · Out: +1.1°C · Sun: 1.8 kWh/m²");
-    assert.equal(byId.get("finetune-stats").textContent, "14 days · MAE ±0.18°C · 1 excl");
+    assert.equal(
+      byId.get("finetune-stats").innerHTML,
+      '14 days · <span class="finetune-mae is-mae-good">MAE ±0.18°C</span> · 1 excl'
+    );
 
     // Stepper bumps target temp 20.80 -> 20.81 and slider dials exact 20.86 °C
     assert.equal(byId.get("btn-finetune-save").disabled, true);
@@ -329,5 +333,48 @@ describe("Heating Finetune Settings UI", () => {
     assert.equal(observeBtn.classList.contains("is-confirming"), false);
     assert.equal(observeBtn.classList.contains("active-observe"), true);
     assert.equal(statusEl.classList.contains("hidden"), true);
+  });
+
+  it("classifies and colors MAE across great, okay, and bad thresholds", () => {
+    assert.equal(classifyFinetuneMae(0.07), "is-mae-good");
+    assert.equal(classifyFinetuneMae(0.20), "is-mae-good");
+    assert.equal(classifyFinetuneMae(0.204), "is-mae-good");
+    assert.equal(classifyFinetuneMae(0.206), "is-mae-warn");
+    assert.equal(classifyFinetuneMae(0.21), "is-mae-warn");
+    assert.equal(classifyFinetuneMae(0.40), "is-mae-warn");
+    assert.equal(classifyFinetuneMae(0.41), "is-mae-bad");
+    assert.equal(classifyFinetuneMae(0.65), "is-mae-bad");
+    assert.equal(classifyFinetuneMae(null), "");
+    assert.equal(classifyFinetuneMae(Number.NaN), "");
+    assert.equal(classifyFinetuneMae(-0.1), "");
+
+    const base = {
+      enabled: true,
+      targetTempC: 20.8,
+      waitingForCycle: false,
+      trainedDays: 10,
+      excludedDays: 0
+    };
+
+    renderSettings({}, {}, {}, {}, { ...base, maeC: 0.07 });
+    assert.equal(
+      byId.get("finetune-stats").innerHTML,
+      '10 days · <span class="finetune-mae is-mae-good">MAE ±0.07°C</span>'
+    );
+
+    renderSettings({}, {}, {}, {}, { ...base, maeC: 0.32 });
+    assert.equal(
+      byId.get("finetune-stats").innerHTML,
+      '10 days · <span class="finetune-mae is-mae-warn">MAE ±0.32°C</span>'
+    );
+
+    renderSettings({}, {}, {}, {}, { ...base, maeC: 0.55 });
+    assert.equal(
+      byId.get("finetune-stats").innerHTML,
+      '10 days · <span class="finetune-mae is-mae-bad">MAE ±0.55°C</span>'
+    );
+
+    renderSettings({}, {}, {}, {}, { ...base, maeC: null });
+    assert.equal(byId.get("finetune-stats").innerHTML, "10 days");
   });
 });

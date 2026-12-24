@@ -489,6 +489,14 @@ function formatSignedTemp(val, decimals = 1) {
   return `${sign}${val.toFixed(decimals)}°C`;
 }
 
+export function classifyFinetuneMae(maeC) {
+  if (typeof maeC !== "number" || !Number.isFinite(maeC) || maeC < 0) return "";
+  const rounded = Number(maeC.toFixed(2));
+  if (rounded <= 0.20) return "is-mae-good";
+  if (rounded <= 0.40) return "is-mae-warn";
+  return "is-mae-bad";
+}
+
 function renderHeatingFinetuneCard(live = {}) {
   const toggle = $("toggle-heating-finetune");
   const observeBtn = $("btn-finetune-observe");
@@ -628,14 +636,16 @@ function renderHeatingFinetuneCard(live = {}) {
   if (statsEl) {
     const trained = typeof live.trainedDays === "number" ? live.trainedDays : 0;
     const excl = typeof live.excludedDays === "number" ? live.excludedDays : 0;
-    const statParts = [`${trained} ${trained === 1 ? "day" : "days"}`];
-    if (typeof live.maeC === "number") {
-      statParts.push(`MAE ±${live.maeC.toFixed(2)}°C`);
+    const statParts = [escapeHtml(`${trained} ${trained === 1 ? "day" : "days"}`)];
+    if (typeof live.maeC === "number" && Number.isFinite(live.maeC) && live.maeC >= 0) {
+      const maeCls = classifyFinetuneMae(live.maeC);
+      const clsAttr = maeCls ? `finetune-mae ${maeCls}` : "finetune-mae";
+      statParts.push(`<span class="${clsAttr}">${escapeHtml(`MAE ±${live.maeC.toFixed(2)}°C`)}</span>`);
     }
     if (excl > 0) {
-      statParts.push(`${excl} excl`);
+      statParts.push(escapeHtml(`${excl} excl`));
     }
-    statsEl.textContent = statParts.join(" · ");
+    statsEl.innerHTML = statParts.join(" · ");
   }
 }
 

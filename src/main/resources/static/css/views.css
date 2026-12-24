@@ -278,6 +278,23 @@
   min-width: 0;
 }
 
+.finetune-mae {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.finetune-mae.is-mae-good {
+  color: var(--home);
+}
+
+.finetune-mae.is-mae-warn {
+  color: var(--heat);
+}
+
+.finetune-mae.is-mae-bad {
+  color: var(--danger);
+}
+
 .settings-finetune-card .settings-actions-btns {
   flex-shrink: 0;
   gap: 5px;
