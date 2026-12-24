@@ -456,7 +456,7 @@ function renderFireplaceAutoCard(fireplaceAuto = {}) {
 export function clampFinetuneTarget(raw) {
   const num = Number(raw);
   if (Number.isNaN(num)) return FINETUNE_TARGET_DEFAULT;
-  const rounded = Math.round(num * 10) / 10;
+  const rounded = Math.round(num * 100) / 100;
   return Math.min(FINETUNE_TARGET_MAX, Math.max(FINETUNE_TARGET_MIN, rounded));
 }
 
@@ -480,7 +480,7 @@ function finetuneTargetDirty(live = {}) {
   const liveTarget = typeof live.targetTempC === "number"
     ? clampFinetuneTarget(live.targetTempC)
     : FINETUNE_TARGET_DEFAULT;
-  return finetuneState.touchedTarget && Math.abs(finetuneState.draftTarget - liveTarget) > 0.01;
+  return finetuneState.touchedTarget && Math.abs(finetuneState.draftTarget - liveTarget) > 0.001;
 }
 
 function formatSignedTemp(val, decimals = 1) {
@@ -598,7 +598,7 @@ function renderHeatingFinetuneCard(live = {}) {
 
   const shownTarget = finetuneState.draftTarget;
   if (targetValEl) {
-    targetValEl.textContent = `${shownTarget.toFixed(1)} °C`;
+    targetValEl.textContent = `${shownTarget.toFixed(2)} °C`;
   }
   if (slider) {
     slider.value = String(shownTarget);
@@ -743,10 +743,10 @@ function bindHeatingFinetuneCard() {
     slider.addEventListener("input", () => updateDraftTarget(Number(slider.value)));
   }
   if (decBtn) {
-    decBtn.addEventListener("click", () => updateDraftTarget(finetuneState.draftTarget - 0.1));
+    decBtn.addEventListener("click", () => updateDraftTarget(finetuneState.draftTarget - 0.01));
   }
   if (incBtn) {
-    incBtn.addEventListener("click", () => updateDraftTarget(finetuneState.draftTarget + 0.1));
+    incBtn.addEventListener("click", () => updateDraftTarget(finetuneState.draftTarget + 0.01));
   }
 
   if (saveBtn) {
@@ -762,7 +762,7 @@ function bindHeatingFinetuneCard() {
         finetuneState.graceUntil = Date.now() + 2000;
         syncFinetuneTargetFromLive(res, true);
         onHeatingFinetuneChangedRef?.(res);
-        toast(`Saved Elutuba 23:00 target (${targetTempC.toFixed(1)} °C)`);
+        toast(`Saved Elutuba 23:00 target (${targetTempC.toFixed(2)} °C)`);
       } catch (e) {
         toast(e.message, "err");
       } finally {

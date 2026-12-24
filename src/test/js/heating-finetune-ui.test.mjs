@@ -187,15 +187,19 @@ describe("Heating Finetune Settings UI", () => {
     assert.equal(byId.get("finetune-meta").textContent, "05:30: 20.3°C · Out: +1.1°C · Sun: 1.8 kWh/m²");
     assert.equal(byId.get("finetune-stats").textContent, "14 days · MAE ±0.18°C · 1 excl");
 
-    // Stepper bumps target temp 20.8 -> 20.9 and enables Save
+    // Stepper bumps target temp 20.80 -> 20.81 and slider dials exact 20.86 °C
     assert.equal(byId.get("btn-finetune-save").disabled, true);
     await byId.get("btn-finetune-target-inc").dispatch("click");
-    assert.equal(byId.get("finetune-target-val").textContent, "20.9 °C");
+    assert.equal(byId.get("finetune-target-val").textContent, "20.81 °C");
     assert.equal(byId.get("btn-finetune-save").disabled, false);
 
-    nextResponse = { ...currentState.apartment.heatingFinetune, targetTempC: 20.9 };
+    byId.get("slider-finetune-target").value = "20.86";
+    await byId.get("slider-finetune-target").dispatch("input");
+    assert.equal(byId.get("finetune-target-val").textContent, "20.86 °C");
+
+    nextResponse = { ...currentState.apartment.heatingFinetune, targetTempC: 20.86 };
     await byId.get("btn-finetune-save").dispatch("click");
-    assert.deepEqual(fetchCalls[0].body, { targetTempC: 20.9 });
+    assert.deepEqual(fetchCalls[0].body, { targetTempC: 20.86 });
 
     // Exclude today requires confirmation on first click
     const excludeBtn = byId.get("btn-finetune-exclude");

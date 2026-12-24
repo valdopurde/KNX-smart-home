@@ -213,7 +213,7 @@ public final class HeatingFinetuneService {
         return new FinetuneStatus(
                 isEnabled,
                 isControl,
-                round1(this.targetTempC),
+                round2(this.targetTempC),
                 waiting,
                 store.isExcludeCurrentDay(),
                 pred != null ? pred.date() : null,
@@ -964,7 +964,7 @@ public final class HeatingFinetuneService {
         if (!Double.isFinite(raw)) {
             throw new IllegalArgumentException("targetTempC must be a finite number");
         }
-        double rounded = round1(raw);
+        double rounded = round2(raw);
         if (rounded < MIN_TARGET_TEMP_C || rounded > MAX_TARGET_TEMP_C) {
             throw new IllegalArgumentException(
                     "targetTempC must be between " + MIN_TARGET_TEMP_C + " and " + MAX_TARGET_TEMP_C + " °C");
@@ -976,7 +976,7 @@ public final class HeatingFinetuneService {
         if (!Double.isFinite(raw)) {
             return DEFAULT_TARGET_TEMP_C;
         }
-        return Math.max(MIN_TARGET_TEMP_C, Math.min(MAX_TARGET_TEMP_C, round1(raw)));
+        return Math.max(MIN_TARGET_TEMP_C, Math.min(MAX_TARGET_TEMP_C, round2(raw)));
     }
 
     private static double round1(double v) {

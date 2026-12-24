@@ -844,13 +844,13 @@ class WebServerIntegrationTest {
             assertEquals(Boolean.TRUE, enabledObj.get("enabled"));
             assertEquals(Boolean.TRUE, enabledObj.get("waitingForCycle"));
 
-            // Update targetTempC + excludeCurrentDay + controlMode
+            // Update targetTempC (2-decimal precision e.g. 20.86) + excludeCurrentDay + controlMode
             TestResponse updated = postJson(server, "/api/apartment/heating-finetune",
-                    "{\"controlMode\":true,\"targetTempC\":21.2,\"excludeCurrentDay\":true}");
+                    "{\"controlMode\":true,\"targetTempC\":20.86,\"excludeCurrentDay\":true}");
             assertEquals(200, updated.statusCode());
             Map<String, Object> updatedObj = Json.parseObject(updated.body());
             assertEquals(Boolean.TRUE, updatedObj.get("controlMode"));
-            assertEquals(21.2, Json.asDouble(updatedObj.get("targetTempC")), 0.01);
+            assertEquals(20.86, Json.asDouble(updatedObj.get("targetTempC")), 0.0001);
             assertEquals(Boolean.TRUE, updatedObj.get("excludeCurrentDay"));
 
             // Switch back to Observe mode
