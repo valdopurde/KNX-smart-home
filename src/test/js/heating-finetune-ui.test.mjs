@@ -272,9 +272,32 @@ describe("Heating Finetune Settings UI", () => {
       controlCutoffTime: "09:15",
       controlCutoffTriggered: false
     };
+    // First click on Control prompts Confirm? without posting
+    await controlBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(controlBtn.textContent, "Confirm?");
+    assert.equal(controlBtn.classList.contains("is-confirming"), true);
+
+    // SSE re-render preserves Confirm? prompt
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+    assert.equal(controlBtn.textContent, "Confirm?");
+    assert.equal(controlBtn.classList.contains("is-confirming"), true);
+
+    // Blur cancels confirmation without posting
+    await controlBtn.dispatch("blur");
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(controlBtn.textContent, "Control");
+    assert.equal(controlBtn.classList.contains("is-confirming"), false);
+
+    // Two clicks on Control confirms and posts { controlMode: true }
+    await controlBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(controlBtn.textContent, "Confirm?");
     await controlBtn.dispatch("click");
     assert.equal(fetchCalls.length, 1);
     assert.deepEqual(fetchCalls[0].body, { controlMode: true });
+    assert.equal(controlBtn.textContent, "Control");
+    assert.equal(controlBtn.classList.contains("is-confirming"), false);
     assert.equal(controlBtn.classList.contains("active-control"), true);
     assert.equal(observeBtn.classList.contains("active-observe"), false);
     assert.equal(statusEl.textContent, "Scheduled: Elutuba → Away at 09:15");
@@ -289,11 +312,17 @@ describe("Heating Finetune Settings UI", () => {
     renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
     assert.equal(statusEl.textContent, "Elutuba set Away at 09:15");
 
-    // Clicking Observe posts { controlMode: false }
+    // Switching back to Observe also requires two clicks (Confirm? guard)
     nextResponse = { ...currentState.apartment.heatingFinetune, controlMode: false, controlCutoffTime: null };
+    await observeBtn.dispatch("click");
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(observeBtn.textContent, "Confirm?");
+    assert.equal(observeBtn.classList.contains("is-confirming"), true);
     await observeBtn.dispatch("click");
     assert.equal(fetchCalls.length, 2);
     assert.deepEqual(fetchCalls[1].body, { controlMode: false });
+    assert.equal(observeBtn.textContent, "Observe");
+    assert.equal(observeBtn.classList.contains("is-confirming"), false);
     assert.equal(observeBtn.classList.contains("active-observe"), true);
     assert.equal(statusEl.classList.contains("hidden"), true);
   });

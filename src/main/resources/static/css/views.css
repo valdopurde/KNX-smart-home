@@ -181,6 +181,18 @@
   cursor: not-allowed;
 }
 
+.finetune-mode-segmented .seg-btn.is-confirming {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.finetune-mode-segmented .seg-btn.is-confirming:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .finetune-predicted-row {
   display: flex;
   align-items: baseline;
@@ -372,6 +384,10 @@
 }
 
 /* Timers table */
+.timers-alert-banner {
+  margin-bottom: 14px;
+}
+
 .ga-actions {
   display: flex;
   align-items: center;

@@ -88,6 +88,7 @@ const FINETUNE_TARGET_MIN = 18.0;
 const FINETUNE_TARGET_MAX = 22.0;
 const FINETUNE_TARGET_DEFAULT = 20.8;
 const FINETUNE_EXCLUDE_CONFIRM_MS = 4000;
+const FINETUNE_MODE_CONFIRM_MS = 4000;
 
 const finetuneState = {
   draftTarget: FINETUNE_TARGET_DEFAULT,
@@ -98,6 +99,8 @@ const finetuneState = {
   savingExclude: false,
   confirmingExclude: false,
   confirmExcludeTimer: null,
+  confirmingMode: null,
+  confirmModeTimer: null,
   bound: false,
   graceUntil: 0
 };
@@ -112,6 +115,18 @@ function clearExcludeConfirmTimer() {
 function resetExcludeConfirm() {
   clearExcludeConfirmTimer();
   finetuneState.confirmingExclude = false;
+}
+
+function clearModeConfirmTimer() {
+  if (finetuneState.confirmModeTimer != null) {
+    clearTimeout(finetuneState.confirmModeTimer);
+    finetuneState.confirmModeTimer = null;
+  }
+}
+
+function resetModeConfirm() {
+  clearModeConfirmTimer();
+  finetuneState.confirmingMode = null;
 }
 
 const vacationState = {
@@ -502,14 +517,24 @@ function renderHeatingFinetuneCard(live = {}) {
     toggle.disabled = busy;
   }
 
+  if (!enabled || finetuneState.confirmingMode === controlMode) {
+    resetModeConfirm();
+  }
+
   if (observeBtn) {
+    const confirmingObserve = enabled && controlMode && finetuneState.confirmingMode === false;
     observeBtn.classList?.toggle("active-observe", !controlMode);
+    observeBtn.classList?.toggle("is-confirming", confirmingObserve);
     observeBtn.disabled = !enabled || busy;
+    observeBtn.textContent = confirmingObserve ? "Confirm?" : "Observe";
     observeBtn.setAttribute?.("aria-pressed", String(!controlMode));
   }
   if (controlBtn) {
+    const confirmingControl = enabled && !controlMode && finetuneState.confirmingMode === true;
     controlBtn.classList?.toggle("active-control", controlMode);
+    controlBtn.classList?.toggle("is-confirming", confirmingControl);
     controlBtn.disabled = !enabled || busy;
+    controlBtn.textContent = confirmingControl ? "Confirm?" : "Control";
     controlBtn.setAttribute?.("aria-pressed", String(controlMode));
   }
 
@@ -629,9 +654,31 @@ function bindHeatingFinetuneCard() {
 
   const selectControlMode = async (nextControlMode) => {
     const live = getLiveHeatingFinetune();
-    if (!live.enabled || finetuneState.savingMode || Boolean(live.controlMode) === nextControlMode) {
+    if (!live.enabled || finetuneState.savingMode) {
       return;
     }
+    if (Boolean(live.controlMode) === nextControlMode) {
+      if (finetuneState.confirmingMode !== null) {
+        resetModeConfirm();
+        renderHeatingFinetuneCard(live);
+      }
+      return;
+    }
+    if (finetuneState.confirmingMode !== nextControlMode) {
+      finetuneState.confirmingMode = nextControlMode;
+      clearModeConfirmTimer();
+      finetuneState.confirmModeTimer = setTimeout(() => {
+        finetuneState.confirmModeTimer = null;
+        if (finetuneState.confirmingMode === nextControlMode) {
+          finetuneState.confirmingMode = null;
+          renderHeatingFinetuneCard(getLiveHeatingFinetune());
+        }
+      }, FINETUNE_MODE_CONFIRM_MS);
+      finetuneState.confirmModeTimer?.unref?.();
+      renderHeatingFinetuneCard(live);
+      return;
+    }
+    resetModeConfirm();
     finetuneState.savingMode = true;
     renderHeatingFinetuneCard(live);
     try {
@@ -647,9 +694,21 @@ function bindHeatingFinetuneCard() {
   };
 
   if (observeBtn) {
+    observeBtn.addEventListener("blur", () => {
+      if (finetuneState.confirmingMode === false && !finetuneState.savingMode) {
+        resetModeConfirm();
+        renderHeatingFinetuneCard(getLiveHeatingFinetune());
+      }
+    });
     observeBtn.addEventListener("click", () => selectControlMode(false));
   }
   if (controlBtn) {
+    controlBtn.addEventListener("blur", () => {
+      if (finetuneState.confirmingMode === true && !finetuneState.savingMode) {
+        resetModeConfirm();
+        renderHeatingFinetuneCard(getLiveHeatingFinetune());
+      }
+    });
     controlBtn.addEventListener("click", () => selectControlMode(true));
   }
 

@@ -5,10 +5,111 @@ import { refreshActiveTooltip } from "../core/tooltips.js";
 import { findNextTimerInGroup, groupTimersByRoom, TIMER_KINDS } from "./timer-kinds.js";
 import { initTimerModals, openDeleteTimerModal, openEditTimerModal } from "./timer-modal.js";
 
+const FINETUNE_CYCLE_START_MIN = 5 * 60 + 29;    // 05:29
+const FINETUNE_EVENING_CAPTURE_MIN = 22 * 60 + 59; // 22:59
+
 let lastTimersJson = null;
 
 export function invalidateTimersView() {
   lastTimersJson = null;
+}
+
+function formatListNatural(items) {
+  if (items.length === 0) return "";
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+/**
+ * Evaluates whether editing BAOS room setpoint timers right now can skew today's Heating Finetune
+ * 22:59 learning snapshot. Returns {@code { show: false }} whenever Heating Finetune is disabled,
+ * waiting for its first cycle, already excluded for today, or in the safe overnight window
+ * (22:59–05:28).
+ */
+export function evaluateTimerEditSkewWarning(
+  heatingFinetune = null,
+  rooms = [],
+  baosTimers = [],
+  now = new Date(),
+  timeZone
+) {
+  if (!heatingFinetune || heatingFinetune.enabled !== true) {
+    return { show: false, desktopText: "", mobileText: "" };
+  }
+  if (heatingFinetune.waitingForCycle === true || !heatingFinetune.predictionDate) {
+    return { show: false, desktopText: "", mobileText: "" };
+  }
+  if (heatingFinetune.excludeCurrentDay === true) {
+    return { show: false, desktopText: "", mobileText: "" };
+  }
+
+  const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const tz = resolveTimeZone(timeZone);
+  const parts = getZonedParts(safeNow, tz);
+  const todayStr = `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  if (heatingFinetune.predictionDate !== todayStr) {
+    return { show: false, desktopText: "", mobileText: "" };
+  }
+
+  const curMin = parts.hour * 60 + parts.minute;
+  if (curMin < FINETUNE_CYCLE_START_MIN || curMin >= FINETUNE_EVENING_CAPTURE_MIN) {
+    return { show: false, desktopText: "", mobileText: "" };
+  }
+
+  const roomList = Array.isArray(rooms) ? rooms : [];
+  const timersList = Array.isArray(baosTimers) ? baosTimers : [];
+  const elutubaRoom = roomList.find((r) => r && r.id === "elutuba");
+  const elutubaName = elutubaRoom?.name || "Elutuba";
+
+  const otherActiveRoomNames = [];
+  for (const r of roomList) {
+    if (!r || !r.id || r.id === "elutuba" || r.home === false) continue;
+    const hasEnabledSetpointTimer = timersList.some(
+      (t) => t && t.enabled === true && t.dpt === "9.001" && t.roomId === r.id
+    );
+    if (hasEnabledSetpointTimer) {
+      otherActiveRoomNames.push(r.name || r.id);
+    }
+  }
+
+  const affectedRooms = [elutubaName, ...otherActiveRoomNames];
+  const roomsLabel = formatListNatural(affectedRooms);
+  const controlPostCutoff = heatingFinetune.controlMode === true
+    && heatingFinetune.controlCutoffTriggered === true;
+
+  if (controlPostCutoff) {
+    const execTime = heatingFinetune.controlCutoffExecutedTime
+      || heatingFinetune.controlCutoffTime
+      || heatingFinetune.predictedEndTime
+      || "today's cutoff";
+    const otherClause = otherActiveRoomNames.length > 0
+      ? `already-elapsed ${formatListNatural(otherActiveRoomNames)} timers, `
+      : "";
+    return {
+      show: true,
+      desktopText: `Editing ${otherClause}${elutubaName} ramp steps before ${execTime}, or shortening ${elutubaName}'s cutoff earlier than ${execTime}, will skew today's 22:59 learning snapshot (extending ${elutubaName}'s cutoff later is safe). Safe window: 22:59–05:28, or press Exclude today in Settings.`,
+      mobileText: `Past timers / ${elutubaName} edits before ${execTime} skew learning · Safe 22:59–05:28`
+    };
+  }
+
+  return {
+    show: true,
+    desktopText: `Editing already-elapsed ${roomsLabel} timers for today before 22:59 will retroactively skew today's learning snapshot (future timers not yet fired are safe). Safe window: 22:59–05:28, or press Exclude today in Settings.`,
+    mobileText: `Editing past ${roomsLabel} timers before 22:59 skews learning · Safe 22:59–05:28`
+  };
+}
+
+function renderTimerSkewBanner(heatingFinetune, rooms, baosTimers, now, timeZone) {
+  const banner = $("banner-timers-finetune-skew");
+  if (!banner) return;
+  const info = evaluateTimerEditSkewWarning(heatingFinetune, rooms, baosTimers, now, timeZone);
+  banner.classList?.toggle("hidden", !info.show);
+  if (!info.show) return;
+  const desktopEl = $("banner-timers-finetune-desc");
+  const mobileEl = $("banner-timers-finetune-desc-mobile");
+  if (desktopEl) desktopEl.textContent = info.desktopText;
+  if (mobileEl) mobileEl.textContent = info.mobileText;
 }
 
 function renderDayChips(days) {
@@ -56,16 +157,19 @@ export function renderTimers(
   rooms = [],
   timerTargets = [],
   now = new Date(),
-  timeZone
+  timeZone,
+  heatingFinetune = null
 ) {
+  const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const tz = resolveTimeZone(timeZone);
+  renderTimerSkewBanner(heatingFinetune, rooms, baosTimers, safeNow, tz);
+
   const combined = [
     ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" })),
     ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" })),
     ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" }))
   ];
   const roomColorMap = buildRoomColorMap(rooms, timerTargets);
-  const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-  const tz = resolveTimeZone(timeZone);
   const nowParts = getZonedParts(safeNow, tz);
   const nowSig = `${tz || "local"}|${nowParts.year}-${nowParts.month}-${nowParts.day}-${nowParts.hour}:${nowParts.minute}`;
 
@@ -190,7 +294,8 @@ export function renderTimersFromState(st, now = new Date(), timeZone) {
     st.rooms || [],
     st.timerTargets || [],
     now,
-    timeZone !== undefined ? timeZone : st.server?.timeZone
+    timeZone !== undefined ? timeZone : st.server?.timeZone,
+    st.apartment?.heatingFinetune || null
   );
 }
 
