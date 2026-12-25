@@ -94,7 +94,7 @@ class KnxBusHandlerTest {
                     states, telegramLog, busStateStore, tempLog, valloxService, co2Auto,
                     () -> null, () -> null, () -> null,
                     (name, task) -> queuedSideEffects.add(task),
-                    () -> {}, () -> {});
+                    () -> {}, () -> {}, () -> {});
             KnxWriteRouter writeRouter = new KnxWriteRouter(
                     liveCfg, states, discoveredWriteDp, telegramLog, busStateStore,
                     demoSim, vallox, valloxService, baosPoller, busHandler,
@@ -150,6 +150,68 @@ class KnxBusHandlerTest {
                     "Failed local write must not suppress a subsequent external 5/0/3 frame");
             queuedSideEffects.remove(0).run();
             assertEquals(0, vallox.readTables().boostTimerMinutes());
+        }
+    }
+
+    @Test
+    void broadcastsHeatingFlagChangesImmediatelyWhileKeepingNonHeatingFramesBatched() {
+        Map<String, GaValueState> states = new ConcurrentHashMap<>();
+        for (var spec : GroupAddressRegistry.all()) {
+            states.put(spec.ga(), new GaValueState());
+        }
+        Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
+        TelegramLog telegramLog = new TelegramLog();
+        KnxBusStateStore busStateStore = KnxBusStateStore.disabled();
+        RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
+        DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
+        List<String> events = new ArrayList<>();
+        List<Runnable> queuedSideEffects = new ArrayList<>();
+
+        try (ValloxService valloxService = new ValloxService(vallox, states, discoveredRoomNames, () -> {})) {
+            SettingsStore settingsStore = SettingsStore.disabled();
+            Co2AutoControlService co2Auto = new Co2AutoControlService(
+                    settingsStore, valloxService, () -> {}, Clock.systemUTC());
+            KnxBusHandler busHandler = new KnxBusHandler(
+                    states, telegramLog, busStateStore, tempLog, valloxService, co2Auto,
+                    () -> null, () -> null, () -> null,
+                    (name, task) -> {
+                        events.add("queue:" + name);
+                        queuedSideEffects.add(task);
+                    },
+                    () -> events.add("safetyStop"),
+                    () -> events.add("dirty"),
+                    () -> events.add("immediate"));
+
+            PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x0C);
+            GroupAddress elutubaHeat = GroupAddress.parse(GroupAddressRegistry.GA_ELUTUBA_HEATING);
+            GroupAddress floorTemp = GroupAddress.parse(GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
+
+            // Async mode: heating ON schedules safety stop, marks dirty fallback, and queues immediate broadcast
+            busHandler.handleFrame(new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, elutubaHeat, CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]), true);
+            assertEquals(List.of("safetyStop", "dirty", "queue:heating state broadcast"), events);
+            assertEquals(1, queuedSideEffects.size());
+            queuedSideEffects.remove(0).run();
+            assertEquals("immediate", events.get(events.size() - 1));
+
+            // Duplicate unchanged heating ON frame triggers neither dirty nor immediate broadcast
+            events.clear();
+            busHandler.handleFrame(new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, elutubaHeat, CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]), true);
+            assertTrue(events.isEmpty(), "Unchanged heating frame must not trigger SSE broadcast");
+
+            // Sync mode: heating OFF broadcasts immediately without running heating-ON safety stop
+            busHandler.handleFrame(new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, elutubaHeat, CemiFrame.APCI_GROUP_WRITE, 0, new byte[0]), false);
+            assertEquals(List.of("immediate"), events);
+
+            // Non-heating passive frame stays batched (dirty only)
+            events.clear();
+            busHandler.handleFrame(new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, floorTemp, CemiFrame.APCI_GROUP_WRITE, 0,
+                    ee.knx.knx.DptCodec.encodeDpt9(25.2)), true);
+            assertEquals(List.of("dirty"), events);
+            assertTrue(queuedSideEffects.isEmpty());
         }
     }
 }

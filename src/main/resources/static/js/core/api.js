@@ -48,7 +48,7 @@ export function apiDelete(url) {
   return apiRequest("DELETE", url);
 }
 
-export function isSseActivityStale(lastActivityAtMs, startedAtMs, nowMs = Date.now(), staleAfterMs = 50_000) {
+export function isSseActivityStale(lastActivityAtMs, startedAtMs, nowMs = Date.now(), staleAfterMs = 150_000) {
   const refAtMs = Math.max(Number(lastActivityAtMs) || 0, Number(startedAtMs) || 0);
   if (refAtMs <= 0) {
     return false;

@@ -73,7 +73,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(ApartmentController.class.getName());
 
-    public static final long STATE_BROADCAST_INTERVAL_SECONDS = 20L;
+    public static final long STATE_BROADCAST_INTERVAL_SECONDS = 60L;
 
     public static Builder builder(AppConfig config, SseHub sseHub) {
         return new Builder(config, sseHub);
@@ -258,7 +258,8 @@ public final class ApartmentController implements AutoCloseable {
         this.busHandler = new KnxBusHandler(
                 states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
                 this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
-                sideEffects::submit, this::scheduleSafetyStopCheck, this::markStateDirty);
+                sideEffects::submit, this::scheduleSafetyStopCheck,
+                this::markStateDirty, this::broadcastStateImmediate);
         this.writeRouter = new KnxWriteRouter(
                 config, states, discoveredWriteDp, telegramLog, busStateStore,
                 demoSimulator, valloxClient, valloxService, baosPoller, busHandler,

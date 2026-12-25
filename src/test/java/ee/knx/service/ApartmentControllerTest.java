@@ -8,6 +8,7 @@ import ee.knx.knx.CemiFrame;
 import ee.knx.knx.DptCodec;
 import ee.knx.knx.GroupAddress;
 import ee.knx.knx.PhysicalAddress;
+import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.service.knx.KnxWriteRouter;
 import ee.knx.service.timer.TimerService;
@@ -362,6 +363,9 @@ class ApartmentControllerTest {
                 SseHub.Client client = sse.register(sseOut);
                 PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
 
+                assertEquals(60L, ApartmentController.STATE_BROADCAST_INTERVAL_SECONDS);
+                assertEquals(60L, SseHub.HEARTBEAT_INTERVAL_SECONDS);
+
                 // Inbound passive KNX floor temp broadcast: buffered, NOT streamed immediately
                 ctrl.onKnxFrame(new CemiFrame(
                         CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
@@ -369,7 +373,7 @@ class ApartmentControllerTest {
                 Thread.sleep(60);
                 assertEquals(0, sseOut.size(), "Passive KNX bus frame must not immediately stream state or telegrams");
 
-                // 20-second scheduled flush emits one coalesced state + single-bucket roomTempLogDelta
+                // 60-second scheduled flush emits one coalesced state + single-bucket roomTempLogDelta
                 assertTrue(ctrl.flushPendingState());
                 long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
                 while (System.nanoTime() < deadline
@@ -386,12 +390,37 @@ class ApartmentControllerTest {
                 // Subsequent flush with no new changes emits nothing
                 assertFalse(ctrl.flushPendingState());
 
+                // KNX heating flag change broadcasts immediately over SSE without waiting for 60s flush
+                int sizeBeforeHeating = sseOut.size();
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(GroupAddressRegistry.GA_ELUTUBA_HEATING),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                long heatDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                while (System.nanoTime() < heatDeadline && sseOut.size() == sizeBeforeHeating) {
+                    Thread.sleep(10);
+                }
+                assertTrue(sseOut.size() > sizeBeforeHeating, "Heating flag change must broadcast immediately");
+                byte[] sseBytes = sseOut.toByteArray();
+                String afterHeating = new String(
+                        sseBytes, sizeBeforeHeating, sseBytes.length - sizeBeforeHeating,
+                        java.nio.charset.StandardCharsets.UTF_8);
+                assertTrue(afterHeating.contains("event: state\n"), "Immediate heating update must emit state");
+                assertFalse(ctrl.flushPendingState(), "Immediate heating broadcast must clear dirty flag");
+
+                // Duplicate unchanged heating flag frame must not broadcast again
+                int sizeAfterHeating = sseOut.size();
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(GroupAddressRegistry.GA_ELUTUBA_HEATING),
+                        CemiFrame.APCI_GROUP_WRITE, 1, new byte[0]));
+                Thread.sleep(60);
+                assertEquals(sizeAfterHeating, sseOut.size(), "Unchanged heating frame must not broadcast");
+
                 // Incremental logsSnapshot returns telegrams on initial call, then empty delta on same cursor
                 Map<String, Object> logs1 = ctrl.logsSnapshot(0L, 0L, 0L);
                 long tgSeq = ((Number) logs1.get("tgSeq")).longValue();
                 long vxSeq = ((Number) logs1.get("vxSeq")).longValue();
                 long appSeq = ((Number) logs1.get("appSeq")).longValue();
-                assertEquals(1, Json.asList(logs1.get("telegrams")).size());
+                assertEquals(3, Json.asList(logs1.get("telegrams")).size());
 
                 Map<String, Object> logs2 = ctrl.logsSnapshot(tgSeq, vxSeq, appSeq);
                 assertFalse(logs2.containsKey("telegrams"), "Unchanged logs poll must omit telegrams array");
@@ -894,9 +923,9 @@ class ApartmentControllerTest {
                 ctrl.sampleMinute(now.get(), false);
                 assertEquals(3, readCount.get(), "10-minute tick with clients must refresh cached system metrics");
 
-                // 20-second web update cycle flushes updated metrics from memory without re-reading
+                // 60-second web update cycle flushes updated metrics from memory without re-reading
                 assertTrue(ctrl.flushPendingState());
-                assertEquals(3, readCount.get(), "20-second broadcast must serve cached system metrics from memory");
+                assertEquals(3, readCount.get(), "60-second broadcast must serve cached system metrics from memory");
                 Map<String, Object> serverAfter = Json.asObject(ctrl.snapshot().get("server"));
                 assertEquals("192.168.0.103", serverAfter.get("endpoint"));
                 assertEquals(48.0, Json.asDouble(serverAfter.get("cpuTempC")), 0.001);

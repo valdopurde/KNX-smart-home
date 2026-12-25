@@ -46,6 +46,7 @@ public final class KnxBusHandler {
     private final BiConsumer<String, Runnable> submitSideEffect;
     private final Runnable scheduleSafetyStopCheck;
     private final Runnable markStateDirty;
+    private final Runnable broadcastStateImmediate;
     private final Deque<PendingLocalVentEcho> pendingLocalVentEchoes = new ArrayDeque<>();
     private long nextEchoToken = 1L;
 
@@ -61,7 +62,8 @@ public final class KnxBusHandler {
             Supplier<Integer> currentFanPct,
             BiConsumer<String, Runnable> submitSideEffect,
             Runnable scheduleSafetyStopCheck,
-            Runnable markStateDirty
+            Runnable markStateDirty,
+            Runnable broadcastStateImmediate
     ) {
         this.states = states;
         this.telegramLog = telegramLog;
@@ -75,6 +77,7 @@ public final class KnxBusHandler {
         this.submitSideEffect = submitSideEffect;
         this.scheduleSafetyStopCheck = scheduleSafetyStopCheck;
         this.markStateDirty = markStateDirty;
+        this.broadcastStateImmediate = broadcastStateImmediate;
     }
 
     public void handleFrame(CemiFrame frame, boolean asyncSideEffects) {
@@ -133,16 +136,22 @@ public final class KnxBusHandler {
         boolean ventStoppedOverride = handleVentilationFrame(
                 frame, gaStr, decoded, valueChanged, asyncSideEffects);
 
-        if (valueChanged
-                && GroupAddressRegistry.isHeatingGa(gaStr)
-                && Boolean.TRUE.equals(decoded)) {
+        boolean heatingChanged = valueChanged && GroupAddressRegistry.isHeatingGa(gaStr);
+        if (heatingChanged && Boolean.TRUE.equals(decoded)) {
             if (asyncSideEffects) {
                 scheduleSafetyStopCheck.run();
             } else {
                 valloxService.enforceSafetyStopIfHeating();
             }
         }
-        if (valueChanged || tempLogged || ventStoppedOverride) {
+        if (heatingChanged) {
+            if (asyncSideEffects) {
+                markStateDirty.run();
+                submitSideEffect.accept("heating state broadcast", broadcastStateImmediate);
+            } else {
+                broadcastStateImmediate.run();
+            }
+        } else if (valueChanged || tempLogged || ventStoppedOverride) {
             markStateDirty.run();
         }
     }

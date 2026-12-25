@@ -1,8 +1,8 @@
 import { apiGet, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.js";
 
-const SSE_WAKE_STALE_MS = 45_000;
-const SSE_WATCHDOG_CHECK_MS = 20_000;
-const SSE_WATCHDOG_STALE_MS = 50_000;
+const SSE_WAKE_STALE_MS = 135_000;
+const SSE_WATCHDOG_CHECK_MS = 30_000;
+const SSE_WATCHDOG_STALE_MS = 150_000;
 
 function isTabVisible() {
   return document.visibilityState !== "hidden";

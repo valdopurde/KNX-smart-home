@@ -25,6 +25,7 @@ public final class SseHub implements AutoCloseable {
 
     static final int DEFAULT_CLIENT_QUEUE_CAPACITY = 8;
     public static final int DEFAULT_MAX_CLIENTS = 24;
+    public static final long HEARTBEAT_INTERVAL_SECONDS = 60L;
     static final long DEFAULT_MAX_WRITE_STALL_MS = 60_000L;
     private static final byte[] PING_PAYLOAD = "event: ping\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] CLOSE_SENTINEL = new byte[0];
@@ -229,7 +230,7 @@ public final class SseHub implements AutoCloseable {
             } catch (Throwable ignored) {
                 // Keep scheduled heartbeat alive even if a listener fails unexpectedly.
             }
-        }, 20, 20, TimeUnit.SECONDS);
+        }, HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
     void runHeartbeatTick(long nowNs) {
