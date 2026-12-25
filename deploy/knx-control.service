@@ -9,7 +9,8 @@ Type=simple
 User=valdo
 WorkingDirectory=/opt/knx-control
 Environment=TZ=Europe/Tallinn
-ExecStart=/usr/bin/java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -Dsun.net.httpserver.maxReqTime=15 -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true -jar /opt/knx-control/knx-control.jar --host 192.168.0.18 --port 80 --secret /opt/knx-control/secret.json --state-file /var/lib/knx-control/knx-state.json
+Environment=MALLOC_ARENA_MAX=2
+ExecStart=/usr/bin/java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:ReservedCodeCacheSize=32m -XX:+UseSerialGC -XX:TrimNativeHeapInterval=60000 -XX:+ExitOnOutOfMemoryError -Dsun.net.httpserver.maxReqTime=15 -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true -jar /opt/knx-control/knx-control.jar --host 192.168.0.18 --port 80 --secret /opt/knx-control/secret.json --state-file /var/lib/knx-control/knx-state.json
 Restart=always
 RestartSec=5
 SuccessExitStatus=143
