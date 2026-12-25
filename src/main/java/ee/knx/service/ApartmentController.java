@@ -270,6 +270,8 @@ public final class ApartmentController implements AutoCloseable {
                 () -> valloxService.client().isConnected() ? valloxService.latestData() : null,
                 timerService::timers, writeRouter::setRoomMode, this::broadcastStateImmediate,
                 b.clock, ZoneId.systemDefault());
+        this.co2AutoControlService.setOnAutoBoostStarted(
+                () -> heatingFinetuneService.excludeCurrentDayForReason("Auto CO2 Boost"));
         this.vacationModeService = new VacationModeService(
                 settingsStore, states, writeRouter::setRoomMode, co2AutoControlService,
                 heatingFinetuneService, this::broadcastStateImmediate, b.clock, ZoneId.systemDefault(),

@@ -813,4 +813,40 @@ class Co2AutoControlServiceTest {
         assertNull(manualErr.get(), "Manual override threw unexpected error: " + manualErr.get());
         assertTrue(co2Ran.get(), "CO2 thread should have completed");
     }
+
+    @Test
+    void autoCo2BoostExcludesCurrentDayFromHeatingFinetuneTraining(@TempDir Path dir) throws Exception {
+        AppConfig cfg = demoConfig(dir.resolve("state.json"));
+        DemoValloxClient demoVallox = new DemoValloxClient("127.0.0.1", 80);
+        try (ApartmentController ctrl = ApartmentController.builder(cfg, new SseHub())
+                .valloxClient(demoVallox)
+                .smartPlugClient(new DemoSmartPlugClient("http://127.0.0.1"))
+                .co2SensorClient(new DemoCo2SensorClient())
+                .build()) {
+            ctrl.valloxService().pollQuietly();
+            ctrl.co2AutoControlService().setEnabled(true);
+
+            // While Heating Finetune is OFF, Auto CO2 Boost does not mark excluded
+            assertFalse(ctrl.heatingFinetuneService().isEnabled());
+            assertTrue(ctrl.co2AutoControlService().onCo2Reading(
+                    new Co2SensorClient.Co2Reading(Co2AutoControlService.ENTRY_CO2_PPM + 20.0, 22.0, 45.0)));
+            assertFalse(ctrl.heatingFinetuneService().status().excludeCurrentDay());
+
+            // Exit Boost back to Home and enable Heating Finetune
+            assertTrue(ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(600.0, 22.0, 45.0)));
+            ctrl.heatingFinetuneService().setEnabled(true);
+            assertFalse(ctrl.heatingFinetuneService().status().excludeCurrentDay());
+
+            // Home -> Away and Away -> Home transitions must NOT exclude today
+            assertTrue(ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(420.0, 22.0, 45.0)));
+            assertFalse(ctrl.heatingFinetuneService().status().excludeCurrentDay());
+            assertTrue(ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(520.0, 22.0, 45.0)));
+            assertFalse(ctrl.heatingFinetuneService().status().excludeCurrentDay());
+
+            // Home -> Boost via Auto CO2 MUST mark today excluded from Heating Finetune training
+            assertTrue(ctrl.co2AutoControlService().onCo2Reading(
+                    new Co2SensorClient.Co2Reading(Co2AutoControlService.ENTRY_CO2_PPM + 30.0, 22.0, 45.0)));
+            assertTrue(ctrl.heatingFinetuneService().status().excludeCurrentDay());
+        }
+    }
 }

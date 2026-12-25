@@ -174,7 +174,7 @@ final class BoostControlService {
                         "Auto CO2: %s -> Boost %dmin (CO2 %.0f ppm > %.0f)",
                         fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
                         co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));
-                return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                return new ValloxService.AutoCo2Outcome(true, true, String.format(Locale.ROOT,
                         "Auto CO2: Switched %s -> Boost (%d min, CO2 %.1f ppm > %.0f ppm)",
                         fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
                         co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));

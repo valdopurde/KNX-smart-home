@@ -106,8 +106,12 @@ public final class ValloxService implements AutoCloseable {
         }
     }
 
-    public record AutoCo2Outcome(boolean changed, @Nullable String logMessage) {
-        public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, null);
+    public record AutoCo2Outcome(boolean changed, boolean boostStarted, @Nullable String logMessage) {
+        public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, false, null);
+
+        public AutoCo2Outcome(boolean changed, @Nullable String logMessage) {
+            this(changed, false, logMessage);
+        }
     }
 
     public record VentilationProfileResult(boolean valloxUpdated, boolean hookTriggered) {}

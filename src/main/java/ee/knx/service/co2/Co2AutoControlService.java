@@ -77,6 +77,7 @@ public final class Co2AutoControlService {
     private volatile boolean enabled = false;
     private volatile @Nullable Instant manualPauseUntil = null;
     private boolean manualPauseLogPending = false;
+    private volatile Runnable onAutoBoostStarted = () -> {};
 
     public Co2AutoControlService(SettingsStore settingsStore, ValloxService valloxService, Runnable onStateChanged) {
         this(settingsStore, valloxService, onStateChanged, Clock.systemUTC());
@@ -87,6 +88,10 @@ public final class Co2AutoControlService {
         this.valloxService = valloxService;
         this.onStateChanged = onStateChanged;
         this.clock = clock;
+    }
+
+    public void setOnAutoBoostStarted(Runnable onAutoBoostStarted) {
+        this.onAutoBoostStarted = onAutoBoostStarted;
     }
 
     public void loadFromStore() {
@@ -243,6 +248,9 @@ public final class Co2AutoControlService {
             if (outcome.changed()) {
                 if (outcome.logMessage() != null && !outcome.logMessage().isBlank()) {
                     LOG.info(outcome.logMessage());
+                }
+                if (outcome.boostStarted()) {
+                    onAutoBoostStarted.run();
                 }
                 onStateChanged.run();
                 return true;

@@ -193,6 +193,21 @@ public final class HeatingFinetuneService {
         return targetTempC;
     }
 
+    /**
+     * Marks today as excluded from Heating Finetune training when an automatic event indicates
+     * non-typical thermal conditions (for example, Auto CO₂ switching Vallox into Boost mode due
+     * to guests). No-op if Heating Finetune is disabled or today is already excluded.
+     */
+    public boolean excludeCurrentDayForReason(String reason) {
+        if (!enabled || store.isExcludeCurrentDay()) {
+            return false;
+        }
+        store.setExcludeCurrentDay(true);
+        LOG.info("Heating finetune: excluded current day from training (" + reason + ")");
+        onStateChanged.run();
+        return true;
+    }
+
     public FinetuneStatus status() {
         HeatingFinetuneStore.PredictionState pred = store.prediction();
         HeatingFinetuneStore.ActiveDayState active = store.activeDay();
