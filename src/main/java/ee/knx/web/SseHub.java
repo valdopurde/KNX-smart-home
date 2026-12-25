@@ -9,8 +9,6 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -26,6 +24,7 @@ public final class SseHub implements AutoCloseable {
     static final int DEFAULT_CLIENT_QUEUE_CAPACITY = 8;
     public static final int DEFAULT_MAX_CLIENTS = 24;
     public static final long HEARTBEAT_INTERVAL_SECONDS = 60L;
+    static final long HEARTBEAT_QUIET_WINDOW_NS = TimeUnit.SECONDS.toNanos(45L);
     static final long DEFAULT_MAX_WRITE_STALL_MS = 60_000L;
     private static final byte[] PING_PAYLOAD = "event: ping\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] CLOSE_SENTINEL = new byte[0];
@@ -49,11 +48,13 @@ public final class SseHub implements AutoCloseable {
         private final CountDownLatch writerDoneLatch = new CountDownLatch(1);
         private volatile @Nullable Thread writerThread;
         private volatile long writeStartedNs = 0L;
+        private volatile long lastActivityNs;
 
         private Client(@Nullable String clientId, OutputStream out, int queueCapacity) {
             this.clientId = clientId;
             this.out = out;
             this.queue = new ArrayBlockingQueue<>(queueCapacity + 1);
+            this.lastActivityNs = System.nanoTime();
         }
 
         public @Nullable String clientId() {
@@ -61,6 +62,10 @@ public final class SseHub implements AutoCloseable {
         }
 
         boolean enqueue(byte[] bytes) {
+            return enqueue(bytes, System.nanoTime());
+        }
+
+        boolean enqueue(byte[] bytes, long nowNs) {
             if (!open.get()) {
                 return false;
             }
@@ -68,6 +73,7 @@ public final class SseHub implements AutoCloseable {
                 closeQuietly();
                 return false;
             }
+            this.lastActivityNs = nowNs;
             return true;
         }
 
@@ -91,7 +97,12 @@ public final class SseHub implements AutoCloseable {
                     return false;
                 }
             }
+            this.lastActivityNs = System.nanoTime();
             return true;
+        }
+
+        boolean needsPing(long nowNs, long quietWindowNs) {
+            return nowNs - this.lastActivityNs >= quietWindowNs;
         }
 
         public boolean isOpen() {
@@ -202,11 +213,6 @@ public final class SseHub implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
     private volatile @Nullable ClientCountListener onClientsChanged;
-    private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "sse-heartbeat");
-        t.setDaemon(true);
-        return t;
-    });
 
     public SseHub() {
         this(DEFAULT_CLIENT_QUEUE_CAPACITY, DEFAULT_MAX_CLIENTS, DEFAULT_MAX_WRITE_STALL_MS);
@@ -224,18 +230,21 @@ public final class SseHub implements AutoCloseable {
         this.clientQueueCapacity = Math.max(1, clientQueueCapacity);
         this.maxClients = Math.max(1, maxClients);
         this.maxWriteStallNs = TimeUnit.MILLISECONDS.toNanos(Math.max(1L, maxWriteStallMs));
-        heartbeat.scheduleAtFixedRate(() -> {
-            try {
-                runHeartbeatTick(System.nanoTime());
-            } catch (Throwable ignored) {
-                // Keep scheduled heartbeat alive even if a listener fails unexpectedly.
-            }
-        }, HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
-    void runHeartbeatTick(long nowNs) {
+    /**
+     * Evicts any client whose socket write has stalled past {@code maxWriteStallNs}, and sends
+     * a keep-alive {@code ping} only to clients that have not received any SSE event within
+     * {@link #HEARTBEAT_QUIET_WINDOW_NS}. Driven by the unified 60-second broadcast scheduler.
+     */
+    public void runHeartbeatTick(long nowNs) {
+        if (closed.get()) {
+            return;
+        }
         for (Client c : clients) {
-            if (c.isWriteStalled(nowNs, maxWriteStallNs) || !c.enqueue(PING_PAYLOAD)) {
+            if (c.isWriteStalled(nowNs, maxWriteStallNs)) {
+                unregister(c);
+            } else if (c.needsPing(nowNs, HEARTBEAT_QUIET_WINDOW_NS) && !c.enqueue(PING_PAYLOAD, nowNs)) {
                 unregister(c);
             }
         }
@@ -449,7 +458,6 @@ public final class SseHub implements AutoCloseable {
                 return;
             }
         }
-        heartbeat.shutdownNow();
         for (Client c : clients) {
             c.closeQuietly();
         }

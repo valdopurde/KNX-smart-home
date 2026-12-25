@@ -45,12 +45,23 @@ final class StateBroadcaster {
         stateDirty.set(true);
     }
 
-    void flushPendingStateQuietly() {
+    void runPeriodicBroadcastAndHeartbeatQuietly() {
         try {
             flushPendingState();
         } catch (Exception ex) {
             LOG.log(Level.WARNING, "Scheduled state broadcast error: " + ex.getMessage());
         }
+        try {
+            sseHub.runHeartbeatTick(System.nanoTime());
+        } catch (Throwable ex) {
+            LOG.log(Level.WARNING, "Scheduled SSE heartbeat error: " + ex.getMessage());
+        }
+    }
+
+    boolean runPeriodicBroadcastAndHeartbeat(long nowNs) {
+        boolean flushed = flushPendingState();
+        sseHub.runHeartbeatTick(nowNs);
+        return flushed;
     }
 
     boolean flushPendingState() {

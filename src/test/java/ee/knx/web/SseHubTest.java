@@ -327,4 +327,43 @@ class SseHubTest {
             assertTrue(hub.canAcceptClient());
         }
     }
+
+    @Test
+    void skipsHeartbeatPingWhenClientWasRecentlyActiveAndPingsOnceQuiet() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (SseHub hub = new SseHub()) {
+            SseHub.Client client = hub.register(out);
+
+            long t0 = System.nanoTime();
+            hub.broadcast("state", "{\"v\":1}");
+            awaitCondition(() -> out.toString(StandardCharsets.UTF_8).contains("{\"v\":1}"), 2000);
+            int sizeAfterState = out.size();
+
+            // Tick shortly after a state broadcast must NOT emit a redundant ping
+            hub.runHeartbeatTick(t0 + TimeUnit.SECONDS.toNanos(10));
+            Thread.sleep(40);
+            assertEquals(sizeAfterState, out.size(), "Recently active client must not receive a redundant ping");
+
+            // Once quiet for >= HEARTBEAT_QUIET_WINDOW_NS (45s), tick emits a single ping
+            long pingTick1 = t0 + SseHub.HEARTBEAT_QUIET_WINDOW_NS + TimeUnit.SECONDS.toNanos(1);
+            hub.runHeartbeatTick(pingTick1);
+            awaitCondition(() -> out.toString(StandardCharsets.UTF_8).contains("event: ping\ndata: {}\n\n"), 2000);
+            int sizeAfterPing1 = out.size();
+
+            // Another tick 15s after that ping must NOT send a duplicate ping
+            hub.runHeartbeatTick(pingTick1 + TimeUnit.SECONDS.toNanos(15));
+            Thread.sleep(40);
+            assertEquals(sizeAfterPing1, out.size(), "Client that just received a ping must not be pinged again");
+
+            // Next 60s tick after pingTick1 emits a second ping
+            hub.runHeartbeatTick(pingTick1 + TimeUnit.SECONDS.toNanos(SseHub.HEARTBEAT_INTERVAL_SECONDS));
+            awaitCondition(() -> out.size() > sizeAfterPing1, 2000);
+            String all = out.toString(StandardCharsets.UTF_8);
+            int firstIdx = all.indexOf("event: ping\n");
+            int secondIdx = all.indexOf("event: ping\n", firstIdx + 1);
+            assertTrue(secondIdx > firstIdx, "Second quiet 60s cycle must emit a second ping");
+
+            hub.unregister(client);
+        }
+    }
 }

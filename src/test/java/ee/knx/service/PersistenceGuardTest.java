@@ -47,14 +47,12 @@ class PersistenceGuardTest {
 
     /**
      * Approved classes allowed to create scheduled timers/executors:
-     * - ApartmentController: shared poll &amp; local-timer schedulers
+     * - ApartmentController: shared poll &amp; local-timer schedulers (including unified SSE broadcast/heartbeat)
      * - FireplaceMonitorService: active Shelly Plug supervision &amp; 4h ping
-     * - SseHub: SSE keep-alive heartbeats
      */
     private static final Set<String> SCHEDULER_ALLOWLIST = Set.of(
             "ApartmentController.java",
-            "FireplaceMonitorService.java",
-            "SseHub.java"
+            "FireplaceMonitorService.java"
     );
 
     private static final Pattern DISK_WRITE_PATTERN = Pattern.compile(

@@ -415,12 +415,46 @@ class ApartmentControllerTest {
                 Thread.sleep(60);
                 assertEquals(sizeAfterHeating, sseOut.size(), "Unchanged heating frame must not broadcast");
 
+                // Unified 60s tick: dirty state flushes state without emitting a redundant ping
+                ctrl.onKnxFrame(new CemiFrame(
+                        CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
+                        CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(25.6)));
+                long tTick = System.nanoTime();
+                assertTrue(ctrl.runPeriodicBroadcastAndHeartbeat(tTick));
+                long stateDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                while (System.nanoTime() < stateDeadline && sseOut.size() == sizeAfterHeating) {
+                    Thread.sleep(10);
+                }
+                Thread.sleep(40);
+                byte[] afterUnifiedStateBytes = sseOut.toByteArray();
+                String afterUnifiedState = new String(
+                        afterUnifiedStateBytes, sizeAfterHeating, afterUnifiedStateBytes.length - sizeAfterHeating,
+                        java.nio.charset.StandardCharsets.UTF_8);
+                assertTrue(afterUnifiedState.contains("event: state\n"), "Unified tick must flush dirty state");
+                assertFalse(afterUnifiedState.contains("event: ping\n"),
+                        "Unified tick must not emit redundant ping when state was just broadcast");
+
+                // Unified 60s tick when idle past quiet window emits ping only (no state)
+                int sizeBeforePing = sseOut.size();
+                assertFalse(ctrl.runPeriodicBroadcastAndHeartbeat(
+                        tTick + java.util.concurrent.TimeUnit.SECONDS.toNanos(60)));
+                long pingDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                while (System.nanoTime() < pingDeadline && sseOut.size() == sizeBeforePing) {
+                    Thread.sleep(10);
+                }
+                byte[] afterPingBytes = sseOut.toByteArray();
+                String afterPing = new String(
+                        afterPingBytes, sizeBeforePing, afterPingBytes.length - sizeBeforePing,
+                        java.nio.charset.StandardCharsets.UTF_8);
+                assertEquals("event: ping\ndata: {}\n\n", afterPing,
+                        "Idle unified 60s tick must send only a single ping");
+
                 // Incremental logsSnapshot returns telegrams on initial call, then empty delta on same cursor
                 Map<String, Object> logs1 = ctrl.logsSnapshot(0L, 0L, 0L);
                 long tgSeq = ((Number) logs1.get("tgSeq")).longValue();
                 long vxSeq = ((Number) logs1.get("vxSeq")).longValue();
                 long appSeq = ((Number) logs1.get("appSeq")).longValue();
-                assertEquals(3, Json.asList(logs1.get("telegrams")).size());
+                assertEquals(4, Json.asList(logs1.get("telegrams")).size());
 
                 Map<String, Object> logs2 = ctrl.logsSnapshot(tgSeq, vxSeq, appSeq);
                 assertFalse(logs2.containsKey("telegrams"), "Unchanged logs poll must omit telegrams array");

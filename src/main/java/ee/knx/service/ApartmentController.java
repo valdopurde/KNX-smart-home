@@ -406,6 +406,10 @@ public final class ApartmentController implements AutoCloseable {
         return broadcaster.flushPendingState();
     }
 
+    boolean runPeriodicBroadcastAndHeartbeat(long nowNs) {
+        return broadcaster.runPeriodicBroadcastAndHeartbeat(nowNs);
+    }
+
     @Override
     public void close() {
         if (valloxClient instanceof DemoValloxClient demoVallox) {
@@ -489,7 +493,7 @@ public final class ApartmentController implements AutoCloseable {
     private void scheduleLocalTimers() {
         timerScheduler.scheduleAtFixedRate(this::checkAppTimersQuietly, 15, 15, TimeUnit.SECONDS);
         timerScheduler.scheduleAtFixedRate(minuteSampler::sampleQuietly, 60, 60, TimeUnit.SECONDS);
-        timerScheduler.scheduleAtFixedRate(broadcaster::flushPendingStateQuietly,
+        timerScheduler.scheduleAtFixedRate(broadcaster::runPeriodicBroadcastAndHeartbeatQuietly,
                 STATE_BROADCAST_INTERVAL_SECONDS, STATE_BROADCAST_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
