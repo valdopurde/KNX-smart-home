@@ -2,7 +2,9 @@ package ee.knx.web;
 
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
+import org.jspecify.annotations.Nullable;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -12,12 +14,14 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Loads, caches, ETag-hashes, and serves allowlisted static web UI assets from the classpath.
@@ -62,7 +66,13 @@ final class StaticAssetHandler {
             "/js/views/settings.js"
     );
 
-    private record CachedAsset(byte[] bytes, String contentType, String etag) {}
+    private record CachedAsset(
+            byte[] bytes,
+            byte @Nullable [] gzipBytes,
+            String contentType,
+            String etag,
+            @Nullable String gzipEtag
+    ) {}
 
     private final Map<String, CachedAsset> staticAssets;
     private final String uiHash;
@@ -102,8 +112,12 @@ final class StaticAssetHandler {
                 bytes = injectUiHashIntoIndexHtml(bytes, uiHash);
             }
             byte[] hash = assetDigest.digest(bytes);
-            String etag = "\"" + HexFormat.of().formatHex(hash, 0, 8) + "\"";
-            map.put(path, new CachedAsset(bytes, contentTypeFor(path), etag));
+            String hexHash = HexFormat.of().formatHex(hash, 0, 8);
+            String etag = "\"" + hexHash + "\"";
+            byte[] compressed = gzipCompress(bytes);
+            byte @Nullable [] gzipBytes = compressed.length < bytes.length ? compressed : null;
+            @Nullable String gzipEtag = gzipBytes != null ? "\"" + hexHash + "-gzip\"" : null;
+            map.put(path, new CachedAsset(bytes, gzipBytes, contentTypeFor(path), etag, gzipEtag));
         }
         this.staticAssets = Map.copyOf(map);
     }
@@ -132,25 +146,43 @@ final class StaticAssetHandler {
                 HttpIO.sendError(ex, 404, "Not found");
                 return;
             }
+            byte[] payload = asset.bytes();
+            String etag = asset.etag();
+            boolean useGzip = false;
+            byte @Nullable [] gzipBytes = asset.gzipBytes();
+            @Nullable String gzipEtag = asset.gzipEtag();
+            if (gzipBytes != null && gzipEtag != null
+                    && acceptsGzip(ex.getRequestHeaders().get("Accept-Encoding"))) {
+                payload = gzipBytes;
+                etag = gzipEtag;
+                useGzip = true;
+            }
+
             Headers h = ex.getResponseHeaders();
             h.set("Content-Type", asset.contentType());
             h.set("Cache-Control", "no-cache");
-            h.set("ETag", asset.etag());
+            h.set("ETag", etag);
+            if (gzipBytes != null) {
+                h.set("Vary", "Accept-Encoding");
+            }
+            if (useGzip) {
+                h.set("Content-Encoding", "gzip");
+            }
             h.set("X-Content-Type-Options", "nosniff");
             h.set("X-Frame-Options", "DENY");
 
             String ifNoneMatch = ex.getRequestHeaders().getFirst("If-None-Match");
-            if (etagMatches(ifNoneMatch, asset.etag())) {
+            if (etagMatches(ifNoneMatch, etag)) {
                 ex.sendResponseHeaders(304, -1);
                 return;
             }
             if ("HEAD".equals(method)) {
-                h.set("Content-Length", String.valueOf(asset.bytes().length));
+                h.set("Content-Length", String.valueOf(payload.length));
                 ex.sendResponseHeaders(200, -1);
             } else {
-                ex.sendResponseHeaders(200, asset.bytes().length);
+                ex.sendResponseHeaders(200, payload.length);
                 try (OutputStream os = ex.getResponseBody()) {
-                    os.write(asset.bytes());
+                    os.write(payload);
                 }
             }
         } catch (IOException ioe) {
@@ -172,7 +204,66 @@ final class StaticAssetHandler {
                 .replaceAll("$1=\"$2?v=" + quotedHash + "\"");
     }
 
-    private static boolean etagMatches(String ifNoneMatch, String etag) {
+    static boolean acceptsGzip(@Nullable List<String> headerValues) {
+        if (headerValues == null || headerValues.isEmpty()) {
+            return false;
+        }
+        @Nullable Boolean explicitGzip = null;
+        boolean wildcardAllowed = false;
+        for (String header : headerValues) {
+            if (header == null || header.isBlank()) {
+                continue;
+            }
+            for (String item : header.split(",")) {
+                String trimmed = item.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                int semi = trimmed.indexOf(';');
+                String coding = (semi >= 0 ? trimmed.substring(0, semi) : trimmed)
+                        .trim()
+                        .toLowerCase(Locale.ROOT);
+                boolean allowed = semi < 0 || parseQualityPositive(trimmed.substring(semi + 1));
+                if ("gzip".equals(coding) || "x-gzip".equals(coding)) {
+                    explicitGzip = allowed;
+                } else if ("*".equals(coding)) {
+                    wildcardAllowed = allowed;
+                }
+            }
+        }
+        return explicitGzip != null ? explicitGzip : wildcardAllowed;
+    }
+
+    private static boolean parseQualityPositive(String params) {
+        for (String param : params.split(";")) {
+            String p = param.trim();
+            int eq = p.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String key = p.substring(0, eq).trim();
+            if (!"q".equalsIgnoreCase(key)) {
+                continue;
+            }
+            String val = p.substring(eq + 1).trim();
+            try {
+                return Double.parseDouble(val) > 0.0;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static byte[] gzipCompress(byte[] raw) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(64, raw.length / 2));
+        try (GZIPOutputStream gz = new GZIPOutputStream(baos)) {
+            gz.write(raw);
+        }
+        return baos.toByteArray();
+    }
+
+    private static boolean etagMatches(@Nullable String ifNoneMatch, String etag) {
         if (ifNoneMatch == null || ifNoneMatch.isBlank()) {
             return false;
         }

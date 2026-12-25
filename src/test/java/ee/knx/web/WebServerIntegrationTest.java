@@ -7,6 +7,7 @@ import ee.knx.service.ApartmentController;
 import org.junit.jupiter.api.Test;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -23,12 +24,13 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class WebServerIntegrationTest {
 
-    private record TestResponse(int statusCode, Headers headers, String body) {
+    private record TestResponse(int statusCode, Headers headers, String body, byte[] rawBody) {
         String header(String name) {
             return headers.getFirst(name);
         }
@@ -199,6 +201,87 @@ class WebServerIntegrationTest {
         assertTrue(rendered.contains("href=\"/css/components/modal.css?v=0123456789abcdef\""));
         assertTrue(rendered.contains("href=\"/css/already.css?v=old\""));
         assertTrue(rendered.contains("src=\"/js/core/main.js?v=0123456789abcdef\""));
+    }
+
+    @Test
+    void servesPrecompressedGzipStaticAssetsWithVaryAndDistinctEtags() throws Exception {
+        assertTrue(StaticAssetHandler.acceptsGzip(List.of("gzip, deflate, br")));
+        assertTrue(StaticAssetHandler.acceptsGzip(List.of("br;q=1.0, gzip;q=0.8")));
+        assertTrue(StaticAssetHandler.acceptsGzip(List.of("x-gzip")));
+        assertTrue(StaticAssetHandler.acceptsGzip(List.of("*;q=0.5")));
+        assertFalse(StaticAssetHandler.acceptsGzip(List.of("gzip;q=0")));
+        assertFalse(StaticAssetHandler.acceptsGzip(List.of("gzip;q=0, *;q=0.5")));
+        assertFalse(StaticAssetHandler.acceptsGzip(List.of("identity")));
+        assertFalse(StaticAssetHandler.acceptsGzip(List.of()));
+        assertFalse(StaticAssetHandler.acceptsGzip(null));
+
+        try (DemoServer env = new DemoServer()) {
+            WebServer server = env.server;
+
+            // Uncompressed request still includes Vary: Accept-Encoding and raw ETag
+            TestResponse rawResp = get(server, "/js/main.js");
+            assertEquals(200, rawResp.statusCode());
+            assertNull(rawResp.header("Content-Encoding"));
+            assertEquals("Accept-Encoding", rawResp.header("Vary"));
+            String rawEtag = rawResp.header("ETag");
+            assertNotNull(rawEtag);
+            assertFalse(rawEtag.endsWith("-gzip\""));
+
+            // Gzip-capable request receives smaller pre-compressed body and distinct -gzip ETag
+            TestResponse gzResp = send(server, "GET", "/js/main.js",
+                    Map.of("Accept-Encoding", "gzip, deflate, br"), null);
+            assertEquals(200, gzResp.statusCode());
+            assertEquals("gzip", gzResp.header("Content-Encoding"));
+            assertEquals("Accept-Encoding", gzResp.header("Vary"));
+            String gzEtag = gzResp.header("ETag");
+            assertNotNull(gzEtag);
+            assertTrue(gzEtag.endsWith("-gzip\""), "Expected distinct gzip ETag, got: " + gzEtag);
+            assertNotEquals(rawEtag, gzEtag);
+            assertTrue(gzResp.rawBody().length < rawResp.rawBody().length,
+                    "Expected gzipped asset (" + gzResp.rawBody().length
+                            + "B) to be smaller than raw (" + rawResp.rawBody().length + "B)");
+
+            byte[] decompressed;
+            try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(gzResp.rawBody()))) {
+                decompressed = gis.readAllBytes();
+            }
+            assertArrayEquals(rawResp.rawBody(), decompressed, "Gzipped asset must decompress to exact raw bytes");
+
+            // Conditional GET with matching gzip ETag returns 304 Not Modified
+            TestResponse gz304 = send(server, "GET", "/js/main.js",
+                    Map.of("Accept-Encoding", "gzip", "If-None-Match", gzEtag), null);
+            assertEquals(304, gz304.statusCode());
+            assertEquals(gzEtag, gz304.header("ETag"));
+            assertEquals("Accept-Encoding", gz304.header("Vary"));
+            assertEquals(0, gz304.rawBody().length);
+
+            // Conditional GET with mismatched representation ETag returns 200 (never 304)
+            TestResponse mismatched1 = send(server, "GET", "/js/main.js",
+                    Map.of("Accept-Encoding", "gzip", "If-None-Match", rawEtag), null);
+            assertEquals(200, mismatched1.statusCode());
+            assertEquals("gzip", mismatched1.header("Content-Encoding"));
+
+            TestResponse mismatched2 = send(server, "GET", "/js/main.js",
+                    Map.of("If-None-Match", gzEtag), null);
+            assertEquals(200, mismatched2.statusCode());
+            assertNull(mismatched2.header("Content-Encoding"));
+            assertEquals(rawEtag, mismatched2.header("ETag"));
+
+            // HEAD with Accept-Encoding: gzip reports compressed Content-Length with empty body
+            TestResponse gzHead = send(server, "HEAD", "/js/main.js",
+                    Map.of("Accept-Encoding", "gzip"), null);
+            assertEquals(200, gzHead.statusCode());
+            assertEquals("gzip", gzHead.header("Content-Encoding"));
+            assertEquals(String.valueOf(gzResp.rawBody().length), gzHead.header("Content-Length"));
+            assertEquals(0, gzHead.rawBody().length);
+
+            // Explicit gzip;q=0 falls back to uncompressed
+            TestResponse qZero = send(server, "GET", "/js/main.js",
+                    Map.of("Accept-Encoding", "gzip;q=0"), null);
+            assertEquals(200, qZero.statusCode());
+            assertNull(qZero.header("Content-Encoding"));
+            assertArrayEquals(rawResp.rawBody(), qZero.rawBody());
+        }
     }
 
     @Test
@@ -864,7 +947,8 @@ class WebServerIntegrationTest {
             WebServer server, String method, String path, Map<String, String> headers, String body) {
         InMemoryHttpExchange ex = InMemoryHttpExchange.buffered(method, path, headers, body);
         server.dispatch(ex);
-        return new TestResponse(ex.getResponseCode(), ex.getResponseHeaders(), ex.responseBodyString());
+        return new TestResponse(
+                ex.getResponseCode(), ex.getResponseHeaders(), ex.responseBodyString(), ex.responseBodyBytes());
     }
 
     private static TestResponse get(WebServer server, String path) {

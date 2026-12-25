@@ -78,6 +78,13 @@ final class InMemoryHttpExchange extends HttpExchange {
         return bufferedResponseBody.toString(StandardCharsets.UTF_8);
     }
 
+    byte[] responseBodyBytes() {
+        if (bufferedResponseBody == null) {
+            return new byte[0];
+        }
+        return bufferedResponseBody.toByteArray();
+    }
+
     @Override
     public Headers getRequestHeaders() {
         return requestHeaders;
