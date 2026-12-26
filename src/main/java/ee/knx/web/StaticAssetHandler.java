@@ -4,6 +4,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import org.jspecify.annotations.Nullable;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,6 +22,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -67,11 +69,11 @@ final class StaticAssetHandler {
     );
 
     private record CachedAsset(
-            byte[] bytes,
-            byte @Nullable [] gzipBytes,
+            byte[] gzipBytes,
+            int rawLength,
             String contentType,
             String etag,
-            @Nullable String gzipEtag
+            String gzipEtag
     ) {}
 
     private final Map<String, CachedAsset> staticAssets;
@@ -114,10 +116,9 @@ final class StaticAssetHandler {
             byte[] hash = assetDigest.digest(bytes);
             String hexHash = HexFormat.of().formatHex(hash, 0, 8);
             String etag = "\"" + hexHash + "\"";
-            byte[] compressed = gzipCompress(bytes);
-            byte @Nullable [] gzipBytes = compressed.length < bytes.length ? compressed : null;
-            @Nullable String gzipEtag = gzipBytes != null ? "\"" + hexHash + "-gzip\"" : null;
-            map.put(path, new CachedAsset(bytes, gzipBytes, contentTypeFor(path), etag, gzipEtag));
+            String gzipEtag = "\"" + hexHash + "-gzip\"";
+            map.put(path, new CachedAsset(
+                    gzipCompress(bytes), bytes.length, contentTypeFor(path), etag, gzipEtag));
         }
         this.staticAssets = Map.copyOf(map);
     }
@@ -146,25 +147,15 @@ final class StaticAssetHandler {
                 HttpIO.sendError(ex, 404, "Not found");
                 return;
             }
-            byte[] payload = asset.bytes();
-            String etag = asset.etag();
-            boolean useGzip = false;
-            byte @Nullable [] gzipBytes = asset.gzipBytes();
-            @Nullable String gzipEtag = asset.gzipEtag();
-            if (gzipBytes != null && gzipEtag != null
-                    && acceptsGzip(ex.getRequestHeaders().get("Accept-Encoding"))) {
-                payload = gzipBytes;
-                etag = gzipEtag;
-                useGzip = true;
-            }
+            boolean useGzip = acceptsGzip(ex.getRequestHeaders().get("Accept-Encoding"));
+            String etag = useGzip ? asset.gzipEtag() : asset.etag();
+            int contentLength = useGzip ? asset.gzipBytes().length : asset.rawLength();
 
             Headers h = ex.getResponseHeaders();
             h.set("Content-Type", asset.contentType());
             h.set("Cache-Control", "no-cache");
             h.set("ETag", etag);
-            if (gzipBytes != null) {
-                h.set("Vary", "Accept-Encoding");
-            }
+            h.set("Vary", "Accept-Encoding");
             if (useGzip) {
                 h.set("Content-Encoding", "gzip");
             }
@@ -177,12 +168,18 @@ final class StaticAssetHandler {
                 return;
             }
             if ("HEAD".equals(method)) {
-                h.set("Content-Length", String.valueOf(payload.length));
+                h.set("Content-Length", String.valueOf(contentLength));
                 ex.sendResponseHeaders(200, -1);
             } else {
-                ex.sendResponseHeaders(200, payload.length);
+                ex.sendResponseHeaders(200, contentLength);
                 try (OutputStream os = ex.getResponseBody()) {
-                    os.write(payload);
+                    if (useGzip) {
+                        os.write(asset.gzipBytes());
+                    } else {
+                        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(asset.gzipBytes()))) {
+                            gis.transferTo(os);
+                        }
+                    }
                 }
             }
         } catch (IOException ioe) {
