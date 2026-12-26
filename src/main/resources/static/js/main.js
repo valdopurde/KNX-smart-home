@@ -1,4 +1,4 @@
-import { apiPost } from "./core/api.js";
+import { apiPost, mergeStatePatch } from "./core/api.js";
 import { $, initThemeAndTabs, setPill, toast } from "./core/dom.js";
 import { initMechTitles } from "./core/mech-font.js";
 import { createSseLifecycle } from "./core/sse-lifecycle.js";
@@ -104,6 +104,56 @@ function renderState(nextState) {
   renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
 }
 
+function applyStatePatch(patch) {
+  if (!state || !patch) return;
+  const prevTz = state.server?.timeZone;
+  const { state: nextState, changed } = mergeStatePatch(state, patch);
+  stateVersion++;
+  state = nextState;
+
+  const baos = nextState.connections?.baosRest || {};
+  const tunnel = nextState.connections?.knxTunnel || {};
+  const vallox = nextState.connections?.vallox || {};
+  const shelly = nextState.connections?.shelly || {};
+  const co2 = nextState.connections?.co2 || {};
+  const server = nextState.server || {};
+  const tzChanged = Boolean(changed.server && server.timeZone && server.timeZone !== prevTz);
+
+  if (changed.server) {
+    if (server.timeZone) {
+      setApartmentTimeZone(server.timeZone);
+    }
+    uiUpdate.checkServerUiHash(server.uiHash);
+  }
+  if (changed.connKnx || changed.connVallox) {
+    updateConnectionBadges();
+  }
+  if (changed.apartment || changed.connVallox || changed.connCo2) {
+    renderApartment(nextState.apartment || {}, vallox, nextState.mode, co2);
+  }
+  if (changed.rooms) {
+    renderRooms(nextState.rooms || []);
+  }
+  if (changed.rooms || changed.timers || changed.apartment || changed.connVallox || tzChanged) {
+    renderScheduleChartFromState(nextState);
+  }
+  if (changed.timers || changed.rooms || changed.apartment || tzChanged) {
+    renderTimersFromState(nextState);
+  }
+  if (changed.apartment || changed.connVallox) {
+    renderSettings(
+      vallox,
+      nextState.apartment?.co2Auto || {},
+      nextState.apartment?.fireplaceAuto || {},
+      nextState.apartment?.vacationMode || {},
+      nextState.apartment?.heatingFinetune || {}
+    );
+  }
+  if (changed.connections || changed.server) {
+    renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
+  }
+}
+
 const sse = createSseLifecycle({
   getState,
   getStateVersion: () => stateVersion,
@@ -112,6 +162,7 @@ const sse = createSseLifecycle({
   ),
   onConnectionChange: updateConnectionBadges,
   onState: renderState,
+  onStatePatch: applyStatePatch,
   onRoomTempLog(data) {
     if (state) {
       const { roomTempLog, cursor } = applyRoomTempLogEvent(

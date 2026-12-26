@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Lightweight non-blocking Server-Sent Events (SSE) broadcaster.
@@ -28,8 +28,25 @@ public final class SseHub implements AutoCloseable {
     static final long DEFAULT_MAX_WRITE_STALL_MS = 60_000L;
     private static final byte[] PING_PAYLOAD = "event: ping\ndata: {}\n\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] CLOSE_SENTINEL = new byte[0];
-    private static final byte[] STATE_SIGNAL = new byte[0];
-    private static final byte[] TEMP_LOG_SIGNAL = new byte[0];
+    private static final byte[] COALESCED_SIGNAL = new byte[0];
+
+    /**
+     * Independent per-section coalescing slots so slow clients drop superseded updates within
+     * each section without losing updates from other sections or overflowing their FIFO queue.
+     */
+    public enum CoalescedSlot {
+        STATE,
+        ROOMS,
+        APARTMENT,
+        CONN_KNX,
+        CONN_VALLOX,
+        CONN_CO2,
+        SERVER,
+        TIMERS,
+        TEMP_LOG;
+
+        static final int COUNT = values().length;
+    }
 
     @FunctionalInterface
     public interface ClientCountListener {
@@ -40,8 +57,9 @@ public final class SseHub implements AutoCloseable {
         private final @Nullable String clientId;
         private final OutputStream out;
         private final ArrayBlockingQueue<byte[]> queue;
-        private final AtomicReference<byte @Nullable []> pendingState = new AtomicReference<>();
-        private final AtomicReference<byte @Nullable []> pendingTempLog = new AtomicReference<>();
+        private final AtomicReferenceArray<byte @Nullable []> coalescedSlots =
+                new AtomicReferenceArray<>(CoalescedSlot.COUNT);
+        private final AtomicBoolean coalescedScheduled = new AtomicBoolean(false);
         private final AtomicBoolean open = new AtomicBoolean(true);
         private final AtomicBoolean streamClosed = new AtomicBoolean(false);
         private final CountDownLatch closedLatch = new CountDownLatch(1);
@@ -77,22 +95,15 @@ public final class SseHub implements AutoCloseable {
             return true;
         }
 
-        boolean enqueueState(byte[] bytes) {
-            return enqueueCoalesced(pendingState, STATE_SIGNAL, bytes);
-        }
-
-        boolean enqueueTempLog(byte[] bytes) {
-            return enqueueCoalesced(pendingTempLog, TEMP_LOG_SIGNAL, bytes);
-        }
-
-        private boolean enqueueCoalesced(AtomicReference<byte @Nullable []> slot, byte[] signal, byte[] bytes) {
+        boolean enqueueCoalesced(CoalescedSlot slot, byte[] bytes) {
             if (!open.get()) {
                 return false;
             }
-            byte[] prev = slot.getAndSet(bytes);
-            if (prev == null) {
-                if (!queue.offer(signal)) {
-                    slot.set(null);
+            coalescedSlots.set(slot.ordinal(), bytes);
+            if (coalescedScheduled.compareAndSet(false, true)) {
+                if (!queue.offer(COALESCED_SIGNAL)) {
+                    coalescedSlots.set(slot.ordinal(), null);
+                    coalescedScheduled.set(false);
                     closeQuietly();
                     return false;
                 }
@@ -122,8 +133,10 @@ public final class SseHub implements AutoCloseable {
             if (!open.compareAndSet(true, false)) {
                 return;
             }
-            pendingState.set(null);
-            pendingTempLog.set(null);
+            for (int i = 0; i < CoalescedSlot.COUNT; i++) {
+                coalescedSlots.set(i, null);
+            }
+            coalescedScheduled.set(false);
             queue.clear();
             queue.offer(CLOSE_SENTINEL);
             Thread t = this.writerThread;
@@ -356,24 +369,17 @@ public final class SseHub implements AutoCloseable {
                 if (payload == CLOSE_SENTINEL || !client.isOpen()) {
                     break;
                 }
-                if (payload == STATE_SIGNAL) {
-                    payload = client.pendingState.getAndSet(null);
-                    if (payload == null) {
-                        continue;
+                if (payload == COALESCED_SIGNAL) {
+                    client.coalescedScheduled.set(false);
+                    for (int i = 0; i < CoalescedSlot.COUNT && client.isOpen(); i++) {
+                        byte[] item = client.coalescedSlots.getAndSet(i, null);
+                        if (item != null) {
+                            writePayload(client, item);
+                        }
                     }
-                } else if (payload == TEMP_LOG_SIGNAL) {
-                    payload = client.pendingTempLog.getAndSet(null);
-                    if (payload == null) {
-                        continue;
-                    }
+                    continue;
                 }
-                client.markWriteStarted();
-                try {
-                    client.out.write(payload);
-                    client.out.flush();
-                } finally {
-                    client.clearWriteStarted();
-                }
+                writePayload(client, payload);
             }
         } catch (IOException | InterruptedException ex) {
             // Client disconnected, write failed, or hub closed
@@ -384,6 +390,16 @@ public final class SseHub implements AutoCloseable {
                 client.closeStreamOnWriterThread();
                 client.writerDoneLatch.countDown();
             }
+        }
+    }
+
+    private static void writePayload(Client client, byte[] payload) throws IOException {
+        client.markWriteStarted();
+        try {
+            client.out.write(payload);
+            client.out.flush();
+        } finally {
+            client.clearWriteStarted();
         }
     }
 
@@ -431,12 +447,24 @@ public final class SseHub implements AutoCloseable {
         }
     }
 
+    public void broadcastCoalesced(CoalescedSlot slot, String eventName, String jsonData) {
+        if (clients.isEmpty() || closed.get()) {
+            return;
+        }
+        byte[] payload = formatEvent(eventName, jsonData);
+        for (Client c : clients) {
+            if (!c.enqueueCoalesced(slot, payload)) {
+                unregister(c);
+            }
+        }
+    }
+
     private static boolean enqueueForEvent(Client client, String eventName, byte[] payload) {
         if ("state".equals(eventName)) {
-            return client.enqueueState(payload);
+            return client.enqueueCoalesced(CoalescedSlot.STATE, payload);
         }
         if ("roomTempLog".equals(eventName)) {
-            return client.enqueueTempLog(payload);
+            return client.enqueueCoalesced(CoalescedSlot.TEMP_LOG, payload);
         }
         return client.enqueue(payload);
     }

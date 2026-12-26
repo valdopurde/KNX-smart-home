@@ -1,6 +1,7 @@
 package ee.knx.service;
 
 import ee.knx.config.AppConfig;
+import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxTunnelClient;
@@ -68,6 +69,16 @@ public final class SnapshotBuilder {
             Supplier<SystemMetricsReader.@Nullable SystemMetrics> systemMetricsSupplier
     ) {}
 
+    public record SectionPayloads(
+            String roomsJson,
+            String apartmentJson,
+            String connKnxJson,
+            String connValloxJson,
+            String connCo2Json,
+            String serverJson,
+            String timersJson
+    ) {}
+
     private final Sources s;
     private final String bootId = UUID.randomUUID().toString();
 
@@ -126,6 +137,67 @@ public final class SnapshotBuilder {
             root.put("appLogs", s.appLog().recent());
         }
         return root;
+    }
+
+    public SectionPayloads buildSectionPayloads() {
+        Map<String, Object> connections = buildConnections();
+        Map<String, Object> connKnx = new LinkedHashMap<>(2);
+        connKnx.put("baosRest", connections.get("baosRest"));
+        connKnx.put("knxTunnel", connections.get("knxTunnel"));
+
+        Map<String, Object> connVallox = new LinkedHashMap<>(2);
+        connVallox.put("vallox", connections.get("vallox"));
+        connVallox.put("shelly", connections.get("shelly"));
+
+        Map<String, Object> connCo2 = new LinkedHashMap<>(1);
+        connCo2.put("co2", connections.get("co2"));
+
+        Map<String, Object> timersBundle = new LinkedHashMap<>(4);
+        timersBundle.put("timers", TimerSnapshotBuilder.buildTimers(s.timerService(), s.discoveredRoomNames()));
+        timersBundle.put("coolingTimers", TimerSnapshotBuilder.buildCoolingTimers(s.coolingTimerService()));
+        timersBundle.put("valloxTempTimers", TimerSnapshotBuilder.buildValloxTempTimers(s.valloxTempTimerService()));
+        timersBundle.put("timerTargets", TimerSnapshotBuilder.buildTimerTargets(
+                s.discoveredWriteDp(), s.discoveredRoomNames()));
+
+        return new SectionPayloads(
+                Json.stringify(KnxSnapshotBuilder.buildRooms(s.states(), s.discoveredRoomNames()), 1024),
+                Json.stringify(buildApartment(), 1024),
+                Json.stringify(connKnx, 512),
+                Json.stringify(connVallox, 2048),
+                Json.stringify(connCo2, 256),
+                Json.stringify(buildServer(s.activeClientCountSupplier().getAsInt()), 256),
+                Json.stringify(timersBundle, 4096)
+        );
+    }
+
+    public static SectionPayloads extractSectionPayloads(Map<String, Object> snapshot) {
+        Map<?, ?> connections = snapshot.get("connections") instanceof Map<?, ?> m ? m : Map.of();
+        Map<String, Object> connKnx = new LinkedHashMap<>(2);
+        connKnx.put("baosRest", connections.get("baosRest"));
+        connKnx.put("knxTunnel", connections.get("knxTunnel"));
+
+        Map<String, Object> connVallox = new LinkedHashMap<>(2);
+        connVallox.put("vallox", connections.get("vallox"));
+        connVallox.put("shelly", connections.get("shelly"));
+
+        Map<String, Object> connCo2 = new LinkedHashMap<>(1);
+        connCo2.put("co2", connections.get("co2"));
+
+        Map<String, Object> timersBundle = new LinkedHashMap<>(4);
+        timersBundle.put("timers", snapshot.get("timers"));
+        timersBundle.put("coolingTimers", snapshot.get("coolingTimers"));
+        timersBundle.put("valloxTempTimers", snapshot.get("valloxTempTimers"));
+        timersBundle.put("timerTargets", snapshot.get("timerTargets"));
+
+        return new SectionPayloads(
+                Json.stringify(snapshot.get("rooms"), 1024),
+                Json.stringify(snapshot.get("apartment"), 1024),
+                Json.stringify(connKnx, 512),
+                Json.stringify(connVallox, 2048),
+                Json.stringify(connCo2, 256),
+                Json.stringify(snapshot.get("server"), 256),
+                Json.stringify(timersBundle, 4096)
+        );
     }
 
     private void putRoomTempLogSection(

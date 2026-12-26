@@ -392,7 +392,10 @@ public final class ApartmentController implements AutoCloseable {
     public Map<String, Object> sseInitialSnapshotForJoiningClient(
             @Nullable String clientBootId, long sinceTempLogRev) {
         minuteSampler.refreshSystemMetricsIfStale();
-        return snapshotBuilder.build(false, true, sseHub.clientCount() + 1, clientBootId, sinceTempLogRev);
+        Map<String, Object> snapshot = snapshotBuilder.build(
+                false, true, sseHub.clientCount() + 1, clientBootId, sinceTempLogRev);
+        broadcaster.seedBaselineFromInitialSnapshotIfEmpty(snapshot);
+        return snapshot;
     }
 
     public Map<String, Object> logsSnapshot(long sinceTgSeq, long sinceVxSeq, long sinceAppSeq) {

@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildSlimStateUrl, buildSseUrl, isSseActivityStale } from "../../main/resources/static/js/core/api.js";
+import {
+  buildSlimStateUrl,
+  buildSseUrl,
+  isSseActivityStale,
+  mergeStatePatch
+} from "../../main/resources/static/js/core/api.js";
 import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "../../main/resources/static/js/schedule/schedule-data.js";
 
 describe("SSE visible-tab watchdog staleness check", () => {
@@ -94,5 +99,76 @@ describe("Cursor-based roomTempLog SSE reconnect", () => {
     }, [], nowMs);
     assert.deepEqual(restarted.roomTempLog, [{ ts: t1, elutuba: 22.0 }]);
     assert.deepEqual(restarted.cursor, { bootId: "boot-2", tempRev: 3 });
+  });
+});
+
+describe("Section-level SSE statePatch merging", () => {
+  const baseState = {
+    mode: "live",
+    timestamp: "2026-12-26T12:00:00Z",
+    server: { bootId: "b1", clients: 1, timeZone: "Europe/Tallinn" },
+    apartment: { anyHeating: false },
+    rooms: [{ id: "elutuba", heating: false, setpoint: 21.5 }],
+    timers: [{ id: 1, description: "Morning" }],
+    coolingTimers: [],
+    valloxTempTimers: [],
+    timerTargets: [{ roomId: "elutuba" }],
+    connections: {
+      baosRest: { connected: true },
+      knxTunnel: { connected: true },
+      vallox: { connected: true, fanSpeedPct: 45 },
+      shelly: { connected: true },
+      co2: { connected: true, co2Ppm: 550 }
+    },
+    roomTempLog: [{ ts: 1_766_750_400, elutuba: 21.5 }]
+  };
+
+  it("merges a rooms patch without disturbing timers, connections, server, or roomTempLog", () => {
+    const { state: next, changed } = mergeStatePatch(baseState, {
+      timestamp: "2026-12-26T12:01:00Z",
+      rooms: [{ id: "elutuba", heating: true, setpoint: 21.5 }]
+    });
+    assert.equal(next.timestamp, "2026-12-26T12:01:00Z");
+    assert.equal(next.rooms[0].heating, true);
+    assert.strictEqual(next.timers, baseState.timers);
+    assert.strictEqual(next.connections, baseState.connections);
+    assert.strictEqual(next.server, baseState.server);
+    assert.strictEqual(next.roomTempLog, baseState.roomTempLog);
+    assert.equal(changed.rooms, true);
+    assert.equal(changed.timers, false);
+    assert.equal(changed.connections, false);
+    assert.equal(changed.server, false);
+    assert.equal(changed.apartment, false);
+  });
+
+  it("merges partial connections.co2 without clobbering sibling connections", () => {
+    const { state: next, changed } = mergeStatePatch(baseState, {
+      timestamp: "2026-12-26T12:02:00Z",
+      connections: { co2: { connected: true, co2Ppm: 720 } }
+    });
+    assert.equal(next.connections.co2.co2Ppm, 720);
+    assert.strictEqual(next.connections.vallox, baseState.connections.vallox);
+    assert.strictEqual(next.connections.baosRest, baseState.connections.baosRest);
+    assert.strictEqual(next.connections.knxTunnel, baseState.connections.knxTunnel);
+    assert.strictEqual(next.connections.shelly, baseState.connections.shelly);
+    assert.equal(changed.connections, true);
+    assert.equal(changed.connCo2, true);
+    assert.equal(changed.connVallox, false);
+    assert.equal(changed.connKnx, false);
+  });
+
+  it("merges timers bundle patch and sets changed.timers only", () => {
+    const { state: next, changed } = mergeStatePatch(baseState, {
+      timestamp: "2026-12-26T12:03:00Z",
+      timers: [{ id: 1, description: "Morning" }, { id: 2, description: "Night" }],
+      coolingTimers: [{ id: 10 }],
+      valloxTempTimers: [],
+      timerTargets: baseState.timerTargets
+    });
+    assert.equal(next.timers.length, 2);
+    assert.equal(next.coolingTimers.length, 1);
+    assert.equal(changed.timers, true);
+    assert.equal(changed.rooms, false);
+    assert.equal(changed.server, false);
   });
 });

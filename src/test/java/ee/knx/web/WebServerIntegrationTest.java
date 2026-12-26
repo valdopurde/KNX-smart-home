@@ -424,6 +424,67 @@ class WebServerIntegrationTest {
         }
     }
 
+    @Test
+    void sseStreamsCompactSectionPatchesInsteadOfFullStateAfterInitialSnapshot() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            WebServer server = env.server;
+
+            try (SseStream sse1 = openSse(server, "/api/events?cid=patch-1")) {
+                assertEquals(200, sse1.statusCode);
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(sse1.body, StandardCharsets.UTF_8));
+                // Drain initial full state event (event + data + blank separator line)
+                assertEquals("event: state", reader.readLine());
+                String initialData = reader.readLine();
+                assertNotNull(initialData);
+                assertTrue(initialData.startsWith("data: "));
+                assertEquals("", reader.readLine());
+
+                // 1. Opening a second client should push ONLY a tiny server statePatch (clients=2) to sse1
+                try (SseStream sse2 = openSse(server, "/api/events?cid=patch-2")) {
+                    assertEquals(200, sse2.statusCode);
+                    String evName = reader.readLine();
+                    String evData = reader.readLine();
+                    assertEquals("event: statePatch", evName);
+                    assertNotNull(evData);
+                    assertTrue(evData.startsWith("data: "));
+                    assertEquals("", reader.readLine());
+                    Map<String, Object> serverPatch = Json.parseObject(evData.substring("data: ".length()));
+                    assertEquals(2, Json.asInt(Json.asObject(serverPatch.get("server")).get("clients")));
+                    assertFalse(serverPatch.containsKey("rooms"), "Client join patch must omit unchanged rooms");
+                    assertFalse(serverPatch.containsKey("timers"), "Client join patch must omit unchanged timers");
+                    assertFalse(serverPatch.containsKey("connections"),
+                            "Client join patch must omit unchanged connections");
+
+                    env.sse.unregisterById("patch-2");
+                }
+                // Drain disconnect server patch (clients=1)
+                assertEquals("event: statePatch", reader.readLine());
+                String leaveData = reader.readLine();
+                assertNotNull(leaveData);
+                assertEquals(1, Json.asInt(Json.asObject(
+                        Json.parseObject(leaveData.substring("data: ".length())).get("server")).get("clients")));
+                assertEquals("", reader.readLine());
+
+                // 2. Updating a room setpoint pushes ONLY rooms (+ apartment if heating changed), never timers/server
+                assertEquals(200, postJson(server, "/api/rooms/elutuba/setpoint", "{\"value\":21.0}").statusCode());
+                String spEvName = reader.readLine();
+                String spEvData = reader.readLine();
+                assertEquals("event: statePatch", spEvName);
+                assertNotNull(spEvData);
+                assertTrue(spEvData.startsWith("data: "));
+                assertEquals("", reader.readLine());
+                Map<String, Object> roomsPatch = Json.parseObject(spEvData.substring("data: ".length()));
+                assertTrue(roomsPatch.containsKey("rooms"), "Setpoint edit must emit rooms patch");
+                assertFalse(roomsPatch.containsKey("timers"), "Setpoint edit must omit unchanged timers");
+                assertFalse(roomsPatch.containsKey("server"), "Setpoint edit must omit unchanged server");
+                assertFalse(roomsPatch.containsKey("connections"), "Setpoint edit must omit unchanged connections");
+
+                env.sse.unregisterById("patch-1");
+            }
+        }
+    }
+
     private static String readInitialStateDataLine(SseStream sseResp) throws IOException {
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(sseResp.body, StandardCharsets.UTF_8));

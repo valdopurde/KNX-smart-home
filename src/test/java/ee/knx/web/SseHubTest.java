@@ -366,4 +366,70 @@ class SseHubTest {
             hub.unregister(client);
         }
     }
+
+    @Test
+    void coalescesPerSectionStatePatchSlotsIndependentlyWithoutQueueOverflow() throws Exception {
+        CountDownLatch slowWriteEntered = new CountDownLatch(1);
+        CountDownLatch releaseSlowWrite = new CountDownLatch(1);
+        ByteArrayOutputStream delivered = new ByteArrayOutputStream();
+
+        try (SseHub hub = new SseHub(2, 2)) {
+            SseHub.Client slow = hub.tryRegister(new OutputStream() {
+                private int writes = 0;
+
+                @Override
+                public void write(int b) {
+                    delivered.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    delivered.write(b, off, len);
+                    if (++writes == 1) {
+                        slowWriteEntered.countDown();
+                        try {
+                            releaseSlowWrite.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            throw new IOException("interrupted", ie);
+                        }
+                    }
+                }
+            }, "state", "{\"initial\":true}");
+            assertNotNull(slow);
+            assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
+
+            // Flood multiple distinct section slots while writer is blocked on initial snapshot
+            for (int i = 1; i <= 20; i++) {
+                hub.broadcastCoalesced(SseHub.CoalescedSlot.ROOMS, "statePatch", "{\"rooms\":[" + i + "]}");
+            }
+            hub.broadcastCoalesced(SseHub.CoalescedSlot.TIMERS, "statePatch", "{\"timers\":[1]}");
+            hub.broadcastCoalesced(SseHub.CoalescedSlot.TIMERS, "statePatch", "{\"timers\":[2]}");
+            hub.broadcastCoalesced(SseHub.CoalescedSlot.SERVER, "statePatch", "{\"server\":{\"c\":1}}");
+            hub.broadcastCoalesced(SseHub.CoalescedSlot.SERVER, "statePatch", "{\"server\":{\"c\":3}}");
+            hub.broadcastCoalesced(SseHub.CoalescedSlot.CONN_CO2, "statePatch", "{\"connections\":{\"co2\":500}}");
+            hub.broadcastCoalesced(SseHub.CoalescedSlot.CONN_CO2, "statePatch", "{\"connections\":{\"co2\":750}}");
+
+            assertTrue(slow.isOpen(), "Coalesced multi-section updates must never overflow client queue");
+
+            releaseSlowWrite.countDown();
+            awaitCondition(() -> {
+                String s = delivered.toString(StandardCharsets.UTF_8);
+                return s.contains("\"rooms\":[20]") && s.contains("\"timers\":[2]")
+                        && s.contains("\"c\":3") && s.contains("\"co2\":750");
+            }, 2000);
+
+            String outStr = delivered.toString(StandardCharsets.UTF_8);
+            assertTrue(outStr.startsWith("event: state\ndata: {\"initial\":true}\n\n"));
+            assertTrue(outStr.contains("event: statePatch\ndata: {\"rooms\":[20]}\n\n"));
+            assertTrue(outStr.contains("event: statePatch\ndata: {\"timers\":[2]}\n\n"));
+            assertTrue(outStr.contains("event: statePatch\ndata: {\"server\":{\"c\":3}}\n\n"));
+            assertTrue(outStr.contains("event: statePatch\ndata: {\"connections\":{\"co2\":750}}\n\n"));
+            assertFalse(outStr.contains("\"rooms\":[10]"), "Superseded rooms patch must be coalesced");
+            assertFalse(outStr.contains("\"timers\":[1]"), "Superseded timers patch must be coalesced");
+            assertFalse(outStr.contains("\"c\":1"), "Superseded server patch must be coalesced");
+            assertFalse(outStr.contains("\"co2\":500"), "Superseded co2 patch must be coalesced");
+        } finally {
+            releaseSlowWrite.countDown();
+        }
+    }
 }

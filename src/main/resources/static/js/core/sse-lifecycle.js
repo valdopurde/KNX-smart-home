@@ -21,6 +21,7 @@ export function createSseLifecycle({
   getRoomTempLogCursor,
   onConnectionChange,
   onState,
+  onStatePatch,
   onRoomTempLog,
   onInitialLoadError,
   onWake,
@@ -123,6 +124,12 @@ export function createSseLifecycle({
         hasReceivedSseState = true;
         sseLost = false;
         onState?.(data);
+      },
+      onStatePatch(data) {
+        if (activeClientId !== cid) return;
+        lastSseActivityAtMs = Date.now();
+        sseLost = false;
+        onStatePatch?.(data);
       },
       onRoomTempLog(data) {
         if (activeClientId !== cid) return;

@@ -381,7 +381,7 @@ class ApartmentControllerTest {
                     Thread.sleep(10);
                 }
                 String delivered = sseOut.toString(java.nio.charset.StandardCharsets.UTF_8);
-                assertTrue(delivered.contains("event: state\n"), "Flushed batch must emit state");
+                assertTrue(delivered.contains("event: statePatch\n"), "Flushed batch must emit statePatch");
                 assertTrue(delivered.contains("event: roomTempLogDelta\n"), "Must emit compact roomTempLogDelta");
                 assertTrue(delivered.contains("\"sample\":{"), "Single changed bucket must use {sample:{...}} payload");
                 assertFalse(delivered.contains("event: telegram\n"), "Telegrams must not stream over SSE");
@@ -390,7 +390,7 @@ class ApartmentControllerTest {
                 // Subsequent flush with no new changes emits nothing
                 assertFalse(ctrl.flushPendingState());
 
-                // KNX heating flag change broadcasts immediately over SSE without waiting for 60s flush
+                // KNX heating flag change broadcasts immediately over SSE with ONLY changed sections
                 int sizeBeforeHeating = sseOut.size();
                 ctrl.onKnxFrame(new CemiFrame(
                         CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse(GroupAddressRegistry.GA_ELUTUBA_HEATING),
@@ -399,12 +399,19 @@ class ApartmentControllerTest {
                 while (System.nanoTime() < heatDeadline && sseOut.size() == sizeBeforeHeating) {
                     Thread.sleep(10);
                 }
+                Thread.sleep(30);
                 assertTrue(sseOut.size() > sizeBeforeHeating, "Heating flag change must broadcast immediately");
                 byte[] sseBytes = sseOut.toByteArray();
                 String afterHeating = new String(
                         sseBytes, sizeBeforeHeating, sseBytes.length - sizeBeforeHeating,
                         java.nio.charset.StandardCharsets.UTF_8);
-                assertTrue(afterHeating.contains("event: state\n"), "Immediate heating update must emit state");
+                assertTrue(afterHeating.contains("event: statePatch\n"), "Immediate heating update must emit statePatch");
+                assertTrue(afterHeating.contains("\"rooms\":["), "Heating update must include rooms patch");
+                assertTrue(afterHeating.contains("\"apartment\":{"), "Heating update must include apartment patch");
+                assertFalse(afterHeating.contains("\"timers\":["), "Heating update must not resend unchanged timers");
+                assertFalse(afterHeating.contains("\"server\":{"), "Heating update must not resend unchanged server");
+                assertFalse(afterHeating.contains("\"connections\":{"),
+                        "Heating update must not resend unchanged connections");
                 assertFalse(ctrl.flushPendingState(), "Immediate heating broadcast must clear dirty flag");
 
                 // Duplicate unchanged heating flag frame must not broadcast again
@@ -415,7 +422,7 @@ class ApartmentControllerTest {
                 Thread.sleep(60);
                 assertEquals(sizeAfterHeating, sseOut.size(), "Unchanged heating frame must not broadcast");
 
-                // Unified 60s tick: dirty state flushes state without emitting a redundant ping
+                // Unified 60s tick: floor temp change flushes ONLY rooms patch without emitting a redundant ping
                 ctrl.onKnxFrame(new CemiFrame(
                         CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/1/6"),
                         CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(25.6)));
@@ -430,9 +437,12 @@ class ApartmentControllerTest {
                 String afterUnifiedState = new String(
                         afterUnifiedStateBytes, sizeAfterHeating, afterUnifiedStateBytes.length - sizeAfterHeating,
                         java.nio.charset.StandardCharsets.UTF_8);
-                assertTrue(afterUnifiedState.contains("event: state\n"), "Unified tick must flush dirty state");
+                assertTrue(afterUnifiedState.contains("event: statePatch\n"), "Unified tick must flush statePatch");
+                assertTrue(afterUnifiedState.contains("\"rooms\":["), "Floor temp tick must include rooms patch");
+                assertFalse(afterUnifiedState.contains("\"timers\":["), "Floor temp tick must omit unchanged timers");
+                assertFalse(afterUnifiedState.contains("\"server\":{"), "Floor temp tick must omit unchanged server");
                 assertFalse(afterUnifiedState.contains("event: ping\n"),
-                        "Unified tick must not emit redundant ping when state was just broadcast");
+                        "Unified tick must not emit redundant ping when statePatch was just broadcast");
 
                 // Unified 60s tick when idle past quiet window emits ping only (no state)
                 int sizeBeforePing = sseOut.size();

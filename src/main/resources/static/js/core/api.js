@@ -77,7 +77,79 @@ export function buildSlimStateUrl(roomTempLogCursor = null) {
   return `/api/state?${params.join("&")}`;
 }
 
-export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPing, onState, onRoomTempLog }) {
+export function mergeStatePatch(prevState, patch) {
+  if (!prevState || !patch || typeof patch !== "object") {
+    return { state: prevState, changed: {} };
+  }
+  const next = { ...prevState };
+  const changed = {
+    rooms: false,
+    apartment: false,
+    server: false,
+    timers: false,
+    connections: false,
+    connKnx: false,
+    connVallox: false,
+    connCo2: false
+  };
+
+  if (typeof patch.timestamp === "string") {
+    next.timestamp = patch.timestamp;
+  }
+  if (typeof patch.mode === "string") {
+    next.mode = patch.mode;
+  }
+  if (Array.isArray(patch.rooms)) {
+    next.rooms = patch.rooms;
+    changed.rooms = true;
+  }
+  if (patch.apartment && typeof patch.apartment === "object") {
+    next.apartment = patch.apartment;
+    changed.apartment = true;
+  }
+  if (patch.server && typeof patch.server === "object") {
+    next.server = patch.server;
+    changed.server = true;
+  }
+  if (Array.isArray(patch.timers) || Array.isArray(patch.coolingTimers)
+      || Array.isArray(patch.valloxTempTimers) || Array.isArray(patch.timerTargets)) {
+    if (Array.isArray(patch.timers)) next.timers = patch.timers;
+    if (Array.isArray(patch.coolingTimers)) next.coolingTimers = patch.coolingTimers;
+    if (Array.isArray(patch.valloxTempTimers)) next.valloxTempTimers = patch.valloxTempTimers;
+    if (Array.isArray(patch.timerTargets)) next.timerTargets = patch.timerTargets;
+    changed.timers = true;
+  }
+  if (patch.connections && typeof patch.connections === "object") {
+    const nextConn = { ...(prevState.connections || {}) };
+    if (patch.connections.baosRest !== undefined) {
+      nextConn.baosRest = patch.connections.baosRest;
+      changed.connKnx = true;
+    }
+    if (patch.connections.knxTunnel !== undefined) {
+      nextConn.knxTunnel = patch.connections.knxTunnel;
+      changed.connKnx = true;
+    }
+    if (patch.connections.vallox !== undefined) {
+      nextConn.vallox = patch.connections.vallox;
+      changed.connVallox = true;
+    }
+    if (patch.connections.shelly !== undefined) {
+      nextConn.shelly = patch.connections.shelly;
+      changed.connVallox = true;
+    }
+    if (patch.connections.co2 !== undefined) {
+      nextConn.co2 = patch.connections.co2;
+      changed.connCo2 = true;
+    }
+    changed.connections = changed.connKnx || changed.connVallox || changed.connCo2;
+    if (changed.connections) {
+      next.connections = nextConn;
+    }
+  }
+  return { state: next, changed };
+}
+
+export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPing, onState, onStatePatch, onRoomTempLog }) {
   const url = buildSseUrl(clientId, roomTempLogCursor);
   const es = new EventSource(url);
   es.onopen = () => onOpen?.();
@@ -85,6 +157,7 @@ export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPin
   es.addEventListener("ping", () => onPing?.());
   const listeners = [
     ["state", onState],
+    ["statePatch", onStatePatch],
     ["roomTempLog", onRoomTempLog],
     ["roomTempLogDelta", onRoomTempLog]
   ];
