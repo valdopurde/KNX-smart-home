@@ -1,10 +1,10 @@
 package ee.knx.service;
 
 import ee.knx.json.Json;
+import ee.knx.json.JsonMap;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.web.SseHub;
 
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -116,13 +116,22 @@ final class StateBroadcaster {
             }
             lastBroadcastTempLogRev = delta.revision();
             if (delta.fullSnapshot()) {
-                String payload = Json.stringify(Map.of("roomTempLog", delta.samples()), 65536);
+                JsonMap body = new JsonMap();
+                body.put("roomTempLog", delta.samples());
+                body.put("rev", delta.revision());
+                String payload = Json.stringify(body, 65536);
                 sseHub.broadcast("roomTempLog", payload);
             } else if (delta.samples().size() == 1) {
-                String payload = Json.stringify(Map.of("sample", delta.samples().get(0)), 256);
+                JsonMap body = new JsonMap();
+                body.put("sample", delta.samples().get(0));
+                body.put("rev", delta.revision());
+                String payload = Json.stringify(body, 256);
                 sseHub.broadcast("roomTempLogDelta", payload);
             } else if (!delta.samples().isEmpty()) {
-                String payload = Json.stringify(Map.of("samples", delta.samples()), 1024);
+                JsonMap body = new JsonMap();
+                body.put("samples", delta.samples());
+                body.put("rev", delta.revision());
+                String payload = Json.stringify(body, 1024);
                 sseHub.broadcast("roomTempLogDelta", payload);
             }
         }

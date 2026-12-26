@@ -1,4 +1,4 @@
-import { apiGet, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.js";
+import { apiGet, buildSlimStateUrl, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.js";
 
 const SSE_WAKE_STALE_MS = 135_000;
 const SSE_WATCHDOG_CHECK_MS = 30_000;
@@ -18,6 +18,7 @@ function generateClientId() {
 export function createSseLifecycle({
   getState,
   getStateVersion,
+  getRoomTempLogCursor,
   onConnectionChange,
   onState,
   onRoomTempLog,
@@ -44,7 +45,7 @@ export function createSseLifecycle({
       return;
     }
     try {
-      const data = await apiGet("/api/state?slim=1");
+      const data = await apiGet(buildSlimStateUrl(getRoomTempLogCursor?.()));
       // Avoid clobbering newer live state if SSE already delivered the initial snapshot
       if (hasReceivedSseState || !isTabVisible()) {
         return;
@@ -91,6 +92,7 @@ export function createSseLifecycle({
     sseStartedAtMs = Date.now();
     esRef = connectSse({
       clientId: cid,
+      roomTempLogCursor: getRoomTempLogCursor?.(),
       onOpen() {
         if (activeClientId !== cid) return;
         lastSseActivityAtMs = Date.now();
@@ -168,7 +170,7 @@ export function createSseLifecycle({
         wakeFetchInFlight = true;
         const versionBeforeFetch = getStateVersion?.();
         try {
-          const data = await apiGet("/api/state?slim=1");
+          const data = await apiGet(buildSlimStateUrl(getRoomTempLogCursor?.()));
           if (!isTabVisible() || getStateVersion?.() !== versionBeforeFetch) {
             return;
           }

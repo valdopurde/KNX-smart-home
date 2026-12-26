@@ -9,13 +9,14 @@ import { initUiUpdateModal } from "./core/ui-update.js";
 import { initRoomCards, renderRooms } from "./dashboard/room-cards.js";
 import { initVentilation, renderApartment } from "./dashboard/ventilation.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule/schedule-chart.js";
-import { applyRoomTempLogUpdate } from "./schedule/schedule-data.js";
+import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "./schedule/schedule-data.js";
 import { initSettings, renderSettings } from "./views/settings.js";
 import { initTimers, renderTimersFromState } from "./timers/timers.js";
 import { renderGatewayInfo } from "./views/gateway-info.js";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./views/bus-monitor.js";
 
 let state = null;
+let roomTempLogCursor = null;
 let pendingRoomTempLogUpdates = [];
 let stateVersion = 0;
 const getState = () => state;
@@ -63,20 +64,15 @@ function updateConnectionBadges() {
 function renderState(nextState) {
   stateVersion++;
   let mergedState = nextState;
-  if (nextState && nextState.roomTempLog === undefined) {
-    let baseLog = state?.roomTempLog || [];
-    for (const pending of pendingRoomTempLogUpdates) {
-      baseLog = applyRoomTempLogUpdate(baseLog, pending);
+  if (nextState) {
+    const { roomTempLog, cursor } = mergeStateRoomTempLog(
+      state?.roomTempLog, roomTempLogCursor, nextState, pendingRoomTempLogUpdates
+    );
+    roomTempLogCursor = cursor;
+    if (nextState.roomTempLog !== roomTempLog || nextState.roomTempLogDelta !== undefined) {
+      mergedState = { ...nextState, roomTempLog };
+      delete mergedState.roomTempLogDelta;
     }
-    if (baseLog.length > 0 || state?.roomTempLog) {
-      mergedState = { ...nextState, roomTempLog: baseLog };
-    }
-  } else if (nextState && Array.isArray(nextState.roomTempLog) && pendingRoomTempLogUpdates.length > 0) {
-    let mergedLog = nextState.roomTempLog;
-    for (const pending of pendingRoomTempLogUpdates) {
-      mergedLog = applyRoomTempLogUpdate(mergedLog, pending);
-    }
-    mergedState = { ...nextState, roomTempLog: mergedLog };
   }
   pendingRoomTempLogUpdates = [];
   state = mergedState;
@@ -111,13 +107,19 @@ function renderState(nextState) {
 const sse = createSseLifecycle({
   getState,
   getStateVersion: () => stateVersion,
+  getRoomTempLogCursor: () => (
+    roomTempLogCursor && Array.isArray(state?.roomTempLog) ? roomTempLogCursor : null
+  ),
   onConnectionChange: updateConnectionBadges,
   onState: renderState,
   onRoomTempLog(data) {
     if (state) {
-      const nextLog = applyRoomTempLogUpdate(state.roomTempLog || [], data);
-      if (nextLog !== state.roomTempLog) {
-        state = { ...state, roomTempLog: nextLog };
+      const { roomTempLog, cursor } = applyRoomTempLogEvent(
+        state.roomTempLog || [], roomTempLogCursor, data
+      );
+      roomTempLogCursor = cursor;
+      if (roomTempLog !== state.roomTempLog) {
+        state = { ...state, roomTempLog };
         renderScheduleChartFromState(state);
       }
     } else {

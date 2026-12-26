@@ -377,13 +377,22 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public Map<String, Object> sseInitialSnapshot() {
+        return sseInitialSnapshot(null, 0L);
+    }
+
+    public Map<String, Object> sseInitialSnapshot(@Nullable String clientBootId, long sinceTempLogRev) {
         minuteSampler.refreshSystemMetricsIfStale();
-        return snapshotBuilder.build(false, true);
+        return snapshotBuilder.build(false, true, null, clientBootId, sinceTempLogRev);
     }
 
     public Map<String, Object> sseInitialSnapshotForJoiningClient() {
+        return sseInitialSnapshotForJoiningClient(null, 0L);
+    }
+
+    public Map<String, Object> sseInitialSnapshotForJoiningClient(
+            @Nullable String clientBootId, long sinceTempLogRev) {
         minuteSampler.refreshSystemMetricsIfStale();
-        return snapshotBuilder.build(false, true, sseHub.clientCount() + 1);
+        return snapshotBuilder.build(false, true, sseHub.clientCount() + 1, clientBootId, sinceTempLogRev);
     }
 
     public Map<String, Object> logsSnapshot(long sinceTgSeq, long sinceVxSeq, long sinceAppSeq) {

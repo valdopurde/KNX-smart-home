@@ -632,3 +632,64 @@ export function applyRoomTempLogUpdate(existingLog, payload, nowMs = Date.now())
   }
   return dropCount > 0 ? next.slice(dropCount) : next;
 }
+
+/**
+ * Merges roomTempLog (full array, reconnect delta array, or omitted unchanged log) and updates
+ * the client's { bootId, tempRev } cursor for future SSE reconnects.
+ */
+export function mergeStateRoomTempLog(prevLog, prevCursor, nextState, pendingUpdates = [], nowMs = Date.now()) {
+  const nextBootId = typeof nextState?.server?.bootId === "string" && nextState.server.bootId
+    ? nextState.server.bootId
+    : null;
+  const nextRev = typeof nextState?.roomTempLogRev === "number" && Number.isInteger(nextState.roomTempLogRev)
+    ? nextState.roomTempLogRev
+    : null;
+
+  let log;
+  let cursor = prevCursor ? { ...prevCursor } : null;
+
+  if (Array.isArray(nextState?.roomTempLog)) {
+    log = nextState.roomTempLog;
+    cursor = nextBootId && nextRev !== null ? { bootId: nextBootId, tempRev: nextRev } : null;
+  } else if (Array.isArray(nextState?.roomTempLogDelta)) {
+    log = applyRoomTempLogUpdate(prevLog || [], { samples: nextState.roomTempLogDelta }, nowMs);
+    if (nextBootId && nextRev !== null) {
+      cursor = { bootId: nextBootId, tempRev: nextRev };
+    }
+  } else {
+    log = Array.isArray(prevLog) ? prevLog : [];
+    if (nextBootId && cursor?.bootId && nextBootId !== cursor.bootId) {
+      cursor = null;
+    }
+    if (nextBootId && nextRev !== null) {
+      const sameBoot = cursor?.bootId === nextBootId;
+      cursor = {
+        bootId: nextBootId,
+        tempRev: sameBoot ? Math.max(cursor.tempRev || 0, nextRev) : nextRev
+      };
+    }
+  }
+
+  for (const pending of pendingUpdates) {
+    const applied = applyRoomTempLogEvent(log, cursor, pending, nowMs);
+    log = applied.roomTempLog;
+    cursor = applied.cursor;
+  }
+
+  return { roomTempLog: log, cursor };
+}
+
+/**
+ * Applies a live SSE roomTempLog / roomTempLogDelta event and advances the cursor revision.
+ */
+export function applyRoomTempLogEvent(prevLog, prevCursor, data, nowMs = Date.now()) {
+  const nextLog = applyRoomTempLogUpdate(prevLog || [], data, nowMs);
+  let nextCursor = prevCursor;
+  if (prevCursor?.bootId && typeof data?.rev === "number" && Number.isInteger(data.rev)) {
+    const nextRev = Array.isArray(data?.roomTempLog)
+      ? data.rev
+      : Math.max(prevCursor.tempRev || 0, data.rev);
+    nextCursor = { bootId: prevCursor.bootId, tempRev: nextRev };
+  }
+  return { roomTempLog: nextLog, cursor: nextCursor };
+}

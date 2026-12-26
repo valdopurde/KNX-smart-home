@@ -97,7 +97,13 @@ public final class WebServer implements AutoCloseable {
             if ("GET".equals(method) && "/api/state".equals(path)) {
                 boolean slim = "1".equals(HttpIO.queryParam(ex, "slim"))
                         || "true".equalsIgnoreCase(HttpIO.queryParam(ex, "slim"));
-                HttpIO.sendJson(ex, 200, slim ? controller.sseInitialSnapshot() : controller.snapshot());
+                if (slim) {
+                    long sinceTempRev = HttpIO.parseLongQueryParam(ex, "tempRev", 0L);
+                    String clientBootId = HttpIO.sanitizeClientId(HttpIO.queryParam(ex, "bootId"));
+                    HttpIO.sendJson(ex, 200, controller.sseInitialSnapshot(clientBootId, sinceTempRev));
+                } else {
+                    HttpIO.sendJson(ex, 200, controller.snapshot());
+                }
                 return;
             }
             if ("GET".equals(method) && "/api/logs".equals(path)) {
@@ -151,9 +157,12 @@ public final class WebServer implements AutoCloseable {
         }
         SseHub.Client client;
         try (reservation) {
-            // Build initial snapshot (state + 7-day temp/cell log, omitting unused Logs tab buffers)
+            // Build initial snapshot (state + full or cursor-delta 7-day temp/cell log, omitting unused Logs buffers)
             // BEFORE committing 200 headers so any error returns a clean HTTP error and frees the slot.
-            String initialStateJson = Json.stringify(controller.sseInitialSnapshotForJoiningClient(), 8192);
+            long sinceTempRev = HttpIO.parseLongQueryParam(ex, "tempRev", 0L);
+            String clientBootId = HttpIO.sanitizeClientId(HttpIO.queryParam(ex, "bootId"));
+            String initialStateJson = Json.stringify(
+                    controller.sseInitialSnapshotForJoiningClient(clientBootId, sinceTempRev), 8192);
 
             Headers h = ex.getResponseHeaders();
             h.set("Content-Type", "text/event-stream; charset=utf-8");

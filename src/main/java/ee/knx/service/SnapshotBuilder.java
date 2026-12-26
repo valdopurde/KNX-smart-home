@@ -88,6 +88,16 @@ public final class SnapshotBuilder {
             boolean includeRoomTempLog,
             @Nullable Integer activeClientCountOverride
     ) {
+        return build(includeLogsAndGroupAddresses, includeRoomTempLog, activeClientCountOverride, null, 0L);
+    }
+
+    public Map<String, Object> build(
+            boolean includeLogsAndGroupAddresses,
+            boolean includeRoomTempLog,
+            @Nullable Integer activeClientCountOverride,
+            @Nullable String clientBootId,
+            long sinceTempLogRev
+    ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("mode", s.config().demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
@@ -105,7 +115,7 @@ public final class SnapshotBuilder {
         root.put("coolingTimers", TimerSnapshotBuilder.buildCoolingTimers(s.coolingTimerService()));
         root.put("valloxTempTimers", TimerSnapshotBuilder.buildValloxTempTimers(s.valloxTempTimerService()));
         if (includeRoomTempLog) {
-            root.put("roomTempLog", s.roomTempLogService().recentSamples());
+            putRoomTempLogSection(root, clientBootId, sinceTempLogRev);
         }
         root.put("timerTargets", TimerSnapshotBuilder.buildTimerTargets(
                 s.discoveredWriteDp(), s.discoveredRoomNames()));
@@ -116,6 +126,29 @@ public final class SnapshotBuilder {
             root.put("appLogs", s.appLog().recent());
         }
         return root;
+    }
+
+    private void putRoomTempLogSection(
+            Map<String, Object> root, @Nullable String clientBootId, long sinceTempLogRev) {
+        boolean canUseCursor = sinceTempLogRev > 0L && bootId.equals(clientBootId);
+        if (!canUseCursor) {
+            RoomTemperatureLogService.Delta full = s.roomTempLogService().fullSnapshot();
+            root.put("roomTempLog", full.samples());
+            root.put("roomTempLogRev", full.revision());
+            return;
+        }
+        RoomTemperatureLogService.Delta delta = s.roomTempLogService().deltaSince(sinceTempLogRev);
+        if (delta == null) {
+            root.put("roomTempLogRev", sinceTempLogRev);
+        } else if (delta.fullSnapshot()) {
+            root.put("roomTempLog", delta.samples());
+            root.put("roomTempLogRev", delta.revision());
+        } else {
+            root.put("roomTempLogRev", delta.revision());
+            if (!delta.samples().isEmpty()) {
+                root.put("roomTempLogDelta", delta.samples());
+            }
+        }
     }
 
     public Map<String, Object> buildLogs(long sinceTgSeq, long sinceVxSeq, long sinceCo2Seq, long sinceAppSeq) {
@@ -175,6 +208,7 @@ public final class SnapshotBuilder {
 
     private JsonMap buildServer(int activeClients) {
         JsonMap server = new JsonMap();
+        server.put("bootId", bootId);
         String endpoint = s.serverEndpointSupplier().get();
         server.put("endpoint", endpoint != null && !endpoint.isBlank() ? endpoint : null);
         server.put("clients", Math.max(0, activeClients));

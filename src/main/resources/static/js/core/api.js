@@ -56,8 +56,29 @@ export function isSseActivityStale(lastActivityAtMs, startedAtMs, nowMs = Date.n
   return (nowMs - refAtMs) > staleAfterMs;
 }
 
-export function connectSse({ clientId, onOpen, onError, onPing, onState, onRoomTempLog }) {
-  const url = clientId ? `/api/events?cid=${encodeURIComponent(clientId)}` : "/api/events";
+export function buildSseUrl(clientId, roomTempLogCursor = null) {
+  const params = [];
+  if (clientId) {
+    params.push(`cid=${encodeURIComponent(clientId)}`);
+  }
+  if (roomTempLogCursor?.bootId && Number.isInteger(roomTempLogCursor.tempRev) && roomTempLogCursor.tempRev > 0) {
+    params.push(`bootId=${encodeURIComponent(roomTempLogCursor.bootId)}`);
+    params.push(`tempRev=${encodeURIComponent(String(roomTempLogCursor.tempRev))}`);
+  }
+  return params.length ? `/api/events?${params.join("&")}` : "/api/events";
+}
+
+export function buildSlimStateUrl(roomTempLogCursor = null) {
+  const params = ["slim=1"];
+  if (roomTempLogCursor?.bootId && Number.isInteger(roomTempLogCursor.tempRev) && roomTempLogCursor.tempRev > 0) {
+    params.push(`bootId=${encodeURIComponent(roomTempLogCursor.bootId)}`);
+    params.push(`tempRev=${encodeURIComponent(String(roomTempLogCursor.tempRev))}`);
+  }
+  return `/api/state?${params.join("&")}`;
+}
+
+export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPing, onState, onRoomTempLog }) {
+  const url = buildSseUrl(clientId, roomTempLogCursor);
   const es = new EventSource(url);
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();

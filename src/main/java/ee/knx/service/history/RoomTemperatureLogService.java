@@ -805,15 +805,26 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     /**
+     * Atomically captures the current revision together with the full 7-day sample list.
+     */
+    public Delta fullSnapshot() {
+        synchronized (dataLock) {
+            return new Delta(revision, true, buildOrGetRecentSamplesLocked());
+        }
+    }
+
+    /**
      * Returns only the bucket(s) added or modified since {@code sinceRevision}, or a full snapshot
-     * if the buffer was reloaded/replaced since {@code sinceRevision}. Returns {@code null} when unchanged.
+     * if the buffer was reloaded/replaced since {@code sinceRevision} (or cursor is out of range).
+     * Returns {@code null} when unchanged.
      */
     public @Nullable Delta deltaSince(long sinceRevision) {
         synchronized (dataLock) {
             if (revision == sinceRevision) {
                 return null;
             }
-            if (fullReloadRevision > 0L && sinceRevision < fullReloadRevision) {
+            if (sinceRevision < 0L || sinceRevision > revision
+                    || (fullReloadRevision > 0L && sinceRevision < fullReloadRevision)) {
                 return new Delta(revision, true, buildOrGetRecentSamplesLocked());
             }
             List<TempSample> changed = new ArrayList<>(2);

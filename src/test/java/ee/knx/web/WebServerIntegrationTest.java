@@ -333,6 +333,109 @@ class WebServerIntegrationTest {
     }
 
     @Test
+    void sseReconnectUsesBootIdAndTempRevCursorToAvoidResendingFullRoomTempLog() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            WebServer server = env.server;
+
+            // 1. Cold SSE connect receives full 7-day roomTempLog + bootId + roomTempLogRev
+            String coldLine;
+            try (SseStream coldSse = openSse(server, "/api/events?cid=cursor-1")) {
+                assertEquals(200, coldSse.statusCode);
+                coldLine = readInitialStateDataLine(coldSse);
+                env.sse.unregisterById("cursor-1");
+            }
+            Map<String, Object> coldState = Json.parseObject(coldLine);
+            String bootId = String.valueOf(Json.asObject(coldState.get("server")).get("bootId"));
+            assertNotNull(bootId);
+            assertFalse(bootId.isBlank());
+            long rev1 = ((Number) coldState.get("roomTempLogRev")).longValue();
+            assertTrue(rev1 > 0L, "Expected positive roomTempLogRev after demo init");
+            List<Object> fullLog = Json.asList(coldState.get("roomTempLog"));
+            assertTrue(fullLog.size() > 100, "Cold connect must include full 7-day roomTempLog");
+            assertFalse(coldState.containsKey("roomTempLogDelta"));
+
+            // 2. Reconnect with same bootId + tempRev when unchanged omits roomTempLog and roomTempLogDelta
+            String unchangedLine;
+            try (SseStream sameSse = openSse(
+                    server, "/api/events?cid=cursor-2&bootId=" + bootId + "&tempRev=" + rev1)) {
+                assertEquals(200, sameSse.statusCode);
+                unchangedLine = readInitialStateDataLine(sameSse);
+                env.sse.unregisterById("cursor-2");
+            }
+            Map<String, Object> unchangedState = Json.parseObject(unchangedLine);
+            assertFalse(unchangedState.containsKey("roomTempLog"), "Unchanged cursor reconnect must omit full log");
+            assertFalse(unchangedState.containsKey("roomTempLogDelta"), "Unchanged cursor reconnect must omit delta");
+            assertEquals(rev1, ((Number) unchangedState.get("roomTempLogRev")).longValue());
+            assertTrue(unchangedLine.length() < coldLine.length() / 4,
+                    "Expected unchanged cursor SSE payload (" + unchangedLine.length()
+                            + " chars) to be much smaller than cold load (" + coldLine.length() + " chars)");
+
+            // 3. Also supported on /api/state?slim=1 fallback
+            Map<String, Object> slimUnchanged = getJson(
+                    server, "/api/state?slim=1&bootId=" + bootId + "&tempRev=" + rev1);
+            assertFalse(slimUnchanged.containsKey("roomTempLog"));
+            assertFalse(slimUnchanged.containsKey("roomTempLogDelta"));
+            assertEquals(rev1, ((Number) slimUnchanged.get("roomTempLogRev")).longValue());
+
+            // 4. Advance temp log via a room temp KNX frame; reconnect with old rev1 receives compact delta only
+            env.controller.onKnxFrame(new ee.knx.knx.CemiFrame(
+                    ee.knx.knx.CemiFrame.L_DATA_IND, false,
+                    ee.knx.knx.PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x0C),
+                    ee.knx.knx.GroupAddress.parse("5/2/1"),
+                    ee.knx.knx.CemiFrame.APCI_GROUP_WRITE, 0,
+                    ee.knx.knx.DptCodec.encodeDpt9(23.4)));
+
+            String deltaLine;
+            try (SseStream deltaSse = openSse(
+                    server, "/api/events?cid=cursor-3&bootId=" + bootId + "&tempRev=" + rev1)) {
+                assertEquals(200, deltaSse.statusCode);
+                deltaLine = readInitialStateDataLine(deltaSse);
+                env.sse.unregisterById("cursor-3");
+            }
+            Map<String, Object> deltaState = Json.parseObject(deltaLine);
+            assertFalse(deltaState.containsKey("roomTempLog"), "Delta reconnect must not resend full 7-day log");
+            List<Object> deltaSamples = Json.asList(deltaState.get("roomTempLogDelta"));
+            assertEquals(1, deltaSamples.size(), "Expected single changed 10-minute bucket in roomTempLogDelta");
+            long rev2 = ((Number) deltaState.get("roomTempLogRev")).longValue();
+            assertTrue(rev2 > rev1, "Expected roomTempLogRev to advance after temp reading");
+
+            // 5. Mismatched bootId (server restart) or out-of-range tempRev falls back cleanly to full roomTempLog
+            String restartLine;
+            try (SseStream restartSse = openSse(
+                    server, "/api/events?cid=cursor-4&bootId=previous-boot-id&tempRev=" + rev2)) {
+                assertEquals(200, restartSse.statusCode);
+                restartLine = readInitialStateDataLine(restartSse);
+                env.sse.unregisterById("cursor-4");
+            }
+            Map<String, Object> restartState = Json.parseObject(restartLine);
+            assertEquals(fullLog.size(), Json.asList(restartState.get("roomTempLog")).size());
+            assertFalse(restartState.containsKey("roomTempLogDelta"));
+
+            String outOfRangeLine;
+            try (SseStream outOfRangeSse = openSse(
+                    server, "/api/events?cid=cursor-5&bootId=" + bootId + "&tempRev=" + (rev2 + 500))) {
+                assertEquals(200, outOfRangeSse.statusCode);
+                outOfRangeLine = readInitialStateDataLine(outOfRangeSse);
+                env.sse.unregisterById("cursor-5");
+            }
+            Map<String, Object> outOfRangeState = Json.parseObject(outOfRangeLine);
+            assertEquals(fullLog.size(), Json.asList(outOfRangeState.get("roomTempLog")).size());
+            assertFalse(outOfRangeState.containsKey("roomTempLogDelta"));
+        }
+    }
+
+    private static String readInitialStateDataLine(SseStream sseResp) throws IOException {
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(sseResp.body, StandardCharsets.UTF_8));
+        String line1 = reader.readLine();
+        String line2 = reader.readLine();
+        assertEquals("event: state", line1);
+        assertNotNull(line2);
+        assertTrue(line2.startsWith("data: "));
+        return line2.substring("data: ".length());
+    }
+
+    @Test
     void controlsRoomsVentilationModesCoolingBoostAndFireplaceInDemoMode() throws Exception {
         try (DemoServer env = new DemoServer()) {
             WebServer server = env.server;
