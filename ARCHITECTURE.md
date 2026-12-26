@@ -47,13 +47,13 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
   - `PeriodicDiskFlusher` — **single 10-minute disk writer** (`FLUSH_INTERVAL_SECONDS = 600L`) owning the sole I/O lock (`ioLock`) and performing all atomic file writes for registered dirty `FlushableStore`s (`KnxBusStateStore`, `HeatingStatsStore`, `RoomTemperatureLogService`) on `:00/:10/:20/:30/:40/:50` UTC boundaries and synchronously on shutdown (`close()` waits for any in-flight flush to release `ioLock` before writing remaining dirty state). Enforced by `PersistenceGuardTest`.
   - `MinuteSampler` (package-private) — 1-minute sampler accumulating monthly heating counters, 10-minute room-temp history, cached Pi host metrics, and ticking `PeriodicDiskFlusher`.
   - `SideEffectExecutor` (package-private) — bounded single-threaded executor for coalesced disk flushes, safety checks, and SSE notifications.
-  - `StateBroadcaster` (package-private) — dirty-flag coalescing and incremental 7-day room-temperature delta broadcasts over `SseHub`.
+  - `StateBroadcaster` (package-private) — dirty-flag section-level `statePatch` diffing, incremental 7-day room-temperature delta broadcasts, and unified 60-second SSE heartbeat maintenance over `SseHub` (per-section coalescing slots, no separate heartbeat thread).
   - `SnapshotBuilder` — lightweight top-level assembler composing domain snapshot builders and incremental log snapshots.
   - `SettingsStore` — crash-safe persistence for automation toggles (`knx-settings.json`).
 - **KNX / BAOS Coordination (`ee.knx.service.knx`)**
   - `BaosPoller` — periodic BAOS REST refresh and datapoint discovery.
   - `KnxWriteRouter` — routes room/apartment/GA writes to BAOS REST, KNXnet/IP tunnel, or `DemoSimulator`.
-  - `KnxBusHandler` — handles incoming KNXnet/IP cEMI frames (logging, state updates, persistence, Vallox sync, safety stop).
+  - `KnxBusHandler` — handles incoming KNXnet/IP cEMI frames (logging, state updates, persistence, Vallox sync, safety stop, and immediate SSE broadcasts on room heating flag changes).
   - `KnxBusStateStore` — crash-safe persistence for bus-only KNX states (`knx-bus-state.json`), flushed on the 10-minute bucket rollover only when dirty (and on shutdown).
   - `KnxSnapshotBuilder` — builds BAOS, KNX tunnel, rooms, and group-address snapshot sections.
 - **Vallox Ventilation (`ee.knx.service.vallox`)**
@@ -80,14 +80,14 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
 
 ## Frontend Map (`src/main/resources/static/`)
 
-- **Entry & Core:** `index.html`, `js/main.js` (app bootstrap, state container, topbar badges), `js/core/api.js` (HTTP & EventSource helpers), `js/core/sse-lifecycle.js` (SSE watchdog & wake recovery), `js/core/dom.js` (DOM/formatting/theme/tabs/room colors), `js/core/tooltips.js`, `js/core/touch-guard.js`, `js/core/ui-update.js`, `js/core/mech-font.js`.
+- **Entry & Core:** `index.html`, `js/main.js` (app bootstrap, state container, selective `statePatch` view re-rendering, topbar badges), `js/core/api.js` (HTTP/EventSource helpers, cursor URL builders & `mergeStatePatch`), `js/core/sse-lifecycle.js` (150s SSE staleness watchdog, wake recovery & `bootId`/`tempRev` reconnect cursor), `js/core/dom.js` (DOM/formatting/theme/tabs/room colors), `js/core/tooltips.js`, `js/core/touch-guard.js`, `js/core/ui-update.js`, `js/core/mech-font.js`.
 - **Views:**
   - `js/dashboard/` — `ventilation.js` (Vallox Cooling/Boost/Fireplace controls, mode buttons, banners, telemetry), `room-cards.js` (room cards & setpoint debounce state machine), `room-svg.js` (7-segment LCD, presence & 3D jog/mode SVGs).
-  - `js/schedule/` — `schedule-data.js` (pure weekly schedule & 7-day log series/domains), `schedule-svg.js` (SVG grid/axes/series/now renderers), `schedule-tooltip.js` (hover snap, crosshair & touch scrubbing), `schedule-chart.js` (chart coordinator, day pills & legend).
+  - `js/schedule/` — `schedule-data.js` (pure weekly schedule, 7-day log series/domains & cursor-aware `mergeStateRoomTempLog`/`applyRoomTempLogEvent`), `schedule-svg.js` (SVG grid/axes/series/now renderers), `schedule-tooltip.js` (hover snap, crosshair & touch scrubbing), `schedule-chart.js` (chart coordinator, day pills & legend).
   - `js/timers/` — `timers.js`, `timer-modal.js`, `timer-kinds.js` (weekly/cooling/Vallox temp timers CRUD & grouping).
   - `js/views/` — `gateway-info.js` (BAOS, Vallox, CO₂, Shelly & Pi metrics), `cost-chart.js` (monthly heating cost series & stacked SVG bar chart), `settings.js` (Vallox mode settings & automation toggles), `bus-monitor.js` (live KNX, Vallox, CO₂ & server logs).
 - **Styles:** `css/tokens.css`, `css/base.css`, `css/components.css`, `css/dashboard.css`, `css/schedule.css`, `css/views.css`, `css/info.css`.
-- **Static Asset Allowlist:** Any new static file under `static/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.
+- **Static Asset Serving & Caching (`StaticAssetHandler` / `HttpIO`):** Allowlisted files are cached gzip-only in memory (`~94 KiB`, streaming `GZIPInputStream` only for non-gzip clients) with distinct `-gzip` ETags and `Vary: Accept-Encoding`. Startup rewrites inject `?v=<uiHash>` into `index.html` asset links and relative `/js/*.js` ES imports so versioned CSS/JS serve `Cache-Control: public, max-age=31536000, immutable` (`/index.html` stays `no-cache`; unversioned `/favicon.svg` uses `max-age=86400`), while JSON REST responses `>= 1 KB` gzip on demand. Any new static file under `static/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.
 
 ## Where to Hook In a New Feature
 
