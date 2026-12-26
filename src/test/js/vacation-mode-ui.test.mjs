@@ -103,6 +103,7 @@ let currentState = {
 };
 let callbackPayload = null;
 
+const { createStore } = await import("../../main/resources/static/js/core/store.js");
 const {
   initSettings,
   renderSettings,
@@ -110,27 +111,27 @@ const {
   formatVacationDuration,
   refreshPastVacationDraftDates,
   parseLocalDateTimeInput
-} = await import("../../main/resources/static/js/views/settings.js");
+} = await import("../../main/resources/static/js/settings/settings.js");
 const { formatVacationBanner, renderApartment } =
   await import("../../main/resources/static/js/dashboard/ventilation.js");
 
-initSettings(() => currentState, null, null, null, (res) => {
-  callbackPayload = res;
-  currentState = {
-    ...currentState,
-    apartment: { ...currentState.apartment, vacationMode: res }
-  };
+const store = createStore(currentState);
+store.subscribe(["apartment"], (nextState) => {
+  currentState = nextState;
+  callbackPayload = nextState.apartment?.vacationMode ?? null;
 });
+initSettings(store);
 
 describe("Vacation Mode Settings UI & Home banner", () => {
   beforeEach(() => {
     fetchCalls = [];
-    callbackPayload = null;
     failNextFetch = false;
     currentState = {
       apartment: { vacationMode: { enabled: false, startAt: null, endAt: null, startTriggered: false, phase: "off" } },
       connections: { vallox: {} }
     };
+    store.setState(currentState);
+    callbackPayload = null;
     renderSettings({}, {}, {}, currentState.apartment.vacationMode);
   });
 

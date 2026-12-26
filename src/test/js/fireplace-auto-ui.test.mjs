@@ -69,24 +69,25 @@ let currentState = {
   connections: { vallox: {} }
 };
 let callbackPayload = null;
-const { initSettings, renderSettings } = await import("../../main/resources/static/js/views/settings.js");
-initSettings(() => currentState, null, null, (res) => {
-  callbackPayload = res;
-  currentState = {
-    ...currentState,
-    apartment: { ...currentState.apartment, fireplaceAuto: res }
-  };
+const { createStore } = await import("../../main/resources/static/js/core/store.js");
+const { initSettings, renderSettings } = await import("../../main/resources/static/js/settings/settings.js");
+const store = createStore(currentState);
+store.subscribe(["apartment"], (nextState) => {
+  currentState = nextState;
+  callbackPayload = nextState.apartment?.fireplaceAuto ?? null;
 });
+initSettings(store);
 
 describe("Settings Automatic Fireplace mode toggle", () => {
   beforeEach(() => {
     fetchCalls = [];
-    callbackPayload = null;
     failNextFetch = false;
     currentState = {
       apartment: { fireplaceAuto: { enabled: true } },
       connections: { vallox: {} }
     };
+    store.setState(currentState);
+    callbackPayload = null;
     renderSettings({}, {}, currentState.apartment.fireplaceAuto);
   });
 

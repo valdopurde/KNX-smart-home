@@ -49,6 +49,7 @@ final class StaticAssetHandler {
             "/js/core/dom.js",
             "/js/core/mech-font.js",
             "/js/core/sse-lifecycle.js",
+            "/js/core/store.js",
             "/js/core/time.js",
             "/js/core/tooltips.js",
             "/js/core/touch-guard.js",
@@ -61,13 +62,17 @@ final class StaticAssetHandler {
             "/js/schedule/schedule-data.js",
             "/js/schedule/schedule-svg.js",
             "/js/schedule/schedule-tooltip.js",
+            "/js/settings/auto-toggles.js",
+            "/js/settings/heating-finetune.js",
+            "/js/settings/settings.js",
+            "/js/settings/vacation-mode.js",
+            "/js/settings/vallox-modes.js",
             "/js/timers/timer-kinds.js",
             "/js/timers/timer-modal.js",
             "/js/timers/timers.js",
             "/js/views/bus-monitor.js",
             "/js/views/cost-chart.js",
-            "/js/views/gateway-info.js",
-            "/js/views/settings.js"
+            "/js/views/gateway-info.js"
     );
 
     private record CachedAsset(

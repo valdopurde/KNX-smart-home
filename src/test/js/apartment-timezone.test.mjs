@@ -14,7 +14,7 @@ import {
 import {
   refreshPastVacationDraftDates,
   validateVacationDraft
-} from "../../main/resources/static/js/views/settings.js";
+} from "../../main/resources/static/js/settings/vacation-mode.js";
 import { findNextTimerInGroup } from "../../main/resources/static/js/timers/timer-kinds.js";
 import {
   buildCellStateSeries,

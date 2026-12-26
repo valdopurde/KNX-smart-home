@@ -105,20 +105,17 @@ let currentState = {
   connections: { vallox: {} }
 };
 
+const { createStore } = await import("../../main/resources/static/js/core/store.js");
 const { initSettings, renderSettings, classifyFinetuneMae } =
-  await import("../../main/resources/static/js/views/settings.js");
+  await import("../../main/resources/static/js/settings/settings.js");
 const { formatHeatingFinetuneBanner, renderApartment } =
   await import("../../main/resources/static/js/dashboard/ventilation.js");
 
-initSettings(() => currentState, null, null, null, null, (res) => {
-  currentState = {
-    ...currentState,
-    apartment: {
-      ...currentState.apartment,
-      heatingFinetune: res
-    }
-  };
+const store = createStore(currentState);
+store.subscribe(["apartment"], (nextState) => {
+  currentState = nextState;
 });
+initSettings(store);
 
 describe("Heating Finetune Settings UI", () => {
   beforeEach(() => {
@@ -136,6 +133,7 @@ describe("Heating Finetune Settings UI", () => {
       },
       connections: { vallox: {} }
     };
+    store.setState(currentState);
   });
 
   after(() => {

@@ -1,7 +1,8 @@
-import { apiPost, mergeStatePatch } from "./core/api.js";
+import { apiPost } from "./core/api.js";
 import { $, initThemeAndTabs, setPill, toast } from "./core/dom.js";
 import { initMechTitles } from "./core/mech-font.js";
 import { createSseLifecycle } from "./core/sse-lifecycle.js";
+import { createStore } from "./core/store.js";
 import { setApartmentTimeZone } from "./core/time.js";
 import { initFloatingTooltips } from "./core/tooltips.js";
 import { initTouchScrollGuard } from "./core/touch-guard.js";
@@ -10,16 +11,14 @@ import { initRoomCards, renderRooms } from "./dashboard/room-cards.js";
 import { initVentilation, renderApartment } from "./dashboard/ventilation.js";
 import { initScheduleChart, invalidateScheduleChart, renderScheduleChartFromState } from "./schedule/schedule-chart.js";
 import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "./schedule/schedule-data.js";
-import { initSettings, renderSettings } from "./views/settings.js";
+import { initSettings, renderSettings } from "./settings/settings.js";
 import { initTimers, renderTimersFromState } from "./timers/timers.js";
 import { renderGatewayInfo } from "./views/gateway-info.js";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./views/bus-monitor.js";
 
-let state = null;
+const store = createStore();
 let roomTempLogCursor = null;
 let pendingRoomTempLogUpdates = [];
-let stateVersion = 0;
-const getState = () => state;
 
 function setConnBadge(el, label, ok) {
   if (!el) return;
@@ -36,6 +35,7 @@ function setConnBadge(el, label, ok) {
 }
 
 function updateConnectionBadges() {
+  const state = store.getState();
   const lost = sse.isLost();
   const baos = state?.connections?.baosRest || {};
   const tunnel = state?.connections?.knxTunnel || {};
@@ -61,12 +61,11 @@ function updateConnectionBadges() {
   }
 }
 
-function renderState(nextState) {
-  stateVersion++;
+function handleFullState(nextState) {
   let mergedState = nextState;
   if (nextState) {
     const { roomTempLog, cursor } = mergeStateRoomTempLog(
-      state?.roomTempLog, roomTempLogCursor, nextState, pendingRoomTempLogUpdates
+      store.getState()?.roomTempLog, roomTempLogCursor, nextState, pendingRoomTempLogUpdates
     );
     roomTempLogCursor = cursor;
     if (nextState.roomTempLog !== roomTempLog || nextState.roomTempLogDelta !== undefined) {
@@ -75,103 +74,27 @@ function renderState(nextState) {
     }
   }
   pendingRoomTempLogUpdates = [];
-  state = mergedState;
-  const baos = mergedState.connections?.baosRest || {};
-  const tunnel = mergedState.connections?.knxTunnel || {};
-  const vallox = mergedState.connections?.vallox || {};
-  const shelly = mergedState.connections?.shelly || {};
-  const co2 = mergedState.connections?.co2 || {};
-  const server = mergedState.server || {};
-
-  if (server.timeZone) {
-    setApartmentTimeZone(server.timeZone);
-  }
-  uiUpdate.checkServerUiHash(server.uiHash);
-  $("badge-demo").classList.toggle("hidden", mergedState.mode !== "demo");
-  updateConnectionBadges();
-
-  renderApartment(mergedState.apartment || {}, vallox, mergedState.mode, co2);
-  renderRooms(mergedState.rooms || []);
-  renderScheduleChartFromState(mergedState);
-  renderTimersFromState(mergedState);
-  renderSettings(
-    vallox,
-    mergedState.apartment?.co2Auto || {},
-    mergedState.apartment?.fireplaceAuto || {},
-    mergedState.apartment?.vacationMode || {},
-    mergedState.apartment?.heatingFinetune || {}
-  );
-  renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
-}
-
-function applyStatePatch(patch) {
-  if (!state || !patch) return;
-  const prevTz = state.server?.timeZone;
-  const { state: nextState, changed } = mergeStatePatch(state, patch);
-  stateVersion++;
-  state = nextState;
-
-  const baos = nextState.connections?.baosRest || {};
-  const tunnel = nextState.connections?.knxTunnel || {};
-  const vallox = nextState.connections?.vallox || {};
-  const shelly = nextState.connections?.shelly || {};
-  const co2 = nextState.connections?.co2 || {};
-  const server = nextState.server || {};
-  const tzChanged = Boolean(changed.server && server.timeZone && server.timeZone !== prevTz);
-
-  if (changed.server) {
-    if (server.timeZone) {
-      setApartmentTimeZone(server.timeZone);
-    }
-    uiUpdate.checkServerUiHash(server.uiHash);
-  }
-  if (changed.connKnx || changed.connVallox) {
-    updateConnectionBadges();
-  }
-  if (changed.apartment || changed.connVallox || changed.connCo2) {
-    renderApartment(nextState.apartment || {}, vallox, nextState.mode, co2);
-  }
-  if (changed.rooms) {
-    renderRooms(nextState.rooms || []);
-  }
-  if (changed.rooms || changed.timers || changed.apartment || changed.connVallox || tzChanged) {
-    renderScheduleChartFromState(nextState);
-  }
-  if (changed.timers || changed.rooms || changed.apartment || tzChanged) {
-    renderTimersFromState(nextState);
-  }
-  if (changed.apartment || changed.connVallox) {
-    renderSettings(
-      vallox,
-      nextState.apartment?.co2Auto || {},
-      nextState.apartment?.fireplaceAuto || {},
-      nextState.apartment?.vacationMode || {},
-      nextState.apartment?.heatingFinetune || {}
-    );
-  }
-  if (changed.connections || changed.server) {
-    renderGatewayInfo(baos, tunnel, vallox, shelly, server, co2);
-  }
+  store.setState(mergedState);
 }
 
 const sse = createSseLifecycle({
-  getState,
-  getStateVersion: () => stateVersion,
+  getState: store.getState,
+  getStateVersion: store.getVersion,
   getRoomTempLogCursor: () => (
-    roomTempLogCursor && Array.isArray(state?.roomTempLog) ? roomTempLogCursor : null
+    roomTempLogCursor && Array.isArray(store.getState()?.roomTempLog) ? roomTempLogCursor : null
   ),
   onConnectionChange: updateConnectionBadges,
-  onState: renderState,
-  onStatePatch: applyStatePatch,
+  onState: handleFullState,
+  onStatePatch: (patch) => store.patchState(patch),
   onRoomTempLog(data) {
-    if (state) {
+    const current = store.getState();
+    if (current) {
       const { roomTempLog, cursor } = applyRoomTempLogEvent(
-        state.roomTempLog || [], roomTempLogCursor, data
+        current.roomTempLog || [], roomTempLogCursor, data
       );
       roomTempLogCursor = cursor;
-      if (roomTempLog !== state.roomTempLog) {
-        state = { ...state, roomTempLog };
-        renderScheduleChartFromState(state);
+      if (roomTempLog !== current.roomTempLog) {
+        store.update((prev) => ({ ...prev, roomTempLog }), ["roomTempLog"]);
       }
     } else {
       pendingRoomTempLogUpdates.push(data);
@@ -182,9 +105,10 @@ const sse = createSseLifecycle({
   },
   onWake({ beforeRender = false } = {}) {
     invalidateScheduleChart();
-    if (!beforeRender && state) {
-      renderScheduleChartFromState(state);
-      renderTimersFromState(state);
+    const current = store.getState();
+    if (!beforeRender && current) {
+      renderScheduleChartFromState(current);
+      renderTimersFromState(current);
     }
   },
   onVisibilityChange: setPageVisible
@@ -197,117 +121,68 @@ const uiUpdate = initUiUpdateModal({
 initThemeAndTabs({
   onTabChange(tabName) {
     setLogsTabActive(tabName === "bus");
-    if (tabName === "timers" && state) {
-      renderTimersFromState(state);
+    const current = store.getState();
+    if (tabName === "timers" && current) {
+      renderTimersFromState(current);
     }
   }
 });
 initFloatingTooltips();
 initMechTitles();
-initVentilation(getState);
-initRoomCards(getState);
-initScheduleChart(getState);
-initSettings(getState, (updatedValloxFields) => {
-  if (!state?.connections?.vallox) return;
-  const mergedVallox = { ...state.connections.vallox, ...updatedValloxFields };
-  state = {
-    ...state,
-    connections: {
-      ...state.connections,
-      vallox: mergedVallox
-    }
-  };
-  renderApartment(state.apartment || {}, mergedVallox, state.mode, state.connections?.co2);
+
+// Register server subscriber first so apartment timezone is updated before views render.
+store.subscribe(["server"], (state) => {
+  const server = state.server || {};
+  if (server.timeZone) {
+    setApartmentTimeZone(server.timeZone);
+  }
+  uiUpdate.checkServerUiHash(server.uiHash);
+});
+store.subscribe(["mode"], (state) => {
+  $("badge-demo").classList.toggle("hidden", state.mode !== "demo");
+});
+store.subscribe(["connKnx", "connVallox"], () => updateConnectionBadges());
+store.subscribe(["apartment", "connVallox", "connCo2"], (state) => {
+  renderApartment(
+    state.apartment || {},
+    state.connections?.vallox || {},
+    state.mode,
+    state.connections?.co2 || {}
+  );
+});
+store.subscribe(["rooms"], (state) => renderRooms(state.rooms || []));
+store.subscribe(["rooms", "timers", "apartment", "connVallox", "roomTempLog", "tz"], (state) => {
+  renderScheduleChartFromState(state);
+});
+store.subscribe(["timers", "rooms", "apartment", "tz"], (state) => {
+  renderTimersFromState(state);
+});
+store.subscribe(["apartment", "connVallox"], (state) => {
   renderSettings(
-    mergedVallox,
+    state.connections?.vallox || {},
     state.apartment?.co2Auto || {},
     state.apartment?.fireplaceAuto || {},
     state.apartment?.vacationMode || {},
     state.apartment?.heatingFinetune || {}
   );
+});
+store.subscribe(["connections", "server"], (state) => {
+  const conn = state.connections || {};
   renderGatewayInfo(
-    state.connections.baosRest || {},
-    state.connections.knxTunnel || {},
-    mergedVallox,
-    state.connections.shelly || {},
+    conn.baosRest || {},
+    conn.knxTunnel || {},
+    conn.vallox || {},
+    conn.shelly || {},
     state.server || {},
-    state.connections.co2 || {}
-  );
-}, (updatedCo2Auto) => {
-  if (!state) return;
-  const nextApartment = {
-    ...(state.apartment || {}),
-    co2Auto: updatedCo2Auto
-  };
-  state = {
-    ...state,
-    apartment: nextApartment
-  };
-  renderApartment(nextApartment, state.connections?.vallox, state.mode);
-  renderSettings(
-    state.connections?.vallox || {},
-    updatedCo2Auto,
-    nextApartment.fireplaceAuto || {},
-    nextApartment.vacationMode || {},
-    nextApartment.heatingFinetune || {}
-  );
-}, (updatedFireplaceAuto) => {
-  if (!state) return;
-  const nextApartment = {
-    ...(state.apartment || {}),
-    fireplaceAuto: updatedFireplaceAuto
-  };
-  state = {
-    ...state,
-    apartment: nextApartment
-  };
-  renderSettings(
-    state.connections?.vallox || {},
-    nextApartment.co2Auto || {},
-    updatedFireplaceAuto,
-    nextApartment.vacationMode || {},
-    nextApartment.heatingFinetune || {}
-  );
-}, (updatedVacationMode) => {
-  if (!state) return;
-  const nextApartment = {
-    ...(state.apartment || {}),
-    vacationMode: updatedVacationMode
-  };
-  state = {
-    ...state,
-    apartment: nextApartment
-  };
-  renderApartment(nextApartment, state.connections?.vallox, state.mode, state.connections?.co2);
-  renderSettings(
-    state.connections?.vallox || {},
-    nextApartment.co2Auto || {},
-    nextApartment.fireplaceAuto || {},
-    updatedVacationMode,
-    nextApartment.heatingFinetune || {}
-  );
-}, (updatedHeatingFinetune) => {
-  if (!state) return;
-  const nextApartment = {
-    ...(state.apartment || {}),
-    heatingFinetune: updatedHeatingFinetune
-  };
-  state = {
-    ...state,
-    apartment: nextApartment
-  };
-  renderApartment(nextApartment, state.connections?.vallox, state.mode, state.connections?.co2);
-  renderScheduleChartFromState(state);
-  renderTimersFromState(state);
-  renderSettings(
-    state.connections?.vallox || {},
-    nextApartment.co2Auto || {},
-    nextApartment.fireplaceAuto || {},
-    nextApartment.vacationMode || {},
-    updatedHeatingFinetune
+    conn.co2 || {}
   );
 });
-initTimers(getState);
+
+initVentilation(store.getState);
+initRoomCards(store.getState);
+initScheduleChart(store.getState);
+initSettings(store);
+initTimers(store.getState);
 initBusMonitor();
 
 const refreshBtn = $("btn-refresh");
@@ -326,9 +201,10 @@ refreshBtn.addEventListener("click", async () => {
 });
 
 setInterval(() => {
-  if (state && document.visibilityState !== "hidden") {
-    renderScheduleChartFromState(state);
-    renderTimersFromState(state);
+  const current = store.getState();
+  if (current && document.visibilityState !== "hidden") {
+    renderScheduleChartFromState(current);
+    renderTimersFromState(current);
   }
 }, 60000);
 

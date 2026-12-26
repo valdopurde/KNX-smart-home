@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { MODE_DEFS, buildModeSettingsPayload, fieldShouldApply } from "../../main/resources/static/js/views/settings.js";
+import { MODE_DEFS, buildModeSettingsPayload, fieldShouldApply } from "../../main/resources/static/js/settings/vallox-modes.js";
 
 const coolingDef = MODE_DEFS.find((d) => d.id === "cooling");
 const fanField = coolingDef.fields.find((f) => f.key === "fanSpeedPct");
