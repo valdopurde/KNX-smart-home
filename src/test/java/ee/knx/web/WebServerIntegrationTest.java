@@ -204,6 +204,68 @@ class WebServerIntegrationTest {
     }
 
     @Test
+    void versionsRelativeJsImportsAndSetsImmutableCacheControlForMatchingVersion() throws Exception {
+        String jsSample = """
+                import { a } from "./core/api.js";
+                import {
+                  b
+                } from "../core/dom.js";
+                import { c } from "./already.js?v=old";
+                const note = "not from ./plain.txt";
+                """;
+        String renderedJs = StaticAssetHandler.injectUiHashIntoJsModule(jsSample, "0123456789abcdef");
+        assertTrue(renderedJs.contains("from \"./core/api.js?v=0123456789abcdef\""));
+        assertTrue(renderedJs.contains("from \"../core/dom.js?v=0123456789abcdef\""));
+        assertTrue(renderedJs.contains("from \"./already.js?v=old\""));
+        assertTrue(renderedJs.contains("not from ./plain.txt"));
+
+        try (DemoServer env = new DemoServer()) {
+            WebServer server = env.server;
+            String uiHash = server.uiHash();
+
+            // index.html always uses no-cache, even if ?v=<uiHash> is supplied
+            assertEquals("no-cache", get(server, "/").header("Cache-Control"));
+            assertEquals("no-cache", get(server, "/index.html?v=" + uiHash).header("Cache-Control"));
+
+            // Versioned CSS and JS with matching ?v=<uiHash> are cached as 1-year immutable
+            TestResponse versionedCss = get(server, "/css/tokens.css?v=" + uiHash);
+            assertEquals(200, versionedCss.statusCode());
+            assertEquals("public, max-age=31536000, immutable", versionedCss.header("Cache-Control"));
+
+            TestResponse versionedJs = get(server, "/js/main.js?v=" + uiHash);
+            assertEquals(200, versionedJs.statusCode());
+            assertEquals("public, max-age=31536000, immutable", versionedJs.header("Cache-Control"));
+            assertTrue(versionedJs.body().contains("from \"./core/api.js?v=" + uiHash + "\""),
+                    "Relative ES module imports must be versioned with ?v=<uiHash>");
+
+            // Every relative ES import across all served /js/*.js files must carry ?v=<uiHash>
+            Pattern importSpec = Pattern.compile("from\\s+[\"'](\\.\\.?/[^\"']+)[\"']");
+            for (String asset : StaticAssetHandler.STATIC_ALLOWLIST) {
+                if (!asset.startsWith("/js/") || !asset.endsWith(".js")) {
+                    continue;
+                }
+                TestResponse jsResp = get(server, asset + "?v=" + uiHash);
+                assertEquals(200, jsResp.statusCode());
+                assertEquals("public, max-age=31536000, immutable", jsResp.header("Cache-Control"));
+                Matcher m = importSpec.matcher(jsResp.body());
+                while (m.find()) {
+                    assertTrue(m.group(1).endsWith(".js?v=" + uiHash),
+                            "Unversioned ES import in " + asset + ": " + m.group(1));
+                }
+            }
+
+            // Unversioned or stale-version CSS/JS falls back safely to no-cache
+            assertEquals("no-cache", get(server, "/js/main.js").header("Cache-Control"));
+            assertEquals("no-cache", get(server, "/js/main.js?v=0000000000000000").header("Cache-Control"));
+
+            // Unversioned favicon caches for 24h; versioned favicon is immutable
+            assertEquals("public, max-age=86400", get(server, "/favicon.svg").header("Cache-Control"));
+            assertEquals("public, max-age=31536000, immutable",
+                    get(server, "/favicon.svg?v=" + uiHash).header("Cache-Control"));
+        }
+    }
+
+    @Test
     void servesPrecompressedGzipStaticAssetsWithVaryAndDistinctEtags() throws Exception {
         assertTrue(HttpIO.acceptsGzip(List.of("gzip, deflate, br")));
         assertTrue(HttpIO.acceptsGzip(List.of("br;q=1.0, gzip;q=0.8")));

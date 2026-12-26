@@ -28,8 +28,13 @@ import java.util.zip.GZIPInputStream;
 final class StaticAssetHandler {
 
     private static final Logger LOG = Logger.getLogger(StaticAssetHandler.class.getName());
+    private static final String CACHE_CONTROL_NO_CACHE = "no-cache";
+    private static final String CACHE_CONTROL_IMMUTABLE = "public, max-age=31536000, immutable";
+    private static final String CACHE_CONTROL_FAVICON = "public, max-age=86400";
     private static final Pattern VERSIONED_ASSET_ATTR =
             Pattern.compile("(href|src)=\"(/(?:css/[^\"?]+\\.css|js/[^\"?]+\\.js))\"");
+    private static final Pattern RELATIVE_JS_IMPORT =
+            Pattern.compile("(from\\s+[\"'])(\\.\\.?/[^\"'?]+\\.js)([\"'])");
     static final Set<String> STATIC_ALLOWLIST = Set.of(
             "/index.html",
             "/favicon.svg",
@@ -109,6 +114,8 @@ final class StaticAssetHandler {
             byte[] bytes = entry.getValue();
             if ("/index.html".equals(path)) {
                 bytes = injectUiHashIntoIndexHtml(bytes, uiHash);
+            } else if (path.startsWith("/js/") && path.endsWith(".js")) {
+                bytes = injectUiHashIntoJsModule(bytes, uiHash);
             }
             byte[] hash = assetDigest.digest(bytes);
             String hexHash = HexFormat.of().formatHex(hash, 0, 8);
@@ -150,7 +157,7 @@ final class StaticAssetHandler {
 
             Headers h = ex.getResponseHeaders();
             h.set("Content-Type", asset.contentType());
-            h.set("Cache-Control", "no-cache");
+            h.set("Cache-Control", cacheControlFor(reqPath, ex));
             h.set("ETag", etag);
             h.set("Vary", "Accept-Encoding");
             if (useGzip) {
@@ -186,6 +193,19 @@ final class StaticAssetHandler {
         }
     }
 
+    private String cacheControlFor(String reqPath, HttpExchange ex) {
+        if ("/index.html".equals(reqPath)) {
+            return CACHE_CONTROL_NO_CACHE;
+        }
+        if (uiHash.equals(HttpIO.queryParam(ex, "v"))) {
+            return CACHE_CONTROL_IMMUTABLE;
+        }
+        if ("/favicon.svg".equals(reqPath)) {
+            return CACHE_CONTROL_FAVICON;
+        }
+        return CACHE_CONTROL_NO_CACHE;
+    }
+
     private static byte[] injectUiHashIntoIndexHtml(byte[] rawBytes, String uiHash) {
         String html = new String(rawBytes, StandardCharsets.UTF_8);
         return injectUiHashIntoIndexHtml(html, uiHash).getBytes(StandardCharsets.UTF_8);
@@ -196,6 +216,17 @@ final class StaticAssetHandler {
         String quotedHash = Matcher.quoteReplacement(uiHash);
         return VERSIONED_ASSET_ATTR.matcher(replaced)
                 .replaceAll("$1=\"$2?v=" + quotedHash + "\"");
+    }
+
+    private static byte[] injectUiHashIntoJsModule(byte[] rawBytes, String uiHash) {
+        String js = new String(rawBytes, StandardCharsets.UTF_8);
+        return injectUiHashIntoJsModule(js, uiHash).getBytes(StandardCharsets.UTF_8);
+    }
+
+    static String injectUiHashIntoJsModule(String js, String uiHash) {
+        String quotedHash = Matcher.quoteReplacement(uiHash);
+        return RELATIVE_JS_IMPORT.matcher(js)
+                .replaceAll("$1$2?v=" + quotedHash + "$3");
     }
 
     private static boolean etagMatches(@Nullable String ifNoneMatch, String etag) {
