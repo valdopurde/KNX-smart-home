@@ -101,6 +101,9 @@ export function initVentilation(getState) {
   $("btn-banner-vallox-info")?.addEventListener("click", () => {
     activateTab("baos");
   });
+  $("btn-banner-finetune-timers")?.addEventListener("click", () => {
+    activateTab("timers");
+  });
 
   $("btn-vent-home").addEventListener("click", () => setVentilationMode(true));
   $("btn-vent-away").addEventListener("click", () => setVentilationMode(false));
@@ -268,16 +271,41 @@ export function formatVacationBanner(vacationMode) {
   return { show };
 }
 
-function renderValloxBanners(vallox, mode, valloxOnline, vacationMode) {
+export function formatHeatingFinetuneBanner(heatingFinetune) {
+  const hf = heatingFinetune && typeof heatingFinetune === "object" ? heatingFinetune : {};
+  const predMin = hf.predictedEndMin;
+  const schedMin = hf.currentScheduledEndMin;
+  const show = Boolean(hf.enabled)
+    && Boolean(hf.controlMode)
+    && !hf.waitingForCycle
+    && isFiniteNum(predMin)
+    && isFiniteNum(schedMin)
+    && predMin > schedMin;
+  const predTime = hf.predictedEndTime || "—";
+  const schedTime = hf.currentScheduledEndTime || "—";
+  return {
+    show,
+    description: show
+      ? `Predicted end (${predTime}) is later than Elutuba's last timer (${schedTime}). Extend the timer so Control mode can finish heating.`
+      : "",
+    mobileDescription: show
+      ? `Predicted ${predTime} > timer ${schedTime}`
+      : ""
+  };
+}
+
+function renderValloxBanners(vallox, mode, valloxOnline, vacationMode, heatingFinetune) {
   const container = $("home-alert-banners");
   const faultBanner = $("banner-vallox-fault");
   const filterBanner = $("banner-vallox-filter");
   const adjustBanner = $("banner-vallox-adjust");
+  const finetuneBanner = $("banner-finetune-timer");
   const vacationBanner = $("banner-vacation-mode");
-  if (!container && !faultBanner && !filterBanner && !adjustBanner && !vacationBanner) return;
+  if (!container && !faultBanner && !filterBanner && !adjustBanner && !finetuneBanner && !vacationBanner) return;
 
   const info = formatValloxBanners(vallox, mode, valloxOnline);
   const vacInfo = formatVacationBanner(vacationMode);
+  const finetuneInfo = formatHeatingFinetuneBanner(heatingFinetune);
   if (faultBanner) {
     faultBanner.classList.toggle("hidden", !info.showFault);
     const faultDesc = $("banner-vallox-fault-desc");
@@ -303,11 +331,22 @@ function renderValloxBanners(vallox, mode, valloxOnline, vacationMode) {
       adjustMobileDesc.textContent = info.adjustMobileDescription;
     }
   }
+  if (finetuneBanner) {
+    finetuneBanner.classList.toggle("hidden", !finetuneInfo.show);
+    const ftDesc = $("banner-finetune-timer-desc");
+    if (ftDesc && finetuneInfo.description) {
+      ftDesc.textContent = finetuneInfo.description;
+    }
+    const ftMobileDesc = $("banner-finetune-timer-desc-mobile");
+    if (ftMobileDesc && finetuneInfo.mobileDescription) {
+      ftMobileDesc.textContent = finetuneInfo.mobileDescription;
+    }
+  }
   if (vacationBanner) {
     vacationBanner.classList.toggle("hidden", !vacInfo.show);
   }
   if (container) {
-    container.classList.toggle("hidden", !(info.showContainer || vacInfo.show));
+    container.classList.toggle("hidden", !(info.showContainer || vacInfo.show || finetuneInfo.show));
   }
 }
 
@@ -387,7 +426,7 @@ export function renderApartment(apt, vallox, mode, co2) {
   const resolvedMode = mode !== undefined ? mode : getStateRef()?.mode;
   const resolvedCo2 = co2 !== undefined ? co2 : getStateRef()?.connections?.co2;
   const valloxOnline = isValloxConnected(apt, resolvedVallox);
-  renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline, apt.vacationMode);
+  renderValloxBanners(resolvedVallox, resolvedMode, valloxOnline, apt.vacationMode, apt.heatingFinetune);
 
   const fanEl = $("vent-stat-fan");
   if (fanEl) {

@@ -523,6 +523,59 @@ class HeatingFinetuneServiceTest {
         assertTrue(reloaded.isControlMode());
     }
 
+    @Test
+    void statusReflectsLiveElutubaLastTimerUpdatesImmediately(@TempDir Path dir) throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.1);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        AtomicReference<List<BaosRestClient.BaosTimer>> timersRef = new AtomicReference<>(List.of(
+                timer(1, 8, 20.5, 5, 30),
+                timer(2, 8, 21.0, 6, 30),
+                timer(3, 8, 21.5, 8, 25),
+                timer(4, 8, 21.0, 9, 20),
+                timer(5, 8, 20.0, 10, 45)
+        ));
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        WeatherClient.WeatherBundle weather = new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), -10.0, 80.0, 0.2),
+                new WeatherClient.DayWeatherSummary(d1, -12.0, 80.0, 0.1));
+
+        HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, (today, z) -> weather,
+                states, () -> valloxData(-12.0, 35), timersRef::get,
+                (room, home) -> setGa(states, GroupAddressRegistry.roomHomeGa(room), home),
+                () -> {}, Clock.systemUTC(), TALLINN);
+        service.loadFromStore();
+        service.updateSettings(true, true, null, null);
+        service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant(), false);
+
+        HeatingFinetuneService.FinetuneStatus beforeEdit = service.status();
+        assertEquals("10:45", beforeEdit.currentScheduledEndTime());
+        assertTrue(beforeEdit.predictedEndMin() > beforeEdit.currentScheduledEndMin(),
+                "Cold frost day should predict later than 10:45 timer");
+
+        // User extends Elutuba's last BAOS timer to 15:00 -> status updates live so homepage warning clears
+        timersRef.set(List.of(
+                timer(1, 8, 20.5, 5, 30),
+                timer(2, 8, 21.0, 6, 30),
+                timer(3, 8, 21.5, 8, 25),
+                timer(4, 8, 21.0, 9, 20),
+                timer(5, 8, 20.0, 15, 0)
+        ));
+        HeatingFinetuneService.FinetuneStatus afterEdit = service.status();
+        assertEquals("15:00", afterEdit.currentScheduledEndTime());
+        assertEquals(15 * 60, afterEdit.currentScheduledEndMin());
+        assertTrue(afterEdit.predictedEndMin() <= afterEdit.currentScheduledEndMin());
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

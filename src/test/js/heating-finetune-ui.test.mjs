@@ -65,6 +65,10 @@ const byId = new Map([
   ["btn-finetune-exclude", createFakeEl("button")],
   ["btn-finetune-save", createFakeEl("button")],
   ["finetune-stats", createFakeEl("span")],
+  ["home-alert-banners", createFakeEl("div")],
+  ["banner-finetune-timer", createFakeEl("div")],
+  ["banner-finetune-timer-desc", createFakeEl("div")],
+  ["banner-finetune-timer-desc-mobile", createFakeEl("div")],
   ["toast-container", createFakeEl("div")]
 ]);
 
@@ -103,6 +107,8 @@ let currentState = {
 
 const { initSettings, renderSettings, classifyFinetuneMae } =
   await import("../../main/resources/static/js/views/settings.js");
+const { formatHeatingFinetuneBanner, renderApartment } =
+  await import("../../main/resources/static/js/dashboard/ventilation.js");
 
 initSettings(() => currentState, null, null, null, null, (res) => {
   currentState = {
@@ -376,5 +382,50 @@ describe("Heating Finetune Settings UI", () => {
 
     renderSettings({}, {}, {}, {}, { ...base, maeC: null });
     assert.equal(byId.get("finetune-stats").innerHTML, "10 days");
+  });
+
+  it("shows homepage warning banner only when enabled in Control mode and predicted end exceeds Elutuba timer", () => {
+    const base = {
+      enabled: true,
+      controlMode: true,
+      waitingForCycle: false,
+      predictedEndMin: 735,
+      predictedEndTime: "12:15",
+      currentScheduledEndMin: 645,
+      currentScheduledEndTime: "10:45"
+    };
+
+    const shown = formatHeatingFinetuneBanner(base);
+    assert.equal(shown.show, true);
+    assert.match(shown.description, /12:15/);
+    assert.match(shown.description, /10:45/);
+    assert.equal(shown.mobileDescription, "Predicted 12:15 > timer 10:45");
+
+    assert.equal(formatHeatingFinetuneBanner({ ...base, enabled: false }).show, false);
+    assert.equal(formatHeatingFinetuneBanner({ ...base, controlMode: false }).show, false);
+    assert.equal(formatHeatingFinetuneBanner({ ...base, waitingForCycle: true }).show, false);
+    assert.equal(formatHeatingFinetuneBanner({
+      ...base,
+      currentScheduledEndMin: 735,
+      currentScheduledEndTime: "12:15"
+    }).show, false);
+    assert.equal(formatHeatingFinetuneBanner({
+      ...base,
+      currentScheduledEndMin: 900,
+      currentScheduledEndTime: "15:00"
+    }).show, false);
+
+    const container = byId.get("home-alert-banners");
+    const banner = byId.get("banner-finetune-timer");
+    renderApartment({ heatingFinetune: base }, { connected: true, filterChangeDue: false }, "live");
+    assert.equal(banner.classList.contains("hidden"), false);
+    assert.equal(container.classList.contains("hidden"), false);
+    assert.match(byId.get("banner-finetune-timer-desc").textContent, /12:15.*10:45/);
+
+    renderApartment({
+      heatingFinetune: { ...base, currentScheduledEndMin: 900, currentScheduledEndTime: "15:00" }
+    }, { connected: true, filterChangeDue: false }, "live");
+    assert.equal(banner.classList.contains("hidden"), true);
+    assert.equal(container.classList.contains("hidden"), true);
   });
 });

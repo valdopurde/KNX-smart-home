@@ -296,6 +296,7 @@ initSettings(getState, (updatedValloxFields) => {
     ...state,
     apartment: nextApartment
   };
+  renderApartment(nextApartment, state.connections?.vallox, state.mode, state.connections?.co2);
   renderScheduleChartFromState(state);
   renderTimersFromState(state);
   renderSettings(

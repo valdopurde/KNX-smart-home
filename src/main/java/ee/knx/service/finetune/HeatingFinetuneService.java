@@ -225,6 +225,13 @@ public final class HeatingFinetuneService {
                 cutoffExecMin = active.controlCutoffExecutedMin();
             }
         }
+        Integer liveScheduledEndMin = pred != null ? resolveLiveScheduledEndMin(pred) : null;
+        String liveScheduledEndTime = liveScheduledEndMin != null
+                ? ScheduleAreaCalculator.formatMinuteOfDay(liveScheduledEndMin)
+                : null;
+        Integer liveDeltaMinutes = (pred != null && liveScheduledEndMin != null)
+                ? (pred.predictedEndMin() - liveScheduledEndMin)
+                : null;
         return new FinetuneStatus(
                 isEnabled,
                 isControl,
@@ -234,9 +241,9 @@ public final class HeatingFinetuneService {
                 pred != null ? pred.date() : null,
                 pred != null ? pred.predictedEndMin() : null,
                 pred != null ? pred.predictedEndTime() : null,
-                pred != null ? pred.currentScheduledEndMin() : null,
-                pred != null ? pred.currentScheduledEndTime() : null,
-                pred != null ? pred.deltaMinutes() : null,
+                liveScheduledEndMin,
+                liveScheduledEndTime,
+                liveDeltaMinutes,
                 cutoffMin,
                 cutoffMin != null ? ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin) : null,
                 cutoffTriggered,
@@ -973,6 +980,23 @@ public final class HeatingFinetuneService {
     private List<BaosRestClient.BaosTimer> safeTimers() {
         List<BaosRestClient.BaosTimer> list = timersSupplier.get();
         return list != null ? list : List.of();
+    }
+
+    private int resolveLiveScheduledEndMin(HeatingFinetuneStore.PredictionState pred) {
+        List<BaosRestClient.BaosTimer> timers = safeTimers();
+        if (timers.isEmpty()) {
+            return pred.currentScheduledEndMin();
+        }
+        LocalDate date;
+        try {
+            date = LocalDate.parse(pred.date());
+        } catch (RuntimeException ignored) {
+            return pred.currentScheduledEndMin();
+        }
+        Double elSp = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT);
+        ScheduleAreaCalculator.ElutubaSchedule liveSched =
+                ScheduleAreaCalculator.analyzeElutubaSchedule(timers, date.getDayOfWeek(), elSp);
+        return liveSched.hasCutoffTimer() ? liveSched.currentEndMin() : pred.currentScheduledEndMin();
     }
 
     private static double validateTargetTemp(double raw) {
