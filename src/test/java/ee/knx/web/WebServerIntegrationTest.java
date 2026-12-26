@@ -205,15 +205,15 @@ class WebServerIntegrationTest {
 
     @Test
     void servesPrecompressedGzipStaticAssetsWithVaryAndDistinctEtags() throws Exception {
-        assertTrue(StaticAssetHandler.acceptsGzip(List.of("gzip, deflate, br")));
-        assertTrue(StaticAssetHandler.acceptsGzip(List.of("br;q=1.0, gzip;q=0.8")));
-        assertTrue(StaticAssetHandler.acceptsGzip(List.of("x-gzip")));
-        assertTrue(StaticAssetHandler.acceptsGzip(List.of("*;q=0.5")));
-        assertFalse(StaticAssetHandler.acceptsGzip(List.of("gzip;q=0")));
-        assertFalse(StaticAssetHandler.acceptsGzip(List.of("gzip;q=0, *;q=0.5")));
-        assertFalse(StaticAssetHandler.acceptsGzip(List.of("identity")));
-        assertFalse(StaticAssetHandler.acceptsGzip(List.of()));
-        assertFalse(StaticAssetHandler.acceptsGzip(null));
+        assertTrue(HttpIO.acceptsGzip(List.of("gzip, deflate, br")));
+        assertTrue(HttpIO.acceptsGzip(List.of("br;q=1.0, gzip;q=0.8")));
+        assertTrue(HttpIO.acceptsGzip(List.of("x-gzip")));
+        assertTrue(HttpIO.acceptsGzip(List.of("*;q=0.5")));
+        assertFalse(HttpIO.acceptsGzip(List.of("gzip;q=0")));
+        assertFalse(HttpIO.acceptsGzip(List.of("gzip;q=0, *;q=0.5")));
+        assertFalse(HttpIO.acceptsGzip(List.of("identity")));
+        assertFalse(HttpIO.acceptsGzip(List.of()));
+        assertFalse(HttpIO.acceptsGzip(null));
 
         try (DemoServer env = new DemoServer()) {
             WebServer server = env.server;
@@ -281,6 +281,54 @@ class WebServerIntegrationTest {
             assertEquals(200, qZero.statusCode());
             assertNull(qZero.header("Content-Encoding"));
             assertArrayEquals(rawResp.rawBody(), qZero.rawBody());
+        }
+    }
+
+    @Test
+    void gzipsLargeJsonRestResponsesAboveThresholdAndLeavesSmallPayloadsRaw() throws Exception {
+        try (DemoServer env = new DemoServer()) {
+            WebServer server = env.server;
+
+            // Large JSON payload (/api/state?slim=1) without Accept-Encoding stays raw with Vary
+            TestResponse rawState = get(server, "/api/state?slim=1");
+            assertEquals(200, rawState.statusCode());
+            assertTrue(rawState.rawBody().length >= HttpIO.GZIP_MIN_BYTES);
+            assertNull(rawState.header("Content-Encoding"));
+            assertEquals("Accept-Encoding", rawState.header("Vary"));
+
+            // Large JSON payload with Accept-Encoding: gzip is compressed and round-trips to valid JSON
+            TestResponse gzState = send(server, "GET", "/api/state?slim=1",
+                    Map.of("Accept-Encoding", "gzip, deflate"), null);
+            assertEquals(200, gzState.statusCode());
+            assertEquals("gzip", gzState.header("Content-Encoding"));
+            assertEquals("Accept-Encoding", gzState.header("Vary"));
+            assertTrue(gzState.rawBody().length < rawState.rawBody().length / 2,
+                    "Expected gzipped /api/state?slim=1 (" + gzState.rawBody().length
+                            + "B) to be well under half of raw (" + rawState.rawBody().length + "B)");
+
+            String decompressedJson;
+            try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(gzState.rawBody()))) {
+                decompressedJson = new String(gis.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            Map<String, Object> parsed = Json.parseObject(decompressedJson);
+            assertEquals("demo", parsed.get("mode"));
+            assertNotNull(parsed.get("roomTempLog"));
+
+            // Explicit gzip;q=0 on large JSON stays raw
+            TestResponse qZeroState = send(server, "GET", "/api/state?slim=1",
+                    Map.of("Accept-Encoding", "gzip;q=0"), null);
+            assertEquals(200, qZeroState.statusCode());
+            assertNull(qZeroState.header("Content-Encoding"));
+            assertEquals("demo", Json.parseObject(qZeroState.body()).get("mode"));
+
+            // Small JSON payloads (< 1024B) such as /api/health stay uncompressed even when client accepts gzip
+            TestResponse health = send(server, "GET", "/api/health",
+                    Map.of("Accept-Encoding", "gzip, deflate"), null);
+            assertEquals(200, health.statusCode());
+            assertTrue(health.rawBody().length < HttpIO.GZIP_MIN_BYTES);
+            assertNull(health.header("Content-Encoding"));
+            assertNull(health.header("Vary"));
+            assertEquals("ok", Json.parseObject(health.body()).get("status"));
         }
     }
 

@@ -6,12 +6,16 @@ import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
 import org.jspecify.annotations.Nullable;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Shared HTTP JSON/query parsing and response helpers for WebServer route handlers.
@@ -20,6 +24,7 @@ final class HttpIO {
 
     private static final Logger LOG = Logger.getLogger(HttpIO.class.getName());
     private static final int MAX_JSON_BODY_BYTES = 64 * 1024;
+    static final int GZIP_MIN_BYTES = 1024;
 
     private HttpIO() {}
 
@@ -54,15 +59,85 @@ final class HttpIO {
         h.set("X-Content-Type-Options", "nosniff");
         h.set("X-Frame-Options", "DENY");
         try {
-            ex.sendResponseHeaders(status, bytes.length);
+            byte[] payload = bytes;
+            if (bytes.length >= GZIP_MIN_BYTES) {
+                h.set("Vary", "Accept-Encoding");
+                if (acceptsGzip(ex.getRequestHeaders().get("Accept-Encoding"))) {
+                    byte[] compressed = gzipCompress(bytes);
+                    if (compressed.length < bytes.length) {
+                        payload = compressed;
+                        h.set("Content-Encoding", "gzip");
+                    }
+                }
+            }
+            ex.sendResponseHeaders(status, payload.length);
             try (OutputStream os = ex.getResponseBody()) {
-                os.write(bytes);
+                os.write(payload);
             }
         } catch (IOException ioe) {
             LOG.log(Level.FINE, "JSON response I/O error: " + ioe.getMessage());
         } finally {
             ex.close();
         }
+    }
+
+    static boolean acceptsGzip(@Nullable List<String> headerValues) {
+        if (headerValues == null || headerValues.isEmpty()) {
+            return false;
+        }
+        @Nullable Boolean explicitGzip = null;
+        boolean wildcardAllowed = false;
+        for (String header : headerValues) {
+            if (header == null || header.isBlank()) {
+                continue;
+            }
+            for (String item : header.split(",")) {
+                String trimmed = item.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                int semi = trimmed.indexOf(';');
+                String coding = (semi >= 0 ? trimmed.substring(0, semi) : trimmed)
+                        .trim()
+                        .toLowerCase(Locale.ROOT);
+                boolean allowed = semi < 0 || parseQualityPositive(trimmed.substring(semi + 1));
+                if ("gzip".equals(coding) || "x-gzip".equals(coding)) {
+                    explicitGzip = allowed;
+                } else if ("*".equals(coding)) {
+                    wildcardAllowed = allowed;
+                }
+            }
+        }
+        return explicitGzip != null ? explicitGzip : wildcardAllowed;
+    }
+
+    static byte[] gzipCompress(byte[] raw) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(64, raw.length / 2));
+        try (GZIPOutputStream gz = new GZIPOutputStream(baos)) {
+            gz.write(raw);
+        }
+        return baos.toByteArray();
+    }
+
+    private static boolean parseQualityPositive(String params) {
+        for (String param : params.split(";")) {
+            String p = param.trim();
+            int eq = p.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String key = p.substring(0, eq).trim();
+            if (!"q".equalsIgnoreCase(key)) {
+                continue;
+            }
+            String val = p.substring(eq + 1).trim();
+            try {
+                return Double.parseDouble(val) > 0.0;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static void sendError(HttpExchange ex, int status, @Nullable String message) {
