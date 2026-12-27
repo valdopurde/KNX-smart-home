@@ -1,4 +1,5 @@
 const DEFAULT_TIMEOUT_MS = 10_000;
+export const HEALTH_PING_TIMEOUT_MS = 1_000;
 
 function withTimeout(opts: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): { opts: RequestInit; cleanup: () => void } {
   if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
@@ -46,6 +47,18 @@ export function apiPut<T = any>(url: string, body: unknown = {}): Promise<T> {
 
 export function apiDelete<T = any>(url: string): Promise<T> {
   return apiRequest<T>("DELETE", url);
+}
+
+export async function pingServer(timeoutMs = HEALTH_PING_TIMEOUT_MS): Promise<boolean> {
+  const { opts, cleanup } = withTimeout({ method: "GET", cache: "no-store" }, timeoutMs);
+  try {
+    const resp = await fetch("/api/health", opts);
+    return resp.ok;
+  } catch {
+    return false;
+  } finally {
+    cleanup();
+  }
 }
 
 export function isSseActivityStale(

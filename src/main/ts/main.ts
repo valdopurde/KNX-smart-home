@@ -189,6 +189,7 @@ const refreshBtn = $<HTMLButtonElement>("btn-refresh");
 refreshBtn?.addEventListener("click", async () => {
   if (refreshBtn.disabled) return;
   refreshBtn.disabled = true;
+  void sse.checkConnection();
   try {
     await apiPost("/api/ga/read", {});
     refreshLogsIfActive();

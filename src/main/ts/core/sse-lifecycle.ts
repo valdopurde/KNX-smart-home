@@ -1,11 +1,38 @@
-import { apiGet, buildSlimStateUrl, connectSse, isSseActivityStale, notifySseDisconnect } from "./api.ts";
+import {
+  apiGet,
+  buildSlimStateUrl,
+  connectSse,
+  HEALTH_PING_TIMEOUT_MS,
+  isSseActivityStale,
+  notifySseDisconnect,
+  pingServer
+} from "./api.ts";
 
+export const SSE_CONNECT_TIMEOUT_MS = HEALTH_PING_TIMEOUT_MS;
 const SSE_WAKE_STALE_MS = 135_000;
 const SSE_WATCHDOG_CHECK_MS = 30_000;
 const SSE_WATCHDOG_STALE_MS = 150_000;
 
+interface NetworkInformationLike {
+  type?: string;
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+}
+
+function getNetworkConnection(): NetworkInformationLike | null {
+  if (typeof navigator === "undefined") {
+    return null;
+  }
+  const nav = navigator as Navigator & { connection?: NetworkInformationLike };
+  return nav.connection ?? null;
+}
+
 function isTabVisible(): boolean {
   return document.visibilityState !== "hidden";
+}
+
+function getEventSourceClosedState(): number {
+  return typeof EventSource !== "undefined" ? EventSource.CLOSED : 2;
 }
 
 function generateClientId(): string {
@@ -26,6 +53,10 @@ export interface SseLifecycleOptions {
   onInitialLoadError?: (err: unknown) => void;
   onWake?: (opts?: { beforeRender?: boolean }) => void;
   onVisibilityChange?: (visible: boolean) => void;
+  connectTimeoutMs?: number;
+  watchdogCheckMs?: number;
+  connectSseFn?: typeof connectSse;
+  pingServerFn?: (timeoutMs?: number) => Promise<boolean>;
 }
 
 export function createSseLifecycle({
@@ -38,20 +69,60 @@ export function createSseLifecycle({
   onRoomTempLog,
   onInitialLoadError,
   onWake,
-  onVisibilityChange
+  onVisibilityChange,
+  connectTimeoutMs = SSE_CONNECT_TIMEOUT_MS,
+  watchdogCheckMs = SSE_WATCHDOG_CHECK_MS,
+  connectSseFn = connectSse,
+  pingServerFn = pingServer
 }: SseLifecycleOptions) {
   let sseLost = false;
+  let sseOpened = false;
   let hasReceivedSseState = false;
   let lastSseActivityAtMs = 0;
   let sseStartedAtMs = 0;
   let esRef: EventSource | null = null;
   let activeClientId: string | null = null;
   let initialLoadTimer: ReturnType<typeof setTimeout> | null = null;
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
+  let watchdogTimer: ReturnType<typeof setInterval> | null = null;
   let wakeFetchInFlight = false;
+  let healthProbeSeq = 0;
+  let cleanupListeners: (() => void) | null = null;
+
+  function clearConnectTimer(): void {
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+  }
 
   function setLost(nextLost: boolean): void {
     sseLost = nextLost;
     onConnectionChange?.(sseLost);
+  }
+
+  function markConnected(notifyIfHasState: boolean): void {
+    clearConnectTimer();
+    healthProbeSeq++;
+    sseOpened = true;
+    lastSseActivityAtMs = Date.now();
+    const wasLost = sseLost;
+    sseLost = false;
+    if ((wasLost || notifyIfHasState) && getState?.()) {
+      onConnectionChange?.(false);
+    }
+  }
+
+  async function verifyServerReachable(): Promise<boolean> {
+    if (!isTabVisible()) {
+      return true;
+    }
+    const seq = ++healthProbeSeq;
+    const ok = await pingServerFn(connectTimeoutMs);
+    if (seq !== healthProbeSeq || !isTabVisible()) {
+      return true;
+    }
+    return ok;
   }
 
   async function loadInitial(): Promise<void> {
@@ -77,9 +148,13 @@ export function createSseLifecycle({
       clearTimeout(initialLoadTimer);
       initialLoadTimer = null;
     }
+    clearConnectTimer();
+    healthProbeSeq++;
     const prevCid = activeClientId;
+    const wasOpened = sseOpened;
     activeClientId = null;
     sseStartedAtMs = 0;
+    sseOpened = false;
     if (esRef) {
       esRef.onopen = null;
       esRef.onerror = null;
@@ -90,49 +165,57 @@ export function createSseLifecycle({
       }
       esRef = null;
     }
-    if (notifyServer && prevCid) {
+    if (notifyServer && prevCid && wasOpened && !sseLost) {
       notifySseDisconnect(prevCid);
     }
   }
 
-  function startSse(): void {
+  function startSse({ notifyServer = true }: { notifyServer?: boolean } = {}): void {
     if (!isTabVisible()) {
-      stop();
+      stop({ notifyServer });
       return;
     }
-    stop({ notifyServer: true });
+    stop({ notifyServer });
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setLost(true);
+    }
     const cid = generateClientId();
     activeClientId = cid;
     sseStartedAtMs = Date.now();
-    esRef = connectSse({
+    sseOpened = false;
+    connectTimer = setTimeout(() => {
+      connectTimer = null;
+      if (activeClientId !== cid || sseOpened || !isTabVisible()) {
+        return;
+      }
+      setLost(true);
+    }, connectTimeoutMs);
+    esRef = connectSseFn({
       clientId: cid,
       roomTempLogCursor: getRoomTempLogCursor?.() ?? null,
       onOpen() {
         if (activeClientId !== cid) return;
-        lastSseActivityAtMs = Date.now();
-        sseLost = false;
-        if (getState?.()) {
-          onConnectionChange?.(false);
-        }
+        markConnected(true);
       },
       onError() {
         if (activeClientId !== cid) return;
+        clearConnectTimer();
+        sseOpened = false;
         if (!isTabVisible()) {
-          stop();
+          stop({ notifyServer: false });
           return;
         }
         setLost(true);
       },
       onPing() {
         if (activeClientId !== cid) return;
-        lastSseActivityAtMs = Date.now();
-        if (sseLost) {
-          sseLost = false;
-          if (getState?.()) onConnectionChange?.(false);
-        }
+        markConnected(false);
       },
       onState(data) {
         if (activeClientId !== cid) return;
+        clearConnectTimer();
+        healthProbeSeq++;
+        sseOpened = true;
         lastSseActivityAtMs = Date.now();
         hasReceivedSseState = true;
         sseLost = false;
@@ -140,13 +223,20 @@ export function createSseLifecycle({
       },
       onStatePatch(data) {
         if (activeClientId !== cid) return;
+        const wasLost = sseLost;
+        clearConnectTimer();
+        healthProbeSeq++;
+        sseOpened = true;
         lastSseActivityAtMs = Date.now();
         sseLost = false;
         onStatePatch?.(data);
+        if (wasLost && getState?.()) {
+          onConnectionChange?.(false);
+        }
       },
       onRoomTempLog(data) {
         if (activeClientId !== cid) return;
-        lastSseActivityAtMs = Date.now();
+        markConnected(false);
         if (data) {
           onRoomTempLog?.(data);
         }
@@ -154,17 +244,26 @@ export function createSseLifecycle({
     });
   }
 
-  function checkWatchdog(): void {
+  async function checkWatchdog(): Promise<void> {
     if (!isTabVisible()) {
       return;
     }
-    const closed = !esRef || esRef.readyState === EventSource.CLOSED;
+    const closed = !esRef || esRef.readyState === getEventSourceClosedState();
+    const connectTimedOut = sseLost && !sseOpened;
     const stale = isSseActivityStale(lastSseActivityAtMs, sseStartedAtMs, Date.now(), SSE_WATCHDOG_STALE_MS);
-    if (!closed && !stale) {
+    if (closed || connectTimedOut || stale) {
+      setLost(true);
+      startSse({ notifyServer: false });
       return;
     }
-    setLost(true);
-    startSse();
+    if (!sseOpened) {
+      return;
+    }
+    const reachable = await verifyServerReachable();
+    if (!reachable && isTabVisible()) {
+      setLost(true);
+      startSse({ notifyServer: false });
+    }
   }
 
   function pauseForBackground(): void {
@@ -172,7 +271,7 @@ export function createSseLifecycle({
     stop({ notifyServer: true });
   }
 
-  async function refreshStateAfterWake(): Promise<void> {
+  async function refreshStateAfterWake({ forceReconnect = false }: { forceReconnect?: boolean } = {}): Promise<void> {
     if (!isTabVisible()) {
       pauseForBackground();
       return;
@@ -180,9 +279,19 @@ export function createSseLifecycle({
     onVisibilityChange?.(true);
     onWake?.();
     const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > SSE_WAKE_STALE_MS);
-    const needsReconnect = !esRef || esRef.readyState === EventSource.CLOSED || sseLost || stale;
+    const needsReconnect = forceReconnect
+      || !esRef
+      || esRef.readyState === getEventSourceClosedState()
+      || sseLost
+      || stale;
     if (needsReconnect) {
-      startSse();
+      startSse({ notifyServer: !sseLost && sseOpened });
+    } else {
+      const reachable = await verifyServerReachable();
+      if (!reachable && isTabVisible()) {
+        setLost(true);
+        startSse({ notifyServer: false });
+      }
     }
     if ((needsReconnect || !hasReceivedSseState) && !wakeFetchInFlight) {
       // Only fall back to a one-shot REST fetch if SSE was already lost or hasn't delivered quickly.
@@ -212,31 +321,68 @@ export function createSseLifecycle({
   }
 
   function start(): void {
-    setInterval(checkWatchdog, SSE_WATCHDOG_CHECK_MS);
+    watchdogTimer = setInterval(() => {
+      void checkWatchdog();
+    }, watchdogCheckMs);
 
-    document.addEventListener("visibilitychange", () => {
+    const onVisibility = () => {
       if (isTabVisible()) {
-        refreshStateAfterWake();
+        void refreshStateAfterWake();
       } else {
         pauseForBackground();
       }
-    });
-
-    window.addEventListener("pagehide", () => {
+    };
+    const onPageHide = () => {
       pauseForBackground();
-    });
-
-    window.addEventListener("pageshow", (e) => {
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
       if (e.persisted && isTabVisible()) {
-        refreshStateAfterWake();
+        void refreshStateAfterWake({ forceReconnect: true });
       }
-    });
-
-    window.addEventListener("online", () => {
+    };
+    const onOnline = () => {
       if (isTabVisible()) {
-        refreshStateAfterWake();
+        void refreshStateAfterWake({ forceReconnect: true });
       }
-    });
+    };
+    const onOffline = () => {
+      stop({ notifyServer: false });
+      setLost(true);
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    const netConn = getNetworkConnection();
+    let lastConnType = typeof netConn?.type === "string" ? netConn.type : null;
+    const onNetConnectionChange = () => {
+      const nextType = typeof netConn?.type === "string" ? netConn.type : null;
+      if (!nextType || nextType === lastConnType) {
+        return;
+      }
+      lastConnType = nextType;
+      if (nextType === "none") {
+        stop({ notifyServer: false });
+        setLost(true);
+        return;
+      }
+      if (isTabVisible()) {
+        void refreshStateAfterWake({ forceReconnect: true });
+      }
+    };
+    netConn?.addEventListener?.("change", onNetConnectionChange);
+
+    cleanupListeners = () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      netConn?.removeEventListener?.("change", onNetConnectionChange);
+    };
 
     if (isTabVisible()) {
       onVisibilityChange?.(true);
@@ -247,9 +393,38 @@ export function createSseLifecycle({
     }
   }
 
+  async function checkConnection(): Promise<boolean> {
+    if (!isTabVisible()) {
+      return !sseLost;
+    }
+    if (sseLost || !esRef || esRef.readyState === getEventSourceClosedState()) {
+      startSse({ notifyServer: false });
+      return !sseLost;
+    }
+    const reachable = await verifyServerReachable();
+    if (!reachable && isTabVisible()) {
+      setLost(true);
+      startSse({ notifyServer: false });
+      return false;
+    }
+    return true;
+  }
+
+  function destroy(): void {
+    if (watchdogTimer) {
+      clearInterval(watchdogTimer);
+      watchdogTimer = null;
+    }
+    cleanupListeners?.();
+    cleanupListeners = null;
+    stop({ notifyServer: false });
+  }
+
   return {
     start,
     stop,
+    destroy,
+    checkConnection,
     isLost: () => sseLost
   };
 }

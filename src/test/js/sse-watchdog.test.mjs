@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import {
   buildSlimStateUrl,
   buildSseUrl,
+  HEALTH_PING_TIMEOUT_MS,
   isSseActivityStale,
-  mergeStatePatch
+  mergeStatePatch,
+  pingServer
 } from "../../main/ts/core/api.ts";
+import { createSseLifecycle, SSE_CONNECT_TIMEOUT_MS } from "../../main/ts/core/sse-lifecycle.ts";
 import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "../../main/ts/schedule/schedule-data.ts";
 
 describe("SSE visible-tab watchdog staleness check", () => {
@@ -170,5 +173,357 @@ describe("Section-level SSE statePatch merging", () => {
     assert.equal(changed.timers, true);
     assert.equal(changed.rooms, false);
     assert.equal(changed.server, false);
+  });
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function createMockEventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of [...(listeners.get(type) || [])]) {
+        fn(event);
+      }
+    }
+  };
+}
+
+function withMockBrowserEnv({ connectionType = "wifi", onLine = true } = {}, fn) {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNav = globalThis.navigator;
+  const prevEventSource = globalThis.EventSource;
+
+  const docTarget = createMockEventTarget();
+  const winTarget = createMockEventTarget();
+  const connTarget = createMockEventTarget();
+  const conn = {
+    type: connectionType,
+    addEventListener: connTarget.addEventListener,
+    removeEventListener: connTarget.removeEventListener,
+    dispatchChange() {
+      connTarget.dispatch("change");
+    }
+  };
+
+  globalThis.document = {
+    visibilityState: "visible",
+    addEventListener: docTarget.addEventListener,
+    removeEventListener: docTarget.removeEventListener,
+    dispatchVisibility(state) {
+      this.visibilityState = state;
+      docTarget.dispatch("visibilitychange");
+    }
+  };
+  globalThis.window = {
+    addEventListener: winTarget.addEventListener,
+    removeEventListener: winTarget.removeEventListener,
+    dispatch: winTarget.dispatch
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      onLine,
+      connection: conn,
+      sendBeacon: () => true
+    }
+  });
+  globalThis.EventSource = { CONNECTING: 0, OPEN: 1, CLOSED: 2 };
+
+  return Promise.resolve()
+    .then(() => fn({ doc: globalThis.document, win: globalThis.window, conn }))
+    .finally(() => {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+      globalThis.EventSource = prevEventSource;
+    });
+}
+
+describe("Server health ping timeout", () => {
+  it("uses a 1-second default timeout for both health ping and SSE connect", () => {
+    assert.equal(HEALTH_PING_TIMEOUT_MS, 1_000);
+    assert.equal(SSE_CONNECT_TIMEOUT_MS, 1_000);
+  });
+
+  it("returns true when /api/health succeeds and false on error or timeout", async () => {
+    const prevFetch = globalThis.fetch;
+    try {
+      let capturedUrl = null;
+      let capturedOpts = null;
+      globalThis.fetch = async (url, opts) => {
+        capturedUrl = url;
+        capturedOpts = opts;
+        return { ok: true };
+      };
+      assert.equal(await pingServer(50), true);
+      assert.equal(capturedUrl, "/api/health");
+      assert.equal(capturedOpts.cache, "no-store");
+      assert.ok(capturedOpts.signal);
+
+      globalThis.fetch = async () => ({ ok: false, status: 503 });
+      assert.equal(await pingServer(50), false);
+
+      // Simulate blackholed server IP on outside network where fetch never answers until aborted
+      globalThis.fetch = (_url, opts) => new Promise((_resolve, reject) => {
+        opts.signal.addEventListener("abort", () => reject(opts.signal.reason || new Error("Aborted")), { once: true });
+      });
+      const started = Date.now();
+      assert.equal(await pingServer(40), false);
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed >= 30 && elapsed < 500, `Expected ~40ms abort timeout, got ${elapsed}ms`);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+});
+
+describe("SSE outside-network connect timeout and reachability lifecycle", () => {
+  it("marks connection lost after connect timeout when EventSource hangs, then recovers if onOpen arrives later", async () => {
+    await withMockBrowserEnv({}, async () => {
+      const connections = [];
+      const lostChanges = [];
+      let state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        onConnectionChange: (lost) => lostChanges.push(lost),
+        connectTimeoutMs: 40,
+        watchdogCheckMs: 60_000,
+        pingServerFn: async () => true,
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        assert.equal(sse.isLost(), false);
+        assert.equal(connections.length, 1);
+
+        // Server IP never answers -> connect timeout flips lost to true
+        await sleep(70);
+        assert.equal(sse.isLost(), true);
+        assert.deepEqual(lostChanges, [true]);
+
+        // If server later responds (e.g. slow LAN), onOpen clears lost state
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        assert.equal(sse.isLost(), false);
+        assert.deepEqual(lostChanges, [true, false]);
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("marks connection lost after connect timeout when resuming from background on an outside network", async () => {
+    await withMockBrowserEnv({}, async ({ doc }) => {
+      const connections = [];
+      const lostChanges = [];
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        onConnectionChange: (lost) => lostChanges.push(lost),
+        connectTimeoutMs: 40,
+        watchdogCheckMs: 60_000,
+        pingServerFn: async () => true,
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        // Connected cleanly at home before leaving
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        connections[0].opts.onState(state);
+        assert.equal(sse.isLost(), false);
+        lostChanges.length = 0;
+
+        // App backgrounded at home
+        doc.dispatchVisibility("hidden");
+        assert.equal(connections[0].es.closed, true);
+        assert.equal(sse.isLost(), false);
+
+        // App reopened on outside network where server IP never answers
+        doc.dispatchVisibility("visible");
+        assert.equal(connections.length, 2);
+        assert.equal(sse.isLost(), false);
+
+        await sleep(70);
+        assert.equal(sse.isLost(), true);
+        assert.deepEqual(lostChanges, [true]);
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("handles offline, online, and navigator.connection type switches promptly", async () => {
+    await withMockBrowserEnv({ connectionType: "wifi" }, async ({ win, conn }) => {
+      const connections = [];
+      const lostChanges = [];
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        onConnectionChange: (lost) => lostChanges.push(lost),
+        connectTimeoutMs: 40,
+        watchdogCheckMs: 60_000,
+        pingServerFn: async () => true,
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        connections[0].opts.onState(state);
+        lostChanges.length = 0;
+
+        // Noisy connection change with unchanged type should NOT reconnect
+        conn.dispatchChange();
+        assert.equal(connections.length, 1);
+
+        // Switching wifi -> cellular while tab is open forces reconnect + 1s timeout
+        conn.type = "cellular";
+        conn.dispatchChange();
+        assert.equal(connections.length, 2);
+        await sleep(70);
+        assert.equal(sse.isLost(), true);
+        assert.deepEqual(lostChanges, [true]);
+
+        // Recover when returning to home wifi
+        conn.type = "wifi";
+        conn.dispatchChange();
+        assert.equal(connections.length, 3);
+        connections[2].es.readyState = 1;
+        connections[2].opts.onOpen();
+        assert.equal(sse.isLost(), false);
+
+        // Browser offline event immediately marks lost
+        lostChanges.length = 0;
+        win.dispatch("offline");
+        assert.equal(sse.isLost(), true);
+        assert.deepEqual(lostChanges, [true]);
+        assert.equal(connections[2].es.closed, true);
+
+        // Online event on outside network retries and stays lost after timeout
+        win.dispatch("online");
+        assert.equal(connections.length, 4);
+        await sleep(70);
+        assert.equal(sse.isLost(), true);
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("watchdog probes server health on half-open sockets and recycles timed-out connections", async () => {
+    await withMockBrowserEnv({}, async () => {
+      const connections = [];
+      const pingTimeouts = [];
+      let pingResult = false;
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        connectTimeoutMs: 35,
+        watchdogCheckMs: 55,
+        pingServerFn: async (timeoutMs) => {
+          pingTimeouts.push(timeoutMs);
+          return pingResult;
+        },
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        // Open initially, then simulate silent drop (readyState still OPEN, no browser network event)
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        connections[0].opts.onState(state);
+        assert.equal(sse.isLost(), false);
+
+        // First watchdog tick runs health ping (which returns false) -> marks lost and restarts SSE
+        await sleep(80);
+        assert.ok(pingTimeouts.length >= 1);
+        assert.equal(pingTimeouts[0], 35);
+        assert.equal(sse.isLost(), true);
+        assert.ok(connections.length >= 2);
+        assert.equal(connections[0].es.closed, true);
+
+        // Next watchdog tick recycles the timed-out CONNECTING socket so returning home can recover
+        const countAfterDrop = connections.length;
+        await sleep(80);
+        assert.ok(connections.length > countAfterDrop);
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("checkConnection probes health immediately and marks lost when unreachable or reconnects when lost", async () => {
+    await withMockBrowserEnv({}, async () => {
+      const connections = [];
+      let pingResult = false;
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        connectTimeoutMs: 40,
+        watchdogCheckMs: 60_000,
+        pingServerFn: async () => pingResult,
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        assert.equal(sse.isLost(), false);
+
+        // Manual check while half-open on outside network -> turns lost immediately after ping fails
+        assert.equal(await sse.checkConnection(), false);
+        assert.equal(sse.isLost(), true);
+        assert.equal(connections.length, 2);
+
+        // Manual check while already lost -> immediately retries SSE so returning home recovers
+        await sse.checkConnection();
+        assert.equal(connections.length, 3);
+        connections[2].es.readyState = 1;
+        connections[2].opts.onOpen();
+        assert.equal(sse.isLost(), false);
+      } finally {
+        sse.destroy();
+      }
+    });
   });
 });
