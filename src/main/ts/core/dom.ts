@@ -148,6 +148,44 @@ function writeStorage(key: string, val: string): void {
   }
 }
 
+const THEME_COLORS: Record<string, string> = {
+  dark: "#111312",
+  light: "#e2e4df"
+};
+
+export function themeColorFor(theme: string): string {
+  return theme === "light" ? THEME_COLORS.light : THEME_COLORS.dark;
+}
+
+export function applyTheme(theme: string): void {
+  const normalized = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", normalized);
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", themeColorFor(normalized));
+  }
+}
+
+export function readTabFromUrl(search: string = window.location.search): string | null {
+  try {
+    const raw = new URLSearchParams(search).get("tab");
+    const trimmed = raw?.trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildTabUrl(tabName: string, href: string = window.location.href): string {
+  const url = new URL(href);
+  if (!tabName || tabName === "dashboard") {
+    url.searchParams.delete("tab");
+  } else {
+    url.searchParams.set("tab", tabName);
+  }
+  return url.pathname + url.search + url.hash;
+}
+
 let activeTabName = "dashboard";
 let tabChangeCallback: ((tabName: string) => void) | null = null;
 
@@ -155,7 +193,10 @@ export function getActiveTab(): string {
   return activeTabName;
 }
 
-export function activateTab(nextTab: string | undefined): void {
+export function activateTab(
+  nextTab: string | undefined,
+  { historyMode = "push" }: { historyMode?: "push" | "replace" | "none" } = {}
+): void {
   if (!nextTab) return;
   const targetPanel = $("tab-" + nextTab);
   const targetBtn = document.querySelector(`.tab[data-tab="${nextTab}"]`);
@@ -168,20 +209,34 @@ export function activateTab(nextTab: string | undefined): void {
   targetBtn.classList.add("active");
   targetBtn.setAttribute("aria-selected", "true");
   targetPanel.classList.add("active");
-  if (nextTab !== activeTabName) {
+  const changed = nextTab !== activeTabName;
+  if (changed) {
     activeTabName = nextTab;
     tabChangeCallback?.(nextTab);
+  }
+  if (historyMode !== "none" && typeof window !== "undefined" && window.history) {
+    try {
+      const nextUrl = buildTabUrl(nextTab);
+      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
+      if (historyMode === "replace") {
+        window.history.replaceState({ tab: nextTab }, "", nextUrl);
+      } else if (changed || nextUrl !== currentUrl) {
+        window.history.pushState({ tab: nextTab }, "", nextUrl);
+      }
+    } catch {
+      // Ignore History API errors in restricted environments
+    }
   }
 }
 
 export function initThemeAndTabs({ onTabChange }: { onTabChange?: (tabName: string) => void } = {}): void {
   tabChangeCallback = onTabChange || null;
   const savedTheme = readStorage("knx-theme", "dark");
-  document.documentElement.setAttribute("data-theme", savedTheme);
+  applyTheme(savedTheme);
 
   $("btn-theme")?.addEventListener("click", () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
+    applyTheme(next);
     writeStorage("knx-theme", next);
   });
 
@@ -189,6 +244,22 @@ export function initThemeAndTabs({ onTabChange }: { onTabChange?: (tabName: stri
   if (initialActive?.dataset?.tab) {
     activeTabName = initialActive.dataset.tab;
   }
+
+  const urlTab = readTabFromUrl();
+  if (urlTab && $("tab-" + urlTab) && document.querySelector(`.tab[data-tab="${urlTab}"]`)) {
+    activateTab(urlTab, { historyMode: "replace" });
+  } else {
+    activateTab(activeTabName, { historyMode: "replace" });
+  }
+
+  window.addEventListener("popstate", () => {
+    const targetTab = readTabFromUrl() || "dashboard";
+    if ($("tab-" + targetTab) && document.querySelector(`.tab[data-tab="${targetTab}"]`)) {
+      activateTab(targetTab, { historyMode: "none" });
+    } else {
+      activateTab("dashboard", { historyMode: "none" });
+    }
+  });
 
   document.querySelectorAll<HTMLElement>(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {

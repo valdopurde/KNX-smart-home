@@ -262,6 +262,24 @@ class WebServerIntegrationTest {
             assertEquals("public, max-age=86400", get(server, "/favicon.svg").header("Cache-Control"));
             assertEquals("public, max-age=31536000, immutable",
                     get(server, "/favicon.svg?v=" + uiHash).header("Cache-Control"));
+
+            // PWA manifest, service worker, and PNG icons serve expected types & cache policy
+            TestResponse manifestResp = get(server, "/manifest.webmanifest");
+            assertEquals(200, manifestResp.statusCode());
+            assertEquals("application/manifest+json; charset=utf-8", manifestResp.header("Content-Type"));
+            assertEquals("no-cache", manifestResp.header("Cache-Control"));
+            assertTrue(manifestResp.body().contains("\"display\": \"standalone\""));
+
+            TestResponse swResp = get(server, "/sw.js");
+            assertEquals(200, swResp.statusCode());
+            assertEquals("application/javascript; charset=utf-8", swResp.header("Content-Type"));
+            assertEquals("no-cache", swResp.header("Cache-Control"));
+            assertTrue(swResp.body().contains("Not in home network"));
+
+            TestResponse iconResp = get(server, "/icon-192.png");
+            assertEquals(200, iconResp.statusCode());
+            assertEquals("image/png", iconResp.header("Content-Type"));
+            assertEquals("public, max-age=86400", iconResp.header("Cache-Control"));
         }
     }
 

@@ -38,6 +38,11 @@ final class StaticAssetHandler {
     static final Set<String> STATIC_ALLOWLIST = Set.of(
             "/index.html",
             "/favicon.svg",
+            "/icon-192.png",
+            "/icon-512.png",
+            "/icon-maskable-512.png",
+            "/manifest.webmanifest",
+            "/sw.js",
             "/css/base.css",
             "/css/components.css",
             "/css/dashboard.css",
@@ -205,7 +210,7 @@ final class StaticAssetHandler {
         if (uiHash.equals(HttpIO.queryParam(ex, "v"))) {
             return CACHE_CONTROL_IMMUTABLE;
         }
-        if ("/favicon.svg".equals(reqPath)) {
+        if ("/favicon.svg".equals(reqPath) || reqPath.endsWith(".png")) {
             return CACHE_CONTROL_FAVICON;
         }
         return CACHE_CONTROL_NO_CACHE;
@@ -263,6 +268,10 @@ final class StaticAssetHandler {
             return "application/javascript; charset=utf-8";
         if (path.endsWith(".svg"))
             return "image/svg+xml";
+        if (path.endsWith(".png"))
+            return "image/png";
+        if (path.endsWith(".webmanifest"))
+            return "application/manifest+json; charset=utf-8";
         if (path.endsWith(".json"))
             return "application/json; charset=utf-8";
         if (path.endsWith(".ico"))

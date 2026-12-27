@@ -209,3 +209,9 @@ setInterval(() => {
 }, 60000);
 
 sse.start();
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+    // Expected on non-secure origins without a browser secure-origin override
+  });
+}
