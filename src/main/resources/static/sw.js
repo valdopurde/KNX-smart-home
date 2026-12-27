@@ -4,7 +4,7 @@ const OFFLINE_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#111312">
   <title>Tark kodu</title>
   <style>
@@ -38,7 +38,11 @@ const OFFLINE_HTML = `<!DOCTYPE html>
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 32px;
+      padding:
+        calc(32px + env(safe-area-inset-top, 0px))
+        calc(32px + env(safe-area-inset-right, 0px))
+        calc(32px + env(safe-area-inset-bottom, 0px))
+        calc(32px + env(safe-area-inset-left, 0px));
       text-align: center;
     }
     h1 {
