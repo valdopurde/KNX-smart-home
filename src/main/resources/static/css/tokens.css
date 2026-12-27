@@ -2,6 +2,12 @@
   color-scheme: dark;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --bg: #111312;
+  --status-bar-scrim: linear-gradient(
+    to bottom,
+    rgba(17, 19, 18, 0.68) 0%,
+    rgba(17, 19, 18, 0.26) 55%,
+    rgba(17, 19, 18, 0) 100%
+  );
   --bg-elev: #171a18;
   --bg-subtle: #0d0f0e;
   --bg-hover: #1f2421;
@@ -136,6 +142,12 @@
 [data-theme="light"] {
   color-scheme: light;
   --bg: #e2e4df;
+  --status-bar-scrim: linear-gradient(
+    to bottom,
+    rgba(226, 228, 223, 0.68) 0%,
+    rgba(226, 228, 223, 0.26) 55%,
+    rgba(226, 228, 223, 0) 100%
+  );
   --bg-elev: #eceee9;
   --bg-subtle: #d6d9d2;
   --bg-hover: #dfe2dc;
