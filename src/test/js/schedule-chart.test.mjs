@@ -1021,11 +1021,11 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
       invalidateScheduleChart();
       renderScheduleChartFromState(state);
 
-      // Upcoming Control cutoff: Ghost curve + hollow dot + AWAY 09:20 pill
+      // Upcoming Control cutoff: Ghost curve + hollow dot + STOP 09:20 pill
       assert.match(svg.innerHTML, /class="chart-finetune-ghost"/);
       assert.match(svg.innerHTML, /class="chart-finetune-cutoff" data-cutoff-min="560"/);
       assert.match(svg.innerHTML, /class="chart-finetune-dot"[^>]*fill="var\(--bg-elev\)"/);
-      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>AWAY 09:20<\/text>/);
+      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>STOP 09:20<\/text>/);
 
       // Triggered Control cutoff: dot fills with --finetune and pill displays checkmark
       state = {
@@ -1044,7 +1044,7 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
       };
       renderScheduleChartFromState(state);
       assert.match(svg.innerHTML, /class="chart-finetune-dot is-triggered"[^>]*fill="var\(--finetune\)"/);
-      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>AWAY 09:20 ✓<\/text>/);
+      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>STOP 09:20 ✓<\/text>/);
 
       // Toggling Elutuba legend pill off hides the Ghost Curve and cutoff marker
       const elChip = legendEl.children.find((el) => el.dataset.legendId === "elutuba");

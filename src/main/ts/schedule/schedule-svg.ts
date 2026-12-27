@@ -270,7 +270,7 @@ export function renderSeriesSvg({
           const cy = cyNum.toFixed(1);
           const barY1 = Math.max(padT, cyNum - 10).toFixed(1);
           const barY2 = Math.min(padT + plotH, cyNum + 10).toFixed(1);
-          const tagPrefix = cutoff.isSkip ? "SKIP" : "AWAY";
+          const tagPrefix = cutoff.isSkip ? "SKIP" : "STOP";
           const tagText = `${tagPrefix} ${cutoff.timeLabel}${cutoff.triggered ? " ✓" : ""}`;
           const pillW = Math.round(tagText.length * 6.4 + 12);
           const pillH = 16;
