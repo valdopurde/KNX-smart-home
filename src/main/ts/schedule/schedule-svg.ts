@@ -3,6 +3,7 @@ import {
   areaPathFromSegments,
   fmtMinutes,
   polylinePathFromPoints,
+  splitSegmentsAtMinute,
   stepPathFromSegments,
   valueAtMinute,
   type BooleanLogWindow,
@@ -10,6 +11,7 @@ import {
   type Co2Series,
   type CoolingWindow,
   type FanPctSeries,
+  type FinetuneControlCutoff,
   type RoomTempSeries
 } from "./schedule-data.ts";
 
@@ -20,11 +22,13 @@ export const VALLOX_HEATING_COLOR = "var(--chart-vallox-heating)";
 export const FAN_PCT_COLOR = "var(--chart-fan)";
 export const CO2_PPM_COLOR = "var(--co2-chart)";
 export const HEAT_RECOVERY_COLOR = "var(--chart-heat-recovery)";
+export const FINETUNE_COLOR = "var(--finetune)";
 
 export interface ScheduleSeriesItem extends BuiltRoomSchedule {
   tempSeries: RoomTempSeries;
   color: string;
   hidden: boolean;
+  finetuneCutoff?: FinetuneControlCutoff | null;
 }
 
 export interface ScheduleScale {
@@ -193,8 +197,9 @@ export function renderSeriesSvg({
   co2Series,
   co2Hidden
 }: RenderSeriesOptions): string[] {
-  const { W, H, padT, plotH, xOf, yOf, yOfPct, yOfCo2 } = scale;
+  const { W, H, padL, padR, padT, plotH, xOf, yOf, yOfPct, yOfCo2 } = scale;
   const parts: string[] = [];
+  const cutoffOverlays: string[] = [];
 
   if (!coolingHidden && coolingWindows.length > 0) {
     for (const cw of coolingWindows) {
@@ -228,15 +233,75 @@ export function renderSeriesSvg({
   }
 
   for (const s of visibleSeries) {
+    const cutoff = s.finetuneCutoff || null;
     if (s.effectiveSegments.length > 0) {
-      parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
-      if (s.effectiveSegments !== s.scheduledSegments) {
-        parts.push(`<path d="${stepPathFromSegments(s.scheduledSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
-      }
       const dashAttr = s.timerCount === 0 ? ` stroke-dasharray="6 4"` : "";
-      parts.push(`<path d="${stepPathFromSegments(s.effectiveSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
-      for (const ev of s.transitions) {
-        parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"/>`);
+      if (cutoff) {
+        const { before, after } = splitSegmentsAtMinute(s.effectiveSegments, cutoff.min);
+        if (before.length > 0) {
+          parts.push(`<path d="${areaPathFromSegments(before, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
+          if (s.effectiveSegments !== s.scheduledSegments) {
+            const { before: schedBefore } = splitSegmentsAtMinute(s.scheduledSegments, cutoff.min);
+            if (schedBefore.length > 0) {
+              parts.push(`<path d="${stepPathFromSegments(schedBefore, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
+            }
+          }
+          parts.push(`<path d="${stepPathFromSegments(before, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
+        }
+        if (after.length > 0) {
+          let ghostD = stepPathFromSegments(after, xOf, yOf);
+          if (before.length > 0) {
+            const prevTemp = before[before.length - 1].temp;
+            if (Math.abs(prevTemp - after[0].temp) > 1e-6) {
+              ghostD = `M ${xOf(cutoff.min).toFixed(1)} ${yOf(prevTemp).toFixed(1)} L ${ghostD.slice(2)}`;
+            }
+          }
+          parts.push(`<path class="chart-finetune-ghost" d="${ghostD}" fill="none" stroke="${s.color}" stroke-width="1.8" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round" opacity="0.42"/>`);
+        }
+        for (const ev of s.transitions) {
+          const postAttr = ev.min >= cutoff.min ? ` opacity="0.35"` : "";
+          parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"${postAttr}/>`);
+        }
+        const cutoffSeg = valueAtMinute(s.effectiveSegments, cutoff.min);
+        if (cutoffSeg) {
+          const cxNum = xOf(cutoff.min);
+          const cyNum = yOf(cutoffSeg.temp);
+          const cx = cxNum.toFixed(1);
+          const cy = cyNum.toFixed(1);
+          const barY1 = Math.max(padT, cyNum - 10).toFixed(1);
+          const barY2 = Math.min(padT + plotH, cyNum + 10).toFixed(1);
+          const tagPrefix = cutoff.isSkip ? "SKIP" : "AWAY";
+          const tagText = `${tagPrefix} ${cutoff.timeLabel}${cutoff.triggered ? " ✓" : ""}`;
+          const pillW = Math.round(tagText.length * 6.4 + 12);
+          const pillH = 16;
+          const minPillX = padL + 2;
+          const maxPillX = Math.max(minPillX, W - padR - pillW - 2);
+          const rawPillX = cxNum + 8 + pillW <= W - padR - 2 ? cxNum + 8 : cxNum - 8 - pillW;
+          const pillX = Math.max(minPillX, Math.min(maxPillX, rawPillX));
+          const minPillY = padT + 2;
+          const maxPillY = Math.max(minPillY, padT + plotH - pillH - 2);
+          const rawPillY = cyNum - pillH - 5 >= minPillY ? cyNum - pillH - 5 : cyNum + 6;
+          const pillY = Math.max(minPillY, Math.min(maxPillY, rawPillY));
+          const dotFill = cutoff.triggered ? FINETUNE_COLOR : "var(--bg-elev)";
+          const dotCls = cutoff.triggered ? "chart-finetune-dot is-triggered" : "chart-finetune-dot";
+          cutoffOverlays.push(
+            `<g class="chart-finetune-cutoff" data-cutoff-min="${cutoff.min}">`
+            + `<line class="chart-finetune-stop-bar" x1="${cx}" y1="${barY1}" x2="${cx}" y2="${barY2}"/>`
+            + `<circle class="${dotCls}" cx="${cx}" cy="${cy}" r="4.5" fill="${dotFill}" stroke="${FINETUNE_COLOR}" stroke-width="2"/>`
+            + `<rect class="chart-finetune-pill" x="${pillX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${pillW}" height="${pillH}"/>`
+            + `<text class="chart-finetune-tag" x="${(pillX + pillW / 2).toFixed(1)}" y="${(pillY + 11.5).toFixed(1)}" text-anchor="middle">${escapeHtml(tagText)}</text>`
+            + `</g>`
+          );
+        }
+      } else {
+        parts.push(`<path d="${areaPathFromSegments(s.effectiveSegments, xOf, yOf, padT + plotH)}" fill="url(#grad-${escapeHtml(s.room.id)})"/>`);
+        if (s.effectiveSegments !== s.scheduledSegments) {
+          parts.push(`<path d="${stepPathFromSegments(s.scheduledSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.45"/>`);
+        }
+        parts.push(`<path d="${stepPathFromSegments(s.effectiveSegments, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"${dashAttr}/>`);
+        for (const ev of s.transitions) {
+          parts.push(`<circle cx="${xOf(ev.min).toFixed(1)}" cy="${yOf(ev.temp).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.5"/>`);
+        }
       }
     }
     if (!actualHidden && s.tempSeries?.runs?.length) {
@@ -282,6 +347,10 @@ export function renderSeriesSvg({
     }
   }
 
+  if (cutoffOverlays.length > 0) {
+    parts.push(...cutoffOverlays);
+  }
+
   return parts;
 }
 
@@ -305,7 +374,9 @@ export function renderNowMarkerSvg(
   for (const s of visibleSeries) {
     const seg = valueAtMinute(s.effectiveSegments, curMin);
     if (seg) {
-      parts.push(`<circle cx="${nowX}" cy="${yOf(seg.temp).toFixed(1)}" r="4.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="2"/>`);
+      const dimmed = Boolean(s.finetuneCutoff && curMin >= s.finetuneCutoff.min);
+      const opacityAttr = dimmed ? ` opacity="0.45"` : "";
+      parts.push(`<circle cx="${nowX}" cy="${yOf(seg.temp).toFixed(1)}" r="4.5" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="2"${opacityAttr}/>`);
     }
   }
   return parts.join("");

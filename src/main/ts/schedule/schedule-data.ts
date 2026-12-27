@@ -20,6 +20,17 @@ export interface ScheduleTransition {
   label: string;
 }
 
+export interface FinetuneControlCutoff {
+  min: number;
+  scheduledMin: number;
+  timeLabel: string;
+  scheduledTimeLabel: string;
+  triggered: boolean;
+  isSkip: boolean;
+  scheduledEndMin: number | null;
+  savedMinutes: number | null;
+}
+
 export interface BuiltRoomSchedule {
   room: RoomState;
   timerCount: number;
@@ -177,6 +188,100 @@ export function fmtMinutes(min: number): string {
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+const FINETUNE_SKIP_CUTOFF_MIN = 5 * 60 + 30; // 05:30
+
+function parseMinuteOfDay(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    return rounded >= 0 && rounded <= 1439 ? rounded : null;
+  }
+  if (typeof raw === "string") {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+      return h * 60 + min;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves today's Heating Finetune Control mode Elutuba cutoff for the Home Graph.
+ * Returns null unless viewing Today while Finetune is enabled in Control mode with a
+ * prediction matching today's calendar date in the apartment timezone.
+ */
+export function resolveFinetuneControlCutoff(
+  heatingFinetune: HeatingFinetuneState | null | undefined,
+  isToday: boolean,
+  nowMs = Date.now(),
+  timeZone?: unknown
+): FinetuneControlCutoff | null {
+  if (
+    !isToday ||
+    !heatingFinetune ||
+    heatingFinetune.enabled !== true ||
+    heatingFinetune.controlMode !== true ||
+    heatingFinetune.waitingForCycle === true ||
+    !heatingFinetune.predictionDate
+  ) {
+    return null;
+  }
+
+  const tz = resolveTimeZone(timeZone);
+  const parts = getZonedParts(nowMs, tz);
+  const todayStr = `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  if (heatingFinetune.predictionDate !== todayStr) {
+    return null;
+  }
+
+  const scheduledMin = parseMinuteOfDay(heatingFinetune.controlCutoffMin)
+    ?? parseMinuteOfDay(heatingFinetune.controlCutoffTime);
+  if (scheduledMin === null) {
+    return null;
+  }
+
+  const triggered = heatingFinetune.controlCutoffTriggered === true;
+  const executedMin = triggered ? parseMinuteOfDay(heatingFinetune.controlCutoffExecutedTime) : null;
+  const effectiveMin = executedMin ?? scheduledMin;
+  const scheduledEndMin = parseMinuteOfDay(heatingFinetune.currentScheduledEndMin)
+    ?? parseMinuteOfDay(heatingFinetune.currentScheduledEndTime);
+  const savedMinutes = scheduledEndMin !== null && scheduledEndMin > effectiveMin
+    ? scheduledEndMin - effectiveMin
+    : null;
+
+  return {
+    min: effectiveMin,
+    scheduledMin,
+    timeLabel: fmtMinutes(effectiveMin),
+    scheduledTimeLabel: fmtMinutes(scheduledMin),
+    triggered,
+    isSkip: scheduledMin <= FINETUNE_SKIP_CUTOFF_MIN,
+    scheduledEndMin,
+    savedMinutes
+  };
+}
+
+export function splitSegmentsAtMinute(
+  segments: readonly ScheduleSegment[],
+  splitMin: number
+): { before: ScheduleSegment[]; after: ScheduleSegment[] } {
+  const before: ScheduleSegment[] = [];
+  const after: ScheduleSegment[] = [];
+  for (const seg of segments) {
+    if (seg.end <= splitMin) {
+      before.push(seg);
+    } else if (seg.start >= splitMin) {
+      after.push(seg);
+    } else {
+      before.push({ ...seg, end: splitMin });
+      after.push({ ...seg, start: splitMin });
+    }
+  }
+  return { before, after };
 }
 
 function timerSortKey(t: WeeklyTimer): number {

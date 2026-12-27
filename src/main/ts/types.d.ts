@@ -126,6 +126,8 @@ interface HeatingFinetuneState {
   predictedEndMin?: number | null;
   currentScheduledEndTime?: string | null;
   currentScheduledEndMin?: number | null;
+  deltaMinutes?: number | null;
+  controlCutoffMin?: number | null;
   controlCutoffTime?: string | null;
   controlCutoffTriggered?: boolean;
   controlCutoffExecutedTime?: string | null;

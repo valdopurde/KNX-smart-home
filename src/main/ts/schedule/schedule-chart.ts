@@ -16,6 +16,7 @@ import {
   computeFanPctDomain,
   FAN_PCT_ID,
   fanPctToY,
+  resolveFinetuneControlCutoff,
   resolveLegendHidden,
   resolveScheduleDay,
   shouldRecomputeScheduleForTimeChange,
@@ -320,6 +321,7 @@ export function renderScheduleChart(
   const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
   const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
   const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune);
+  const finetuneCutoff = resolveFinetuneControlCutoff(heatingFinetune, isToday, nowMs, tz);
   const baseSig = JSON.stringify({
     W,
     H,
@@ -328,6 +330,7 @@ export function renderScheduleChart(
     today,
     cutoffBucket,
     hidden: resolvedHidden,
+    finetuneCutoff,
     rooms: (rooms || []).map((r) => [r.id, r.name, r.setpoint]),
     timers: (timers || [])
       .filter((t) => t.dpt === "9.001")
@@ -374,7 +377,8 @@ export function renderScheduleChart(
       ...built,
       tempSeries,
       color,
-      hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune)
+      hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune),
+      finetuneCutoff: room.id === "elutuba" ? finetuneCutoff : null
     };
   });
 

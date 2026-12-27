@@ -22,6 +22,7 @@ import {
   CO2_PPM_COLOR,
   COOLING_COLOR,
   FAN_PCT_COLOR,
+  FINETUNE_COLOR,
   HEAT_RECOVERY_COLOR,
   type ScheduleScale,
   type ScheduleSeriesItem
@@ -70,6 +71,13 @@ function snapMinuteToFeatures(
       if (d < bestSnapDist) {
         bestSnapDist = d;
         snapped = ev.min;
+      }
+    }
+    if (s.finetuneCutoff) {
+      const d = Math.abs(s.finetuneCutoff.min - rawMin);
+      if (d < bestSnapDist) {
+        bestSnapDist = d;
+        snapped = s.finetuneCutoff.min;
       }
     }
   }
@@ -163,7 +171,9 @@ export function createScheduleHoverController({
       for (const s of visible) {
         const seg = valueAtMinute(s.effectiveSegments, min);
         if (seg) {
-          items.push(`<circle cx="${hx}" cy="${yOf(seg.temp).toFixed(1)}" r="5" fill="${s.color}" stroke="#ffffff" stroke-width="2"/>`);
+          const isCutOff = Boolean(s.finetuneCutoff && min >= s.finetuneCutoff.min);
+          const opacityAttr = isCutOff ? ` opacity="0.6"` : "";
+          items.push(`<circle cx="${hx}" cy="${yOf(seg.temp).toFixed(1)}" r="5" fill="${s.color}" stroke="#ffffff" stroke-width="2"${opacityAttr}/>`);
         }
         if (!actualHidden && s.tempSeries?.points?.length) {
           const logged = loggedTempAtMinute(s.tempSeries.points, min);
@@ -190,8 +200,12 @@ export function createScheduleHoverController({
         ? loggedTempAtMinute(s.tempSeries.points, min)
         : null;
       if (!seg && !logged) return "";
+      const cutoff = s.finetuneCutoff || null;
+      const isCutOff = Boolean(cutoff && min >= cutoff.min);
       let valText: string;
-      if (logged && seg) {
+      if (isCutOff && seg) {
+        valText = logged ? `${logged.temp.toFixed(1)}° · Away` : "Away";
+      } else if (logged && seg) {
         valText = `${logged.temp.toFixed(1)}° · set ${seg.temp.toFixed(1)}°`;
       } else if (logged) {
         valText = `${logged.temp.toFixed(1)} °C (actual)`;
@@ -200,13 +214,42 @@ export function createScheduleHoverController({
       }
       const srcParts: string[] = [];
       if (logged) srcParts.push(`Logged ${fmtMinutes(logged.min)}`);
-      if (seg) srcParts.push(seg.label);
+      if (seg) {
+        srcParts.push(isCutOff ? `BAOS ${seg.temp.toFixed(1)}° (cut off)` : seg.label);
+      }
       return `
         <div class="st-row">
           <span class="st-room"><span class="legend-swatch" style="background:${s.color}"></span>${escapeHtml(s.room.name)}</span>
           <span class="st-val">${escapeHtml(valText)}</span>
         </div>
         <div class="st-src">${escapeHtml(srcParts.join(" · "))}</div>
+      `;
+    }).join("");
+
+    const finetuneHtml = visible.map((s) => {
+      const cutoff = s.finetuneCutoff;
+      if (!cutoff || min < cutoff.min) return "";
+      const statusVal = cutoff.triggered ? "Away ✓" : "Scheduled";
+      let desc: string;
+      if (cutoff.isSkip) {
+        desc = cutoff.triggered
+          ? `Skipped heating at ${cutoff.timeLabel}`
+          : `Skip heating at ${cutoff.timeLabel}`;
+      } else {
+        desc = `${s.room.name} → Away at ${cutoff.timeLabel}`;
+        if (cutoff.triggered && cutoff.timeLabel !== cutoff.scheduledTimeLabel) {
+          desc += ` (sched ${cutoff.scheduledTimeLabel})`;
+        }
+        if (cutoff.savedMinutes !== null && cutoff.scheduledEndMin !== null) {
+          desc += ` · −${cutoff.savedMinutes}m vs ${fmtMinutes(cutoff.scheduledEndMin)}`;
+        }
+      }
+      return `
+        <div class="st-row">
+          <span class="st-room"><span class="legend-swatch" style="background:${FINETUNE_COLOR}"></span>Finetune Control</span>
+          <span class="st-val">${escapeHtml(statusVal)}</span>
+        </div>
+        <div class="st-src">${escapeHtml(desc)}</div>
       `;
     }).join("");
 
@@ -281,7 +324,7 @@ export function createScheduleHoverController({
       `;
     }
 
-    tooltip.innerHTML = `<div class="st-time">${DAY_LABELS[selectedDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${fanPctHtml}${co2Html}${scheduledCoolingHtml}${actualCoolingHtml}${valloxHeatingHtml}`;
+    tooltip.innerHTML = `<div class="st-time">${DAY_LABELS[selectedDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${finetuneHtml}${fanPctHtml}${co2Html}${scheduledCoolingHtml}${actualCoolingHtml}${valloxHeatingHtml}`;
     tooltip.classList.remove("hidden");
 
     const relX = clientX - rect.left;

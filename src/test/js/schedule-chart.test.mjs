@@ -30,12 +30,15 @@ import {
   loggedFanPctAtMinute,
   loggedTempAtMinute,
   polylinePathFromPoints,
+  resolveFinetuneControlCutoff,
   resolveLegendHidden,
   resolveScheduleDay,
   shouldRecomputeScheduleForTimeChange,
+  splitSegmentsAtMinute,
   stepPathFromSegments,
   valueAtMinute
 } from "../../main/ts/schedule/schedule-data.ts";
+import { getZonedParts } from "../../main/ts/core/time.ts";
 
 describe("schedule-chart pure scheduling logic", () => {
   it("returns constant line when a room has no active setpoint timers", () => {
@@ -849,6 +852,224 @@ describe("schedule-chart left temperature axis visibility", () => {
       chip("elutuba").click();
       assert.equal(hourX("00:00"), 6);
       assert.equal(hourX("24:00"), 346 - 6);
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+});
+
+describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
+  it("resolves cutoff only for Today in Control mode with matching predictionDate", () => {
+    const nowMs = Date.UTC(2026, 2, 15, 7, 0, 0); // 2026-03-15 09:00 Europe/Tallinn
+    const baseFt = {
+      enabled: true,
+      controlMode: true,
+      waitingForCycle: false,
+      predictionDate: "2026-03-15",
+      controlCutoffMin: 560,
+      controlCutoffTime: "09:20",
+      controlCutoffTriggered: false,
+      currentScheduledEndMin: 645,
+      currentScheduledEndTime: "10:45"
+    };
+
+    const upcoming = resolveFinetuneControlCutoff(baseFt, true, nowMs, "Europe/Tallinn");
+    assert.deepEqual(upcoming, {
+      min: 560,
+      scheduledMin: 560,
+      timeLabel: "09:20",
+      scheduledTimeLabel: "09:20",
+      triggered: false,
+      isSkip: false,
+      scheduledEndMin: 645,
+      savedMinutes: 85
+    });
+
+    // Triggered with retried execution time uses executed time
+    const triggered = resolveFinetuneControlCutoff(
+      { ...baseFt, controlCutoffTriggered: true, controlCutoffExecutedTime: "09:25" },
+      true,
+      nowMs,
+      "Europe/Tallinn"
+    );
+    assert.equal(triggered?.triggered, true);
+    assert.equal(triggered?.min, 565);
+    assert.equal(triggered?.timeLabel, "09:25");
+    assert.equal(triggered?.scheduledTimeLabel, "09:20");
+    assert.equal(triggered?.savedMinutes, 80);
+
+    // Skip heating at 05:30
+    const skip = resolveFinetuneControlCutoff(
+      { ...baseFt, controlCutoffMin: 330, controlCutoffTime: "05:30", controlCutoffTriggered: true, controlCutoffExecutedTime: "05:30" },
+      true,
+      nowMs,
+      "Europe/Tallinn"
+    );
+    assert.equal(skip?.isSkip, true);
+    assert.equal(skip?.min, 330);
+
+    // Cutoff later than scheduled end has savedMinutes = null
+    const extended = resolveFinetuneControlCutoff(
+      { ...baseFt, controlCutoffMin: 700, controlCutoffTime: "11:40" },
+      true,
+      nowMs,
+      "Europe/Tallinn"
+    );
+    assert.equal(extended?.savedMinutes, null);
+
+    // Hidden in Observe mode, disabled, waiting, non-today, or stale date
+    assert.equal(resolveFinetuneControlCutoff({ ...baseFt, controlMode: false }, true, nowMs, "Europe/Tallinn"), null);
+    assert.equal(resolveFinetuneControlCutoff({ ...baseFt, enabled: false }, true, nowMs, "Europe/Tallinn"), null);
+    assert.equal(resolveFinetuneControlCutoff({ ...baseFt, waitingForCycle: true }, true, nowMs, "Europe/Tallinn"), null);
+    assert.equal(resolveFinetuneControlCutoff(baseFt, false, nowMs, "Europe/Tallinn"), null);
+    assert.equal(resolveFinetuneControlCutoff({ ...baseFt, predictionDate: "2026-03-14" }, true, nowMs, "Europe/Tallinn"), null);
+  });
+
+  it("splits schedule segments cleanly mid-segment and on exact boundaries", () => {
+    const segs = [
+      { start: 0, end: 330, temp: 20.0, label: "Night", isManual: false },
+      { start: 330, end: 645, temp: 23.0, label: "Heat", isManual: false },
+      { start: 645, end: 1440, temp: 20.0, label: "Day", isManual: false }
+    ];
+
+    const mid = splitSegmentsAtMinute(segs, 560);
+    assert.deepEqual(
+      mid.before.map((s) => [s.start, s.end, s.temp]),
+      [[0, 330, 20.0], [330, 560, 23.0]]
+    );
+    assert.deepEqual(
+      mid.after.map((s) => [s.start, s.end, s.temp]),
+      [[560, 645, 23.0], [645, 1440, 20.0]]
+    );
+
+    const exact = splitSegmentsAtMinute(segs, 330);
+    assert.deepEqual(
+      exact.before.map((s) => [s.start, s.end, s.temp]),
+      [[0, 330, 20.0]]
+    );
+    assert.deepEqual(
+      exact.after.map((s) => [s.start, s.end, s.temp]),
+      [[330, 645, 23.0], [645, 1440, 20.0]]
+    );
+  });
+
+  it("renders Elutuba Ghost Curve and filling dot in Control mode, coupled to Elutuba legend pill", async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevResizeObserver = globalThis.ResizeObserver;
+
+    const svg = createChartFakeEl("svg");
+    const wrap = createChartFakeEl("div");
+    wrap.clientWidth = 820;
+    wrap.clientHeight = 260;
+    const legendEl = createChartFakeEl("div");
+    const tooltipEl = createChartFakeEl("div");
+    const byId = {
+      "schedule-chart": svg,
+      "schedule-chart-wrap": wrap,
+      "schedule-legend": legendEl,
+      "schedule-tooltip": tooltipEl
+    };
+    globalThis.document = {
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => createChartFakeEl(tag),
+      addEventListener() {}
+    };
+    globalThis.window = { addEventListener() {} };
+    globalThis.ResizeObserver = undefined;
+
+    try {
+      const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
+        await import(`../../main/ts/schedule/schedule-chart.ts?finetune-ghost-test=${Date.now()}`);
+
+      const tz = "Europe/Tallinn";
+      const p = getZonedParts(Date.now(), tz);
+      const todayStr = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+
+      let state = {
+        server: { timeZone: tz },
+        rooms: [
+          { id: "vannituba", name: "Vannituba", home: true, setpoint: 22.0 },
+          { id: "elutuba", name: "Elutuba", home: true, setpoint: 23.0 }
+        ],
+        timers: [
+          { id: 1, enabled: true, roomId: "elutuba", dpt: "9.001", targetValue: 23.0, hour: 5, minute: 30, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Morning" },
+          { id: 2, enabled: true, roomId: "elutuba", dpt: "9.001", targetValue: 20.0, hour: 10, minute: 45, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Day" }
+        ],
+        coolingTimers: [],
+        valloxTempTimers: [],
+        connections: { vallox: null },
+        roomTempLog: [],
+        apartment: {
+          heatingFinetune: {
+            enabled: true,
+            controlMode: true,
+            waitingForCycle: false,
+            predictionDate: todayStr,
+            controlCutoffMin: 560,
+            controlCutoffTime: "09:20",
+            controlCutoffTriggered: false,
+            currentScheduledEndMin: 645,
+            currentScheduledEndTime: "10:45"
+          }
+        }
+      };
+
+      initScheduleChart(() => state);
+      invalidateScheduleChart();
+      renderScheduleChartFromState(state);
+
+      // Upcoming Control cutoff: Ghost curve + hollow dot + AWAY 09:20 pill
+      assert.match(svg.innerHTML, /class="chart-finetune-ghost"/);
+      assert.match(svg.innerHTML, /class="chart-finetune-cutoff" data-cutoff-min="560"/);
+      assert.match(svg.innerHTML, /class="chart-finetune-dot"[^>]*fill="var\(--bg-elev\)"/);
+      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>AWAY 09:20<\/text>/);
+
+      // Triggered Control cutoff: dot fills with --finetune and pill displays checkmark
+      state = {
+        ...state,
+        rooms: [
+          { id: "vannituba", name: "Vannituba", home: true, setpoint: 22.0 },
+          { id: "elutuba", name: "Elutuba", home: false, setpoint: 23.0 }
+        ],
+        apartment: {
+          heatingFinetune: {
+            ...state.apartment.heatingFinetune,
+            controlCutoffTriggered: true,
+            controlCutoffExecutedTime: "09:20"
+          }
+        }
+      };
+      renderScheduleChartFromState(state);
+      assert.match(svg.innerHTML, /class="chart-finetune-dot is-triggered"[^>]*fill="var\(--finetune\)"/);
+      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>AWAY 09:20 ✓<\/text>/);
+
+      // Toggling Elutuba legend pill off hides the Ghost Curve and cutoff marker
+      const elChip = legendEl.children.find((el) => el.dataset.legendId === "elutuba");
+      assert.ok(elChip, "Elutuba legend chip should exist");
+      elChip.click();
+      assert.doesNotMatch(svg.innerHTML, /chart-finetune-ghost/);
+      assert.doesNotMatch(svg.innerHTML, /chart-finetune-cutoff/);
+
+      // Toggling Elutuba back on restores the cutoff marker
+      elChip.click();
+      assert.match(svg.innerHTML, /chart-finetune-cutoff/);
+
+      // Observe mode does NOT render the cutoff marker or Ghost Curve
+      state = {
+        ...state,
+        apartment: {
+          heatingFinetune: {
+            ...state.apartment.heatingFinetune,
+            controlMode: false
+          }
+        }
+      };
+      renderScheduleChartFromState(state);
+      assert.doesNotMatch(svg.innerHTML, /chart-finetune-ghost/);
+      assert.doesNotMatch(svg.innerHTML, /chart-finetune-cutoff/);
     } finally {
       globalThis.document = prevDocument;
       globalThis.window = prevWindow;
