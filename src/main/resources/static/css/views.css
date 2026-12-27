@@ -795,3 +795,16 @@
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 640px) {
+  #tab-bus .card-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  #tab-bus .card-head .btn-group-sm {
+    justify-content: flex-end;
+  }
+}
