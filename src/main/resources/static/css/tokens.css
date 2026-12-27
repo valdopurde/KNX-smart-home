@@ -52,7 +52,7 @@
   --chart-vallox-heating: #ef4444;
   --chart-vallox-heating-stripe: rgba(240, 86, 86, 0.78);
   --chart-vallox-heating-stripe-bg: rgba(240, 86, 86, 0.14);
-  --chart-fan: #3b82f6;
+  --chart-fan: #d6b588;
   --chart-heat-recovery: #94a3b8;
   --auto: #e6c656;
   --auto-text: #f0d878;
@@ -186,7 +186,7 @@
   --chart-vallox-heating: #dc2626;
   --chart-vallox-heating-stripe: rgba(198, 40, 40, 0.75);
   --chart-vallox-heating-stripe-bg: rgba(198, 40, 40, 0.12);
-  --chart-fan: #2563eb;
+  --chart-fan: #7a592e;
   --chart-heat-recovery: #64748b;
   --auto: #8c6200;
   --auto-text: #735000;
