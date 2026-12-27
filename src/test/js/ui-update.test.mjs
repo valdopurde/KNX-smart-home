@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { collectReloadAssetUrls, normalizeUiHash, shouldShowUiUpdate } from "../../main/resources/static/js/core/ui-update.js";
+import { collectReloadAssetUrls, normalizeUiHash, shouldShowUiUpdate } from "../../main/ts/core/ui-update.ts";
 
 describe("UI update version check", () => {
   it("normalizes placeholder and blank hashes to null", () => {

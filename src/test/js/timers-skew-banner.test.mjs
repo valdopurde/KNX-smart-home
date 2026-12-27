@@ -44,7 +44,7 @@ globalThis.document = {
 };
 
 const { evaluateTimerEditSkewWarning, renderTimersFromState, invalidateTimersView } =
-  await import("../../main/resources/static/js/timers/timers.js");
+  await import("../../main/ts/timers/timers.ts");
 
 const TALLINN = "Europe/Tallinn";
 const ROOMS = [

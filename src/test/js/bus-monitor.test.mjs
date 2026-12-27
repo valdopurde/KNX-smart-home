@@ -50,7 +50,7 @@ let caseId = 0;
 let activeMonitor = null;
 
 async function loadFreshBusMonitor() {
-  activeMonitor = await import(`../../main/resources/static/js/views/bus-monitor.js?case=${++caseId}`);
+  activeMonitor = await import(`../../main/ts/views/bus-monitor.ts?case=${++caseId}`);
   return activeMonitor;
 }
 

@@ -78,17 +78,19 @@ SCD30 I²C Sensor   ──► Co2SensorService ───┘    Per-domain JSON s
   - `RoomTemperatureLogService` — 7-day 10-minute history (`knx-temp-log-YYYY-MM-DD.jsonl`) for room temps, Vallox bypass/heater/fan, and CO₂ ppm, with delta revisions for SSE.
   - `HeatingStatsStore` — thread-safe monthly KNX heating minutes and Vallox post-heater watt-minutes accumulator & persistence (`knx-heating-stats.json`).
 
-## Frontend Map (`src/main/resources/static/`)
+## Frontend Map (`src/main/resources/static/` & `src/main/ts/`)
 
-- **Entry & Core:** `index.html`, `js/main.js` (app bootstrap, store subscriptions, topbar badges), `js/core/store.js` (lightweight pub/sub state store with selective section notifications), `js/core/api.js` (HTTP/EventSource helpers, cursor URL builders & `mergeStatePatch`), `js/core/sse-lifecycle.js` (150s SSE staleness watchdog, wake recovery & `bootId`/`tempRev` reconnect cursor), `js/core/dom.js` (DOM/formatting/theme/tabs/room colors), `js/core/tooltips.js`, `js/core/touch-guard.js`, `js/core/ui-update.js`, `js/core/mech-font.js`.
+TypeScript 7.1 sources live under `src/main/ts/` and are compiled by `tsc` into `target/classes/static/js/` during Maven's `compile` phase (`exec-maven-plugin`), while `index.html`, `favicon.svg`, and `css/` live in `src/main/resources/static/`.
+
+- **Entry & Core:** `index.html`, `main.ts` (app bootstrap, store subscriptions, topbar badges), `core/store.ts` (lightweight pub/sub state store with selective section notifications), `core/api.ts` (HTTP/EventSource helpers, cursor URL builders & `mergeStatePatch`), `core/sse-lifecycle.ts` (150s SSE staleness watchdog, wake recovery & `bootId`/`tempRev` reconnect cursor), `core/dom.ts` (DOM/formatting/theme/tabs/room colors), `core/tooltips.ts`, `core/touch-guard.ts`, `core/ui-update.ts`, `core/mech-font.ts`.
 - **Views:**
-  - `js/dashboard/` — `ventilation.js` (Vallox Cooling/Boost/Fireplace controls, mode buttons, banners, telemetry), `room-cards.js` (room cards & setpoint debounce state machine), `room-svg.js` (7-segment LCD, presence & 3D jog/mode SVGs).
-  - `js/schedule/` — `schedule-data.js` (pure weekly schedule, 7-day log series/domains & cursor-aware `mergeStateRoomTempLog`/`applyRoomTempLogEvent`), `schedule-svg.js` (SVG grid/axes/series/now renderers), `schedule-tooltip.js` (hover snap, crosshair & touch scrubbing), `schedule-chart.js` (chart coordinator, day pills & legend).
-  - `js/settings/` — `settings.js` (coordinator), `vallox-modes.js` (Vallox mode settings cards), `auto-toggles.js` (CO₂ Auto & Fireplace Auto toggles), `heating-finetune.js` (Heating Finetune card), `vacation-mode.js` (Vacation Mode scheduling & validation).
-  - `js/timers/` — `timers.js`, `timer-modal.js`, `timer-kinds.js` (weekly/cooling/Vallox temp timers CRUD & grouping).
-  - `js/views/` — `gateway-info.js` (BAOS, Vallox, CO₂, Shelly & Pi metrics), `cost-chart.js` (monthly heating cost series & stacked SVG bar chart), `bus-monitor.js` (live KNX, Vallox, CO₂ & server logs).
+  - `dashboard/` — `ventilation.ts` (Vallox Cooling/Boost/Fireplace controls, mode buttons, banners, telemetry), `room-cards.ts` (room cards & setpoint debounce state machine), `room-svg.ts` (7-segment LCD, presence & 3D jog/mode SVGs).
+  - `schedule/` — `schedule-data.ts` (pure weekly schedule, 7-day log series/domains & cursor-aware `mergeStateRoomTempLog`/`applyRoomTempLogEvent`), `schedule-svg.ts` (SVG grid/axes/series/now renderers), `schedule-tooltip.ts` (hover snap, crosshair & touch scrubbing), `schedule-chart.ts` (chart coordinator, day pills & legend).
+  - `settings/` — `settings.ts` (coordinator), `vallox-modes.ts` (Vallox mode settings cards), `auto-toggles.ts` (CO₂ Auto & Fireplace Auto toggles), `heating-finetune.ts` (Heating Finetune card), `vacation-mode.ts` (Vacation Mode scheduling & validation).
+  - `timers/` — `timers.ts`, `timer-modal.ts`, `timer-kinds.ts` (weekly/cooling/Vallox temp timers CRUD & grouping).
+  - `views/` — `gateway-info.ts` (BAOS, Vallox, CO₂, Shelly & Pi metrics), `cost-chart.ts` (monthly heating cost series & stacked SVG bar chart), `bus-monitor.ts` (live KNX, Vallox, CO₂ & server logs).
 - **Styles:** `css/tokens.css`, `css/base.css`, `css/components.css`, `css/dashboard.css`, `css/schedule.css`, `css/views.css`, `css/info.css`.
-- **Static Asset Serving & Caching (`StaticAssetHandler` / `HttpIO`):** Allowlisted files are cached gzip-only in memory (`~94 KiB`, streaming `GZIPInputStream` only for non-gzip clients) with distinct `-gzip` ETags and `Vary: Accept-Encoding`. Startup rewrites inject `?v=<uiHash>` into `index.html` asset links and relative `/js/*.js` ES imports so versioned CSS/JS serve `Cache-Control: public, max-age=31536000, immutable` (`/index.html` stays `no-cache`; unversioned `/favicon.svg` uses `max-age=86400`), while JSON REST responses `>= 1 KB` gzip on demand. Any new static file under `static/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.
+- **Static Asset Serving & Caching (`StaticAssetHandler` / `HttpIO`):** Allowlisted files are cached gzip-only in memory (`~94 KiB`, streaming `GZIPInputStream` only for non-gzip clients) with distinct `-gzip` ETags and `Vary: Accept-Encoding`. Startup rewrites inject `?v=<uiHash>` into `index.html` asset links and relative `/js/*.js` ES imports so versioned CSS/JS serve `Cache-Control: public, max-age=31536000, immutable` (`/index.html` stays `no-cache`; unversioned `/favicon.svg` uses `max-age=86400`), while JSON REST responses `>= 1 KB` gzip on demand. Any new static file under `static/` or `.ts` module under `src/main/ts/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.
 
 ## Where to Hook In a New Feature
 
@@ -109,9 +111,11 @@ mvn test -Pfast -Dtest=ValloxServiceTest
 # Full Java lint (Checkstyle + PMD)
 mvn validate
 
-# Full build: lint, compile (-Xlint as errors), all Java tests, JAR
+# Full build: lint, Java + TypeScript compile, all Java & FE tests, JAR
 mvn clean package
 
-# Frontend JavaScript unit tests
-node --test src/test/js/*.mjs
+# Frontend TypeScript compile / watch / tests standalone
+npm run build
+npm run watch
+npm test
 ```

@@ -105,11 +105,11 @@ let currentState = {
   connections: { vallox: {} }
 };
 
-const { createStore } = await import("../../main/resources/static/js/core/store.js");
+const { createStore } = await import("../../main/ts/core/store.ts");
 const { initSettings, renderSettings, classifyFinetuneMae } =
-  await import("../../main/resources/static/js/settings/settings.js");
+  await import("../../main/ts/settings/settings.ts");
 const { formatHeatingFinetuneBanner, renderApartment } =
-  await import("../../main/resources/static/js/dashboard/ventilation.js");
+  await import("../../main/ts/dashboard/ventilation.ts");
 
 const store = createStore(currentState);
 store.subscribe(["apartment"], (nextState) => {

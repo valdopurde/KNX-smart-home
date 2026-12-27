@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "rootDir": "src/main/ts",
+    "outDir": "target/classes/static/js",
+    "strict": false,
+    "erasableSyntaxOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true,
+    "sourceMap": false
+  },
+  "include": ["src/main/ts/**/*.ts", "src/main/ts/**/*.d.ts"]
+}

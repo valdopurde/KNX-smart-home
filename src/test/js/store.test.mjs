@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createStore } from "../../main/resources/static/js/core/store.js";
+import { createStore } from "../../main/ts/core/store.ts";
 
 describe("createStore pub/sub store", () => {
   it("notifies all subscribers on setState and tracks version", () => {

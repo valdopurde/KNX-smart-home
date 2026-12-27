@@ -7,7 +7,7 @@ import {
   formatAxisEur,
   formatHeatingMinutesDisplay,
   formatValloxHeatingDisplay
-} from "../../main/resources/static/js/views/cost-chart.js";
+} from "../../main/ts/views/cost-chart.ts";
 import {
   formatCo2SensorDisplay,
   formatServerDisplay,
@@ -16,7 +16,7 @@ import {
   formatValloxFilterDisplay,
   formatValloxHeatExchangerEfficiency,
   renderGatewayInfo
-} from "../../main/resources/static/js/views/gateway-info.js";
+} from "../../main/ts/views/gateway-info.ts";
 
 describe("KNX card heating hours display", () => {
   it("converts current month and previous three months from minutes to hours with estimated cost in hover tooltips", () => {

@@ -169,7 +169,7 @@ class WebServerIntegrationTest {
 
     @Test
     void staticAllowlistMatchesAllFilesInStaticResourcesDirectory() throws Exception {
-        Path staticRoot = Path.of("src/main/resources/static");
+        Path staticRoot = Path.of("target/classes/static");
         Set<String> onDisk = new TreeSet<>();
         try (Stream<Path> walk = Files.walk(staticRoot)) {
             walk.filter(Files::isRegularFile)
@@ -180,7 +180,7 @@ class WebServerIntegrationTest {
                     });
         }
         assertEquals(onDisk, new TreeSet<>(StaticAssetHandler.STATIC_ALLOWLIST),
-                "StaticAssetHandler.STATIC_ALLOWLIST must stay in sync with src/main/resources/static/");
+                "StaticAssetHandler.STATIC_ALLOWLIST must stay in sync with packaged static assets");
     }
 
     @Test

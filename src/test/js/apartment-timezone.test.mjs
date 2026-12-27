@@ -10,16 +10,16 @@ import {
   zonedDateTimeToEpochMs,
   zonedDayKey,
   zonedMinutesOfDay
-} from "../../main/resources/static/js/core/time.js";
+} from "../../main/ts/core/time.ts";
 import {
   refreshPastVacationDraftDates,
   validateVacationDraft
-} from "../../main/resources/static/js/settings/vacation-mode.js";
-import { findNextTimerInGroup } from "../../main/resources/static/js/timers/timer-kinds.js";
+} from "../../main/ts/settings/vacation-mode.ts";
+import { findNextTimerInGroup } from "../../main/ts/timers/timer-kinds.ts";
 import {
   buildCellStateSeries,
   buildRoomTempSeries
-} from "../../main/resources/static/js/schedule/schedule-data.js";
+} from "../../main/ts/schedule/schedule-data.ts";
 
 describe("Apartment timezone consistency across Vacation Mode, Timers, and Schedule", () => {
   afterEach(() => {

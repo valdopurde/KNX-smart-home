@@ -176,10 +176,10 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 let currentState = null;
-const { calcEffectiveVentFanPct, calcVentFanLevel, formatValloxBanners, initVentilation, renderApartment } = await import("../../main/resources/static/js/dashboard/ventilation.js");
-const { initRoomCards, renderRooms } = await import("../../main/resources/static/js/dashboard/room-cards.js");
-const { calcSegmentFillCount, renderLcdHeatingHtml, renderLcdPresenceHtml, renderLcdTempHtml, renderSetpointIconSvg } = await import("../../main/resources/static/js/dashboard/room-svg.js");
-const { initMechTitles, renderMechTitleHtml } = await import("../../main/resources/static/js/core/mech-font.js");
+const { calcEffectiveVentFanPct, calcVentFanLevel, formatValloxBanners, initVentilation, renderApartment } = await import("../../main/ts/dashboard/ventilation.ts");
+const { initRoomCards, renderRooms } = await import("../../main/ts/dashboard/room-cards.ts");
+const { calcSegmentFillCount, renderLcdHeatingHtml, renderLcdPresenceHtml, renderLcdTempHtml, renderSetpointIconSvg } = await import("../../main/ts/dashboard/room-svg.ts");
+const { initMechTitles, renderMechTitleHtml } = await import("../../main/ts/core/mech-font.ts");
 initVentilation(() => currentState);
 initRoomCards(() => currentState);
 

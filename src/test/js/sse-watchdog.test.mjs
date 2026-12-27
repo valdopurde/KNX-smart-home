@@ -5,8 +5,8 @@ import {
   buildSseUrl,
   isSseActivityStale,
   mergeStatePatch
-} from "../../main/resources/static/js/core/api.js";
-import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "../../main/resources/static/js/schedule/schedule-data.js";
+} from "../../main/ts/core/api.ts";
+import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "../../main/ts/schedule/schedule-data.ts";
 
 describe("SSE visible-tab watchdog staleness check", () => {
   it("returns false when neither activity nor start timestamp is recorded", () => {

@@ -1,7 +1,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { buildRoomColorMap, resolveRoomColor, ROOM_SLOT_COUNT } from "../../main/resources/static/js/core/dom.js";
-import { findNextTimerInGroup, getTimerRoomInfo, groupTimersByRoom, TIMER_KINDS } from "../../main/resources/static/js/timers/timer-kinds.js";
+import { buildRoomColorMap, resolveRoomColor, ROOM_SLOT_COUNT } from "../../main/ts/core/dom.ts";
+import { findNextTimerInGroup, getTimerRoomInfo, groupTimersByRoom, TIMER_KINDS } from "../../main/ts/timers/timer-kinds.ts";
 
 describe("shared KNX room color mapping and timers grouping", () => {
   it("derives identical room colors for chart and timers from KNX rooms and timerTargets order", () => {
@@ -295,7 +295,7 @@ describe("renderTimers DOM indicator rows", () => {
       createElement: (tag) => makeFakeNode(tag)
     };
 
-    const { invalidateTimersView, renderTimers } = await import("../../main/resources/static/js/timers/timers.js");
+    const { invalidateTimersView, renderTimers } = await import("../../main/ts/timers/timers.ts");
     invalidateTimersView();
 
     const rooms = [

@@ -1,4 +1,5 @@
 target/
+node_modules/
 secret.json
 *secret*.json
 *credentials*.json

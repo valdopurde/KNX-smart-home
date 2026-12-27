@@ -37,7 +37,7 @@ const realDateNow = Date.now;
 let fakeNow = 10_000;
 Date.now = () => fakeNow;
 
-const { initTouchScrollGuard } = await import("../../main/resources/static/js/core/touch-guard.js");
+const { initTouchScrollGuard } = await import("../../main/ts/core/touch-guard.ts");
 initTouchScrollGuard();
 
 describe("global touch-scroll click guard", () => {

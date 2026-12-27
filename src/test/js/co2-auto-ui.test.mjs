@@ -78,8 +78,8 @@ globalThis.fetch = async (url, opts = {}) => {
 
 let currentState = { apartment: { co2Auto: { enabled: false, paused: false } }, connections: { vallox: {} } };
 let callbackPayload = null;
-const { createStore } = await import("../../main/resources/static/js/core/store.js");
-const { initSettings, renderSettings } = await import("../../main/resources/static/js/settings/settings.js");
+const { createStore } = await import("../../main/ts/core/store.ts");
+const { initSettings, renderSettings } = await import("../../main/ts/settings/settings.ts");
 const store = createStore(currentState);
 store.subscribe(["apartment"], (nextState) => {
   currentState = nextState;
