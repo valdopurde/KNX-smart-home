@@ -192,7 +192,7 @@ describe("Heating Finetune Settings UI", () => {
     assert.equal(byId.get("finetune-meta").textContent, "05:30: 20.3°C · Out: +1.1°C · Sun: 1.8 kWh/m²");
     assert.equal(
       byId.get("finetune-stats").innerHTML,
-      '14 days · <span class="finetune-mae is-mae-good">MAE ±0.18°C</span> · 1 excl'
+      '14 days · <span class="finetune-mae is-mae-good">MAE ±0.18°C</span>'
     );
 
     // Stepper bumps target temp 20.80 -> 20.81 and slider dials exact 20.86 °C

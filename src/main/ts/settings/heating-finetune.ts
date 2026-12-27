@@ -256,15 +256,11 @@ function renderHeatingFinetuneCard(live: HeatingFinetuneState = {}): void {
 
   if (statsEl) {
     const trained = typeof live.trainedDays === "number" ? live.trainedDays : 0;
-    const excl = typeof live.excludedDays === "number" ? live.excludedDays : 0;
     const statParts = [escapeHtml(`${trained} ${trained === 1 ? "day" : "days"}`)];
     if (typeof live.maeC === "number" && Number.isFinite(live.maeC) && live.maeC >= 0) {
       const maeCls = classifyFinetuneMae(live.maeC);
       const clsAttr = maeCls ? `finetune-mae ${maeCls}` : "finetune-mae";
       statParts.push(`<span class="${clsAttr}">${escapeHtml(`MAE ±${live.maeC.toFixed(2)}°C`)}</span>`);
-    }
-    if (excl > 0) {
-      statParts.push(escapeHtml(`${excl} excl`));
     }
     statsEl.innerHTML = statParts.join(" · ");
   }
