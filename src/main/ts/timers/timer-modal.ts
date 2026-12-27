@@ -1,5 +1,5 @@
 import { apiDelete, apiPost, apiPut } from "../core/api.ts";
-import { $, ALL_DAYS, escapeHtml, TEMP_MAX, TEMP_MIN, toast } from "../core/dom.ts";
+import { $, ALL_DAYS, errorMessage, escapeHtml, TEMP_MAX, TEMP_MIN, toast } from "../core/dom.ts";
 import {
   COOLING_DEFAULT_MINUTES,
   COOLING_DP_KEY,
@@ -13,7 +13,7 @@ import {
   VALLOX_TEMP_MIN
 } from "./timer-kinds.ts";
 
-const DEFAULT_TIMER_TARGETS = [
+const DEFAULT_TIMER_TARGETS: TimerTarget[] = [
   { roomId: "vannituba", name: "Vannituba", englishName: "Bathroom", datapoints: [{ dpId: 5, ga: "5/1/7", label: "Temperature Setpoint", dpt: "9.001" }] },
   { roomId: "elutuba", name: "Elutuba", englishName: "Living Room", datapoints: [{ dpId: 8, ga: "5/2/2", label: "Temperature Setpoint", dpt: "9.001" }] },
   { roomId: "magamistuba", name: "Magamistuba", englishName: "Bedroom", datapoints: [{ dpId: 11, ga: "5/3/2", label: "Temperature Setpoint", dpt: "9.001" }] },
@@ -28,7 +28,7 @@ const DEFAULT_TIMER_TARGETS = [
   }
 ];
 
-const COOLING_DATAPOINT = {
+const COOLING_DATAPOINT: TimerDatapoint = {
   kind: "cooling",
   dpId: COOLING_DP_KEY,
   label: "Cooling",
@@ -37,7 +37,7 @@ const COOLING_DATAPOINT = {
   maxMinutes: COOLING_MAX_MINUTES
 };
 
-const VALLOX_TEMP_DATAPOINT = {
+const VALLOX_TEMP_DATAPOINT: TimerDatapoint = {
   kind: "valloxTemp",
   dpId: VALLOX_TEMP_DP_KEY,
   label: "Vallox Target Temp (Home / Away)",
@@ -46,23 +46,23 @@ const VALLOX_TEMP_DATAPOINT = {
   maxTemp: VALLOX_TEMP_MAX
 };
 
-let getStateRef = () => null;
-let pendingDeleteTimer = null;
-let editingTimerId = null;
-let editingTimerKind = null; // "baos" | "cooling" | "valloxTemp" | null
+let getStateRef: () => AppState | null = () => null;
+let pendingDeleteTimer: WeeklyTimer | null = null;
+let editingTimerId: number | string | null = null;
+let editingTimerKind: TimerKind | null = null;
 let addTimerRoomId = "vannituba";
 let addTimerBoolValue = true;
 let activeModalToken = 0;
 let activeDeleteModalToken = 0;
 
-function getDatapointKey(dp) {
+function getDatapointKey(dp: TimerDatapoint | null | undefined): string {
   if (!dp) return "";
   if (dp.kind === "cooling") return COOLING_DP_KEY;
   if (dp.kind === "valloxTemp") return VALLOX_TEMP_DP_KEY;
   return String(dp.dpId ?? "");
 }
 
-function getTimerTargets() {
+function getTimerTargets(): TimerTarget[] {
   const state = getStateRef();
   const base = (state && Array.isArray(state.timerTargets) && state.timerTargets.length)
     ? state.timerTargets
@@ -76,7 +76,7 @@ function getTimerTargets() {
   });
 }
 
-function getAvailableDatapoints(target) {
+function getAvailableDatapoints(target: TimerTarget | undefined): TimerDatapoint[] {
   const dps = target?.datapoints || [];
   if (editingTimerKind === "cooling") return dps.filter((d) => d.kind === "cooling");
   if (editingTimerKind === "valloxTemp") return dps.filter((d) => d.kind === "valloxTemp");
@@ -84,36 +84,38 @@ function getAvailableDatapoints(target) {
   return dps;
 }
 
-function isValloxTempLimitReached() {
+function isValloxTempLimitReached(): boolean {
   return editingTimerKind === null
     && (getStateRef()?.valloxTempTimers || []).length >= VALLOX_TEMP_MAX_TIMERS;
 }
 
-function isDatapointOptionDisabled(dp) {
+function isDatapointOptionDisabled(dp: TimerDatapoint | null | undefined): boolean {
   return dp?.kind === "valloxTemp" && isValloxTempLimitReached();
 }
 
-function getSelectedTimerTarget() {
+function getSelectedTimerTarget(): TimerTarget {
   const targets = getTimerTargets();
   return targets.find((t) => t.roomId === addTimerRoomId) || targets[0];
 }
 
-function getSelectedTimerDatapoint() {
+function getSelectedTimerDatapoint(): TimerDatapoint | null {
   const dps = getAvailableDatapoints(getSelectedTimerTarget());
   if (dps.length <= 1) return dps[0] || null;
-  const selVal = $("timer-dp-select").value;
+  const selVal = $<HTMLSelectElement>("timer-dp-select")?.value;
   return dps.find((d) => getDatapointKey(d) === selVal && !isDatapointOptionDisabled(d))
     || dps.find((d) => !isDatapointOptionDisabled(d))
     || dps[0];
 }
 
-function setAddTimerBoolValue(val) {
+function setAddTimerBoolValue(val: boolean): void {
   addTimerBoolValue = val;
-  $("btn-timer-bool-true").className = "seg-btn" + (val ? " active-home" : "");
-  $("btn-timer-bool-false").className = "seg-btn" + (!val ? " active-away" : "");
+  const trueBtn = $("btn-timer-bool-true");
+  const falseBtn = $("btn-timer-bool-false");
+  if (trueBtn) trueBtn.className = "seg-btn" + (val ? " active-home" : "");
+  if (falseBtn) falseBtn.className = "seg-btn" + (!val ? " active-away" : "");
 }
 
-function coerceBoolValue(val, defaultVal = true) {
+function coerceBoolValue(val: unknown, defaultVal = true): boolean {
   if (val === undefined || val === null) return defaultVal;
   if (typeof val === "boolean") return val;
   if (typeof val === "number") return val !== 0;
@@ -123,31 +125,31 @@ function coerceBoolValue(val, defaultVal = true) {
   return Boolean(val);
 }
 
-function updateAddTimerValueUI(presetValue = undefined) {
+function updateAddTimerValueUI(presetValue?: unknown): void {
   const dp = getSelectedTimerDatapoint();
   const tempWrap = $("timer-val-temp-wrap");
   const durWrap = $("timer-val-duration-wrap");
   const boolWrap = $("timer-val-bool-wrap");
   const valLabel = $("timer-val-label");
 
-  const tempInp = $("timer-temp-val");
-  const durInp = $("timer-dur-val");
+  const tempInp = $<HTMLInputElement>("timer-temp-val");
+  const durInp = $<HTMLInputElement>("timer-dur-val");
 
   if (!dp) {
-    tempWrap.classList.add("hidden");
-    durWrap.classList.add("hidden");
-    boolWrap.classList.add("hidden");
-    tempInp.disabled = true;
-    durInp.disabled = true;
+    tempWrap?.classList.add("hidden");
+    durWrap?.classList.add("hidden");
+    boolWrap?.classList.add("hidden");
+    if (tempInp) tempInp.disabled = true;
+    if (durInp) durInp.disabled = true;
     return;
   }
 
   if (dp.kind === "cooling") {
-    tempWrap.classList.add("hidden");
-    boolWrap.classList.add("hidden");
-    durWrap.classList.remove("hidden");
-    tempInp.disabled = true;
-    durInp.disabled = false;
+    tempWrap?.classList.add("hidden");
+    boolWrap?.classList.add("hidden");
+    durWrap?.classList.remove("hidden");
+    if (tempInp) tempInp.disabled = true;
+    if (durInp) durInp.disabled = false;
     if (valLabel) {
       valLabel.textContent = "Duration (1–59 min)";
       valLabel.setAttribute("for", "timer-dur-val");
@@ -156,23 +158,25 @@ function updateAddTimerValueUI(presetValue = undefined) {
     const clamped = Number.isNaN(rawMin)
       ? COOLING_DEFAULT_MINUTES
       : Math.min(COOLING_MAX_MINUTES, Math.max(COOLING_MIN_MINUTES, rawMin));
-    durInp.value = String(clamped);
+    if (durInp) durInp.value = String(clamped);
   } else if (dp.kind === "valloxTemp" || dp.dpt === "9.001") {
     const isVx = dp.kind === "valloxTemp";
-    tempWrap.classList.remove("hidden");
-    durWrap.classList.add("hidden");
-    boolWrap.classList.add("hidden");
-    tempInp.disabled = false;
-    durInp.disabled = true;
+    tempWrap?.classList.remove("hidden");
+    durWrap?.classList.add("hidden");
+    boolWrap?.classList.add("hidden");
+    if (tempInp) tempInp.disabled = false;
+    if (durInp) durInp.disabled = true;
     if (valLabel) {
       valLabel.textContent = isVx ? "Target Temp (5–18 °C)" : "Target Value";
       valLabel.setAttribute("for", "timer-temp-val");
     }
     const minT = isVx ? VALLOX_TEMP_MIN : TEMP_MIN;
     const maxT = isVx ? VALLOX_TEMP_MAX : TEMP_MAX;
-    tempInp.min = String(minT);
-    tempInp.max = String(maxT);
-    tempInp.step = isVx ? "0.5" : "0.1";
+    if (tempInp) {
+      tempInp.min = String(minT);
+      tempInp.max = String(maxT);
+      tempInp.step = isVx ? "0.5" : "0.1";
+    }
     let rawVal = typeof presetValue === "number" ? presetValue : Number(presetValue);
     if (presetValue === undefined || Number.isNaN(rawVal)) {
       if (isVx) {
@@ -183,24 +187,26 @@ function updateAddTimerValueUI(presetValue = undefined) {
         rawVal = typeof room?.setpoint === "number" ? room.setpoint : 21.5;
       }
     }
-    tempInp.value = Math.min(maxT, Math.max(minT, rawVal)).toFixed(1);
+    if (tempInp) tempInp.value = Math.min(maxT, Math.max(minT, rawVal)).toFixed(1);
   } else {
-    tempWrap.classList.add("hidden");
-    durWrap.classList.add("hidden");
-    boolWrap.classList.remove("hidden");
-    tempInp.disabled = true;
-    durInp.disabled = true;
+    tempWrap?.classList.add("hidden");
+    durWrap?.classList.add("hidden");
+    boolWrap?.classList.remove("hidden");
+    if (tempInp) tempInp.disabled = true;
+    if (durInp) durInp.disabled = true;
     if (valLabel) {
       valLabel.textContent = "Target Value";
       valLabel.removeAttribute("for");
     }
-    $("btn-timer-bool-true").textContent = dp.trueLabel || "Home";
-    $("btn-timer-bool-false").textContent = dp.falseLabel || "Away";
+    const trueBtn = $("btn-timer-bool-true");
+    const falseBtn = $("btn-timer-bool-false");
+    if (trueBtn) trueBtn.textContent = dp.trueLabel || "Home";
+    if (falseBtn) falseBtn.textContent = dp.falseLabel || "Away";
     setAddTimerBoolValue(coerceBoolValue(presetValue, true));
   }
 }
 
-function formatDpOptionLabel(dp, disabled = false) {
+function formatDpOptionLabel(dp: TimerDatapoint, disabled = false): string {
   if (dp.kind === "cooling") return `${escapeHtml(dp.label)} (Vallox · App Timer)`;
   if (dp.kind === "valloxTemp") {
     return disabled
@@ -210,42 +216,50 @@ function formatDpOptionLabel(dp, disabled = false) {
   return `${escapeHtml(dp.label)} (DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)})`;
 }
 
-function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) {
+function updateAddTimerDatapointUI(presetDpKey: number | string | null = null, presetValue?: unknown): void {
   const dps = getAvailableDatapoints(getSelectedTimerTarget());
   const staticEl = $("timer-dp-static");
-  const selectEl = $("timer-dp-select");
+  const selectEl = $<HTMLSelectElement>("timer-dp-select");
 
   if (dps.length === 0) {
-    staticEl.innerHTML = `<span class="text-muted">No datapoints available</span>`;
-    staticEl.classList.remove("hidden");
-    selectEl.classList.add("hidden");
-    selectEl.innerHTML = "";
+    if (staticEl) {
+      staticEl.innerHTML = `<span class="text-muted">No datapoints available</span>`;
+      staticEl.classList.remove("hidden");
+    }
+    if (selectEl) {
+      selectEl.classList.add("hidden");
+      selectEl.innerHTML = "";
+    }
   } else if (dps.length === 1) {
     const dp = dps[0];
-    if (dp.kind === "cooling") {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono static-field-meta is-cool">A_CYC_EXTRA_TIMER</span>`;
-    } else if (dp.kind === "valloxTemp") {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta is-boost">20508 / 20502</span>`;
-    } else {
-      staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta text-muted">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
+    if (staticEl) {
+      if (dp.kind === "cooling") {
+        staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono static-field-meta is-cool">A_CYC_EXTRA_TIMER</span>`;
+      } else if (dp.kind === "valloxTemp") {
+        staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta is-boost">20508 / 20502</span>`;
+      } else {
+        staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta text-muted">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
+      }
+      staticEl.classList.remove("hidden");
     }
-    staticEl.classList.remove("hidden");
-    selectEl.classList.add("hidden");
+    selectEl?.classList.add("hidden");
   } else {
-    staticEl.classList.add("hidden");
-    selectEl.classList.remove("hidden");
-    selectEl.innerHTML = dps
-      .map((dp) => {
-        const disabled = isDatapointOptionDisabled(dp);
-        return `<option value="${escapeHtml(getDatapointKey(dp))}"${disabled ? " disabled" : ""}>${formatDpOptionLabel(dp, disabled)}</option>`;
-      })
-      .join("");
-    if (presetDpKey != null && dps.some((dp) => getDatapointKey(dp) === String(presetDpKey) && !isDatapointOptionDisabled(dp))) {
-      selectEl.value = String(presetDpKey);
-    } else {
-      const firstEnabled = dps.find((dp) => !isDatapointOptionDisabled(dp));
-      if (firstEnabled) {
-        selectEl.value = getDatapointKey(firstEnabled);
+    staticEl?.classList.add("hidden");
+    if (selectEl) {
+      selectEl.classList.remove("hidden");
+      selectEl.innerHTML = dps
+        .map((dp) => {
+          const disabled = isDatapointOptionDisabled(dp);
+          return `<option value="${escapeHtml(getDatapointKey(dp))}"${disabled ? " disabled" : ""}>${formatDpOptionLabel(dp, disabled)}</option>`;
+        })
+        .join("");
+      if (presetDpKey != null && dps.some((dp) => getDatapointKey(dp) === String(presetDpKey) && !isDatapointOptionDisabled(dp))) {
+        selectEl.value = String(presetDpKey);
+      } else {
+        const firstEnabled = dps.find((dp) => !isDatapointOptionDisabled(dp));
+        if (firstEnabled) {
+          selectEl.value = getDatapointKey(firstEnabled);
+        }
       }
     }
   }
@@ -253,12 +267,13 @@ function updateAddTimerDatapointUI(presetDpKey = null, presetValue = undefined) 
   updateAddTimerValueUI(presetValue);
 }
 
-function renderAddTimerRoomPills() {
+function renderAddTimerRoomPills(): void {
   let targets = getTimerTargets();
   if (editingTimerKind === "cooling" || editingTimerKind === "valloxTemp") {
     targets = targets.filter((t) => t.roomId === "apartment");
   }
   const wrap = $("timer-room-pills");
+  if (!wrap) return;
   wrap.innerHTML = "";
   for (const t of targets) {
     const btn = document.createElement("button");
@@ -274,46 +289,52 @@ function renderAddTimerRoomPills() {
   }
 }
 
-function setSelectedDays(days) {
+function setSelectedDays(days: readonly string[]): void {
   const set = new Set((days || []).map((d) => String(d).toLowerCase()));
-  $("timer-days-grid").querySelectorAll(".day-pill").forEach((btn) => {
-    btn.classList.toggle("active", set.has(btn.dataset.day));
+  $("timer-days-grid")?.querySelectorAll<HTMLElement>(".day-pill").forEach((btn) => {
+    btn.classList.toggle("active", Boolean(btn.dataset.day && set.has(btn.dataset.day)));
   });
 }
 
-function getSelectedDays() {
-  const days = [];
-  $("timer-days-grid").querySelectorAll(".day-pill.active").forEach((btn) => {
-    days.push(btn.dataset.day);
+function getSelectedDays(): string[] {
+  const days: string[] = [];
+  $("timer-days-grid")?.querySelectorAll<HTMLElement>(".day-pill.active").forEach((btn) => {
+    if (btn.dataset.day) days.push(btn.dataset.day);
   });
   return days;
 }
 
-export function openAddTimerModal(preferredRoomId) {
+export function openAddTimerModal(preferredRoomId?: string): void {
   const targets = getTimerTargets();
   activeModalToken++;
   editingTimerId = null;
   editingTimerKind = null;
-  addTimerRoomId = targets.some((t) => t.roomId === preferredRoomId)
+  addTimerRoomId = preferredRoomId && targets.some((t) => t.roomId === preferredRoomId)
     ? preferredRoomId
     : targets[0].roomId;
 
-  $("add-timer-title").textContent = "Add Weekly Timer";
-  $("add-timer-subtitle").textContent = "Created active · Starts immediately";
-  const submitBtn = $("btn-submit-add-timer");
-  submitBtn.textContent = "Create Timer";
-  submitBtn.disabled = false;
-  $("timer-name").value = "";
-  $("timer-time").value = "07:00";
+  const titleEl = $("add-timer-title");
+  if (titleEl) titleEl.textContent = "Add Weekly Timer";
+  const subEl = $("add-timer-subtitle");
+  if (subEl) subEl.textContent = "Created active · Starts immediately";
+  const submitBtn = $<HTMLButtonElement>("btn-submit-add-timer");
+  if (submitBtn) {
+    submitBtn.textContent = "Create Timer";
+    submitBtn.disabled = false;
+  }
+  const nameInp = $<HTMLInputElement>("timer-name");
+  if (nameInp) nameInp.value = "";
+  const timeInp = $<HTMLInputElement>("timer-time");
+  if (timeInp) timeInp.value = "07:00";
   setSelectedDays(ALL_DAYS);
   renderAddTimerRoomPills();
   updateAddTimerDatapointUI();
-  $("modal-add-timer").classList.remove("hidden");
-  setTimeout(() => $("timer-name").focus(), 20);
+  $("modal-add-timer")?.classList.remove("hidden");
+  setTimeout(() => $<HTMLInputElement>("timer-name")?.focus(), 20);
 }
 
-export function openEditTimerModal(timer) {
-  const kind = timer.kind && TIMER_KINDS[timer.kind] ? timer.kind : "baos";
+export function openEditTimerModal(timer: WeeklyTimer): void {
+  const kind: TimerKind = timer.kind && TIMER_KINDS[timer.kind] ? timer.kind : "baos";
   const kindCfg = TIMER_KINDS[kind];
   const targets = getTimerTargets();
   activeModalToken++;
@@ -331,60 +352,78 @@ export function openEditTimerModal(timer) {
     addTimerRoomId = matchedTarget ? matchedTarget.roomId : targets[0].roomId;
   }
 
-  $("add-timer-title").textContent = kindCfg.editTitle;
-  $("add-timer-subtitle").textContent = kindCfg.editSubtitle;
-  const submitBtn = $("btn-submit-add-timer");
-  submitBtn.textContent = "Save Changes";
-  submitBtn.disabled = false;
-  $("timer-name").value = timer.description || "";
+  const titleEl = $("add-timer-title");
+  if (titleEl) titleEl.textContent = kindCfg.editTitle;
+  const subEl = $("add-timer-subtitle");
+  if (subEl) subEl.textContent = kindCfg.editSubtitle;
+  const submitBtn = $<HTMLButtonElement>("btn-submit-add-timer");
+  if (submitBtn) {
+    submitBtn.textContent = "Save Changes";
+    submitBtn.disabled = false;
+  }
+  const nameInp = $<HTMLInputElement>("timer-name");
+  if (nameInp) nameInp.value = timer.description || "";
 
   const hh = String(timer.hour != null ? timer.hour : 7).padStart(2, "0");
   const mm = String(timer.minute != null ? timer.minute : 0).padStart(2, "0");
-  $("timer-time").value = `${hh}:${mm}`;
+  const timeInp = $<HTMLInputElement>("timer-time");
+  if (timeInp) timeInp.value = `${hh}:${mm}`;
 
   const days = Array.isArray(timer.daysOfWeek) && timer.daysOfWeek.length ? timer.daysOfWeek : ALL_DAYS;
   setSelectedDays(days);
   renderAddTimerRoomPills();
   const presetKey = kind === "cooling"
     ? COOLING_DP_KEY
-    : (kind === "valloxTemp" ? VALLOX_TEMP_DP_KEY : timer.targetDpId);
+    : (kind === "valloxTemp" ? VALLOX_TEMP_DP_KEY : (timer.targetDpId ?? null));
   const presetVal = kind === "cooling"
     ? timer.durationMinutes
     : (kind === "valloxTemp" ? timer.targetTempC : timer.targetValue);
   updateAddTimerDatapointUI(presetKey, presetVal);
-  $("modal-add-timer").classList.remove("hidden");
-  setTimeout(() => $("timer-name").focus(), 20);
+  $("modal-add-timer")?.classList.remove("hidden");
+  setTimeout(() => $<HTMLInputElement>("timer-name")?.focus(), 20);
 }
 
-function closeAddTimerModal() {
+function closeAddTimerModal(): void {
   activeModalToken++;
   editingTimerId = null;
   editingTimerKind = null;
-  $("btn-submit-add-timer").disabled = false;
-  $("modal-add-timer").classList.add("hidden");
+  const submitBtn = $<HTMLButtonElement>("btn-submit-add-timer");
+  if (submitBtn) submitBtn.disabled = false;
+  $("modal-add-timer")?.classList.add("hidden");
 }
 
-export function openDeleteTimerModal(timer) {
+export function openDeleteTimerModal(timer: WeeklyTimer): void {
   activeDeleteModalToken++;
   pendingDeleteTimer = timer;
-  $("btn-confirm-delete-timer").disabled = false;
-  const kindCfg = TIMER_KINDS[timer.kind] || TIMER_KINDS.baos;
+  const confirmBtn = $<HTMLButtonElement>("btn-confirm-delete-timer");
+  if (confirmBtn) confirmBtn.disabled = false;
+  const kindCfg = (timer.kind && TIMER_KINDS[timer.kind]) || TIMER_KINDS.baos;
   const name = timer.description || ("Timer #" + timer.id);
   const detail = `${timer.timeFormatted || "—"} · ${timer.formattedValue ?? timer.targetValue ?? "—"}`;
-  $("delete-timer-msg").innerHTML = `Delete timer <strong>${escapeHtml(name)}</strong> (${escapeHtml(detail)})? This will permanently remove it from ${escapeHtml(kindCfg.deleteLocation)}.`;
-  $("modal-delete-timer").classList.remove("hidden");
+  const msgEl = $("delete-timer-msg");
+  if (msgEl) {
+    msgEl.innerHTML = `Delete timer <strong>${escapeHtml(name)}</strong> (${escapeHtml(detail)})? This will permanently remove it from ${escapeHtml(kindCfg.deleteLocation)}.`;
+  }
+  $("modal-delete-timer")?.classList.remove("hidden");
 }
 
-function closeDeleteTimerModal() {
+function closeDeleteTimerModal(): void {
   activeDeleteModalToken++;
   pendingDeleteTimer = null;
-  $("btn-confirm-delete-timer").disabled = false;
-  $("modal-delete-timer").classList.add("hidden");
+  const confirmBtn = $<HTMLButtonElement>("btn-confirm-delete-timer");
+  if (confirmBtn) confirmBtn.disabled = false;
+  $("modal-delete-timer")?.classList.add("hidden");
 }
 
-function buildValidatedSubmission(dp, name, days, hour, minute) {
+function buildValidatedSubmission(
+  dp: TimerDatapoint,
+  name: string,
+  days: string[],
+  hour: number,
+  minute: number
+): { kind: TimerKind; payload: Record<string, unknown> } {
   if (dp.kind === "cooling") {
-    const durationMinutes = Math.round(Number($("timer-dur-val").value));
+    const durationMinutes = Math.round(Number($<HTMLInputElement>("timer-dur-val")?.value));
     if (Number.isNaN(durationMinutes)
         || durationMinutes < COOLING_MIN_MINUTES
         || durationMinutes > COOLING_MAX_MINUTES) {
@@ -396,16 +435,16 @@ function buildValidatedSubmission(dp, name, days, hour, minute) {
     if (isValloxTempLimitReached()) {
       throw new Error(`Maximum of ${VALLOX_TEMP_MAX_TIMERS} Vallox Target Temp timers allowed`);
     }
-    let targetTemp = Number($("timer-temp-val").value);
+    let targetTemp = Number($<HTMLInputElement>("timer-temp-val")?.value);
     if (Number.isNaN(targetTemp) || targetTemp < VALLOX_TEMP_MIN || targetTemp > VALLOX_TEMP_MAX) {
       throw new Error(`Vallox target temp must be between ${VALLOX_TEMP_MIN.toFixed(1)} and ${VALLOX_TEMP_MAX.toFixed(1)} °C`);
     }
     targetTemp = Math.round(targetTemp * 2) / 2;
     return { kind: "valloxTemp", payload: { name, targetTemp, days, hour, minute } };
   }
-  let value;
+  let value: number | boolean;
   if (dp.dpt === "9.001") {
-    value = Number($("timer-temp-val").value);
+    value = Number($<HTMLInputElement>("timer-temp-val")?.value);
     if (Number.isNaN(value) || value < TEMP_MIN || value > TEMP_MAX) {
       throw new Error(`Temperature must be between ${TEMP_MIN.toFixed(1)} and ${TEMP_MAX.toFixed(1)} °C`);
     }
@@ -416,48 +455,50 @@ function buildValidatedSubmission(dp, name, days, hour, minute) {
   return { kind: "baos", payload: { name, dpId: dp.dpId, value, days, hour, minute } };
 }
 
-export function initTimerModals(getState) {
+export function initTimerModals(getState: () => AppState | null): void {
   getStateRef = getState;
 
-  $("btn-open-add-timer").addEventListener("click", () => openAddTimerModal("vannituba"));
-  $("btn-close-add-timer").addEventListener("click", closeAddTimerModal);
-  $("btn-cancel-add-timer").addEventListener("click", closeAddTimerModal);
-  $("modal-add-timer").addEventListener("click", (e) => {
+  $("btn-open-add-timer")?.addEventListener("click", () => openAddTimerModal("vannituba"));
+  $("btn-close-add-timer")?.addEventListener("click", closeAddTimerModal);
+  $("btn-cancel-add-timer")?.addEventListener("click", closeAddTimerModal);
+  $("modal-add-timer")?.addEventListener("click", (e) => {
     if (e.target === $("modal-add-timer")) closeAddTimerModal();
   });
 
-  $("timer-dp-select").addEventListener("change", () => updateAddTimerValueUI());
-  $("btn-timer-bool-true").addEventListener("click", () => setAddTimerBoolValue(true));
-  $("btn-timer-bool-false").addEventListener("click", () => setAddTimerBoolValue(false));
+  $("timer-dp-select")?.addEventListener("change", () => updateAddTimerValueUI());
+  $("btn-timer-bool-true")?.addEventListener("click", () => setAddTimerBoolValue(true));
+  $("btn-timer-bool-false")?.addEventListener("click", () => setAddTimerBoolValue(false));
 
-  const stepTemp = (dir) => {
+  const stepTemp = (dir: number) => {
     const dp = getSelectedTimerDatapoint();
     const isVx = dp?.kind === "valloxTemp";
     const minT = isVx ? VALLOX_TEMP_MIN : TEMP_MIN;
     const maxT = isVx ? VALLOX_TEMP_MAX : TEMP_MAX;
-    const inp = $("timer-temp-val");
+    const inp = $<HTMLInputElement>("timer-temp-val");
+    if (!inp) return;
     const parsed = Number(inp.value);
     const cur = (inp.value !== "" && !Number.isNaN(parsed)) ? parsed : (isVx ? VALLOX_TEMP_DEFAULT : 21.0);
     const next = Math.round((cur + dir * 0.5) * 2) / 2;
     inp.value = Math.min(maxT, Math.max(minT, next)).toFixed(1);
   };
-  $("btn-timer-temp-down").addEventListener("click", () => stepTemp(-1));
-  $("btn-timer-temp-up").addEventListener("click", () => stepTemp(1));
+  $("btn-timer-temp-down")?.addEventListener("click", () => stepTemp(-1));
+  $("btn-timer-temp-up")?.addEventListener("click", () => stepTemp(1));
 
-  const stepDur = (dir) => {
-    const inp = $("timer-dur-val");
+  const stepDur = (dir: number) => {
+    const inp = $<HTMLInputElement>("timer-dur-val");
+    if (!inp) return;
     const parsed = Math.round(Number(inp.value));
     const cur = (inp.value !== "" && !Number.isNaN(parsed)) ? parsed : COOLING_DEFAULT_MINUTES;
     inp.value = String(Math.min(COOLING_MAX_MINUTES, Math.max(COOLING_MIN_MINUTES, cur + dir)));
   };
-  $("btn-timer-dur-down").addEventListener("click", () => stepDur(-1));
-  $("btn-timer-dur-up").addEventListener("click", () => stepDur(1));
+  $("btn-timer-dur-down")?.addEventListener("click", () => stepDur(-1));
+  $("btn-timer-dur-up")?.addEventListener("click", () => stepDur(1));
 
-  $("timer-days-grid").querySelectorAll(".day-pill").forEach((btn) => {
+  $("timer-days-grid")?.querySelectorAll(".day-pill").forEach((btn) => {
     btn.addEventListener("click", () => btn.classList.toggle("active"));
   });
 
-  document.querySelectorAll("[data-day-preset]").forEach((btn: any) => {
+  document.querySelectorAll<HTMLElement>("[data-day-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const p = btn.dataset.dayPreset;
       if (p === "all") setSelectedDays(ALL_DAYS);
@@ -466,15 +507,15 @@ export function initTimerModals(getState) {
     });
   });
 
-  $("form-add-timer").addEventListener("submit", async (e) => {
+  $("form-add-timer")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const submitBtn = $("btn-submit-add-timer");
-    if (submitBtn.disabled) return;
+    const submitBtn = $<HTMLButtonElement>("btn-submit-add-timer");
+    if (!submitBtn || submitBtn.disabled) return;
 
-    const name = $("timer-name").value.trim();
+    const name = ($<HTMLInputElement>("timer-name")?.value || "").trim();
     const days = getSelectedDays();
     const dp = getSelectedTimerDatapoint();
-    const parts = ($("timer-time").value || "").split(":");
+    const parts = ($<HTMLInputElement>("timer-time")?.value || "").split(":");
     const hour = parts[0] !== "" ? Number(parts[0]) : Number.NaN;
     const minute = parts.length === 2 && parts[1] !== "" ? Number(parts[1]) : Number.NaN;
 
@@ -492,7 +533,7 @@ export function initTimerModals(getState) {
     try {
       const { kind, payload } = buildValidatedSubmission(dp, name, days, hour, minute);
       const kindCfg = TIMER_KINDS[kind];
-      if (isEdit) {
+      if (isEdit && targetId !== null) {
         await apiPut(kindCfg.itemEndpoint(targetId), payload);
       } else {
         await apiPost(kindCfg.collectionEndpoint, payload);
@@ -502,7 +543,7 @@ export function initTimerModals(getState) {
       }
       toast(isEdit ? `Timer "${name}" updated` : `Timer "${name}" created`);
     } catch (err) {
-      toast(err.message, "err");
+      toast(errorMessage(err), "err");
     } finally {
       if (modalToken === activeModalToken) {
         submitBtn.disabled = false;
@@ -510,16 +551,17 @@ export function initTimerModals(getState) {
     }
   });
 
-  $("btn-close-delete-timer").addEventListener("click", closeDeleteTimerModal);
-  $("btn-cancel-delete-timer").addEventListener("click", closeDeleteTimerModal);
-  $("modal-delete-timer").addEventListener("click", (e) => {
+  $("btn-close-delete-timer")?.addEventListener("click", closeDeleteTimerModal);
+  $("btn-cancel-delete-timer")?.addEventListener("click", closeDeleteTimerModal);
+  $("modal-delete-timer")?.addEventListener("click", (e) => {
     if (e.target === $("modal-delete-timer")) closeDeleteTimerModal();
   });
-  $("btn-confirm-delete-timer").addEventListener("click", async () => {
+  $("btn-confirm-delete-timer")?.addEventListener("click", async () => {
     if (!pendingDeleteTimer) return;
     const t = pendingDeleteTimer;
-    const kindCfg = TIMER_KINDS[t.kind] || TIMER_KINDS.baos;
-    const btn = $("btn-confirm-delete-timer");
+    const kindCfg = (t.kind && TIMER_KINDS[t.kind]) || TIMER_KINDS.baos;
+    const btn = $<HTMLButtonElement>("btn-confirm-delete-timer");
+    if (!btn) return;
     const deleteToken = activeDeleteModalToken;
     btn.disabled = true;
     try {
@@ -529,7 +571,7 @@ export function initTimerModals(getState) {
       }
       toast(`Deleted timer "${t.description || t.id}"`);
     } catch (err) {
-      toast(err.message, "err");
+      toast(errorMessage(err), "err");
     } finally {
       if (deleteToken === activeDeleteModalToken) {
         btn.disabled = false;

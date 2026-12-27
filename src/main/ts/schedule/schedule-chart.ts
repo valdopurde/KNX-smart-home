@@ -20,7 +20,13 @@ import {
   resolveScheduleDay,
   shouldRecomputeScheduleForTimeChange,
   TEMP_LOG_RETENTION_MS,
-  VALLOX_TARGET_ID
+  VALLOX_TARGET_ID,
+  type BooleanLogWindow,
+  type CellBypassPoint,
+  type Co2Point,
+  type CoolingWindow,
+  type FanPctPoint,
+  type ValloxHeatingPoint
 } from "./schedule-data.ts";
 import {
   ACTUAL_COOLING_COLOR,
@@ -31,49 +37,51 @@ import {
   renderNowMarkerSvg,
   renderSeriesSvg,
   VALLOX_HEATING_COLOR,
-  VALLOX_TARGET_COLOR
+  VALLOX_TARGET_COLOR,
+  type ScheduleScale,
+  type ScheduleSeriesItem
 } from "./schedule-svg.ts";
-import { createScheduleHoverController } from "./schedule-tooltip.ts";
+import { createScheduleHoverController, type ScheduleHoverController } from "./schedule-tooltip.ts";
 
 const ACTUAL_TEMPS_ID = "actual-temps";
 const ACTUAL_COOLING_ID = "actual-cooling";
 const VALLOX_HEATING_ID = "vallox-heating";
 
-let lastObservedTodayKey = zonedDayKey();
-let selectedScheduleDay = lastObservedTodayKey;
-const legendHiddenOverrides = new Map();
-let lastBaseSig = null;
-let lastNowSig = null;
-let lastLegendSig = null;
-let lastRenderedCurMin = null;
-let scheduleSeriesCache = [];
-let scheduleCoolingCache = [];
-let scheduleActualCoolingCache = [];
-let scheduleCellPointsCache = [];
-let scheduleValloxHeatingCache = [];
-let scheduleValloxHeatingPointsCache = [];
-let scheduleFanPctPointsCache = [];
-let scheduleCo2PointsCache = [];
-let scheduleScaleCache = null;
-let hoverController = null;
-let getStateRef = () => null;
+let lastObservedTodayKey: DayKey = zonedDayKey();
+let selectedScheduleDay: DayKey = lastObservedTodayKey;
+const legendHiddenOverrides = new Map<string, boolean>();
+let lastBaseSig: string | null = null;
+let lastNowSig: string | null = null;
+let lastLegendSig: string | null = null;
+let lastRenderedCurMin: number | null = null;
+let scheduleSeriesCache: ScheduleSeriesItem[] = [];
+let scheduleCoolingCache: CoolingWindow[] = [];
+let scheduleActualCoolingCache: BooleanLogWindow[] = [];
+let scheduleCellPointsCache: CellBypassPoint[] = [];
+let scheduleValloxHeatingCache: BooleanLogWindow[] = [];
+let scheduleValloxHeatingPointsCache: ValloxHeatingPoint[] = [];
+let scheduleFanPctPointsCache: FanPctPoint[] = [];
+let scheduleCo2PointsCache: Co2Point[] = [];
+let scheduleScaleCache: ScheduleScale | null = null;
+let hoverController: ScheduleHoverController | null = null;
+let getStateRef: () => AppState | null = () => null;
 
-function todayDayKey(nowMs, timeZone) {
+function todayDayKey(nowMs: number, timeZone: string | null): DayKey {
   return zonedDayKey(nowMs, timeZone);
 }
 
-export function invalidateScheduleChart() {
+export function invalidateScheduleChart(): void {
   lastBaseSig = null;
   lastNowSig = null;
   lastLegendSig = null;
   lastRenderedCurMin = null;
 }
 
-function nowMinutes(nowMs, timeZone) {
+function nowMinutes(nowMs: number, timeZone: string | null): number {
   return zonedMinutesOfDay(nowMs, timeZone);
 }
 
-export function renderScheduleChartFromState(st) {
+export function renderScheduleChartFromState(st: AppState | null | undefined): void {
   if (!st) return;
   renderScheduleChart(
     st.rooms || [],
@@ -87,17 +95,17 @@ export function renderScheduleChartFromState(st) {
   );
 }
 
-function rerenderFromState() {
+function rerenderFromState(): void {
   renderScheduleChartFromState(getStateRef());
 }
 
-function getVisibleSeries(series, actualHidden) {
+function getVisibleSeries(series: readonly ScheduleSeriesItem[], actualHidden: boolean): ScheduleSeriesItem[] {
   return series.filter((s) =>
     !s.hidden && (s.effectiveSegments.length > 0 || (!actualHidden && (s.tempSeries?.points?.length || 0) > 0))
   );
 }
 
-function computeYDomain(visibleSeries, actualHidden) {
+function computeYDomain(visibleSeries: readonly ScheduleSeriesItem[], actualHidden: boolean): { yMin: number; yMax: number } {
   let minT = Infinity;
   let maxT = -Infinity;
   for (const s of visibleSeries) {
@@ -121,19 +129,21 @@ function computeYDomain(visibleSeries, actualHidden) {
   return { yMin, yMax };
 }
 
-function renderDayPills(today) {
+function renderDayPills(today: DayKey): void {
   const wrap = $("schedule-day-pills");
   if (!wrap) return;
-  let buttons = wrap.querySelectorAll("[data-sched-day]");
+  let buttons = wrap.querySelectorAll<HTMLButtonElement>("[data-sched-day]");
   if (buttons.length !== ALL_DAYS.length) {
     wrap.innerHTML = ALL_DAYS.map((d) =>
       `<button type="button" class="schedule-day-btn" data-sched-day="${d}"></button>`
     ).join("");
-    buttons = wrap.querySelectorAll("[data-sched-day]");
+    buttons = wrap.querySelectorAll<HTMLButtonElement>("[data-sched-day]");
     buttons.forEach((btn) => {
-      btn.textContent = DAY_LABELS[btn.dataset.schedDay];
+      const day = btn.dataset.schedDay as DayKey | undefined;
+      if (!day) return;
+      btn.textContent = DAY_LABELS[day];
       btn.addEventListener("click", () => {
-        selectedScheduleDay = btn.dataset.schedDay;
+        selectedScheduleDay = day;
         lastBaseSig = null;
         lastNowSig = null;
         rerenderFromState();
@@ -141,11 +151,23 @@ function renderDayPills(today) {
     });
   }
   buttons.forEach((btn) => {
-    const d = btn.dataset.schedDay;
+    const d = btn.dataset.schedDay as DayKey | undefined;
+    if (!d) return;
     btn.classList.toggle("active", d === selectedScheduleDay);
     btn.classList.toggle("is-today", d === today);
     btn.title = d === today ? `${DAY_LABELS[d]} (Today)` : DAY_LABELS[d];
   });
+}
+
+interface LegendChipOptions {
+  toggleId: string;
+  label: string;
+  hidden: boolean;
+  swatchColor?: string | null;
+  dotted?: boolean;
+  striped?: string | null;
+  dashed?: boolean;
+  solidLine?: boolean;
 }
 
 function createLegendChip({
@@ -157,12 +179,12 @@ function createLegendChip({
   striped = null,
   dashed = false,
   solidLine = false
-}) {
+}: LegendChipOptions): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.dataset.legendId = toggleId;
   btn.className = "legend-chip" + (hidden ? " off" : "");
-  let iconHtml;
+  let iconHtml: string;
   if (dotted) {
     iconHtml = `<span class="legend-dots"></span>`;
   } else if (dashed) {
@@ -190,6 +212,24 @@ function createLegendChip({
   return btn;
 }
 
+interface RenderLegendOptions {
+  legendEl: HTMLElement;
+  series: readonly ScheduleSeriesItem[];
+  actualHidden: boolean;
+  roomTempLog: readonly RoomTempLogEntry[];
+  totalDayTempPoints: number;
+  enabledCoolingCount: number;
+  coolingHidden: boolean;
+  hasCellLog: boolean;
+  actualCoolingHidden: boolean;
+  hasValloxHeatingLog: boolean;
+  valloxHeatingHidden: boolean;
+  hasFanPctLog: boolean;
+  fanPctHidden: boolean;
+  hasCo2Log: boolean;
+  co2Hidden: boolean;
+}
+
 function renderLegend({
   legendEl,
   series,
@@ -206,8 +246,8 @@ function renderLegend({
   fanPctHidden,
   hasCo2Log,
   co2Hidden
-}) {
-  const items = series.map((s) => ({
+}: RenderLegendOptions): void {
+  const items: LegendChipOptions[] = series.map((s) => ({
     toggleId: s.room.id,
     label: s.room.name,
     hidden: s.hidden,
@@ -237,7 +277,7 @@ function renderLegend({
     .join("|");
   if (structSig === lastLegendSig) {
     for (const item of items) {
-      const btn = [...legendEl.children].find((el) => el.dataset.legendId === item.toggleId);
+      const btn = [...legendEl.children].find((el) => (el as HTMLElement).dataset.legendId === item.toggleId);
       if (btn) btn.classList.toggle("off", item.hidden);
     }
     return;
@@ -250,15 +290,15 @@ function renderLegend({
 }
 
 export function renderScheduleChart(
-  rooms,
-  timers,
-  coolingTimers = [],
-  valloxTempTimers = [],
-  valloxInfo = null,
-  roomTempLog = [],
-  timeZone,
-  heatingFinetune = null
-) {
+  rooms: readonly RoomState[],
+  timers: readonly WeeklyTimer[],
+  coolingTimers: readonly WeeklyTimer[] = [],
+  valloxTempTimers: readonly WeeklyTimer[] = [],
+  valloxInfo: ValloxState | null = null,
+  roomTempLog: readonly RoomTempLogEntry[] = [],
+  timeZone?: unknown,
+  heatingFinetune: HeatingFinetuneState | null = null
+): void {
   const svg = $("schedule-chart");
   const wrap = $("schedule-chart-wrap");
   const legendEl = $("schedule-legend");
@@ -326,7 +366,7 @@ export function renderScheduleChart(
   renderDayPills(today);
 
   const roomColorMap = buildRoomColorMap(rooms);
-  const series = (rooms || []).map((room, idx) => {
+  const series: ScheduleSeriesItem[] = (rooms || []).map((room, idx) => {
     const color = resolveRoomColor(room.id, roomColorMap, idx).color;
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
     const tempSeries = buildRoomTempSeries(roomTempLog, room.id, selectedScheduleDay, nowMs, tz);
@@ -420,10 +460,10 @@ export function renderScheduleChart(
   const { yMin, yMax } = computeYDomain(visibleSeries, actualHidden);
   const { pctMin, pctMax, pctStep } = computeFanPctDomain(fanPctSeries.points);
   const { co2Min, co2Max, co2Step } = computeCo2Domain(co2Series.points);
-  const xOf = (min) => padL + (min / 1440) * plotW;
-  const yOf = (temp) => padT + ((yMax - temp) / (yMax - yMin)) * plotH;
-  const yOfPct = (pct) => fanPctToY(pct, padT, plotH, pctMin, pctMax);
-  const yOfCo2 = (ppm) => co2PpmToY(ppm, padT, plotH, co2Min, co2Max);
+  const xOf = (min: number) => padL + (min / 1440) * plotW;
+  const yOf = (temp: number) => padT + ((yMax - temp) / (yMax - yMin)) * plotH;
+  const yOfPct = (pct: number) => fanPctToY(pct, padT, plotH, pctMin, pctMax);
+  const yOfCo2 = (ppm: number) => co2PpmToY(ppm, padT, plotH, co2Min, co2Max);
   scheduleScaleCache = {
     W, H, padL, padR, padT, padB, plotW, plotH,
     showTempAxis, yMin, yMax, xOf, yOf,
@@ -458,7 +498,7 @@ export function renderScheduleChart(
   }
 }
 
-export function initScheduleChart(getState) {
+export function initScheduleChart(getState: () => AppState | null): void {
   getStateRef = getState;
   const wrap = $("schedule-chart-wrap");
   const svg = $("schedule-chart");

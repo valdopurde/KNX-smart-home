@@ -1,11 +1,17 @@
 import { mergeStatePatch } from "./api.ts";
 
-export function createStore(initialState = null) {
-  let state = initialState;
-  let version = 0;
-  const listeners = new Set<any>();
+interface StoreSubscription {
+  keys: readonly StoreKey[] | "*";
+  fn: (state: AppState, changed: StateChangedFlags) => void;
+}
 
-  function notify(changed) {
+export function createStore(initialState: AppState | null = null): Store {
+  let state: AppState | null = initialState;
+  let version = 0;
+  const listeners = new Set<StoreSubscription>();
+
+  function notify(changed: StateChangedFlags): void {
+    if (!state) return;
     for (const sub of listeners) {
       if (changed.all || sub.keys === "*" || sub.keys.some((k) => changed[k])) {
         sub.fn(state, changed);
@@ -18,7 +24,7 @@ export function createStore(initialState = null) {
     getVersion: () => version,
 
     subscribe(keys, fn) {
-      const sub = { keys: keys === "*" ? "*" : [...keys], fn };
+      const sub: StoreSubscription = { keys: keys === "*" ? "*" : [...keys], fn };
       listeners.add(sub);
       return () => listeners.delete(sub);
     },
@@ -36,6 +42,7 @@ export function createStore(initialState = null) {
       if (!state || !patch) return false;
       const prevTz = state.server?.timeZone;
       const { state: nextState, changed } = mergeStatePatch(state, patch);
+      if (!nextState) return false;
       state = nextState;
       version++;
       changed.tz = Boolean(changed.server && nextState.server?.timeZone && nextState.server.timeZone !== prevTz);
@@ -50,7 +57,7 @@ export function createStore(initialState = null) {
       const prevTz = state.server?.timeZone;
       state = nextState;
       version++;
-      const changed: any = {};
+      const changed: StateChangedFlags = {};
       for (const k of keys) changed[k] = true;
       if (changed.server && nextState.server?.timeZone && nextState.server.timeZone !== prevTz) {
         changed.tz = true;

@@ -1,5 +1,5 @@
 import { apiPost } from "../core/api.ts";
-import { $, toast } from "../core/dom.ts";
+import { $, errorMessage, toast } from "../core/dom.ts";
 import {
   formatDateTimeInZone,
   formatWallUtcMs,
@@ -12,9 +12,19 @@ import {
 const VACATION_REFRESH_START_OFFSET_MIN = 5;
 const VACATION_REFRESH_END_DURATION_MIN = 60;
 
-let storeRef = null;
+let storeRef: Store | null = null;
 
-const vacationState = {
+interface VacationUiState {
+  draftEnabled: boolean;
+  draftStart: string;
+  draftEnd: string;
+  editingDraft: boolean;
+  saving: boolean;
+  bound: boolean;
+  lastLiveKey: string | null;
+}
+
+const vacationState: VacationUiState = {
   draftEnabled: false,
   draftStart: "",
   draftEnd: "",
@@ -24,26 +34,36 @@ const vacationState = {
   lastLiveKey: null
 };
 
-function resolveSettingsTimeZone(explicitTz?) {
+function resolveSettingsTimeZone(explicitTz?: unknown): string | null {
   return resolveTimeZone(explicitTz !== undefined ? explicitTz : storeRef?.getState()?.server?.timeZone);
 }
 
-function getLiveVacationMode() {
+function getLiveVacationMode(): VacationModeState {
   return storeRef?.getState()?.apartment?.vacationMode || {};
 }
 
-function updateVacationModeSlice(res) {
+function updateVacationModeSlice(res: VacationModeState): void {
   storeRef?.update((prev) => ({
     ...prev,
     apartment: { ...(prev.apartment || {}), vacationMode: res }
   }), ["apartment"]);
 }
 
-export function parseLocalDateTimeInput(raw, timeZone) {
+export function parseLocalDateTimeInput(raw: unknown, timeZone?: unknown): number {
   return zonedDateTimeToEpochMs(raw, resolveSettingsTimeZone(timeZone));
 }
 
-export function refreshPastVacationDraftDates({ draftStart = "", draftEnd = "", now = new Date(), timeZone }: any = {}) {
+export function refreshPastVacationDraftDates({
+  draftStart = "",
+  draftEnd = "",
+  now = new Date(),
+  timeZone
+}: {
+  draftStart?: string;
+  draftEnd?: string;
+  now?: Date | number | string;
+  timeZone?: unknown;
+} = {}): { draftStart: string; draftEnd: string } {
   const tz = resolveTimeZone(timeZone);
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
@@ -76,7 +96,7 @@ export function refreshPastVacationDraftDates({ draftStart = "", draftEnd = "", 
   return { draftStart: nextStart, draftEnd: nextEnd };
 }
 
-export function formatVacationDuration(startAt, endAt) {
+export function formatVacationDuration(startAt: unknown, endAt: unknown): string {
   const startWallMs = parseWallDateTimeToUtcMs(startAt);
   const endWallMs = parseWallDateTimeToUtcMs(endAt);
   if (Number.isNaN(startWallMs) || Number.isNaN(endWallMs) || endWallMs <= startWallMs) {
@@ -89,14 +109,36 @@ export function formatVacationDuration(startAt, endAt) {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const minutes = totalMinutes % 60;
 
-  const parts = [];
+  const parts: string[] = [];
   if (days > 0) parts.push(`${days} ${days === 1 ? "day" : "days"}`);
   if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
   if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
   return parts.join(" ");
 }
 
-export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live = {}, now = new Date(), timeZone }: any) {
+export interface VacationValidationResult {
+  valid: boolean;
+  dirty: boolean;
+  canSave: boolean;
+  isError: boolean;
+  hint: string;
+}
+
+export function validateVacationDraft({
+  draftEnabled,
+  draftStart,
+  draftEnd,
+  live = {},
+  now = new Date(),
+  timeZone
+}: {
+  draftEnabled?: boolean;
+  draftStart?: string;
+  draftEnd?: string;
+  live?: VacationModeState;
+  now?: Date | number | string;
+  timeZone?: unknown;
+}): VacationValidationResult {
   const tz = resolveTimeZone(timeZone);
   const nowWallMs = instantToWallUtcMs(now, tz);
   const liveEnabled = Boolean(live.enabled);
@@ -226,11 +268,11 @@ export function validateVacationDraft({ draftEnabled, draftStart, draftEnd, live
   };
 }
 
-function vacationLiveKey(vm: any = {}) {
+function vacationLiveKey(vm: VacationModeState = {}): string {
   return `${Boolean(vm.enabled)}|${vm.startAt || ""}|${vm.endAt || ""}|${vm.phase || "off"}`;
 }
 
-function syncVacationFromLive(live: any = {}, force = false) {
+function syncVacationFromLive(live: VacationModeState = {}, force = false): void {
   const key = vacationLiveKey(live);
   const liveChanged = vacationState.lastLiveKey !== key;
   vacationState.lastLiveKey = key;
@@ -253,15 +295,15 @@ function syncVacationFromLive(live: any = {}, force = false) {
   vacationState.editingDraft = false;
 }
 
-function formatVacationDisplayTime(raw) {
+function formatVacationDisplayTime(raw: unknown): string {
   return typeof raw === "string" && raw.trim() ? raw.trim().replace("T", " ") : "";
 }
 
-function renderVacationModeCard(live: any = {}, { syncInputs = true } = {}) {
-  const toggle = $("toggle-vacation-mode");
-  const startInput = $("input-vacation-start");
-  const endInput = $("input-vacation-end");
-  const saveBtn = $("btn-vacation-save");
+function renderVacationModeCard(live: VacationModeState = {}, { syncInputs = true }: { syncInputs?: boolean } = {}): void {
+  const toggle = $<HTMLInputElement>("toggle-vacation-mode");
+  const startInput = $<HTMLInputElement>("input-vacation-start");
+  const endInput = $<HTMLInputElement>("input-vacation-end");
+  const saveBtn = $<HTMLButtonElement>("btn-vacation-save");
   const statusSub = $("vacation-status-sub");
   const hintEl = $("vacation-hint");
   if (!toggle && !startInput && !endInput && !saveBtn) return;
@@ -322,12 +364,12 @@ function renderVacationModeCard(live: any = {}, { syncInputs = true } = {}) {
   }
 }
 
-function bindVacationModeCard() {
+function bindVacationModeCard(): void {
   if (vacationState.bound) return;
-  const toggle = $("toggle-vacation-mode");
-  const startInput = $("input-vacation-start");
-  const endInput = $("input-vacation-end");
-  const saveBtn = $("btn-vacation-save");
+  const toggle = $<HTMLInputElement>("toggle-vacation-mode");
+  const startInput = $<HTMLInputElement>("input-vacation-start");
+  const endInput = $<HTMLInputElement>("input-vacation-end");
+  const saveBtn = $<HTMLButtonElement>("btn-vacation-save");
   if (!toggle || !startInput || !endInput || !saveBtn) return;
   vacationState.bound = true;
 
@@ -366,14 +408,14 @@ function bindVacationModeCard() {
     vacationState.saving = true;
     renderVacationModeCard(live);
     try {
-      const res = await apiPost("/api/apartment/vacation-mode", { enabled: false });
+      const res = await apiPost<VacationModeState>("/api/apartment/vacation-mode", { enabled: false });
       syncVacationFromLive(res, true);
       updateVacationModeSlice(res);
       toast(wasActive ? "Vacation Mode disabled · Vannituba & Elutuba set to Home" : "Vacation Mode disabled");
     } catch (e) {
       vacationState.draftEnabled = true;
       toggle.checked = true;
-      toast(e.message, "err");
+      toast(errorMessage(e), "err");
     } finally {
       vacationState.saving = false;
       renderVacationModeCard(getLiveVacationMode());
@@ -418,12 +460,12 @@ function bindVacationModeCard() {
     vacationState.saving = true;
     renderVacationModeCard(live);
     try {
-      const res = await apiPost("/api/apartment/vacation-mode", payload);
+      const res = await apiPost<VacationModeState>("/api/apartment/vacation-mode", payload);
       syncVacationFromLive(res, true);
       updateVacationModeSlice(res);
       toast("Saved Vacation Mode");
     } catch (e) {
-      toast(e.message, "err");
+      toast(errorMessage(e), "err");
     } finally {
       vacationState.saving = false;
       renderVacationModeCard(getLiveVacationMode());
@@ -431,13 +473,13 @@ function bindVacationModeCard() {
   });
 }
 
-export function renderVacationMode(live = {}) {
+export function renderVacationMode(live: VacationModeState = {}): void {
   bindVacationModeCard();
   syncVacationFromLive(live, false);
   renderVacationModeCard(live);
 }
 
-export function initVacationMode(store) {
+export function initVacationMode(store: Store): void {
   storeRef = store;
   bindVacationModeCard();
 }

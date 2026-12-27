@@ -1,6 +1,6 @@
 const DEFAULT_TIMEOUT_MS = 10_000;
 
-function withTimeout(opts = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+function withTimeout(opts: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): { opts: RequestInit; cleanup: () => void } {
   if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
     return { opts: { ...opts, signal: AbortSignal.timeout(timeoutMs) }, cleanup: () => {} };
   }
@@ -9,8 +9,8 @@ function withTimeout(opts = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
   return { opts: { ...opts, signal: controller.signal }, cleanup: () => clearTimeout(timer) };
 }
 
-async function apiRequest(method, url, body?) {
-  const baseOpts: any = { method };
+async function apiRequest<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+  const baseOpts: RequestInit = { method };
   if (body !== undefined) {
     baseOpts.headers = { "Content-Type": "application/json" };
     baseOpts.body = JSON.stringify(body);
@@ -19,10 +19,10 @@ async function apiRequest(method, url, body?) {
   try {
     const resp = await fetch(url, opts);
     if (!resp.ok) {
-      const errData = await resp.json().catch(() => ({}));
+      const errData = await resp.json().catch(() => ({})) as { error?: string };
       throw new Error(errData.error || `HTTP ${resp.status}`);
     }
-    const data = await resp.json();
+    const data = await resp.json() as T & { ok?: boolean; error?: string };
     if (data && data.ok === false) {
       throw new Error(data.error || `HTTP ${resp.status}`);
     }
@@ -32,23 +32,28 @@ async function apiRequest(method, url, body?) {
   }
 }
 
-export function apiGet(url) {
-  return apiRequest("GET", url);
+export function apiGet<T = any>(url: string): Promise<T> {
+  return apiRequest<T>("GET", url);
 }
 
-export function apiPost(url, body = {}) {
-  return apiRequest("POST", url, body);
+export function apiPost<T = any>(url: string, body: unknown = {}): Promise<T> {
+  return apiRequest<T>("POST", url, body);
 }
 
-export function apiPut(url, body = {}) {
-  return apiRequest("PUT", url, body);
+export function apiPut<T = any>(url: string, body: unknown = {}): Promise<T> {
+  return apiRequest<T>("PUT", url, body);
 }
 
-export function apiDelete(url) {
-  return apiRequest("DELETE", url);
+export function apiDelete<T = any>(url: string): Promise<T> {
+  return apiRequest<T>("DELETE", url);
 }
 
-export function isSseActivityStale(lastActivityAtMs, startedAtMs, nowMs = Date.now(), staleAfterMs = 150_000) {
+export function isSseActivityStale(
+  lastActivityAtMs: unknown,
+  startedAtMs: unknown,
+  nowMs = Date.now(),
+  staleAfterMs = 150_000
+): boolean {
   const refAtMs = Math.max(Number(lastActivityAtMs) || 0, Number(startedAtMs) || 0);
   if (refAtMs <= 0) {
     return false;
@@ -56,8 +61,11 @@ export function isSseActivityStale(lastActivityAtMs, startedAtMs, nowMs = Date.n
   return (nowMs - refAtMs) > staleAfterMs;
 }
 
-export function buildSseUrl(clientId, roomTempLogCursor = null) {
-  const params = [];
+export function buildSseUrl(
+  clientId?: string | null,
+  roomTempLogCursor: RoomTempLogCursor | null = null
+): string {
+  const params: string[] = [];
   if (clientId) {
     params.push(`cid=${encodeURIComponent(clientId)}`);
   }
@@ -68,7 +76,7 @@ export function buildSseUrl(clientId, roomTempLogCursor = null) {
   return params.length ? `/api/events?${params.join("&")}` : "/api/events";
 }
 
-export function buildSlimStateUrl(roomTempLogCursor = null) {
+export function buildSlimStateUrl(roomTempLogCursor: RoomTempLogCursor | null = null): string {
   const params = ["slim=1"];
   if (roomTempLogCursor?.bootId && Number.isInteger(roomTempLogCursor.tempRev) && roomTempLogCursor.tempRev > 0) {
     params.push(`bootId=${encodeURIComponent(roomTempLogCursor.bootId)}`);
@@ -77,12 +85,15 @@ export function buildSlimStateUrl(roomTempLogCursor = null) {
   return `/api/state?${params.join("&")}`;
 }
 
-export function mergeStatePatch(prevState, patch): { state: any; changed: any } {
+export function mergeStatePatch(
+  prevState: AppState | null,
+  patch: StatePatch | null | undefined
+): { state: AppState | null; changed: StateChangedFlags } {
   if (!prevState || !patch || typeof patch !== "object") {
     return { state: prevState, changed: {} };
   }
-  const next = { ...prevState };
-  const changed = {
+  const next: AppState = { ...prevState };
+  const changed: StateChangedFlags = {
     rooms: false,
     apartment: false,
     server: false,
@@ -120,7 +131,7 @@ export function mergeStatePatch(prevState, patch): { state: any; changed: any } 
     changed.timers = true;
   }
   if (patch.connections && typeof patch.connections === "object") {
-    const nextConn = { ...(prevState.connections || {}) };
+    const nextConn: ConnectionsState = { ...(prevState.connections || {}) };
     if (patch.connections.baosRest !== undefined) {
       nextConn.baosRest = patch.connections.baosRest;
       changed.connKnx = true;
@@ -149,13 +160,33 @@ export function mergeStatePatch(prevState, patch): { state: any; changed: any } 
   return { state: next, changed };
 }
 
-export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPing, onState, onStatePatch, onRoomTempLog }) {
-  const url = buildSseUrl(clientId, roomTempLogCursor);
+export interface ConnectSseOptions {
+  clientId?: string | null;
+  roomTempLogCursor?: RoomTempLogCursor | null;
+  onOpen?: () => void;
+  onError?: () => void;
+  onPing?: () => void;
+  onState?: (data: AppState) => void;
+  onStatePatch?: (data: StatePatch) => void;
+  onRoomTempLog?: (data: RoomTempLogDelta) => void;
+}
+
+export function connectSse({
+  clientId,
+  roomTempLogCursor,
+  onOpen,
+  onError,
+  onPing,
+  onState,
+  onStatePatch,
+  onRoomTempLog
+}: ConnectSseOptions): EventSource {
+  const url = buildSseUrl(clientId, roomTempLogCursor ?? null);
   const es = new EventSource(url);
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
   es.addEventListener("ping", () => onPing?.());
-  const listeners = [
+  const listeners: [string, ((data: any) => void) | undefined][] = [
     ["state", onState],
     ["statePatch", onStatePatch],
     ["roomTempLog", onRoomTempLog],
@@ -164,7 +195,7 @@ export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPin
   for (const [eventName, handler] of listeners) {
     es.addEventListener(eventName, (ev) => {
       try {
-        handler?.(JSON.parse(ev.data));
+        handler?.(JSON.parse((ev as MessageEvent<string>).data));
       } catch (err) {
         console.error(`Bad ${eventName} event`, err);
       }
@@ -173,7 +204,7 @@ export function connectSse({ clientId, roomTempLogCursor, onOpen, onError, onPin
   return es;
 }
 
-export function notifySseDisconnect(clientId) {
+export function notifySseDisconnect(clientId: string | null | undefined): void {
   if (!clientId) return;
   const url = `/api/events/close?cid=${encodeURIComponent(clientId)}`;
   try {

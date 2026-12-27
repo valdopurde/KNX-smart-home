@@ -1,16 +1,16 @@
 import { apiPost } from "../core/api.ts";
-import { $, activateTab, clampPct, isFiniteNum, setPill, toast } from "../core/dom.ts";
+import { $, activateTab, clampPct, errorMessage, isFiniteNum, setPill, toast } from "../core/dom.ts";
 import { updateMechTitle } from "../core/mech-font.ts";
 import { refreshActiveTooltip } from "../core/tooltips.ts";
 
 let ventActionInFlight = false;
-let getStateRef = () => null;
+let getStateRef: () => AppState | null = () => null;
 
-function clampRoundedPct(value) {
+function clampRoundedPct(value: number): number {
   return clampPct(Math.round(value));
 }
 
-function isValloxConnected(apt, vallox) {
+function isValloxConnected(apt: ApartmentState | null | undefined, vallox: ValloxState | null | undefined): boolean {
   if (typeof vallox?.connected === "boolean") return vallox.connected;
   if (typeof apt?.valloxConnected === "boolean") return apt.valloxConnected;
   const connVallox = getStateRef()?.connections?.vallox;
@@ -18,7 +18,11 @@ function isValloxConnected(apt, vallox) {
   return true;
 }
 
-function isVentilationModeActive(apt, home, valloxOnline = true) {
+function isVentilationModeActive(
+  apt: ApartmentState | null | undefined,
+  home: boolean,
+  valloxOnline = true
+): boolean {
   if (!apt || !valloxOnline) return false;
   const hasOverride = apt.cooling?.state === "RUNNING"
     || apt.boost?.state === "RUNNING"
@@ -26,7 +30,7 @@ function isVentilationModeActive(apt, home, valloxOnline = true) {
   return !hasOverride && apt.ventilationHome === home;
 }
 
-function renderModeBtn(btn, isActive, activeClass) {
+function renderModeBtn(btn: HTMLElement | null, isActive: boolean, activeClass: string): void {
   if (!btn) return;
   btn.className = isActive ? `seg-btn ${activeClass}` : "seg-btn";
   btn.setAttribute("aria-disabled", isActive ? "true" : "false");
@@ -34,7 +38,13 @@ function renderModeBtn(btn, isActive, activeClass) {
   btn.removeAttribute("data-tooltip");
 }
 
-function renderVentModeBtn(btn, isActive, activeClass, valloxOnline, modeLabel) {
+function renderVentModeBtn(
+  btn: HTMLElement | null,
+  isActive: boolean,
+  activeClass: string,
+  valloxOnline: boolean,
+  modeLabel: string
+): void {
   if (!btn) return;
   if (!valloxOnline) {
     btn.className = "seg-btn seg-btn-disabled";
@@ -46,7 +56,7 @@ function renderVentModeBtn(btn, isActive, activeClass, valloxOnline, modeLabel) 
   renderModeBtn(btn, isActive, activeClass);
 }
 
-async function setVentilationMode(home) {
+async function setVentilationMode(home: boolean): Promise<void> {
   if (ventActionInFlight) return;
   const state = getStateRef();
   const apt = state?.apartment;
@@ -67,13 +77,25 @@ async function setVentilationMode(home) {
     else if (wasFireplace) toast(`Stopped Fireplace & set Ventilation to ${modeLabel}`);
     else toast(`Ventilation set to ${modeLabel} (5/0/3)`);
   } catch (e) {
-    toast(e.message, "err");
+    toast(errorMessage(e), "err");
   } finally {
     ventActionInFlight = false;
   }
 }
 
-function renderVentActionBtn(btn, { isRunning, isPressableWhileRunning = false, isEnabled, label, activeClass, tooltipText }) {
+interface VentActionBtnState {
+  isRunning: boolean;
+  isPressableWhileRunning?: boolean;
+  isEnabled: boolean;
+  label: string;
+  activeClass: string;
+  tooltipText: string;
+}
+
+function renderVentActionBtn(
+  btn: HTMLElement | null,
+  { isRunning, isPressableWhileRunning = false, isEnabled, label, activeClass, tooltipText }: VentActionBtnState
+): void {
   if (!btn) return;
   btn.textContent = label;
   if (isRunning) {
@@ -94,7 +116,7 @@ function renderVentActionBtn(btn, { isRunning, isPressableWhileRunning = false, 
   }
 }
 
-export function initVentilation(getState) {
+export function initVentilation(getState: () => AppState | null): void {
   getStateRef = getState;
   updateMechTitle($("vent-card-title"), "VENTILATSIOON");
 
@@ -105,24 +127,24 @@ export function initVentilation(getState) {
     activateTab("timers");
   });
 
-  $("btn-vent-home").addEventListener("click", () => setVentilationMode(true));
-  $("btn-vent-away").addEventListener("click", () => setVentilationMode(false));
+  $("btn-vent-home")?.addEventListener("click", () => setVentilationMode(true));
+  $("btn-vent-away")?.addEventListener("click", () => setVentilationMode(false));
 
   $("btn-vent-boost")?.addEventListener("click", async () => {
     if (ventActionInFlight) return;
     const boost = getStateRef()?.apartment?.boost;
     const bState = boost?.state || "DISABLED";
     if (bState === "RUNNING") {
-      if (!boost?.canExtend || !(boost?.extendMinutes > 0)) {
+      if (!boost?.canExtend || !(boost.extendMinutes && boost.extendMinutes > 0)) {
         return;
       }
       ventActionInFlight = true;
       const added = boost.extendMinutes;
       try {
-        const res = await apiPost("/api/apartment/boost/extend", {});
+        const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/boost/extend", {});
         toast(`Extended Boost +${added}min (${res.remainingMinutes}min left)`);
       } catch (e) {
-        toast(e.message, "err");
+        toast(errorMessage(e), "err");
       } finally {
         ventActionInFlight = false;
       }
@@ -134,31 +156,31 @@ export function initVentilation(getState) {
     }
     ventActionInFlight = true;
     try {
-      const res = await apiPost("/api/apartment/boost", {});
+      const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/boost", {});
       toast(`Started Boost ${res.remainingMinutes || 25}min on Vallox`);
     } catch (e) {
-      toast(e.message, "err");
+      toast(errorMessage(e), "err");
     } finally {
       ventActionInFlight = false;
     }
   });
 
-  $("btn-vent-cooling").addEventListener("click", async () => {
+  $("btn-vent-cooling")?.addEventListener("click", async () => {
     if (ventActionInFlight) return;
     const cooling = getStateRef()?.apartment?.cooling;
     const cState = cooling?.state || "DISABLED";
     if (cState === "RUNNING") {
-      if (!cooling?.canExtend || !(cooling?.extendMinutes > 0)) {
+      if (!cooling?.canExtend || !(cooling.extendMinutes && cooling.extendMinutes > 0)) {
         // Not pressable when extend conditions are not met or already at max 59min
         return;
       }
       ventActionInFlight = true;
       const added = cooling.extendMinutes;
       try {
-        const res = await apiPost("/api/apartment/cooling/extend", {});
+        const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/cooling/extend", {});
         toast(`Extended Cooling +${added}min (${res.remainingMinutes}min left)`);
       } catch (e) {
-        toast(e.message, "err");
+        toast(errorMessage(e), "err");
       } finally {
         ventActionInFlight = false;
       }
@@ -173,10 +195,10 @@ export function initVentilation(getState) {
     }
     ventActionInFlight = true;
     try {
-      const res = await apiPost("/api/apartment/cooling", {});
+      const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/cooling", {});
       toast(`Started Cooling ${res.remainingMinutes || 25}min on Vallox`);
     } catch (e) {
-      toast(e.message, "err");
+      toast(errorMessage(e), "err");
     } finally {
       ventActionInFlight = false;
     }
@@ -195,17 +217,17 @@ export function initVentilation(getState) {
     }
     ventActionInFlight = true;
     try {
-      const res = await apiPost("/api/apartment/fireplace", {});
+      const res = await apiPost<{ buttonLabel?: string }>("/api/apartment/fireplace", {});
       toast(`Started ${res.buttonLabel || "Fireplace"} on Vallox`);
     } catch (e) {
-      toast(e.message, "err");
+      toast(errorMessage(e), "err");
     } finally {
       ventActionInFlight = false;
     }
   });
 }
 
-function formatAutoCo2Tooltip(co2Auto) {
+function formatAutoCo2Tooltip(co2Auto: Co2AutoState | null | undefined): string | null {
   if (!co2Auto?.enabled) return null;
   if (co2Auto.paused) {
     if (co2Auto.pauseReason === "offline") {
@@ -231,8 +253,12 @@ function formatAutoCo2Tooltip(co2Auto) {
   ].join("\n");
 }
 
-export function formatValloxBanners(vallox: any = {}, mode = "live", valloxOnline = true) {
-  const data: any = vallox && typeof vallox === "object" ? vallox : {};
+export function formatValloxBanners(
+  vallox: ValloxState | null | undefined = {},
+  mode: string | undefined = "live",
+  valloxOnline = true
+) {
+  const data: ValloxState = vallox && typeof vallox === "object" ? vallox : {};
   const online = Boolean(valloxOnline);
   const isDemo = mode === "demo";
   const showFault = online && Boolean(data.hasActiveFault);
@@ -265,14 +291,14 @@ export function formatValloxBanners(vallox: any = {}, mode = "live", valloxOnlin
   };
 }
 
-export function formatVacationBanner(vacationMode) {
-  const vm = vacationMode && typeof vacationMode === "object" ? vacationMode : {};
+export function formatVacationBanner(vacationMode: VacationModeState | null | undefined): { show: boolean } {
+  const vm: VacationModeState = vacationMode && typeof vacationMode === "object" ? vacationMode : {};
   const show = Boolean(vm.enabled) && (vm.phase === "active" || Boolean(vm.startTriggered));
   return { show };
 }
 
-export function formatHeatingFinetuneBanner(heatingFinetune) {
-  const hf = heatingFinetune && typeof heatingFinetune === "object" ? heatingFinetune : {};
+export function formatHeatingFinetuneBanner(heatingFinetune: HeatingFinetuneState | null | undefined) {
+  const hf: HeatingFinetuneState = heatingFinetune && typeof heatingFinetune === "object" ? heatingFinetune : {};
   const predMin = hf.predictedEndMin;
   const schedMin = hf.currentScheduledEndMin;
   const show = Boolean(hf.enabled)
@@ -294,7 +320,13 @@ export function formatHeatingFinetuneBanner(heatingFinetune) {
   };
 }
 
-function renderValloxBanners(vallox, mode, valloxOnline, vacationMode, heatingFinetune) {
+function renderValloxBanners(
+  vallox: ValloxState | null | undefined,
+  mode: string | undefined,
+  valloxOnline: boolean,
+  vacationMode: VacationModeState | null | undefined,
+  heatingFinetune: HeatingFinetuneState | null | undefined
+): void {
   const container = $("home-alert-banners");
   const faultBanner = $("banner-vallox-fault");
   const filterBanner = $("banner-vallox-filter");
@@ -350,12 +382,15 @@ function renderValloxBanners(vallox, mode, valloxOnline, vacationMode, heatingFi
   }
 }
 
-export function calcEffectiveVentFanPct(vallox, apt = null) {
+export function calcEffectiveVentFanPct(
+  vallox: ValloxState | null | undefined,
+  apt: ApartmentState | null = null
+): number | null {
   if (!vallox || typeof vallox !== "object") {
     return null;
   }
   const hasExtraTimer = isFiniteNum(vallox.extraTimerMinutes);
-  const isCooling = (hasExtraTimer && vallox.extraTimerMinutes > 0)
+  const isCooling = (isFiniteNum(vallox.extraTimerMinutes) && vallox.extraTimerMinutes > 0)
     || (!hasExtraTimer && apt?.cooling?.state === "RUNNING");
   if (isCooling) {
     if (isFiniteNum(vallox.extraSupplyFanPct) && isFiniteNum(vallox.extraExtractFanPct)) {
@@ -408,7 +443,7 @@ export function calcEffectiveVentFanPct(vallox, apt = null) {
   return isFiniteNum(vallox.fanSpeedPct) ? clampRoundedPct(vallox.fanSpeedPct) : null;
 }
 
-export function calcVentFanLevel(fanSpeedPct, valloxOnline = true) {
+export function calcVentFanLevel(fanSpeedPct: unknown, valloxOnline = true): number {
   if (!valloxOnline || !isFiniteNum(fanSpeedPct)) {
     return 0;
   }
@@ -417,7 +452,12 @@ export function calcVentFanLevel(fanSpeedPct, valloxOnline = true) {
   return 3;
 }
 
-export function renderApartment(apt, vallox, mode, co2) {
+export function renderApartment(
+  apt: ApartmentState,
+  vallox?: ValloxState,
+  mode?: string,
+  co2?: Co2SensorState
+): void {
   if (apt.title) {
     document.title = apt.title;
   }
@@ -437,7 +477,7 @@ export function renderApartment(apt, vallox, mode, co2) {
     for (let i = 0; i < icons.length; i++) {
       icons[i].classList.toggle("is-active", i < fanLevel);
     }
-    if (fanLevel > 0) {
+    if (fanLevel > 0 && fanPct !== null) {
       const pctLabel = `Fan: ${Math.round(fanPct)}%`;
       fanEl.setAttribute("data-tooltip", pctLabel);
       fanEl.setAttribute("aria-label", pctLabel);
@@ -476,19 +516,19 @@ export function renderApartment(apt, vallox, mode, co2) {
     }
   }
 
-  const cooling = apt.cooling || {
+  const cooling: CoolingState = apt.cooling || {
     state: "DISABLED",
     buttonLabel: "Cooling 25min",
     disabledReasons: []
   };
-  const boost = apt.boost || {
+  const boost: BoostState = apt.boost || {
     state: "DISABLED",
     buttonLabel: "Boost 25min",
     disabledReason: "Vallox ventilation data is missing",
     canExtend: false,
     extendMinutes: 0
   };
-  const fireplace = apt.fireplace || {
+  const fireplace: FireplaceState = apt.fireplace || {
     state: "DISABLED",
     buttonLabel: "Fireplace",
     disabledReason: "Vallox ventilation data is missing"

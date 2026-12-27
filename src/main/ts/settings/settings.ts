@@ -13,19 +13,19 @@ export {
 } from "./vacation-mode.ts";
 
 export function renderSettings(
-  vallox = {},
-  co2Auto = {},
-  fireplaceAuto = {},
-  vacationMode = {},
-  heatingFinetune = {}
-) {
+  vallox: ValloxState = {},
+  co2Auto: Co2AutoState = {},
+  fireplaceAuto: FireplaceAutoState = {},
+  vacationMode: VacationModeState = {},
+  heatingFinetune: HeatingFinetuneState = {}
+): void {
   renderAutoToggles(co2Auto, fireplaceAuto);
   renderHeatingFinetune(heatingFinetune);
   renderVacationMode(vacationMode);
   renderValloxModes(vallox);
 }
 
-export function initSettings(store) {
+export function initSettings(store: Store): void {
   initValloxModes(store);
   initAutoToggles(store);
   initHeatingFinetune(store);

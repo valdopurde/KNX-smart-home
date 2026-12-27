@@ -2,21 +2,86 @@ import { apiGet } from "../core/api.ts";
 import { $, escapeHtml } from "../core/dom.ts";
 
 const LOGS_POLL_INTERVAL_MS = 5000;
-const safeClassToken = (v) => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
+const safeClassToken = (v: unknown): string => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
 
-function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, renderRowHtml, filter = null }) {
-  let items = [];
+interface TelegramLogEntry {
+  time?: string;
+  kind?: string;
+  source?: string;
+  destination?: string;
+  apci?: string;
+  decoded?: string;
+  label?: string;
+}
+
+interface ValloxLogEntry {
+  time?: string;
+  kind?: string;
+  command?: string;
+  summary?: string;
+  details?: string;
+}
+
+interface Co2LogEntry {
+  time?: string;
+  kind?: string;
+  co2Ppm?: number;
+  tempC?: number;
+  rhPct?: number;
+  summary?: string;
+  details?: string;
+}
+
+interface AppLogEntry {
+  time?: string;
+  level?: string;
+  logger?: string;
+  message?: string;
+}
+
+interface LogsApiResponse {
+  telegrams?: TelegramLogEntry[];
+  valloxEvents?: ValloxLogEntry[];
+  co2Events?: Co2LogEntry[];
+  appLogs?: AppLogEntry[];
+  tgSeq?: number;
+  vxSeq?: number;
+  co2Seq?: number;
+  appSeq?: number;
+  bootId?: string;
+}
+
+interface LogStreamOptions<T> {
+  elId: string;
+  pauseBtnId: string;
+  clearBtnId: string;
+  maxItems: number;
+  emptyText: string | (() => string);
+  renderRowHtml: (entry: T) => string;
+  filter?: ((entry: T) => boolean) | null;
+}
+
+function createLogStream<T>({
+  elId,
+  pauseBtnId,
+  clearBtnId,
+  maxItems,
+  emptyText,
+  renderRowHtml,
+  filter = null
+}: LogStreamOptions<T>) {
+  let items: T[] = [];
   let paused = false;
 
-  function getVisible() {
+  function getVisible(): T[] {
     return filter ? items.filter(filter) : items;
   }
 
-  function renderEmpty(el) {
+  function renderEmpty(el: HTMLElement): void {
     el.innerHTML = `<div class="log-empty">${escapeHtml(typeof emptyText === "function" ? emptyText() : emptyText)}</div>`;
   }
 
-  function renderAll() {
+  function renderAll(): void {
     const el = $(elId);
     if (!el) return;
     const visible = getVisible();
@@ -27,7 +92,7 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
     el.innerHTML = visible.map(renderRowHtml).join("");
   }
 
-  function set(list, onlyIfEmpty = false) {
+  function set(list: readonly T[] | undefined, onlyIfEmpty = false): void {
     if (onlyIfEmpty && items.length > 0) return;
     items = Array.isArray(list) ? list.slice(0, maxItems) : [];
     if (!paused) {
@@ -35,7 +100,7 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
     }
   }
 
-  function prependBatch(list) {
+  function prependBatch(list: readonly T[] | undefined): void {
     if (!Array.isArray(list) || !list.length) return;
     items = [...list, ...items].slice(0, maxItems);
     if (!paused) {
@@ -43,10 +108,11 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
     }
   }
 
-  function bindControls() {
-    $(pauseBtnId)?.addEventListener("click", () => {
+  function bindControls(): void {
+    const pauseBtn = $(pauseBtnId);
+    pauseBtn?.addEventListener("click", () => {
       paused = !paused;
-      $(pauseBtnId).textContent = paused ? "Resume" : "Pause";
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
       if (!paused) renderAll();
     });
     $(clearBtnId)?.addEventListener("click", () => {
@@ -60,7 +126,7 @@ function createLogStream({ elId, pauseBtnId, clearBtnId, maxItems, emptyText, re
 
 let appLogWarnOnly = false;
 
-const telegramStream = createLogStream({
+const telegramStream = createLogStream<TelegramLogEntry>({
   elId: "telegram-log",
   pauseBtnId: "btn-pause-log",
   clearBtnId: "btn-clear-log",
@@ -77,7 +143,7 @@ const telegramStream = createLogStream({
     </div>`
 });
 
-const valloxStream = createLogStream({
+const valloxStream = createLogStream<ValloxLogEntry>({
   elId: "vallox-log",
   pauseBtnId: "btn-pause-vallox-log",
   clearBtnId: "btn-clear-vallox-log",
@@ -93,7 +159,7 @@ const valloxStream = createLogStream({
     </div>`
 });
 
-const co2Stream = createLogStream({
+const co2Stream = createLogStream<Co2LogEntry>({
   elId: "co2-log",
   pauseBtnId: "btn-pause-co2-log",
   clearBtnId: "btn-clear-co2-log",
@@ -124,7 +190,7 @@ const co2Stream = createLogStream({
   }
 });
 
-const appLogStream = createLogStream({
+const appLogStream = createLogStream<AppLogEntry>({
   elId: "app-log",
   pauseBtnId: "btn-pause-app-log",
   clearBtnId: "btn-clear-app-log",
@@ -143,12 +209,12 @@ const appLogStream = createLogStream({
 let logsTabActive = false;
 let pageVisible = typeof document === "undefined" || document.visibilityState !== "hidden";
 let logsLoadedOnce = false;
-let logsPollTimer = null;
+let logsPollTimer: ReturnType<typeof setInterval> | null = null;
 let logsFetchInFlight = false;
-let lastBootId = null;
+let lastBootId: string | null = null;
 let cursors = { tgSeq: 0, vxSeq: 0, co2Seq: 0, appSeq: 0 };
 
-function applyFullSnapshot(data) {
+function applyFullSnapshot(data: LogsApiResponse): void {
   telegramStream.set(data.telegrams || []);
   valloxStream.set(data.valloxEvents || []);
   co2Stream.set(data.co2Events || []);
@@ -163,7 +229,7 @@ function applyFullSnapshot(data) {
   logsLoadedOnce = true;
 }
 
-function syncLogsPolling() {
+function syncLogsPolling(): Promise<void> {
   if (logsPollTimer) {
     clearInterval(logsPollTimer);
     logsPollTimer = null;
@@ -176,7 +242,7 @@ function syncLogsPolling() {
   return Promise.resolve();
 }
 
-async function pollLogsOnce() {
+async function pollLogsOnce(): Promise<void> {
   if (!logsTabActive || !pageVisible || logsFetchInFlight) return;
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   logsFetchInFlight = true;
@@ -184,7 +250,7 @@ async function pollLogsOnce() {
     const url = logsLoadedOnce
       ? `/api/logs?tgSeq=${cursors.tgSeq}&vxSeq=${cursors.vxSeq}&co2Seq=${cursors.co2Seq}&appSeq=${cursors.appSeq}`
       : "/api/logs";
-    const data = await apiGet(url);
+    const data = await apiGet<LogsApiResponse>(url);
     if (!data) return;
 
     if (!logsLoadedOnce) {
@@ -206,7 +272,7 @@ async function pollLogsOnce() {
     if (bootChanged || seqRegressed) {
       // A cursored poll after a server restart omits streams whose new seq happens to equal
       // or exceed our pre-restart cursor; re-fetch an un-cursored snapshot for all 4 streams.
-      const fullData = await apiGet("/api/logs");
+      const fullData = await apiGet<LogsApiResponse>("/api/logs");
       if (!fullData) return;
       applyFullSnapshot(fullData);
       return;
@@ -235,7 +301,7 @@ async function pollLogsOnce() {
   }
 }
 
-export function setLogsTabActive(active) {
+export function setLogsTabActive(active: boolean): Promise<void> {
   const next = Boolean(active);
   if (next === logsTabActive) {
     return Promise.resolve();
@@ -244,7 +310,7 @@ export function setLogsTabActive(active) {
   return syncLogsPolling();
 }
 
-export function setPageVisible(visible) {
+export function setPageVisible(visible: boolean): Promise<void> {
   const next = Boolean(visible);
   if (next === pageVisible) {
     return Promise.resolve();
@@ -253,22 +319,23 @@ export function setPageVisible(visible) {
   return syncLogsPolling();
 }
 
-export function refreshLogsIfActive() {
+export function refreshLogsIfActive(): Promise<void> {
   if (logsTabActive && pageVisible) {
     return pollLogsOnce();
   }
   return Promise.resolve();
 }
 
-export function initBusMonitor() {
+export function initBusMonitor(): void {
   telegramStream.bindControls();
   valloxStream.bindControls();
   co2Stream.bindControls();
   appLogStream.bindControls();
 
-  $("btn-filter-app-log")?.addEventListener("click", () => {
+  const filterBtn = $("btn-filter-app-log");
+  filterBtn?.addEventListener("click", () => {
     appLogWarnOnly = !appLogWarnOnly;
-    $("btn-filter-app-log").textContent = appLogWarnOnly ? "Warn / Err" : "All Levels";
+    filterBtn.textContent = appLogWarnOnly ? "Warn / Err" : "All Levels";
     appLogStream.renderAll();
   });
 }

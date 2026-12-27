@@ -1,8 +1,8 @@
 import { isRecentTouchScroll, TOUCH_DRAG_PX } from "./touch-guard.ts";
 
-let activeTooltipUpdater = null;
+let activeTooltipUpdater: (() => void) | null = null;
 
-export function refreshActiveTooltip() {
+export function refreshActiveTooltip(): void {
   activeTooltipUpdater?.();
 }
 
@@ -10,35 +10,47 @@ const TOOLTIP_LONG_PRESS_MS = 350;
 const TOOLTIP_FOCUS_SUPPRESS_MS = 400;
 const INTERACTIVE_ACTION_SELECTOR = "button, a, input, select, textarea, label";
 
-function closestTooltipEl(target) {
-  const el = target?.nodeType === 3 ? target.parentElement : target;
-  return el?.closest?.("[data-tooltip]") || null;
+interface TouchGesture {
+  pointerId: number;
+  target: HTMLElement;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  wasOpenAtStart: boolean;
+  openedByLongPress: boolean;
+  timerId: ReturnType<typeof setTimeout> | null;
 }
 
-function isTouchTooltipTarget(el) {
+function closestTooltipEl(target: EventTarget | null): HTMLElement | null {
+  const node = target as Node | null;
+  const el = node?.nodeType === 3 ? node.parentElement : (target as Element | null);
+  return el?.closest?.<HTMLElement>("[data-tooltip]") || null;
+}
+
+function isTouchTooltipTarget(el: HTMLElement | null): el is HTMLElement {
   if (!el) return false;
   return !el.closest?.(INTERACTIVE_ACTION_SELECTOR);
 }
 
-export function initFloatingTooltips({ longPressMs = TOOLTIP_LONG_PRESS_MS } = {}) {
+export function initFloatingTooltips({ longPressMs = TOOLTIP_LONG_PRESS_MS }: { longPressMs?: number } = {}): void {
   const tooltipEl = document.createElement("div");
   tooltipEl.className = "floating-tooltip hidden";
   tooltipEl.setAttribute("role", "tooltip");
   document.body.appendChild(tooltipEl);
 
-  let tooltipTarget = null;
-  let activeTouch = null;
-  let suppressFocusTarget = null;
+  let tooltipTarget: HTMLElement | null = null;
+  let activeTouch: TouchGesture | null = null;
+  let suppressFocusTarget: HTMLElement | null = null;
   let suppressFocusUntil = 0;
 
-  function clearActiveTouch() {
+  function clearActiveTouch(): void {
     if (activeTouch?.timerId != null) {
       clearTimeout(activeTouch.timerId);
     }
     activeTouch = null;
   }
 
-  function showTooltip(target) {
+  function showTooltip(target: HTMLElement | null): void {
     if (!target || !target.isConnected) {
       hideTooltip();
       return;
@@ -59,7 +71,7 @@ export function initFloatingTooltips({ longPressMs = TOOLTIP_LONG_PRESS_MS } = {
     tooltipEl.style.top = `${Math.round(top)}px`;
   }
 
-  function hideTooltip(target?) {
+  function hideTooltip(target?: HTMLElement | null): void {
     if (!target || target === tooltipTarget) {
       tooltipTarget = null;
       tooltipEl.classList.add("hidden");
@@ -78,7 +90,7 @@ export function initFloatingTooltips({ longPressMs = TOOLTIP_LONG_PRESS_MS } = {
   document.addEventListener("pointerout", (e) => {
     if (e.pointerType === "touch") return;
     const el = closestTooltipEl(e.target);
-    if (el && !el.contains(e.relatedTarget)) hideTooltip(el);
+    if (el && !el.contains(e.relatedTarget as Node | null)) hideTooltip(el);
   });
 
   document.addEventListener("pointerdown", (e) => {
@@ -96,7 +108,7 @@ export function initFloatingTooltips({ longPressMs = TOOLTIP_LONG_PRESS_MS } = {
     }
     clearActiveTouch();
     const wasOpenAtStart = tooltipTarget === el;
-    const gesture = {
+    const gesture: TouchGesture = {
       pointerId: e.pointerId,
       target: el,
       startX: e.clientX ?? 0,

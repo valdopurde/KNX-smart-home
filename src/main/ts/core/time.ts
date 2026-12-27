@@ -1,6 +1,6 @@
 import { JS_DAY_TO_KEY } from "./dom.ts";
 
-const WEEKDAY_TO_INDEX = {
+const WEEKDAY_TO_INDEX: Record<string, number> = {
   Sun: 0,
   Mon: 1,
   Tue: 2,
@@ -10,14 +10,27 @@ const WEEKDAY_TO_INDEX = {
   Sat: 6
 };
 
-let apartmentTimeZone = null;
-const partsFormatterCache = new Map();
+export interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  dayOfWeek: number;
+  hour: number;
+  minute: number;
+  second: number;
+  millisecond: number;
+}
 
-function pad2(n) {
+export type DateInput = Date | number | string | null | undefined;
+
+let apartmentTimeZone: string | null = null;
+const partsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function getPartsFormatter(timeZone) {
+function getPartsFormatter(timeZone: string): Intl.DateTimeFormat {
   let fmt = partsFormatterCache.get(timeZone);
   if (!fmt) {
     fmt = new Intl.DateTimeFormat("en-US", {
@@ -36,7 +49,7 @@ function getPartsFormatter(timeZone) {
   return fmt;
 }
 
-export function normalizeTimeZone(tz) {
+export function normalizeTimeZone(tz: unknown): string | null {
   if (typeof tz !== "string") return null;
   const trimmed = tz.trim();
   if (!trimmed) return null;
@@ -48,23 +61,23 @@ export function normalizeTimeZone(tz) {
   }
 }
 
-export function setApartmentTimeZone(tz) {
+export function setApartmentTimeZone(tz: unknown): string | null {
   apartmentTimeZone = normalizeTimeZone(tz);
   return apartmentTimeZone;
 }
 
-export function getApartmentTimeZone() {
+export function getApartmentTimeZone(): string | null {
   return apartmentTimeZone;
 }
 
-export function resolveTimeZone(explicitTz) {
+export function resolveTimeZone(explicitTz?: unknown): string | null {
   if (explicitTz === undefined) {
     return apartmentTimeZone;
   }
   return normalizeTimeZone(explicitTz);
 }
 
-function toSafeDate(dateOrMs) {
+function toSafeDate(dateOrMs: DateInput): Date {
   if (dateOrMs instanceof Date) {
     return Number.isNaN(dateOrMs.getTime()) ? new Date() : dateOrMs;
   }
@@ -78,7 +91,7 @@ function toSafeDate(dateOrMs) {
   return new Date();
 }
 
-export function getZonedParts(dateOrMs: any = new Date(), timeZone?) {
+export function getZonedParts(dateOrMs: DateInput = new Date(), timeZone?: unknown): ZonedParts {
   const d = toSafeDate(dateOrMs);
   const tz = resolveTimeZone(timeZone);
   if (!tz) {
@@ -101,19 +114,15 @@ export function getZonedParts(dateOrMs: any = new Date(), timeZone?) {
   let hour = 0;
   let minute = 0;
   let second = 0;
-  for (const part of parts) {
-    switch (part.type) {
-      case "year": year = Number(part.value); break;
-      case "month": month = Number(part.value); break;
-      case "day": day = Number(part.value); break;
-      case "weekday": dayOfWeek = WEEKDAY_TO_INDEX[part.value] ?? 0; break;
-      case "hour": hour = Number(part.value); break;
-      case "minute": minute = Number(part.value); break;
-      case "second": second = Number(part.value); break;
-      default: break;
-    }
+  for (const p of parts) {
+    if (p.type === "year") year = Number(p.value);
+    else if (p.type === "month") month = Number(p.value);
+    else if (p.type === "day") day = Number(p.value);
+    else if (p.type === "weekday") dayOfWeek = WEEKDAY_TO_INDEX[p.value] ?? 0;
+    else if (p.type === "hour") hour = Number(p.value) % 24;
+    else if (p.type === "minute") minute = Number(p.value);
+    else if (p.type === "second") second = Number(p.value);
   }
-  if (hour === 24) hour = 0;
   return {
     year,
     month,
@@ -126,16 +135,21 @@ export function getZonedParts(dateOrMs: any = new Date(), timeZone?) {
   };
 }
 
-export function zonedDayKey(dateOrMs: any = new Date(), timeZone?) {
+export function zonedDayKey(dateOrMs: DateInput = new Date(), timeZone?: unknown): DayKey {
   return JS_DAY_TO_KEY[getZonedParts(dateOrMs, timeZone).dayOfWeek];
 }
 
-export function zonedMinutesOfDay(dateOrMs: any = new Date(), timeZone?) {
+export function zonedMinutesOfDay(dateOrMs: DateInput = new Date(), timeZone?: unknown): number {
   const p = getZonedParts(dateOrMs, timeZone);
   return p.hour * 60 + p.minute;
 }
 
-export function shiftCalendarDate(year, month, day, deltaDays) {
+export function shiftCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+  deltaDays: number
+): { year: number; month: number; day: number } {
   const d = new Date(Date.UTC(year, month - 1, day + deltaDays));
   return {
     year: d.getUTCFullYear(),
@@ -144,19 +158,19 @@ export function shiftCalendarDate(year, month, day, deltaDays) {
   };
 }
 
-export function formatDateTimeInZone(dateOrMs: any = new Date(), timeZone?) {
+export function formatDateTimeInZone(dateOrMs: DateInput = new Date(), timeZone?: unknown): string {
   const p = getZonedParts(dateOrMs, timeZone);
   return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}`;
 }
 
-export function formatTimeInZone(dateOrMs, timeZone?) {
-  const d = dateOrMs instanceof Date ? dateOrMs : new Date(dateOrMs);
+export function formatTimeInZone(dateOrMs: DateInput, timeZone?: unknown): string {
+  const d = dateOrMs instanceof Date ? dateOrMs : new Date(dateOrMs ?? Number.NaN);
   if (Number.isNaN(d.getTime())) return String(dateOrMs ?? "");
   const p = getZonedParts(d, timeZone);
   return `${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}`;
 }
 
-export function parseWallDateTimeToUtcMs(raw) {
+export function parseWallDateTimeToUtcMs(raw: unknown): number {
   if (typeof raw !== "string") return NaN;
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(raw.trim());
   if (!m) return NaN;
@@ -178,17 +192,17 @@ export function parseWallDateTimeToUtcMs(raw) {
   return d.getTime();
 }
 
-export function formatWallUtcMs(utcMs) {
+export function formatWallUtcMs(utcMs: number): string {
   const d = new Date(utcMs);
   return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
 }
 
-export function instantToWallUtcMs(dateOrMs: any = new Date(), timeZone?) {
+export function instantToWallUtcMs(dateOrMs: DateInput = new Date(), timeZone?: unknown): number {
   const p = getZonedParts(dateOrMs, timeZone);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond);
 }
 
-export function zonedDateTimeToEpochMs(raw, timeZone?) {
+export function zonedDateTimeToEpochMs(raw: unknown, timeZone?: unknown): number {
   const targetUtcMs = parseWallDateTimeToUtcMs(raw);
   if (Number.isNaN(targetUtcMs)) return NaN;
   const tz = resolveTimeZone(timeZone);

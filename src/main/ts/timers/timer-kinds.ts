@@ -12,7 +12,20 @@ export const VALLOX_TEMP_DEFAULT = 18.0;
 export const VALLOX_TEMP_DP_KEY = "vallox-temp";
 export const VALLOX_TEMP_MAX_TIMERS = 2;
 
-export const TIMER_KINDS = {
+export interface TimerKindConfig {
+  collectionEndpoint: string;
+  itemEndpoint: (id: number | string) => string;
+  enabledEndpoint: (id: number | string) => string;
+  editTitle: string;
+  editSubtitle: string;
+  deleteLocation: string;
+  isAppTimer: boolean;
+  formatTarget: (t: WeeklyTimer) => string;
+  formatTargetLabel: (t: WeeklyTimer) => string;
+  badgeHtml: (t: WeeklyTimer) => string;
+}
+
+export const TIMER_KINDS: Record<string, TimerKindConfig> = {
   baos: {
     collectionEndpoint: "/api/timers",
     itemEndpoint: (id) => `/api/timers/${id}`,
@@ -51,7 +64,35 @@ export const TIMER_KINDS = {
   }
 };
 
-export function getTimerRoomInfo(timer, roomColorMap = null, fallbackIdx = null) {
+export interface TimerRoomInfo {
+  key: string;
+  roomId: string | null;
+  roomName: string | null;
+  displayName: string;
+  color: string;
+  colorClass: string;
+}
+
+export interface TimerRoomGroup extends TimerRoomInfo {
+  timers: WeeklyTimer[];
+}
+
+export interface NextTimerInfo {
+  insertBeforeIndex: number;
+  nextIndices: number[];
+  dayOffset: number;
+  dayKey: DayKey;
+  nowMinutes: number;
+  nowFormatted: string;
+  nextTimeFormatted: string;
+  nextDayLabel: string | null;
+}
+
+export function getTimerRoomInfo(
+  timer: WeeklyTimer | null | undefined,
+  roomColorMap: Map<string, RoomColorInfo> | null = null,
+  fallbackIdx: number | null = null
+): TimerRoomInfo {
   const rawRoomId = timer?.roomId != null ? String(timer.roomId).trim().toLowerCase() : "";
   const rawRoomName = timer?.roomName != null ? String(timer.roomName).trim() : "";
   const key = rawRoomId || (rawRoomName ? rawRoomName.toLowerCase() : "other");
@@ -69,7 +110,7 @@ export function getTimerRoomInfo(timer, roomColorMap = null, fallbackIdx = null)
   };
 }
 
-export function timerTimeSeconds(timer) {
+export function timerTimeSeconds(timer: WeeklyTimer | null | undefined): number {
   if (!timer || typeof timer.hour !== "number" || typeof timer.minute !== "number") {
     return Number.POSITIVE_INFINITY;
   }
@@ -77,11 +118,15 @@ export function timerTimeSeconds(timer) {
   return timer.hour * 3600 + timer.minute * 60 + sec;
 }
 
-function formatHourMinute(hour, minute) {
+function formatHourMinute(hour: number, minute: number): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-export function findNextTimerInGroup(timers, now = new Date(), timeZone) {
+export function findNextTimerInGroup(
+  timers: readonly WeeklyTimer[],
+  now: Date = new Date(),
+  timeZone?: unknown
+): NextTimerInfo | null {
   if (!Array.isArray(timers) || !timers.length) return null;
   const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const parts = getZonedParts(safeNow, timeZone);
@@ -96,7 +141,7 @@ export function findNextTimerInGroup(timers, now = new Date(), timeZone) {
     const dayKey = ALL_DAYS[(todayAllIdx + dayOffset) % 7];
     let bestMin = Number.POSITIVE_INFINITY;
     let bestIndex = -1;
-    let matchingIndices = [];
+    let matchingIndices: number[] = [];
 
     for (let i = 0; i < timers.length; i++) {
       const t = timers[i];
@@ -126,7 +171,7 @@ export function findNextTimerInGroup(timers, now = new Date(), timeZone) {
         dayKey,
         nowMinutes,
         nowFormatted,
-        nextTimeFormatted: nextTimer.timeFormatted || formatHourMinute(nextTimer.hour, nextTimer.minute),
+        nextTimeFormatted: nextTimer.timeFormatted || formatHourMinute(nextTimer.hour!, nextTimer.minute!),
         nextDayLabel: dayOffset === 0 ? null : (dayOffset === 1 ? "Tomorrow" : DAY_LABELS[dayKey])
       };
     }
@@ -134,9 +179,12 @@ export function findNextTimerInGroup(timers, now = new Date(), timeZone) {
   return null;
 }
 
-export function groupTimersByRoom(timers, roomColorMap = null) {
-  const groups = [];
-  const byKey = new Map();
+export function groupTimersByRoom(
+  timers: readonly WeeklyTimer[] | null | undefined,
+  roomColorMap: Map<string, RoomColorInfo> | null = null
+): TimerRoomGroup[] {
+  const groups: TimerRoomGroup[] = [];
+  const byKey = new Map<string, TimerRoomGroup>();
   let nextDynamicSlot = roomColorMap instanceof Map ? roomColorMap.size : 0;
   for (const t of timers || []) {
     const rawRoomId = t?.roomId != null ? String(t.roomId).trim().toLowerCase() : "";
@@ -145,7 +193,7 @@ export function groupTimersByRoom(timers, roomColorMap = null) {
     let group = byKey.get(key);
     if (!group) {
       const hasKnownSlot = roomColorMap instanceof Map
-        && ((rawRoomId && roomColorMap.has(rawRoomId)) || roomColorMap.has(key));
+        && (Boolean(rawRoomId && roomColorMap.has(rawRoomId)) || roomColorMap.has(key));
       const fallbackIdx = key !== "other" && !hasKnownSlot ? nextDynamicSlot++ : null;
       const room = getTimerRoomInfo(t, roomColorMap, fallbackIdx);
       group = { ...room, timers: [] };

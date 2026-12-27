@@ -10,18 +10,58 @@ import {
   loggedCo2AtMinute,
   loggedFanPctAtMinute,
   loggedTempAtMinute,
-  valueAtMinute
+  valueAtMinute,
+  type BooleanLogWindow,
+  type CellBypassPoint,
+  type Co2Point,
+  type CoolingWindow,
+  type FanPctPoint,
+  type ValloxHeatingPoint
 } from "./schedule-data.ts";
 import {
   CO2_PPM_COLOR,
   COOLING_COLOR,
   FAN_PCT_COLOR,
-  HEAT_RECOVERY_COLOR
+  HEAT_RECOVERY_COLOR,
+  type ScheduleScale,
+  type ScheduleSeriesItem
 } from "./schedule-svg.ts";
 
 const CHART_TOUCH_THRESHOLD_PX = 10;
 
-function snapMinuteToFeatures(rawMin, visible, coolingWindows, actualCoolingWindows, valloxHeatingWindows) {
+export interface ScheduleHoverContext {
+  scale: ScheduleScale | null;
+  selectedDay: DayKey;
+  actualHidden: boolean;
+  visible: ScheduleSeriesItem[];
+  coolingWindows: CoolingWindow[];
+  actualCoolingWindows: BooleanLogWindow[];
+  cellPoints: CellBypassPoint[];
+  valloxHeatingWindows: BooleanLogWindow[];
+  valloxHeatingPoints: ValloxHeatingPoint[];
+  fanPctPoints: FanPctPoint[];
+  co2Points: Co2Point[];
+}
+
+export interface ScheduleHoverController {
+  refreshHover: () => boolean;
+  clearHover: () => void;
+}
+
+interface ChartTouchGesture {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  mode: "pending" | "scroll" | "scrub";
+}
+
+function snapMinuteToFeatures(
+  rawMin: number,
+  visible: readonly ScheduleSeriesItem[],
+  coolingWindows: readonly CoolingWindow[],
+  actualCoolingWindows: readonly BooleanLogWindow[],
+  valloxHeatingWindows: readonly BooleanLogWindow[]
+): number {
   let snapped = Math.round(rawMin / 5) * 5;
   let bestSnapDist = 11;
   for (const s of visible) {
@@ -55,18 +95,28 @@ function snapMinuteToFeatures(rawMin, visible, coolingWindows, actualCoolingWind
   return Math.max(0, Math.min(1439, snapped));
 }
 
-export function createScheduleHoverController({ wrap, svg, tooltip, getContext }) {
-  let lastHoverClientX = null;
-  let touchGesture = null;
+export function createScheduleHoverController({
+  wrap,
+  svg,
+  tooltip,
+  getContext
+}: {
+  wrap: HTMLElement;
+  svg: Element;
+  tooltip: HTMLElement;
+  getContext: () => ScheduleHoverContext;
+}): ScheduleHoverController {
+  let lastHoverClientX: number | null = null;
+  let touchGesture: ChartTouchGesture | null = null;
 
-  function clearHover() {
+  function clearHover(): void {
     lastHoverClientX = null;
-    const hoverLayer = svg.querySelector("#chart-hover-layer");
+    const hoverLayer = svg.querySelector<SVGElement>("#chart-hover-layer");
     if (hoverLayer) hoverLayer.style.display = "none";
     tooltip.classList.add("hidden");
   }
 
-  function updateHover(clientX) {
+  function updateHover(clientX: number): void {
     const ctx = getContext();
     const {
       scale,
@@ -106,7 +156,7 @@ export function createScheduleHoverController({ wrap, svg, tooltip, getContext }
     const rawMin = ((clampedX - padL) / plotW) * 1440;
     const min = snapMinuteToFeatures(rawMin, visible, coolingWindows, actualCoolingWindows, valloxHeatingWindows);
 
-    const hoverLayer = svg.querySelector("#chart-hover-layer");
+    const hoverLayer = svg.querySelector<SVGElement>("#chart-hover-layer");
     if (hoverLayer) {
       const hx = xOf(min).toFixed(1);
       const items = [`<line class="chart-crosshair" x1="${hx}" y1="${padT}" x2="${hx}" y2="${padT + plotH}"/>`];
@@ -140,15 +190,15 @@ export function createScheduleHoverController({ wrap, svg, tooltip, getContext }
         ? loggedTempAtMinute(s.tempSeries.points, min)
         : null;
       if (!seg && !logged) return "";
-      let valText;
+      let valText: string;
       if (logged && seg) {
         valText = `${logged.temp.toFixed(1)}° · set ${seg.temp.toFixed(1)}°`;
       } else if (logged) {
         valText = `${logged.temp.toFixed(1)} °C (actual)`;
       } else {
-        valText = `${seg.temp.toFixed(1)} °C`;
+        valText = `${seg!.temp.toFixed(1)} °C`;
       }
-      const srcParts = [];
+      const srcParts: string[] = [];
       if (logged) srcParts.push(`Logged ${fmtMinutes(logged.min)}`);
       if (seg) srcParts.push(seg.label);
       return `
@@ -309,7 +359,7 @@ export function createScheduleHoverController({ wrap, svg, tooltip, getContext }
   });
 
   document.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "touch" && !wrap.contains(e.target)) {
+    if (e.pointerType === "touch" && !wrap.contains(e.target as Node | null)) {
       clearHover();
     }
   }, { passive: true });

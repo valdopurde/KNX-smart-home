@@ -2,7 +2,7 @@ import { TEMP_MAX, TEMP_MIN } from "../core/dom.ts";
 
 export const SEG_METER_COUNT = 16;
 
-const LCD_SEG_POLYS = {
+const LCD_SEG_POLYS: Record<string, string> = {
   a: "5.2,2.2 22.8,2.2 19.8,6.2 8.2,6.2",
   b: "23.8,3.2 25.8,5.2 25.8,20.8 23.2,22.2 20.8,19.8 20.8,7.0",
   c: "23.2,23.8 25.8,25.2 25.8,40.8 23.8,42.8 20.8,39.0 20.8,26.2",
@@ -11,8 +11,8 @@ const LCD_SEG_POLYS = {
   f: "4.2,3.2 7.2,7.0 7.2,19.8 4.8,22.2 2.2,20.8 2.2,5.2",
   g: "6.0,23.0 8.5,20.7 19.5,20.7 22.0,23.0 19.5,25.3 8.5,25.3"
 };
-const LCD_SEG_KEYS = ["a", "b", "c", "d", "e", "f", "g"];
-const LCD_DIGIT_MAP = {
+const LCD_SEG_KEYS = ["a", "b", "c", "d", "e", "f", "g"] as const;
+const LCD_DIGIT_MAP: Record<string, string> = {
   "0": "abcdef",
   "1": "bc",
   "2": "abdeg",
@@ -41,16 +41,21 @@ const SETPOINT_ICON_SVG = `<svg class="setpoint-icon-svg" viewBox="0 0 18 16" ar
   + `<polygon class="setpoint-icon-pointer" points="10.1,5.8 15.2,3.1 15.2,8.5"/>`
   + `</svg>`;
 
-export function renderSetpointIconSvg() {
+export function renderSetpointIconSvg(): string {
   return SETPOINT_ICON_SVG;
 }
 
-export function calcSegmentFillCount(value, min = TEMP_MIN, max = TEMP_MAX, count = SEG_METER_COUNT) {
+export function calcSegmentFillCount(
+  value: unknown,
+  min = TEMP_MIN,
+  max = TEMP_MAX,
+  count = SEG_METER_COUNT
+): number {
   if (typeof value !== "number" || !Number.isFinite(value) || max <= min || count <= 0) return 0;
   return Math.max(0, Math.min(count, Math.round(((value - min) / (max - min)) * count)));
 }
 
-export function renderSegMeterCells(count = SEG_METER_COUNT) {
+export function renderSegMeterCells(count = SEG_METER_COUNT): string {
   let html = "";
   for (let i = 0; i < count; i++) {
     html += `<span class="seg-meter-cell" data-seg-idx="${i}"></span>`;
@@ -58,7 +63,7 @@ export function renderSegMeterCells(count = SEG_METER_COUNT) {
   return html;
 }
 
-export function updateSegMeter(card, value, isHeating) {
+export function updateSegMeter(card: Element | null | undefined, value: unknown, isHeating: boolean): void {
   const meter = card?.querySelector?.('[data-field="segMeter"]');
   if (!meter) return;
   const filled = calcSegmentFillCount(value);
@@ -70,7 +75,7 @@ export function updateSegMeter(card, value, isHeating) {
   }
 }
 
-function renderLcdChar(ch) {
+function renderLcdChar(ch: string): string {
   if (ch === ".") {
     return `<svg class="seg-dot" viewBox="0 0 7 46" aria-hidden="true"><rect class="seg-lit" x="1.4" y="39.4" width="4.4" height="4.4"/></svg>`;
   }
@@ -81,12 +86,12 @@ function renderLcdChar(ch) {
   return `<svg class="seg-digit" viewBox="0 0 28 46" aria-hidden="true">${polys}</svg>`;
 }
 
-export function renderLcdTempHtml(val) {
+export function renderLcdTempHtml(val: unknown): string {
   const str = typeof val === "number" && Number.isFinite(val) ? val.toFixed(1) : "--.-";
   return str.split("").map(renderLcdChar).join("") + LCD_UNIT_SVG;
 }
 
-export function renderLcdHeatingHtml(heatingState) {
+export function renderLcdHeatingHtml(heatingState: boolean | null | undefined): string {
   const cls = heatingState === true ? "lcd-heating-lit" : "lcd-heating-ghost";
   return `<svg class="lcd-heating-svg" viewBox="0 0 28 30.5" aria-hidden="true">`
     + `<g class="${cls}">`
@@ -96,7 +101,7 @@ export function renderLcdHeatingHtml(heatingState) {
     + `</svg>`;
 }
 
-export function updateLcdHeating(el, heatingState) {
+export function updateLcdHeating(el: Element | null, heatingState: boolean | null | undefined): void {
   if (!el) return;
   const stateKey = heatingState === true ? "on" : (heatingState === false ? "off" : "unknown");
   const label = heatingState === true
@@ -108,7 +113,7 @@ export function updateLcdHeating(el, heatingState) {
   el.innerHTML = renderLcdHeatingHtml(heatingState);
 }
 
-export function renderLcdPresenceHtml(homeState) {
+export function renderLcdPresenceHtml(homeState: boolean | null | undefined): string {
   const homeCls = homeState === true ? "lcd-presence-lit" : "lcd-presence-ghost";
   const awayCls = homeState === false ? "lcd-presence-lit" : "lcd-presence-ghost";
   return `<svg class="lcd-presence-svg" viewBox="0 0 46 30.5" aria-hidden="true">`
@@ -118,7 +123,7 @@ export function renderLcdPresenceHtml(homeState) {
     + `</svg>`;
 }
 
-export function updateLcdPresence(el, homeState) {
+export function updateLcdPresence(el: Element | null, homeState: boolean | null | undefined): void {
   if (!el) return;
   const stateKey = homeState === true ? "home" : (homeState === false ? "away" : "unknown");
   const label = homeState === true ? "Mode: Home" : (homeState === false ? "Mode: Away" : "Mode: unavailable");
@@ -128,7 +133,7 @@ export function updateLcdPresence(el, homeState) {
   el.innerHTML = renderLcdPresenceHtml(homeState);
 }
 
-export function updateLcdTemp(el, val, sensorLabel) {
+export function updateLcdTemp(el: Element | null, val: number | null | undefined, sensorLabel: string): void {
   if (!el) return;
   const hasVal = typeof val === "number" && Number.isFinite(val);
   const key = hasVal ? val.toFixed(1) : "--.-";
@@ -138,7 +143,7 @@ export function updateLcdTemp(el, val, sensorLabel) {
   el.innerHTML = renderLcdTempHtml(val);
 }
 
-export function renderJogTriangleSvg(direction, gradId) {
+export function renderJogTriangleSvg(direction: "up" | "down", gradId: string): string {
   const isDown = direction === "down";
   const skirt = isDown ? "2,5 28,5 15,27" : "15,4.5 28,26.5 2,26.5";
   const face = isDown ? "2,2 28,2 15,23.5" : "15,2 28,23.5 2,23.5";
@@ -156,7 +161,7 @@ export function renderJogTriangleSvg(direction, gradId) {
     + `</svg>`;
 }
 
-export function renderRoundModeSvg(gradId) {
+export function renderRoundModeSvg(gradId: string): string {
   return `<svg class="room-mode-svg" viewBox="0 0 30 28" aria-hidden="true">`
     + `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">`
     + `<stop class="jog-stop-top" offset="0%"/>`

@@ -1,13 +1,17 @@
 import { $ } from "./dom.ts";
 
-export function normalizeUiHash(raw) {
+export function normalizeUiHash(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed === "__UI_HASH__") return null;
   return trimmed;
 }
 
-export function shouldShowUiUpdate(clientHash, serverHash, dismissedHash = null) {
+export function shouldShowUiUpdate(
+  clientHash: unknown,
+  serverHash: unknown,
+  dismissedHash: unknown = null
+): boolean {
   const c = normalizeUiHash(clientHash);
   const s = normalizeUiHash(serverHash);
   if (!c || !s) return false;
@@ -15,8 +19,8 @@ export function shouldShowUiUpdate(clientHash, serverHash, dismissedHash = null)
   return normalizeUiHash(dismissedHash) !== s;
 }
 
-export function collectReloadAssetUrls(origin, resourceUrls = []) {
-  const urls = new Set(["/"]);
+export function collectReloadAssetUrls(origin: string, resourceUrls: readonly unknown[] = []): string[] {
+  const urls = new Set<string>(["/"]);
   for (const raw of resourceUrls) {
     if (typeof raw !== "string" || !raw) continue;
     try {
@@ -34,20 +38,20 @@ export function collectReloadAssetUrls(origin, resourceUrls = []) {
   return [...urls];
 }
 
-export function initUiUpdateModal({ onBeforeReload }: any = {}) {
+export function initUiUpdateModal({ onBeforeReload }: { onBeforeReload?: () => void } = {}) {
   const modal = $("modal-ui-update");
-  const reloadBtn = $("btn-reload-ui-update");
+  const reloadBtn = $<HTMLButtonElement>("btn-reload-ui-update");
 
   let clientHash = normalizeUiHash(
     document.querySelector('meta[name="ui-version"]')?.getAttribute("content")
   );
   let reloading = false;
 
-  function hide() {
+  function hide(): void {
     modal?.classList.add("hidden");
   }
 
-  async function hardRefresh() {
+  async function hardRefresh(): Promise<void> {
     if (reloading) return;
     reloading = true;
     if (reloadBtn) {
@@ -62,7 +66,7 @@ export function initUiUpdateModal({ onBeforeReload }: any = {}) {
     }
 
     try {
-      const resourceUrls = [];
+      const resourceUrls: string[] = [];
       if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
         for (const entry of performance.getEntriesByType("resource")) {
           if (entry?.name) resourceUrls.push(entry.name);
@@ -90,7 +94,7 @@ export function initUiUpdateModal({ onBeforeReload }: any = {}) {
   reloadBtn?.addEventListener("click", hardRefresh);
 
   return {
-    checkServerUiHash(rawServerHash) {
+    checkServerUiHash(rawServerHash: unknown): void {
       const serverHash = normalizeUiHash(rawServerHash);
       if (!serverHash) return;
       if (!clientHash) {

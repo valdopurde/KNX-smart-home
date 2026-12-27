@@ -11,9 +11,9 @@ export const VALLOX_HEATING_EUR_PER_KWH = 0.19783;
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-let lastCostChartHtml = null;
+let lastCostChartHtml: string | null = null;
 
-function parseYearMonth(str) {
+function parseYearMonth(str: unknown): { year: number; month: number } | null {
   const m = typeof str === "string" ? /^(\d{4})-(\d{2})$/.exec(str.trim()) : null;
   if (!m) return null;
   const year = Number(m[1]);
@@ -22,24 +22,24 @@ function parseYearMonth(str) {
   return { year, month };
 }
 
-function ymIndex(year, month) {
+function ymIndex(year: number, month: number): number {
   return year * 12 + (month - 1);
 }
 
-function formatYearMonthFromIndex(idx) {
+function formatYearMonthFromIndex(idx: number): string {
   const year = Math.floor(idx / 12);
   const month = (idx % 12) + 1;
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
-function formatMonthAxisLabel(ym, includeYear) {
+function formatMonthAxisLabel(ym: string, includeYear: boolean): string {
   const parsed = parseYearMonth(ym);
   if (!parsed) return ym;
   const mon = SHORT_MONTHS[parsed.month - 1];
   return includeYear ? `${mon} '${String(parsed.year).slice(-2)}` : mon;
 }
 
-function niceCostAxis(maxTotalEur) {
+function niceCostAxis(maxTotalEur: number): { yStep: number; maxEur: number } {
   const target = Math.max(0, Number(maxTotalEur) || 0);
   if (target <= 0) {
     return { yStep: 0.25, maxEur: 1 };
@@ -47,7 +47,7 @@ function niceCostAxis(maxTotalEur) {
   const rawStep = (target * 1.12) / 4;
   const pow10 = Math.pow(10, Math.floor(Math.log10(rawStep)));
   const norm = rawStep / pow10;
-  let niceNorm;
+  let niceNorm: number;
   if (norm <= 1) niceNorm = 1;
   else if (norm <= 2) niceNorm = 2;
   else if (norm <= 2.5) niceNorm = 2.5;
@@ -57,14 +57,14 @@ function niceCostAxis(maxTotalEur) {
   return { yStep, maxEur: yStep * 4 };
 }
 
-export function formatAxisEur(val, yStep) {
+export function formatAxisEur(val: number, yStep: number): string {
   const decimals = yStep < 1 ? 2 : (Math.abs(yStep - Math.round(yStep)) < 1e-9 ? 0 : 1);
   return `${val.toFixed(decimals)} €`;
 }
 
-function previousThreeMonths(yearMonthStr) {
-  let year;
-  let month;
+function previousThreeMonths(yearMonthStr: string | null): string[] {
+  let year: number;
+  let month: number;
   const m = typeof yearMonthStr === "string" ? /^(\d{4})-(\d{2})$/.exec(yearMonthStr.trim()) : null;
   if (m) {
     year = Number(m[1]);
@@ -74,7 +74,7 @@ function previousThreeMonths(yearMonthStr) {
     year = now.year;
     month = now.month;
   }
-  const out = [];
+  const out: string[] = [];
   for (let i = 1; i <= 3; i++) {
     let pm = month - i;
     let py = year;
@@ -87,12 +87,19 @@ function previousThreeMonths(yearMonthStr) {
   return out;
 }
 
-export function formatHeatingHours(minutes) {
+export function formatHeatingHours(minutes: number): string {
   return `${(minutes / 60).toFixed(1)} h`;
 }
 
-export function formatHeatingMinutesDisplay(tunnel: any = {}) {
-  const byMonth = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
+export interface HeatingDisplay {
+  label: string;
+  tooltip: string;
+  costLabel: string;
+  costTooltip: string;
+}
+
+export function formatHeatingMinutesDisplay(tunnel: KnxTunnelState = {}): HeatingDisplay {
+  const byMonth: Record<string, number> = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
     ? tunnel.heatingMinutesByMonth
     : {};
   const curMonth = typeof tunnel.heatingMinutesMonth === "string" && tunnel.heatingMinutesMonth
@@ -121,8 +128,8 @@ export function formatHeatingMinutesDisplay(tunnel: any = {}) {
   return { label, tooltip, costLabel, costTooltip };
 }
 
-export function formatValloxHeatingDisplay(vallox: any = {}) {
-  const byMonth = vallox.heatingWattMinutesByMonth && typeof vallox.heatingWattMinutesByMonth === "object"
+export function formatValloxHeatingDisplay(vallox: ValloxState = {}): HeatingDisplay {
+  const byMonth: Record<string, number> = vallox.heatingWattMinutesByMonth && typeof vallox.heatingWattMinutesByMonth === "object"
     ? vallox.heatingWattMinutesByMonth
     : {};
   const curMonth = typeof vallox.heatingWattMinutesMonth === "string" && vallox.heatingWattMinutesMonth
@@ -151,11 +158,15 @@ export function formatValloxHeatingDisplay(vallox: any = {}) {
   return { label, tooltip, costLabel, costTooltip };
 }
 
-export function buildMonthlyCostSeries(tunnel: any = {}, vallox: any = {}, maxMonths = 12) {
-  const knxByMonth = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
+export function buildMonthlyCostSeries(
+  tunnel: KnxTunnelState = {},
+  vallox: ValloxState = {},
+  maxMonths = 12
+) {
+  const knxByMonth: Record<string, number> = tunnel.heatingMinutesByMonth && typeof tunnel.heatingMinutesByMonth === "object"
     ? tunnel.heatingMinutesByMonth
     : {};
-  const valloxByMonth = vallox.heatingWattMinutesByMonth && typeof vallox.heatingWattMinutesByMonth === "object"
+  const valloxByMonth: Record<string, number> = vallox.heatingWattMinutesByMonth && typeof vallox.heatingWattMinutesByMonth === "object"
     ? vallox.heatingWattMinutesByMonth
     : {};
 
@@ -165,13 +176,13 @@ export function buildMonthlyCostSeries(tunnel: any = {}, vallox: any = {}, maxMo
     ? `${parsedCurrent.year}-${String(parsedCurrent.month).padStart(2, "0")}`
     : null;
 
-  const recordedIndices = [];
+  const recordedIndices: number[] = [];
   for (const key of new Set([...Object.keys(knxByMonth), ...Object.keys(valloxByMonth)])) {
     const p = parseYearMonth(key);
     if (p) recordedIndices.push(ymIndex(p.year, p.month));
   }
 
-  let endIdx;
+  let endIdx: number;
   if (parsedCurrent) {
     endIdx = ymIndex(parsedCurrent.year, parsedCurrent.month);
     for (const idx of recordedIndices) {
@@ -194,8 +205,8 @@ export function buildMonthlyCostSeries(tunnel: any = {}, vallox: any = {}, maxMo
     startIdx = endIdx - (limit - 1);
   }
 
-  const years = new Set();
-  const rawMonths = [];
+  const years = new Set<number>();
+  const rawMonths: string[] = [];
   for (let idx = startIdx; idx <= endIdx; idx++) {
     const ym = formatYearMonthFromIndex(idx);
     years.add(Math.floor(idx / 12));
@@ -239,7 +250,7 @@ export function buildMonthlyCostSeries(tunnel: any = {}, vallox: any = {}, maxMo
   return { currentMonth, yStep, maxEur, totalEur, months };
 }
 
-export function renderMonthlyCostChart(tunnel, vallox) {
+export function renderMonthlyCostChart(tunnel: KnxTunnelState, vallox: ValloxState): void {
   const wrap = $("monthly-cost-chart");
   if (!wrap) return;
   const sub = $("cost-chart-sub");
@@ -260,7 +271,7 @@ export function renderMonthlyCostChart(tunnel, vallox) {
   const plotH = height - padT - padB;
   const baseY = padT + plotH;
 
-  const toY = (eur) => baseY - (Math.max(0, eur) / series.maxEur) * plotH;
+  const toY = (eur: number) => baseY - (Math.max(0, eur) / series.maxEur) * plotH;
 
   let gridSvg = "";
   for (let i = 0; i <= 4; i++) {

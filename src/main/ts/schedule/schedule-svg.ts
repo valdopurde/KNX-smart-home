@@ -4,7 +4,13 @@ import {
   fmtMinutes,
   polylinePathFromPoints,
   stepPathFromSegments,
-  valueAtMinute
+  valueAtMinute,
+  type BooleanLogWindow,
+  type BuiltRoomSchedule,
+  type Co2Series,
+  type CoolingWindow,
+  type FanPctSeries,
+  type RoomTempSeries
 } from "./schedule-data.ts";
 
 export const VALLOX_TARGET_COLOR = "var(--chart-vallox-target)";
@@ -15,14 +21,48 @@ export const FAN_PCT_COLOR = "var(--chart-fan)";
 export const CO2_PPM_COLOR = "var(--co2-chart)";
 export const HEAT_RECOVERY_COLOR = "var(--chart-heat-recovery)";
 
-export function renderGridSvg(scale, series) {
+export interface ScheduleSeriesItem extends BuiltRoomSchedule {
+  tempSeries: RoomTempSeries;
+  color: string;
+  hidden: boolean;
+}
+
+export interface ScheduleScale {
+  W: number;
+  H: number;
+  padL: number;
+  padR: number;
+  padT: number;
+  padB: number;
+  plotW: number;
+  plotH: number;
+  showTempAxis: boolean;
+  yMin: number;
+  yMax: number;
+  xOf: (min: number) => number;
+  yOf: (temp: number) => number;
+  showFanAxis: boolean;
+  fanAxisX: number;
+  pctMin: number;
+  pctMax: number;
+  pctStep: number;
+  yOfPct?: (pct: number) => number;
+  showCo2Axis: boolean;
+  co2AxisX: number;
+  co2Min: number;
+  co2Max: number;
+  co2Step: number;
+  yOfCo2?: (ppm: number) => number;
+}
+
+export function renderGridSvg(scale: ScheduleScale, series: readonly ScheduleSeriesItem[]): string[] {
   const {
     W, H, padL, padR, padT, plotH,
     showTempAxis, yMin, yMax, xOf, yOf,
     showFanAxis, fanAxisX, pctMin, pctMax, pctStep, yOfPct,
     showCo2Axis, co2AxisX, co2Min, co2Max, co2Step, yOfCo2
   } = scale;
-  const parts = ["<defs>"];
+  const parts: string[] = ["<defs>"];
   parts.push(`
     <pattern id="pat-actual-cooling" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <rect width="8" height="8" fill="${ACTUAL_COOLING_COLOR}" fill-opacity="0.12"/>
@@ -100,7 +140,16 @@ export function renderGridSvg(scale, series) {
   return parts;
 }
 
-function renderStripedBandsSvg(parts, windows, patternId, color, padT, plotH, xOf, bottomBarOffset = 4) {
+function renderStripedBandsSvg(
+  parts: string[],
+  windows: readonly BooleanLogWindow[],
+  patternId: string,
+  color: string,
+  padT: number,
+  plotH: number,
+  xOf: (min: number) => number,
+  bottomBarOffset = 4
+): void {
   const bottomBarY = (padT + plotH - bottomBarOffset).toFixed(1);
   for (const w of windows) {
     const x1 = xOf(w.start);
@@ -111,6 +160,22 @@ function renderStripedBandsSvg(parts, windows, patternId, color, padT, plotH, xO
     parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${color}" stroke-width="1" opacity="0.55"/>`);
     parts.push(`<line x1="${(x1 + rectW).toFixed(1)}" y1="${padT}" x2="${(x1 + rectW).toFixed(1)}" y2="${padT + plotH}" stroke="${color}" stroke-width="1" opacity="0.55"/>`);
   }
+}
+
+export interface RenderSeriesOptions {
+  scale: ScheduleScale;
+  visibleSeries: readonly ScheduleSeriesItem[];
+  coolingWindows: readonly CoolingWindow[];
+  coolingHidden: boolean;
+  actualBypassWindows: readonly BooleanLogWindow[];
+  actualCoolingHidden: boolean;
+  valloxHeatingWindows: readonly BooleanLogWindow[];
+  valloxHeatingHidden: boolean;
+  actualHidden: boolean;
+  fanPctSeries: FanPctSeries;
+  fanPctHidden: boolean;
+  co2Series: Co2Series;
+  co2Hidden: boolean;
 }
 
 export function renderSeriesSvg({
@@ -127,9 +192,9 @@ export function renderSeriesSvg({
   fanPctHidden,
   co2Series,
   co2Hidden
-}) {
+}: RenderSeriesOptions): string[] {
   const { W, H, padT, plotH, xOf, yOf, yOfPct, yOfCo2 } = scale;
-  const parts = [];
+  const parts: string[] = [];
 
   if (!coolingHidden && coolingWindows.length > 0) {
     for (const cw of coolingWindows) {
@@ -220,7 +285,12 @@ export function renderSeriesSvg({
   return parts;
 }
 
-export function renderNowMarkerSvg(scale, visibleSeries, isToday, curMin) {
+export function renderNowMarkerSvg(
+  scale: ScheduleScale | null,
+  visibleSeries: readonly ScheduleSeriesItem[],
+  isToday: boolean,
+  curMin: number
+): string {
   if (!isToday || !scale) return "";
   const { W, padL, padR, padT, plotW, plotH, xOf, yOf } = scale;
   const rawNowX = xOf(curMin);

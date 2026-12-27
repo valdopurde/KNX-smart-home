@@ -1,7 +1,33 @@
 import { apiPost } from "../core/api.ts";
-import { $, escapeHtml, toast } from "../core/dom.ts";
+import { $, errorMessage, escapeHtml, toast } from "../core/dom.ts";
 
-export const MODE_DEFS = [
+export interface ModeFieldDef {
+  key: string;
+  liveKey?: string;
+  liveKeys?: string[];
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  step: number;
+  decimals?: number;
+  ticks: string[];
+}
+
+export interface ModeDef {
+  id: string;
+  title: string;
+  fields: ModeFieldDef[];
+}
+
+export interface ModeDraftState {
+  draft: Record<string, number>;
+  touchedFields: Set<string>;
+  saving?: boolean;
+  graceUntil?: number;
+}
+
+export const MODE_DEFS: ModeDef[] = [
   {
     id: "home",
     title: "Home Mode",
@@ -68,45 +94,45 @@ export const MODE_DEFS = [
   }
 ];
 
-let storeRef = null;
-const modeState = new Map();
+let storeRef: Store | null = null;
+const modeState = new Map<string, ModeDraftState>();
 
 for (const def of MODE_DEFS) {
   modeState.set(def.id, { draft: {}, touchedFields: new Set(), saving: false, graceUntil: 0 });
 }
 
-function getLiveVallox() {
+function getLiveVallox(): ValloxState {
   return storeRef?.getState()?.connections?.vallox || {};
 }
 
-function clampField(field, val) {
+function clampField(field: ModeFieldDef, val: unknown): number {
   const num = Number(val);
   if (Number.isNaN(num)) return field.min;
   const stepped = field.decimals ? Math.round(num * 2) / 2 : Math.round(num);
   return Math.min(field.max, Math.max(field.min, stepped));
 }
 
-function getLiveNumericValues(field, vallox) {
+function getLiveNumericValues(field: ModeFieldDef, vallox: ValloxState): number[] {
   if (Array.isArray(field.liveKeys)) {
-    return field.liveKeys.map((k) => vallox[k]).filter((v) => typeof v === "number");
+    return field.liveKeys.map((k) => vallox[k]).filter((v): v is number => typeof v === "number");
   }
-  const v = vallox[field.liveKey];
+  const v = field.liveKey ? vallox[field.liveKey] : undefined;
   return typeof v === "number" ? [v] : [];
 }
 
-function getLiveCanonicalVal(field, vallox) {
+function getLiveCanonicalVal(field: ModeFieldDef, vallox: ValloxState): number | undefined {
   const vals = getLiveNumericValues(field, vallox);
   if (!vals.length) return undefined;
   const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
   return field.decimals ? Math.round(avg * 2) / 2 : Math.round(avg);
 }
 
-function formatFieldVal(field, val) {
+function formatFieldVal(field: ModeFieldDef, val: number | undefined): string {
   if (typeof val !== "number") return "—";
   return field.decimals ? `${val.toFixed(field.decimals)} ${field.unit}` : `${Math.round(val)} ${field.unit}`;
 }
 
-function fieldDiffersFromLive(field, draftVal, vallox) {
+function fieldDiffersFromLive(field: ModeFieldDef, draftVal: number | undefined, vallox: ValloxState): boolean {
   if (typeof draftVal !== "number") return false;
   const vals = getLiveNumericValues(field, vallox);
   if (!vals.length) return true;
@@ -115,7 +141,7 @@ function fieldDiffersFromLive(field, draftVal, vallox) {
   );
 }
 
-function fieldDiffersFromCanonical(field, draftVal, vallox) {
+function fieldDiffersFromCanonical(field: ModeFieldDef, draftVal: number | undefined, vallox: ValloxState): boolean {
   const canonical = getLiveCanonicalVal(field, vallox);
   if (typeof draftVal !== "number") return false;
   if (typeof canonical !== "number") return true;
@@ -124,7 +150,7 @@ function fieldDiffersFromCanonical(field, draftVal, vallox) {
     : Math.round(draftVal) !== Math.round(canonical);
 }
 
-function buildCards() {
+function buildCards(): void {
   const grid = $("settings-modes-grid");
   if (!grid || grid.querySelector?.('.settings-mode-card[data-mode]')) return;
 
@@ -169,12 +195,12 @@ function buildCards() {
     `;
 
     for (const f of def.fields) {
-      const slider: any = card.querySelector(`[data-slider="${f.key}"]`);
-      slider.addEventListener("input", () => updateDraftField(def, f, Number(slider.value)));
+      const slider = card.querySelector<HTMLInputElement>(`[data-slider="${f.key}"]`);
+      slider?.addEventListener("input", () => updateDraftField(def, f, Number(slider.value)));
 
-      card.querySelectorAll(`[data-step="${f.key}"]`).forEach((btn: any) => {
+      card.querySelectorAll<HTMLButtonElement>(`[data-step="${f.key}"]`).forEach((btn) => {
         btn.addEventListener("click", () => {
-          const st = modeState.get(def.id);
+          const st = modeState.get(def.id)!;
           const vallox = getLiveVallox();
           const liveCanonical = getLiveCanonicalVal(f, vallox);
           const cur = typeof st.draft[f.key] === "number"
@@ -185,29 +211,29 @@ function buildCards() {
       });
     }
 
-    card.querySelector(`[data-reset="${def.id}"]`).addEventListener("click", () => {
-      const st = modeState.get(def.id);
+    card.querySelector(`[data-reset="${def.id}"]`)?.addEventListener("click", () => {
+      const st = modeState.get(def.id)!;
       const vallox = getLiveVallox();
       st.touchedFields.clear();
       syncDraftFromLive(def, vallox, true);
       updateModeCard(def, vallox);
     });
 
-    card.querySelector(`[data-apply="${def.id}"]`).addEventListener("click", () => applyMode(def));
+    card.querySelector(`[data-apply="${def.id}"]`)?.addEventListener("click", () => applyMode(def));
 
     grid.appendChild(card);
   }
 }
 
-function updateDraftField(def, field, rawVal) {
-  const st = modeState.get(def.id);
+function updateDraftField(def: ModeDef, field: ModeFieldDef, rawVal: number): void {
+  const st = modeState.get(def.id)!;
   st.draft[field.key] = clampField(field, rawVal);
   st.touchedFields.add(field.key);
   updateModeCard(def, getLiveVallox());
 }
 
-function syncDraftFromLive(def, vallox, force = false) {
-  const st = modeState.get(def.id);
+function syncDraftFromLive(def: ModeDef, vallox: ValloxState, force = false): void {
+  const st = modeState.get(def.id)!;
   if (!force && Date.now() < (st.graceUntil || 0)) {
     return;
   }
@@ -220,12 +246,21 @@ function syncDraftFromLive(def, vallox, force = false) {
   }
 }
 
-export function fieldShouldApply(field, draftVal, touched, vallox) {
+export function fieldShouldApply(
+  field: ModeFieldDef,
+  draftVal: number | undefined,
+  touched: boolean,
+  vallox: ValloxState
+): boolean {
   return Boolean(touched) && fieldDiffersFromLive(field, draftVal, vallox);
 }
 
-export function buildModeSettingsPayload(def, st, vallox) {
-  const payload = { mode: def.id };
+export function buildModeSettingsPayload(
+  def: ModeDef,
+  st: ModeDraftState,
+  vallox: ValloxState
+): Record<string, string | number> {
+  const payload: Record<string, string | number> = { mode: def.id };
   for (const f of def.fields) {
     if (fieldShouldApply(f, st.draft[f.key], st.touchedFields.has(f.key), vallox)) {
       payload[f.key] = st.draft[f.key];
@@ -234,13 +269,13 @@ export function buildModeSettingsPayload(def, st, vallox) {
   return payload;
 }
 
-function modeHasChanges(def, vallox) {
-  const st = modeState.get(def.id);
+function modeHasChanges(def: ModeDef, vallox: ValloxState): boolean {
+  const st = modeState.get(def.id)!;
   return def.fields.some((f) => fieldShouldApply(f, st.draft[f.key], st.touchedFields.has(f.key), vallox));
 }
 
-function modeCanReset(def, vallox) {
-  const st = modeState.get(def.id);
+function modeCanReset(def: ModeDef, vallox: ValloxState): boolean {
+  const st = modeState.get(def.id)!;
   return def.fields.some((f) =>
     st.touchedFields.has(f.key)
     && (fieldDiffersFromCanonical(f, st.draft[f.key], vallox)
@@ -248,11 +283,11 @@ function modeCanReset(def, vallox) {
   );
 }
 
-function updateModeCard(def, vallox) {
+function updateModeCard(def: ModeDef, vallox: ValloxState): void {
   const card = document.querySelector(`.settings-mode-card[data-mode="${def.id}"]`);
   if (!card) return;
 
-  const st = modeState.get(def.id);
+  const st = modeState.get(def.id)!;
   const connected = Boolean(vallox.connected);
 
   for (const f of def.fields) {
@@ -260,30 +295,36 @@ function updateModeCard(def, vallox) {
     const shown = typeof st.draft[f.key] === "number" ? st.draft[f.key] : liveVal;
 
     const valEl = card.querySelector(`[data-val="${f.key}"]`);
-    const slider: any = card.querySelector(`[data-slider="${f.key}"]`);
+    const slider = card.querySelector<HTMLInputElement>(`[data-slider="${f.key}"]`);
 
-    valEl.textContent = formatFieldVal(f, shown);
-    if (typeof shown === "number") {
-      slider.value = String(shown);
+    if (valEl) valEl.textContent = formatFieldVal(f, shown);
+    if (slider) {
+      if (typeof shown === "number") {
+        slider.value = String(shown);
+      }
+      slider.disabled = !connected || Boolean(st.saving);
     }
-    const disabled = !connected || st.saving;
-    slider.disabled = disabled;
-    card.querySelectorAll(`[data-step="${f.key}"]`).forEach((btn: any) => {
+    const disabled = !connected || Boolean(st.saving);
+    card.querySelectorAll<HTMLButtonElement>(`[data-step="${f.key}"]`).forEach((btn) => {
       btn.disabled = disabled;
     });
   }
 
   const changed = modeHasChanges(def, vallox);
   const canReset = modeCanReset(def, vallox);
-  const applyBtn: any = card.querySelector(`[data-apply="${def.id}"]`);
-  const resetBtn: any = card.querySelector(`[data-reset="${def.id}"]`);
-  applyBtn.disabled = !connected || st.saving || !changed;
-  applyBtn.textContent = st.saving ? "Saving…" : "Apply";
-  resetBtn.disabled = !connected || st.saving || !canReset;
+  const applyBtn = card.querySelector<HTMLButtonElement>(`[data-apply="${def.id}"]`);
+  const resetBtn = card.querySelector<HTMLButtonElement>(`[data-reset="${def.id}"]`);
+  if (applyBtn) {
+    applyBtn.disabled = !connected || Boolean(st.saving) || !changed;
+    applyBtn.textContent = st.saving ? "Saving…" : "Apply";
+  }
+  if (resetBtn) {
+    resetBtn.disabled = !connected || Boolean(st.saving) || !canReset;
+  }
 }
 
-async function applyMode(def) {
-  const st = modeState.get(def.id);
+async function applyMode(def: ModeDef): Promise<void> {
+  const st = modeState.get(def.id)!;
   const vallox = getLiveVallox();
   if (st.saving || !modeHasChanges(def, vallox)) return;
 
@@ -292,7 +333,7 @@ async function applyMode(def) {
   st.saving = true;
   updateModeCard(def, vallox);
   try {
-    const res = await apiPost("/api/vallox/mode-settings", payload);
+    const res = await apiPost<ValloxState>("/api/vallox/mode-settings", payload);
     st.touchedFields.clear();
     st.graceUntil = Date.now() + 2000;
     syncDraftFromLive(def, res, true);
@@ -308,14 +349,14 @@ async function applyMode(def) {
     }, ["connVallox", "connections"]);
     toast(`Saved Vallox ${def.title}`);
   } catch (e) {
-    toast(e.message, "err");
+    toast(errorMessage(e), "err");
   } finally {
     st.saving = false;
     updateModeCard(def, getLiveVallox());
   }
 }
 
-export function renderValloxModes(vallox = {}) {
+export function renderValloxModes(vallox: ValloxState = {}): void {
   buildCards();
   for (const def of MODE_DEFS) {
     syncDraftFromLive(def, vallox, false);
@@ -323,7 +364,7 @@ export function renderValloxModes(vallox = {}) {
   }
 }
 
-export function initValloxModes(store) {
+export function initValloxModes(store: Store): void {
   storeRef = store;
   buildCards();
 }

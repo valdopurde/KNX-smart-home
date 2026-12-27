@@ -7,7 +7,7 @@
     "types": [],
     "rootDir": "src/main/ts",
     "outDir": "target/classes/static/js",
-    "strict": false,
+    "strict": true,
     "erasableSyntaxOnly": true,
     "rewriteRelativeImportExtensions": true,
     "verbatimModuleSyntax": true,

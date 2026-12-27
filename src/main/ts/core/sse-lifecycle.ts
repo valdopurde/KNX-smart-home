@@ -4,15 +4,28 @@ const SSE_WAKE_STALE_MS = 135_000;
 const SSE_WATCHDOG_CHECK_MS = 30_000;
 const SSE_WATCHDOG_STALE_MS = 150_000;
 
-function isTabVisible() {
+function isTabVisible(): boolean {
   return document.visibilityState !== "hidden";
 }
 
-function generateClientId() {
+function generateClientId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
   return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export interface SseLifecycleOptions {
+  getState?: () => AppState | null;
+  getStateVersion?: () => number;
+  getRoomTempLogCursor?: () => RoomTempLogCursor | null;
+  onConnectionChange?: (lost: boolean) => void;
+  onState?: (data: AppState) => void;
+  onStatePatch?: (data: StatePatch) => void;
+  onRoomTempLog?: (data: RoomTempLogDelta) => void;
+  onInitialLoadError?: (err: unknown) => void;
+  onWake?: (opts?: { beforeRender?: boolean }) => void;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
 export function createSseLifecycle({
@@ -26,27 +39,27 @@ export function createSseLifecycle({
   onInitialLoadError,
   onWake,
   onVisibilityChange
-}) {
+}: SseLifecycleOptions) {
   let sseLost = false;
   let hasReceivedSseState = false;
   let lastSseActivityAtMs = 0;
   let sseStartedAtMs = 0;
-  let esRef = null;
-  let activeClientId = null;
-  let initialLoadTimer = null;
+  let esRef: EventSource | null = null;
+  let activeClientId: string | null = null;
+  let initialLoadTimer: ReturnType<typeof setTimeout> | null = null;
   let wakeFetchInFlight = false;
 
-  function setLost(nextLost) {
+  function setLost(nextLost: boolean): void {
     sseLost = nextLost;
     onConnectionChange?.(sseLost);
   }
 
-  async function loadInitial() {
+  async function loadInitial(): Promise<void> {
     if (hasReceivedSseState || !isTabVisible()) {
       return;
     }
     try {
-      const data = await apiGet(buildSlimStateUrl(getRoomTempLogCursor?.()));
+      const data = await apiGet<AppState>(buildSlimStateUrl(getRoomTempLogCursor?.() ?? null));
       // Avoid clobbering newer live state if SSE already delivered the initial snapshot
       if (hasReceivedSseState || !isTabVisible()) {
         return;
@@ -59,7 +72,7 @@ export function createSseLifecycle({
     }
   }
 
-  function stop({ notifyServer = true } = {}) {
+  function stop({ notifyServer = true }: { notifyServer?: boolean } = {}): void {
     if (initialLoadTimer) {
       clearTimeout(initialLoadTimer);
       initialLoadTimer = null;
@@ -82,7 +95,7 @@ export function createSseLifecycle({
     }
   }
 
-  function startSse() {
+  function startSse(): void {
     if (!isTabVisible()) {
       stop();
       return;
@@ -93,7 +106,7 @@ export function createSseLifecycle({
     sseStartedAtMs = Date.now();
     esRef = connectSse({
       clientId: cid,
-      roomTempLogCursor: getRoomTempLogCursor?.(),
+      roomTempLogCursor: getRoomTempLogCursor?.() ?? null,
       onOpen() {
         if (activeClientId !== cid) return;
         lastSseActivityAtMs = Date.now();
@@ -141,7 +154,7 @@ export function createSseLifecycle({
     });
   }
 
-  function checkWatchdog() {
+  function checkWatchdog(): void {
     if (!isTabVisible()) {
       return;
     }
@@ -154,12 +167,12 @@ export function createSseLifecycle({
     startSse();
   }
 
-  function pauseForBackground() {
+  function pauseForBackground(): void {
     onVisibilityChange?.(false);
     stop({ notifyServer: true });
   }
 
-  async function refreshStateAfterWake() {
+  async function refreshStateAfterWake(): Promise<void> {
     if (!isTabVisible()) {
       pauseForBackground();
       return;
@@ -177,7 +190,7 @@ export function createSseLifecycle({
         wakeFetchInFlight = true;
         const versionBeforeFetch = getStateVersion?.();
         try {
-          const data = await apiGet(buildSlimStateUrl(getRoomTempLogCursor?.()));
+          const data = await apiGet<AppState>(buildSlimStateUrl(getRoomTempLogCursor?.() ?? null));
           if (!isTabVisible() || getStateVersion?.() !== versionBeforeFetch) {
             return;
           }
@@ -198,7 +211,7 @@ export function createSseLifecycle({
     }
   }
 
-  function start() {
+  function start(): void {
     setInterval(checkWatchdog, SSE_WATCHDOG_CHECK_MS);
 
     document.addEventListener("visibilitychange", () => {

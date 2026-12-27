@@ -1,5 +1,5 @@
 import { apiPost } from "./core/api.ts";
-import { $, initThemeAndTabs, setPill, toast } from "./core/dom.ts";
+import { $, errorMessage, initThemeAndTabs, setPill, toast } from "./core/dom.ts";
 import { initMechTitles } from "./core/mech-font.ts";
 import { createSseLifecycle } from "./core/sse-lifecycle.ts";
 import { createStore } from "./core/store.ts";
@@ -17,10 +17,10 @@ import { renderGatewayInfo } from "./views/gateway-info.ts";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./views/bus-monitor.ts";
 
 const store = createStore();
-let roomTempLogCursor = null;
-let pendingRoomTempLogUpdates = [];
+let roomTempLogCursor: RoomTempLogCursor | null = null;
+let pendingRoomTempLogUpdates: RoomTempLogDelta[] = [];
 
-function setConnBadge(el, label, ok) {
+function setConnBadge(el: HTMLElement | null, label: string, ok: boolean): void {
   if (!el) return;
   el.className = `pill ${ok ? "pill-ok" : "pill-err"} conn-pill-desktop`;
   el.textContent = "";
@@ -34,7 +34,7 @@ function setConnBadge(el, label, ok) {
   el.appendChild(val);
 }
 
-function updateConnectionBadges() {
+function updateConnectionBadges(): void {
   const state = store.getState();
   const lost = sse.isLost();
   const baos = state?.connections?.baosRest || {};
@@ -61,7 +61,7 @@ function updateConnectionBadges() {
   }
 }
 
-function handleFullState(nextState) {
+function handleFullState(nextState: AppState): void {
   let mergedState = nextState;
   if (nextState) {
     const { roomTempLog, cursor } = mergeStateRoomTempLog(
@@ -101,7 +101,7 @@ const sse = createSseLifecycle({
     }
   },
   onInitialLoadError(err) {
-    toast("Failed to load initial state: " + err.message, "err");
+    toast("Failed to load initial state: " + errorMessage(err), "err");
   },
   onWake({ beforeRender = false } = {}) {
     invalidateScheduleChart();
@@ -139,7 +139,7 @@ store.subscribe(["server"], (state) => {
   uiUpdate.checkServerUiHash(server.uiHash);
 });
 store.subscribe(["mode"], (state) => {
-  $("badge-demo").classList.toggle("hidden", state.mode !== "demo");
+  $("badge-demo")?.classList.toggle("hidden", state.mode !== "demo");
 });
 store.subscribe(["connKnx", "connVallox"], () => updateConnectionBadges());
 store.subscribe(["apartment", "connVallox", "connCo2"], (state) => {
@@ -185,8 +185,8 @@ initSettings(store);
 initTimers(store.getState);
 initBusMonitor();
 
-const refreshBtn = $("btn-refresh");
-refreshBtn.addEventListener("click", async () => {
+const refreshBtn = $<HTMLButtonElement>("btn-refresh");
+refreshBtn?.addEventListener("click", async () => {
   if (refreshBtn.disabled) return;
   refreshBtn.disabled = true;
   try {
@@ -194,7 +194,7 @@ refreshBtn.addEventListener("click", async () => {
     refreshLogsIfActive();
     toast("Refreshing all data…");
   } catch (e) {
-    toast(e.message, "err");
+    toast(errorMessage(e), "err");
   } finally {
     refreshBtn.disabled = false;
   }

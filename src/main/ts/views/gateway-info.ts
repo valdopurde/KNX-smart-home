@@ -1,4 +1,4 @@
-import { $, clampPct, escapeHtml, setPill } from "../core/dom.ts";
+import { $, clampPct, escapeHtml, isFiniteNum, setPill } from "../core/dom.ts";
 import { formatTimeInZone } from "../core/time.ts";
 import { refreshActiveTooltip } from "../core/tooltips.ts";
 import {
@@ -7,13 +7,22 @@ import {
   renderMonthlyCostChart
 } from "./cost-chart.ts";
 
-let lastGatewayInfoSig = null;
-let lastTunnelInfoHtml = null;
-let lastValloxGeneralHtml = null;
-let lastValloxFaultsHtml = null;
+let lastGatewayInfoSig: string | null = null;
+let lastTunnelInfoHtml: string | null = null;
+let lastValloxGeneralHtml: string | null = null;
+let lastValloxFaultsHtml: string | null = null;
 
-export function formatValloxHeatExchangerEfficiency(vallox: any = {}) {
-  const data: any = vallox && typeof vallox === "object" ? vallox : {};
+export interface ValloxEfficiencyDisplay {
+  label: string;
+  tooltip: string;
+  cls: string;
+  efficiencyPct: number | null;
+  supplyEfficiencyPct: number | null;
+  exhaustEfficiencyPct: number | null;
+}
+
+export function formatValloxHeatExchangerEfficiency(vallox: ValloxState | null | undefined = {}): ValloxEfficiencyDisplay {
+  const data: ValloxState = vallox && typeof vallox === "object" ? vallox : {};
   const isBypass = data.cellState === 2
     || (typeof data.cellStateLabel === "string" && data.cellStateLabel.trim().toLowerCase() === "bypass");
   if (isBypass) {
@@ -29,12 +38,12 @@ export function formatValloxHeatExchangerEfficiency(vallox: any = {}) {
 
   const outdoor = data.outdoorAirTempC;
   const extract = data.extractAirTempC;
-  const supply = typeof data.supplyCellAirTempC === "number" && Number.isFinite(data.supplyCellAirTempC)
+  const supply = isFiniteNum(data.supplyCellAirTempC)
     ? data.supplyCellAirTempC
     : data.supplyAirTempC;
   const exhaust = data.exhaustAirTempC;
 
-  if (![outdoor, extract, supply, exhaust].every((v) => typeof v === "number" && Number.isFinite(v))) {
+  if (!isFiniteNum(outdoor) || !isFiniteNum(extract) || !isFiniteNum(supply) || !isFiniteNum(exhaust)) {
     return {
       label: "—",
       tooltip: "",
@@ -77,8 +86,8 @@ export function formatValloxHeatExchangerEfficiency(vallox: any = {}) {
   };
 }
 
-export function formatValloxFilterDisplay(vallox: any = {}) {
-  const data: any = vallox && typeof vallox === "object" ? vallox : {};
+export function formatValloxFilterDisplay(vallox: ValloxState | null | undefined = {}) {
+  const data: ValloxState = vallox && typeof vallox === "object" ? vallox : {};
   const changedDate = typeof data.filterChangedDate === "string" && data.filterChangedDate.trim()
     ? data.filterChangedDate.trim()
     : null;
@@ -97,7 +106,7 @@ export function formatValloxFilterDisplay(vallox: any = {}) {
     return { label: "—", tooltip: "", cls: "" };
   }
 
-  const tooltipLines = [];
+  const tooltipLines: string[] = [];
   if (changedDate) tooltipLines.push(`Last changed: ${changedDate}`);
   if (nextDate) tooltipLines.push(`Next change: ${nextDate}`);
   if (intervalDays != null) tooltipLines.push(`Interval: ${intervalDays} days`);
@@ -119,13 +128,13 @@ export function formatValloxFilterDisplay(vallox: any = {}) {
   return { label: nextDate || "—", tooltip, cls: "" };
 }
 
-export function formatValloxFaultDiagnostics(vallox: any = {}) {
-  const data: any = vallox && typeof vallox === "object" ? vallox : {};
+export function formatValloxFaultDiagnostics(vallox: ValloxState | null | undefined = {}) {
+  const data: ValloxState = vallox && typeof vallox === "object" ? vallox : {};
   const connected = Boolean(data.connected);
   const limpMode = Boolean(data.limpMode);
   const rawFaults = Array.isArray(data.faults) ? data.faults : [];
 
-  const statusRank = (f) => {
+  const statusRank = (f: ValloxFault): number => {
     if (f.active === true || f.status === 1) return 0;
     if (f.status === 0) return 1;
     return 2;
@@ -179,7 +188,7 @@ export function formatValloxFaultDiagnostics(vallox: any = {}) {
   };
 }
 
-function renderValloxFaultsSection(vallox) {
+function renderValloxFaultsSection(vallox: ValloxState): void {
   const el = $("vallox-faults-section");
   if (!el) return;
   const diag = formatValloxFaultDiagnostics(vallox);
@@ -200,7 +209,7 @@ function renderValloxFaultsSection(vallox) {
     }
     if (diag.items.length > 0) {
       const listHtml = diag.items.map((f) => {
-        const metaParts = [];
+        const metaParts: string[] = [];
         if (f.count != null) metaParts.push(`Occurrences: ${f.count}`);
         if (f.firstDate) metaParts.push(`First: ${f.firstDate}`);
         if (f.lastDate) metaParts.push(`Latest: ${f.lastDate}`);
@@ -233,11 +242,11 @@ function renderValloxFaultsSection(vallox) {
   }
 }
 
-export function formatCo2SensorDisplay(co2: any = {}) {
+export function formatCo2SensorDisplay(co2: Co2SensorState = {}) {
   const hasError = Boolean(co2.error);
   const connected = Boolean(co2.connected);
-  let badgeClass;
-  let badgeText;
+  let badgeClass: string;
+  let badgeText: string;
   if (hasError) {
     badgeClass = "pill-err";
     badgeText = "Offline";
@@ -264,7 +273,7 @@ export function formatCo2SensorDisplay(co2: any = {}) {
     lastReadText = formatTimeInZone(co2.lastReadAt);
   }
 
-  const rows = [
+  const rows: [string, string][] = [
     ["CO₂", co2Text],
     ["Temperature", tempText],
     ["Humidity", rhText],
@@ -275,7 +284,7 @@ export function formatCo2SensorDisplay(co2: any = {}) {
   return { badgeClass, badgeText, rows };
 }
 
-export function formatUptime(uptimeSeconds) {
+export function formatUptime(uptimeSeconds: unknown): string {
   if (typeof uptimeSeconds !== "number" || !Number.isFinite(uptimeSeconds) || uptimeSeconds < 0) {
     return "—";
   }
@@ -290,8 +299,14 @@ export function formatUptime(uptimeSeconds) {
   return `${seconds}s`;
 }
 
-export function formatServerDisplay(server: any = {}): any[] {
-  const data: any = server && typeof server === "object" ? server : {};
+export interface ServerDisplayRow {
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+export function formatServerDisplay(server: ServerState | null | undefined = {}): ServerDisplayRow[] {
+  const data: ServerState = server && typeof server === "object" ? server : {};
   const endpointText = typeof data.endpoint === "string" && data.endpoint.trim()
     ? data.endpoint.trim()
     : "—";
@@ -310,8 +325,8 @@ export function formatServerDisplay(server: any = {}): any[] {
     && data.totalMemoryMb > 0;
   const freeMemText = hasFreeMem
     ? (hasTotalMem
-      ? `${Math.round(data.freeMemoryMb)} / ${Math.round(data.totalMemoryMb)} MB`
-      : `${Math.round(data.freeMemoryMb)} MB`)
+      ? `${Math.round(data.freeMemoryMb!)} / ${Math.round(data.totalMemoryMb!)} MB`
+      : `${Math.round(data.freeMemoryMb!)} MB`)
     : "—";
 
   return [
@@ -323,7 +338,21 @@ export function formatServerDisplay(server: any = {}): any[] {
   ];
 }
 
-export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = {}, server: any = {}, co2: any = {}) {
+interface GeneralStatItem {
+  label: string;
+  value: string;
+  tooltip?: string;
+  cls?: string;
+}
+
+export function renderGatewayInfo(
+  baos: BaosRestState,
+  tunnel: KnxTunnelState,
+  vallox: ValloxState = {},
+  shelly: ShellyState = {},
+  server: ServerState = {},
+  co2: Co2SensorState = {}
+): void {
   const sig = JSON.stringify([baos, tunnel, vallox, shelly, server, co2]);
   if (sig === lastGatewayInfoSig) return;
   lastGatewayInfoSig = sig;
@@ -337,16 +366,19 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
       vallox.connected ? "Connected" : "Offline");
   }
 
-  const baosRows = [
+  const baosRows: [string, string][] = [
     ["Endpoint", baos.host || "—"],
     ["Build", baos.buildVersion || "—"],
     ["Device Time", baos.systemTime || "—"],
     ["Time Mode / TZ", (baos.timeMode || "—") + " / " + (baos.timezone || "—")],
     ["Last Error", baos.error || "None"]
   ];
-  $("baos-info-dl").innerHTML = baosRows
-    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
-    .join("");
+  const baosDl = $("baos-info-dl");
+  if (baosDl) {
+    baosDl.innerHTML = baosRows
+      .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
+      .join("");
+  }
 
   const {
     label: heatingLabel,
@@ -355,7 +387,7 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
     costTooltip
   } = formatHeatingMinutesDisplay(tunnel);
 
-  const tunnelRows = [
+  const tunnelRows: [string, string, string?][] = [
     ["Gateway", `${tunnel.host || "—"}:${tunnel.port || 3671}`],
     ["Channel ID", tunnel.channelId != null ? String(tunnel.channelId) : "—"],
     ["Heating Hours", heatingLabel, heatingTooltip],
@@ -369,7 +401,8 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
     .join("");
   if (tunnelHtml !== lastTunnelInfoHtml) {
     lastTunnelInfoHtml = tunnelHtml;
-    $("tunnel-info-dl").innerHTML = tunnelHtml;
+    const tunnelDl = $("tunnel-info-dl");
+    if (tunnelDl) tunnelDl.innerHTML = tunnelHtml;
     refreshActiveTooltip();
   }
 
@@ -400,12 +433,13 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
       setPill($("info-shelly-badge"), "pill-muted hidden", "Idle");
     }
   }
-  if ($("shelly-info-dl")) {
+  const shellyDl = $("shelly-info-dl");
+  if (shellyDl) {
     let lastPollText = "—";
     if (shelly.lastPollAt) {
       lastPollText = formatTimeInZone(shelly.lastPollAt);
     }
-    let statusText;
+    let statusText: string;
     if (shellyPolling) {
       statusText = `Polling every 1m (> ${shellyThreshold} W)`;
     } else if (shellyError) {
@@ -415,14 +449,14 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
     } else {
       statusText = "Idle";
     }
-    const shellyRows = [
+    const shellyRows: [string, string][] = [
       ["Endpoint", shellyUrl],
       ["Status", statusText],
       ["Power", typeof shellyWatts === "number" ? `${shellyWatts.toFixed(1)} W` : "—"],
       ["Last Poll", lastPollText],
       ["Last Error", shellyError || "None"]
     ];
-    $("shelly-info-dl").innerHTML = shellyRows
+    shellyDl.innerHTML = shellyRows
       .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
       .join("");
   }
@@ -432,15 +466,17 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
   if ($("info-co2-badge")) {
     setPill($("info-co2-badge"), co2Display.badgeClass, co2Display.badgeText);
   }
-  if ($("co2-info-dl")) {
-    $("co2-info-dl").innerHTML = co2Display.rows
+  const co2Dl = $("co2-info-dl");
+  if (co2Dl) {
+    co2Dl.innerHTML = co2Display.rows
       .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`)
       .join("");
   }
 
   // Server box
-  if ($("server-info-dl")) {
-    $("server-info-dl").innerHTML = formatServerDisplay(server)
+  const serverDl = $("server-info-dl");
+  if (serverDl) {
+    serverDl.innerHTML = formatServerDisplay(server)
       .map(({ label, value, mono }) =>
         `<dt>${escapeHtml(label)}</dt><dd${mono ? ' class="mono"' : ""}>${escapeHtml(String(value))}</dd>`)
       .join("");
@@ -455,8 +491,8 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
   const valloxModesEl = $("vallox-modes-grid");
   if (!valloxGeneralEl || !valloxModesEl) return;
 
-  const fmtDeg = (v) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
-  const fmtPct = (v) => (typeof v === "number" ? `${v} %` : "—");
+  const fmtDeg = (v: unknown) => (typeof v === "number" ? `${v.toFixed(1)} °C` : "—");
+  const fmtPct = (v: unknown) => (typeof v === "number" ? `${v} %` : "—");
   const isAwayBase = vallox.state === 1;
   const isHomeActive = !isCooling && !isBoost && !isFireplace && vallox.state === 0;
   const isAwayActive = !isCooling && !isBoost && !isFireplace && isAwayBase;
@@ -481,7 +517,7 @@ export function renderGatewayInfo(baos, tunnel, vallox: any = {}, shelly: any = 
     tooltip: valloxFilterTooltip,
     cls: valloxFilterCls
   } = formatValloxFilterDisplay(vallox);
-  const generalItems = [
+  const generalItems: GeneralStatItem[] = [
     { label: "Active Profile", value: vallox.profile || "—" },
     { label: "Cell Mode", value: vallox.cellStateLabel || "—" },
     { label: "Cell Efficiency", value: valloxEffLabel, tooltip: valloxEffTooltip, cls: valloxEffCls },

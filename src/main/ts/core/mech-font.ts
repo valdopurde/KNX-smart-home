@@ -3,7 +3,7 @@ import { escapeHtml } from "./dom.ts";
 // Split-Blade Robotics Wide Tech (Crazy 5) vector font for room & Vallox titles.
 // Pure inline SVG paths — zero external font dependencies, identical rendering offline.
 
-const MECH_GLYPHS = {
+const MECH_GLYPHS: Record<string, { w: number; d: string; accent?: string }> = {
   A: { w: 18, d: "M0.5,15 L3,1 H15 L17.5,15 H14.8 L12.8,4.4 H5.2 L3.2,15 Z", accent: "M6,9.5 H12 V12.4 H6 Z" },
   B: { w: 17, d: "M0.5,1 H14.5 L16.5,3.6 V6.2 L14.2,7.8 L16.5,9.6 V12.4 L14.5,15 H0.5 Z M3.4,4.2 V6.7 H13 V4.2 Z M3.4,9.3 V11.8 H13.2 V9.3 Z" },
   C: { w: 16, d: "M3,1 H15.5 V4.4 H3.5 V11.6 H15.5 V15 H3 L0.5,12.2 V3.8 Z" },
@@ -50,7 +50,7 @@ const MECH_GLYPHS = {
   ".": { w: 6, d: "M1.2,11.6 H4.6 V15 H1.2 Z" }
 };
 
-export function renderMechTitleHtml(text) {
+export function renderMechTitleHtml(text: unknown): string {
   const words = String(text ?? "").trim().toUpperCase().split(/\s+/).filter(Boolean);
   return words.map((word) => {
     let glyphs = "";
@@ -69,7 +69,7 @@ export function renderMechTitleHtml(text) {
   }).join("");
 }
 
-export function updateMechTitle(el, text) {
+export function updateMechTitle(el: Element | null, text: unknown): void {
   if (!el) return;
   const label = String(text ?? "").trim();
   if (el.getAttribute("data-mech-text") === label) return;
@@ -78,7 +78,7 @@ export function updateMechTitle(el, text) {
   el.innerHTML = renderMechTitleHtml(label);
 }
 
-export function initMechTitles(root = document) {
+export function initMechTitles(root: Document | Element = document): void {
   if (!root?.querySelectorAll) return;
   for (const el of root.querySelectorAll("[data-mech-title]")) {
     const label = el.getAttribute("data-mech-title") || el.textContent || "";

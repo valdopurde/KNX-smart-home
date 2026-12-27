@@ -1,39 +1,51 @@
 import { apiPost } from "../core/api.ts";
-import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, toast } from "../core/dom.ts";
+import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, errorMessage, escapeHtml, toast } from "../core/dom.ts";
 import { getZonedParts, resolveTimeZone } from "../core/time.ts";
 import { refreshActiveTooltip } from "../core/tooltips.ts";
-import { findNextTimerInGroup, groupTimersByRoom, TIMER_KINDS } from "./timer-kinds.ts";
+import {
+  findNextTimerInGroup,
+  groupTimersByRoom,
+  TIMER_KINDS,
+  type NextTimerInfo,
+  type TimerRoomGroup
+} from "./timer-kinds.ts";
 import { initTimerModals, openDeleteTimerModal, openEditTimerModal } from "./timer-modal.ts";
 
 const FINETUNE_CYCLE_START_MIN = 5 * 60 + 29;    // 05:29
 const FINETUNE_EVENING_CAPTURE_MIN = 22 * 60 + 59; // 22:59
 
-let lastTimersJson = null;
+let lastTimersJson: string | null = null;
 
-export function invalidateTimersView() {
+export function invalidateTimersView(): void {
   lastTimersJson = null;
 }
 
-function formatListNatural(items) {
+function formatListNatural(items: readonly string[]): string {
   if (items.length === 0) return "";
   if (items.length === 1) return items[0];
   if (items.length === 2) return `${items[0]} and ${items[1]}`;
   return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
+export interface TimerSkewWarning {
+  show: boolean;
+  desktopText: string;
+  mobileText: string;
+}
+
 /**
  * Evaluates whether editing BAOS room setpoint timers right now can skew today's Heating Finetune
- * 22:59 learning snapshot. Returns {@code { show: false }} whenever Heating Finetune is disabled,
+ * 22:59 learning snapshot. Returns `{ show: false }` whenever Heating Finetune is disabled,
  * waiting for its first cycle, already excluded for today, or in the safe overnight window
  * (22:59–05:28).
  */
 export function evaluateTimerEditSkewWarning(
-  heatingFinetune = null,
-  rooms = [],
-  baosTimers = [],
-  now = new Date(),
-  timeZone
-) {
+  heatingFinetune: HeatingFinetuneState | null = null,
+  rooms: readonly RoomState[] = [],
+  baosTimers: readonly WeeklyTimer[] = [],
+  now: Date = new Date(),
+  timeZone?: unknown
+): TimerSkewWarning {
   if (!heatingFinetune || heatingFinetune.enabled !== true) {
     return { show: false, desktopText: "", mobileText: "" };
   }
@@ -62,7 +74,7 @@ export function evaluateTimerEditSkewWarning(
   const elutubaRoom = roomList.find((r) => r && r.id === "elutuba");
   const elutubaName = elutubaRoom?.name || "Elutuba";
 
-  const otherActiveRoomNames = [];
+  const otherActiveRoomNames: string[] = [];
   for (const r of roomList) {
     if (!r || !r.id || r.id === "elutuba" || r.home === false) continue;
     const hasEnabledSetpointTimer = timersList.some(
@@ -100,7 +112,13 @@ export function evaluateTimerEditSkewWarning(
   };
 }
 
-function renderTimerSkewBanner(heatingFinetune, rooms, baosTimers, now, timeZone) {
+function renderTimerSkewBanner(
+  heatingFinetune: HeatingFinetuneState | null,
+  rooms: readonly RoomState[],
+  baosTimers: readonly WeeklyTimer[],
+  now: Date,
+  timeZone: string | null
+): void {
   const banner = $("banner-timers-finetune-skew");
   if (!banner) return;
   const info = evaluateTimerEditSkewWarning(heatingFinetune, rooms, baosTimers, now, timeZone);
@@ -112,7 +130,7 @@ function renderTimerSkewBanner(heatingFinetune, rooms, baosTimers, now, timeZone
   if (mobileEl) mobileEl.textContent = info.mobileText;
 }
 
-function renderDayChips(days) {
+function renderDayChips(days: readonly string[]): string {
   const set = new Set(days.map((d) => String(d).toLowerCase()));
   if (set.size === 7) return `<span class="day-chip on">Every day</span>`;
   if (set.size === 5 && ["mon", "tue", "wed", "thu", "fri"].every((d) => set.has(d))) {
@@ -127,7 +145,7 @@ function renderDayChips(days) {
     .join("")}</div>`;
 }
 
-function buildNowIndicatorRow(group, nextInfo) {
+function buildNowIndicatorRow(group: TimerRoomGroup, nextInfo: NextTimerInfo): HTMLTableRowElement {
   const nowRow = document.createElement("tr");
   nowRow.className = `timer-now-row ${group.colorClass}`;
   nowRow.dataset.roomKey = group.key;
@@ -151,23 +169,23 @@ function buildNowIndicatorRow(group, nextInfo) {
 }
 
 export function renderTimers(
-  baosTimers,
-  coolingTimers = [],
-  valloxTempTimers = [],
-  rooms = [],
-  timerTargets = [],
-  now = new Date(),
-  timeZone,
-  heatingFinetune = null
-) {
+  baosTimers: readonly WeeklyTimer[],
+  coolingTimers: readonly WeeklyTimer[] = [],
+  valloxTempTimers: readonly WeeklyTimer[] = [],
+  rooms: readonly RoomState[] = [],
+  timerTargets: readonly TimerTarget[] = [],
+  now: Date = new Date(),
+  timeZone?: unknown,
+  heatingFinetune: HeatingFinetuneState | null = null
+): void {
   const safeNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const tz = resolveTimeZone(timeZone);
   renderTimerSkewBanner(heatingFinetune, rooms, baosTimers, safeNow, tz);
 
-  const combined = [
-    ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" })),
-    ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" })),
-    ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" }))
+  const combined: WeeklyTimer[] = [
+    ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" as const })),
+    ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" as const })),
+    ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" as const }))
   ];
   const roomColorMap = buildRoomColorMap(rooms, timerTargets);
   const nowParts = getZonedParts(safeNow, tz);
@@ -214,7 +232,7 @@ export function renderTimers(
         tbody.appendChild(buildNowIndicatorRow(group, nextInfo));
       }
 
-      const kindCfg = TIMER_KINDS[t.kind] || TIMER_KINDS.baos;
+      const kindCfg = (t.kind && TIMER_KINDS[t.kind]) || TIMER_KINDS.baos;
       const tr = document.createElement("tr");
       tr.className = `timer-row ${group.colorClass}`;
       tr.dataset.roomKey = group.key;
@@ -226,7 +244,7 @@ export function renderTimers(
       const targetLabel = kindCfg.formatTargetLabel(t);
       const badgeHtml = kindCfg.badgeHtml(t);
       const timeText = t.timeFormatted || "—";
-      let fullTimeTitle;
+      let fullTimeTitle: string;
       if (kindCfg.isAppTimer) {
         fullTimeTitle = t.lastTriggerMessage
           ? `${timeText} · Last run: ${t.lastTriggerMessage}`
@@ -262,8 +280,8 @@ export function renderTimers(
         </td>
       `;
 
-      const toggle: any = tr.querySelector('input[type="checkbox"]');
-      toggle.addEventListener("change", async () => {
+      const toggle = tr.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      toggle?.addEventListener("change", async () => {
         const nextEnabled = toggle.checked;
         toggle.disabled = true;
         try {
@@ -271,21 +289,25 @@ export function renderTimers(
           toast(`Timer "${t.description || t.id}" ${nextEnabled ? "enabled" : "disabled"}`);
         } catch (e) {
           if (toggle.isConnected) toggle.checked = !nextEnabled;
-          toast(e.message, "err");
+          toast(errorMessage(e), "err");
         } finally {
           if (toggle.isConnected) toggle.disabled = false;
         }
       });
 
-      tr.querySelector('[data-action="edit"]').addEventListener("click", () => openEditTimerModal(t));
-      tr.querySelector('[data-action="delete"]').addEventListener("click", () => openDeleteTimerModal(t));
+      tr.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditTimerModal(t));
+      tr.querySelector('[data-action="delete"]')?.addEventListener("click", () => openDeleteTimerModal(t));
       tbody.appendChild(tr);
     });
   }
   refreshActiveTooltip();
 }
 
-export function renderTimersFromState(st, now = new Date(), timeZone?) {
+export function renderTimersFromState(
+  st: AppState | null | undefined,
+  now: Date = new Date(),
+  timeZone?: unknown
+): void {
   if (!st) return;
   renderTimers(
     st.timers || [],
@@ -299,6 +321,6 @@ export function renderTimersFromState(st, now = new Date(), timeZone?) {
   );
 }
 
-export function initTimers(getState) {
+export function initTimers(getState: () => AppState | null): void {
   initTimerModals(getState);
 }

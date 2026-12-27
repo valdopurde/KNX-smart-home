@@ -1,15 +1,23 @@
 import { apiPost } from "../core/api.ts";
-import { $, toast } from "../core/dom.ts";
+import { $, errorMessage, toast } from "../core/dom.ts";
 
-let storeRef = null;
+let storeRef: Store | null = null;
 
-function createAutoToggleController({ toggleId, endpoint, label, sliceKey, renderAfter }) {
+interface AutoToggleConfig {
+  toggleId: string;
+  endpoint: string;
+  label: string;
+  sliceKey: "co2Auto" | "fireplaceAuto";
+  renderAfter: () => void;
+}
+
+function createAutoToggleController({ toggleId, endpoint, label, sliceKey, renderAfter }: AutoToggleConfig) {
   let saving = false;
   let bound = false;
 
-  function bind() {
+  function bind(): void {
     if (bound) return;
-    const toggle = $(toggleId);
+    const toggle = $<HTMLInputElement>(toggleId);
     if (!toggle) return;
     bound = true;
     toggle.addEventListener("change", async () => {
@@ -26,7 +34,7 @@ function createAutoToggleController({ toggleId, endpoint, label, sliceKey, rende
         toast(`${label} ${nextEnabled ? "enabled" : "disabled"}`);
       } catch (e) {
         toggle.checked = !nextEnabled;
-        toast(e.message, "err");
+        toast(errorMessage(e), "err");
       } finally {
         saving = false;
         toggle.disabled = false;
@@ -57,10 +65,10 @@ const fireplaceAutoToggle = createAutoToggleController({
   renderAfter: () => renderFireplaceAutoCard(storeRef?.getState()?.apartment?.fireplaceAuto || {})
 });
 
-export function renderCo2AutoCard(co2Auto: any = {}) {
+export function renderCo2AutoCard(co2Auto: Co2AutoState = {}): void {
   const enabled = Boolean(co2Auto.enabled);
   const paused = enabled && Boolean(co2Auto.paused);
-  const toggle = $("toggle-co2-auto");
+  const toggle = $<HTMLInputElement>("toggle-co2-auto");
   if (toggle && !co2AutoToggle.isSaving()) {
     toggle.checked = enabled;
     toggle.disabled = false;
@@ -76,23 +84,23 @@ export function renderCo2AutoCard(co2Auto: any = {}) {
   }
 }
 
-export function renderFireplaceAutoCard(fireplaceAuto: any = {}) {
+export function renderFireplaceAutoCard(fireplaceAuto: FireplaceAutoState = {}): void {
   const enabled = fireplaceAuto.enabled !== false;
-  const toggle = $("toggle-fireplace-auto");
+  const toggle = $<HTMLInputElement>("toggle-fireplace-auto");
   if (toggle && !fireplaceAutoToggle.isSaving()) {
     toggle.checked = enabled;
     toggle.disabled = false;
   }
 }
 
-export function renderAutoToggles(co2Auto = {}, fireplaceAuto = {}) {
+export function renderAutoToggles(co2Auto: Co2AutoState = {}, fireplaceAuto: FireplaceAutoState = {}): void {
   co2AutoToggle.bind();
   fireplaceAutoToggle.bind();
   renderCo2AutoCard(co2Auto);
   renderFireplaceAutoCard(fireplaceAuto);
 }
 
-export function initAutoToggles(store) {
+export function initAutoToggles(store: Store): void {
   storeRef = store;
   co2AutoToggle.bind();
   fireplaceAutoToggle.bind();

@@ -1,5 +1,5 @@
 import { apiPost } from "../core/api.ts";
-import { $, escapeHtml, toast } from "../core/dom.ts";
+import { $, errorMessage, escapeHtml, toast } from "../core/dom.ts";
 
 const FINETUNE_TARGET_MIN = 18.0;
 const FINETUNE_TARGET_MAX = 22.0;
@@ -7,9 +7,24 @@ const FINETUNE_TARGET_DEFAULT = 20.8;
 const FINETUNE_EXCLUDE_CONFIRM_MS = 4000;
 const FINETUNE_MODE_CONFIRM_MS = 4000;
 
-let storeRef = null;
+let storeRef: Store | null = null;
 
-const finetuneState = {
+interface FinetuneUiState {
+  draftTarget: number;
+  touchedTarget: boolean;
+  savingToggle: boolean;
+  savingMode: boolean;
+  savingTarget: boolean;
+  savingExclude: boolean;
+  confirmingExclude: boolean;
+  confirmExcludeTimer: ReturnType<typeof setTimeout> | null;
+  confirmingMode: boolean | null;
+  confirmModeTimer: ReturnType<typeof setTimeout> | null;
+  bound: boolean;
+  graceUntil: number;
+}
+
+const finetuneState: FinetuneUiState = {
   draftTarget: FINETUNE_TARGET_DEFAULT,
   touchedTarget: false,
   savingToggle: false,
@@ -24,49 +39,53 @@ const finetuneState = {
   graceUntil: 0
 };
 
-function clearExcludeConfirmTimer() {
+function unrefTimer(timer: ReturnType<typeof setTimeout> | null): void {
+  (timer as unknown as { unref?: () => void } | null)?.unref?.();
+}
+
+function clearExcludeConfirmTimer(): void {
   if (finetuneState.confirmExcludeTimer != null) {
     clearTimeout(finetuneState.confirmExcludeTimer);
     finetuneState.confirmExcludeTimer = null;
   }
 }
 
-function resetExcludeConfirm() {
+function resetExcludeConfirm(): void {
   clearExcludeConfirmTimer();
   finetuneState.confirmingExclude = false;
 }
 
-function clearModeConfirmTimer() {
+function clearModeConfirmTimer(): void {
   if (finetuneState.confirmModeTimer != null) {
     clearTimeout(finetuneState.confirmModeTimer);
     finetuneState.confirmModeTimer = null;
   }
 }
 
-function resetModeConfirm() {
+function resetModeConfirm(): void {
   clearModeConfirmTimer();
   finetuneState.confirmingMode = null;
 }
 
-function getLiveHeatingFinetune() {
+function getLiveHeatingFinetune(): HeatingFinetuneState {
   return storeRef?.getState()?.apartment?.heatingFinetune || {};
 }
 
-function updateHeatingFinetuneSlice(res) {
+function updateHeatingFinetuneSlice(res: HeatingFinetuneState): void {
   storeRef?.update((prev) => ({
     ...prev,
     apartment: { ...(prev.apartment || {}), heatingFinetune: res }
   }), ["apartment"]);
 }
 
-export function clampFinetuneTarget(raw) {
+export function clampFinetuneTarget(raw: unknown): number {
   const num = Number(raw);
   if (Number.isNaN(num)) return FINETUNE_TARGET_DEFAULT;
   const rounded = Math.round(num * 100) / 100;
   return Math.min(FINETUNE_TARGET_MAX, Math.max(FINETUNE_TARGET_MIN, rounded));
 }
 
-function syncFinetuneTargetFromLive(live: any = {}, force = false) {
+function syncFinetuneTargetFromLive(live: HeatingFinetuneState = {}, force = false): void {
   if (!force && Date.now() < (finetuneState.graceUntil || 0)) {
     return;
   }
@@ -78,20 +97,20 @@ function syncFinetuneTargetFromLive(live: any = {}, force = false) {
   }
 }
 
-function finetuneTargetDirty(live: any = {}) {
+function finetuneTargetDirty(live: HeatingFinetuneState = {}): boolean {
   const liveTarget = typeof live.targetTempC === "number"
     ? clampFinetuneTarget(live.targetTempC)
     : FINETUNE_TARGET_DEFAULT;
   return finetuneState.touchedTarget && Math.abs(finetuneState.draftTarget - liveTarget) > 0.001;
 }
 
-function formatSignedTemp(val, decimals = 1) {
+function formatSignedTemp(val: unknown, decimals = 1): string {
   if (typeof val !== "number" || Number.isNaN(val)) return "—";
   const sign = val > 0 ? "+" : "";
   return `${sign}${val.toFixed(decimals)}°C`;
 }
 
-export function classifyFinetuneMae(maeC) {
+export function classifyFinetuneMae(maeC: unknown): string {
   if (typeof maeC !== "number" || !Number.isFinite(maeC) || maeC < 0) return "";
   const rounded = Number(maeC.toFixed(2));
   if (rounded <= 0.20) return "is-mae-good";
@@ -99,19 +118,19 @@ export function classifyFinetuneMae(maeC) {
   return "is-mae-bad";
 }
 
-function renderHeatingFinetuneCard(live: any = {}) {
-  const toggle = $("toggle-heating-finetune");
-  const observeBtn = $("btn-finetune-observe");
-  const controlBtn = $("btn-finetune-control");
+function renderHeatingFinetuneCard(live: HeatingFinetuneState = {}): void {
+  const toggle = $<HTMLInputElement>("toggle-heating-finetune");
+  const observeBtn = $<HTMLButtonElement>("btn-finetune-observe");
+  const controlBtn = $<HTMLButtonElement>("btn-finetune-control");
   const predEl = $("finetune-predicted-time");
   const controlStatusEl = $("finetune-control-status");
   const metaEl = $("finetune-meta");
   const targetValEl = $("finetune-target-val");
-  const slider = $("slider-finetune-target");
-  const decBtn = $("btn-finetune-target-dec");
-  const incBtn = $("btn-finetune-target-inc");
-  const excludeBtn = $("btn-finetune-exclude");
-  const saveBtn = $("btn-finetune-save");
+  const slider = $<HTMLInputElement>("slider-finetune-target");
+  const decBtn = $<HTMLButtonElement>("btn-finetune-target-dec");
+  const incBtn = $<HTMLButtonElement>("btn-finetune-target-inc");
+  const excludeBtn = $<HTMLButtonElement>("btn-finetune-exclude");
+  const saveBtn = $<HTMLButtonElement>("btn-finetune-save");
   const statsEl = $("finetune-stats");
   if (!toggle && !predEl && !slider && !saveBtn) return;
 
@@ -156,7 +175,7 @@ function renderHeatingFinetuneCard(live: any = {}) {
       predEl.textContent = "Waiting for 05:30 cycle";
       predEl.classList?.add("is-muted");
     } else {
-      predEl.textContent = live.predictedEndTime;
+      predEl.textContent = live.predictedEndTime ?? "";
       predEl.classList?.remove("is-muted");
     }
   }
@@ -186,7 +205,7 @@ function renderHeatingFinetuneCard(live: any = {}) {
       metaEl.classList?.add("is-error");
     } else if (enabled && !waiting) {
       metaEl.classList?.remove("is-error");
-      const parts = [];
+      const parts: string[] = [];
       if (typeof live.startTempElutubaC === "number") {
         parts.push(`05:30: ${live.startTempElutubaC.toFixed(1)}°C`);
       }
@@ -251,20 +270,20 @@ function renderHeatingFinetuneCard(live: any = {}) {
   }
 }
 
-function bindHeatingFinetuneCard() {
+function bindHeatingFinetuneCard(): void {
   if (finetuneState.bound) return;
-  const toggle = $("toggle-heating-finetune");
-  const observeBtn = $("btn-finetune-observe");
-  const controlBtn = $("btn-finetune-control");
-  const slider = $("slider-finetune-target");
-  const decBtn = $("btn-finetune-target-dec");
-  const incBtn = $("btn-finetune-target-inc");
-  const excludeBtn = $("btn-finetune-exclude");
-  const saveBtn = $("btn-finetune-save");
+  const toggle = $<HTMLInputElement>("toggle-heating-finetune");
+  const observeBtn = $<HTMLButtonElement>("btn-finetune-observe");
+  const controlBtn = $<HTMLButtonElement>("btn-finetune-control");
+  const slider = $<HTMLInputElement>("slider-finetune-target");
+  const decBtn = $<HTMLButtonElement>("btn-finetune-target-dec");
+  const incBtn = $<HTMLButtonElement>("btn-finetune-target-inc");
+  const excludeBtn = $<HTMLButtonElement>("btn-finetune-exclude");
+  const saveBtn = $<HTMLButtonElement>("btn-finetune-save");
   if (!toggle && !observeBtn && !controlBtn && !slider && !saveBtn && !excludeBtn) return;
   finetuneState.bound = true;
 
-  const selectControlMode = async (nextControlMode) => {
+  const selectControlMode = async (nextControlMode: boolean) => {
     const live = getLiveHeatingFinetune();
     if (!live.enabled || finetuneState.savingMode) {
       return;
@@ -286,7 +305,7 @@ function bindHeatingFinetuneCard() {
           renderHeatingFinetuneCard(getLiveHeatingFinetune());
         }
       }, FINETUNE_MODE_CONFIRM_MS);
-      finetuneState.confirmModeTimer?.unref?.();
+      unrefTimer(finetuneState.confirmModeTimer);
       renderHeatingFinetuneCard(live);
       return;
     }
@@ -294,11 +313,11 @@ function bindHeatingFinetuneCard() {
     finetuneState.savingMode = true;
     renderHeatingFinetuneCard(live);
     try {
-      const res = await apiPost("/api/apartment/heating-finetune", { controlMode: nextControlMode });
+      const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { controlMode: nextControlMode });
       updateHeatingFinetuneSlice(res);
       toast(nextControlMode ? "Heating Finetune: Control mode" : "Heating Finetune: Observe mode");
     } catch (e) {
-      toast(e.message, "err");
+      toast(errorMessage(e), "err");
     } finally {
       finetuneState.savingMode = false;
       renderHeatingFinetuneCard(getLiveHeatingFinetune());
@@ -331,12 +350,12 @@ function bindHeatingFinetuneCard() {
       finetuneState.savingToggle = true;
       toggle.disabled = true;
       try {
-        const res = await apiPost("/api/apartment/heating-finetune", { enabled: nextEnabled });
+        const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { enabled: nextEnabled });
         updateHeatingFinetuneSlice(res);
         toast(`Heating Finetune ${nextEnabled ? "enabled" : "disabled"}`);
       } catch (e) {
         toggle.checked = !nextEnabled;
-        toast(e.message, "err");
+        toast(errorMessage(e), "err");
       } finally {
         finetuneState.savingToggle = false;
         toggle.disabled = false;
@@ -345,7 +364,7 @@ function bindHeatingFinetuneCard() {
     });
   }
 
-  const updateDraftTarget = (raw) => {
+  const updateDraftTarget = (raw: number) => {
     finetuneState.draftTarget = clampFinetuneTarget(raw);
     finetuneState.touchedTarget = true;
     renderHeatingFinetuneCard(getLiveHeatingFinetune());
@@ -369,14 +388,14 @@ function bindHeatingFinetuneCard() {
       finetuneState.savingTarget = true;
       renderHeatingFinetuneCard(live);
       try {
-        const res = await apiPost("/api/apartment/heating-finetune", { targetTempC });
+        const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { targetTempC });
         finetuneState.touchedTarget = false;
         finetuneState.graceUntil = Date.now() + 2000;
         syncFinetuneTargetFromLive(res, true);
         updateHeatingFinetuneSlice(res);
         toast(`Saved Elutuba 23:00 target (${targetTempC.toFixed(2)} °C)`);
       } catch (e) {
-        toast(e.message, "err");
+        toast(errorMessage(e), "err");
       } finally {
         finetuneState.savingTarget = false;
         renderHeatingFinetuneCard(getLiveHeatingFinetune());
@@ -405,7 +424,7 @@ function bindHeatingFinetuneCard() {
             renderHeatingFinetuneCard(getLiveHeatingFinetune());
           }
         }, FINETUNE_EXCLUDE_CONFIRM_MS);
-        finetuneState.confirmExcludeTimer?.unref?.();
+        unrefTimer(finetuneState.confirmExcludeTimer);
         renderHeatingFinetuneCard(live);
         return;
       }
@@ -414,11 +433,11 @@ function bindHeatingFinetuneCard() {
       finetuneState.savingExclude = true;
       renderHeatingFinetuneCard(live);
       try {
-        const res = await apiPost("/api/apartment/heating-finetune", { excludeCurrentDay: nextExcluded });
+        const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { excludeCurrentDay: nextExcluded });
         updateHeatingFinetuneSlice(res);
         toast(nextExcluded ? "Current day excluded from training" : "Current day included in training");
       } catch (e) {
-        toast(e.message, "err");
+        toast(errorMessage(e), "err");
       } finally {
         finetuneState.savingExclude = false;
         renderHeatingFinetuneCard(getLiveHeatingFinetune());
@@ -427,13 +446,13 @@ function bindHeatingFinetuneCard() {
   }
 }
 
-export function renderHeatingFinetune(live = {}) {
+export function renderHeatingFinetune(live: HeatingFinetuneState = {}): void {
   bindHeatingFinetuneCard();
   syncFinetuneTargetFromLive(live, false);
   renderHeatingFinetuneCard(live);
 }
 
-export function initHeatingFinetune(store) {
+export function initHeatingFinetune(store: Store): void {
   storeRef = store;
   bindHeatingFinetuneCard();
 }
