@@ -285,4 +285,9 @@
     padding: 4px 6px;
     font-size: 0.68rem;
   }
+
+  .chart-finetune-pill,
+  .chart-finetune-tag {
+    display: none;
+  }
 }
