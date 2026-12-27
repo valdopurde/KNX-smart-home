@@ -7,14 +7,18 @@ Lightweight, zero-dependency **Java 21** web control application and KNX bus ref
 ## Quick Start
 
 ```bash
-# Build executable JAR and run Java tests (Java 21)
+# Install TypeScript compiler once (Node.js 20+)
+npm install
+
+# Lint (Checkstyle + PMD), compile (Java 21 + NullAway + TypeScript), run Java & FE tests, and build JAR
 mvn clean package
 
-# Run frontend JavaScript unit tests (Node.js 20+)
-node --test src/test/js/*.mjs
+# Run frontend TypeScript unit tests standalone (Node.js 20+)
+npm test
 
 # Run against live BAOS 777 at 192.168.0.18 (Raspberry Pi 3 B / Java 21+)
-java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError \
+java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:ReservedCodeCacheSize=32m \
+  -XX:+UseSerialGC -XX:TrimNativeHeapInterval=60000 -XX:+ExitOnOutOfMemoryError \
   -Dsun.net.httpserver.maxReqTime=15 \
   -Djava.net.preferIPv4Stack=true \
   -Djava.awt.headless=true \
@@ -25,12 +29,12 @@ java -Xms16m -Xmx64m -XX:MaxMetaspaceSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfM
 java -jar target/knx-control.jar --demo --port 80
 ```
 
-- **Java 21+ required:** Compiled with `--release 21` (`java -version` on the Raspberry Pi must be 21+).
-- **`-XX:MaxMetaspaceSize=48m` & `-XX:+ExitOnOutOfMemoryError`:** Caps native metaspace alongside `-Xmx64m` and exits cleanly on OOM so `systemd` restarts the service automatically.
+- **Java 21+ & Node.js 20+ (build):** Compiled with `--release 21` (`java -version` on the Raspberry Pi must be 21+). Node.js 20+ is only needed at build/test time for TypeScript compilation (`src/main/ts/`) and frontend tests; runtime on the Pi requires only Java 21 (plus Python 3 stdlib if using the SCD30 CO₂ sensor).
+- **`-XX:MaxMetaspaceSize=48m`, `-XX:ReservedCodeCacheSize=32m` & `-XX:+ExitOnOutOfMemoryError`:** Caps native metaspace and JIT code cache alongside `-Xmx64m` (with `-XX:TrimNativeHeapInterval=60000` releasing idle native pages) and exits cleanly on OOM so `systemd` restarts the service automatically.
 - **`-Dsun.net.httpserver.maxReqTime=15`:** Limits stalled HTTP request reads to 15 seconds.
 - **`-Djava.net.preferIPv4Stack=true`:** Avoids dual-stack socket issues for 4-byte IPv4 KNXnet/IP UDP tunnelling addresses.
 - **`-Djava.awt.headless=true`:** Ensures the JVM runs strictly headless with no GUI/WindowServer registration.
-- **`--secret <path>` & `--state-file <path>`:** `secret.json` holds BAOS REST credentials (`{"username": "...", "password": "..."}`). [deploy/knx-control.service](deploy/knx-control.service) runs with `ProtectSystem=strict` (keeping `/opt/knx-control` read-only) and persists `knx-state.json` / `knx-temp-log-YYYY-MM-DD.jsonl` under `/var/lib/knx-control/` (`StateDirectory=knx-control`). When `--state-file` is omitted, `knx-state.json` defaults to the same directory as `secret.json`.
+- **`--secret <path>` & `--state-file <path>`:** `secret.json` holds BAOS REST credentials (`{"username": "...", "password": "..."}`). [deploy/knx-control.service](deploy/knx-control.service) runs with `ProtectSystem=strict` (keeping `/opt/knx-control` read-only) and passes `--state-file /var/lib/knx-control/knx-state.json` (`StateDirectory=knx-control`) as the directory anchor for per-domain persistence files (`knx-bus-state.json`, `knx-settings.json`, `knx-heating-stats.json`, `knx-finetune-state.json`, `knx-finetune-history.jsonl`, `cooling-timers.json`, `vallox-temp-timers.json`, and daily `knx-temp-log-YYYY-MM-DD.jsonl`). When `--state-file` is omitted, it defaults to `knx-state.json` alongside `secret.json`.
 
 Open `http://localhost` (or `http://server.local` / `http://192.168.0.72`). For full CLI options and Raspberry Pi 3 B `systemd` setup ([deploy/knx-control.service](deploy/knx-control.service)), see [APP.md](APP.md).
 
@@ -54,22 +58,29 @@ mvn clean package && rsync -avz target/knx-control.jar valdo@server.local:/opt/k
 ## Web Application Features
 
 - **Home (Dashboard):**
-  - **Ventilatsioon (`5/0/3` + Vallox 096 MV L)** segmented control (**Home / Away / Boost 25min / Cooling 25min / Fireplace**) with live Vallox post-heater status indicator, countdowns, and **extendable Boost & Cooling** (**+15 min** increments up to **59 min** via `POST /api/apartment/boost/extend` and `POST /api/apartment/cooling/extend`, with Cooling subject to heating/frost safety checks).
+  - **Alert Banners:** Surfaces active **Vallox faults**, **filter change due**, **heating adjustment mode warnings** (when not set to Supply air), **Elutuba heating timer ends too early** warnings (for Heating Finetune Control mode), and active/scheduled **Vacation Mode** status.
+  - **Ventilatsioon (`5/0/3` + Vallox 096 MV L + SCD30 CO₂):** Segmented control (**Home / Away / Boost 25min / Cooling 25min / Fireplace**) with live fan meter, outdoor/supply temperatures, live **CO₂ (`ppm`)**, **Auto / Auto (Paused)** CO₂ badge, post-heater status indicator, countdowns, and **extendable Boost & Cooling** (**+15 min** increments up to **59 min** via `POST /api/apartment/boost/extend` and `POST /api/apartment/cooling/extend`, with Cooling subject to heating/frost safety checks).
   - Per-room cards for **Vannituba**, **Elutuba**, and **Magamistuba** with Away/Home toggle, live **Heating ON / Idle** valve indicator, air temperature, **Vannituba floor sensor (`5/1/6`)**, and setpoint stepper/slider (`18.0–26.0 °C`).
-  - **Temperatures:** Interactive 7-day 10-minute chart (`knx-temp-log-YYYY-MM-DD.jsonl` + weekly timers) plotting room temperatures (higher of air/floor for Vannituba), scheduled setpoints (rooms and Vallox target temp), Vallox cell bypass / post-heater states, and **Vallox effective `Fan %`** (secondary right-hand axis). Rooms currently in **Away** mode (and Vallox Target Temp when no Vallox temp timers are enabled) default to hidden, and post-heater logging is suppressed for **45 seconds** after exiting Cooling to filter brief mode-switch spikes.
+  - **Graph:** Interactive 7-day 10-minute chart (`knx-temp-log-YYYY-MM-DD.jsonl` + weekly timers) plotting room temperatures (higher of air/floor for Vannituba), scheduled setpoints (rooms and Vallox target temp), Vallox cell bypass / post-heater states, **Vallox effective `Fan %`**, **SCD30 `CO₂ (ppm)`**, and the **Heating Finetune `Stop` cutoff** marker when Control mode is active. Rooms currently in **Away** mode (and Vallox Target Temp when no Vallox temp timers are enabled) default to hidden, and post-heater logging is suppressed for **45 seconds** after exiting Cooling to filter brief mode-switch spikes.
+  - **Installable Web App (PWA):** Ships `manifest.webmanifest`, standalone/maskable PNG icons, transparent mobile status-bar styling, and `sw.js` with a 5-second navigation timeout offline fallback ("Not in home network") when outside the apartment LAN.
 - **Timers:**
-  - Enable/disable, add, edit, and delete (with confirmation) weekly schedules across three timer types:
+  - Enable/disable, add, edit, and delete (with confirmation) weekly schedules across three timer types (plus a skew warning banner when Heating Finetune is active):
     - **BAOS 777 (`/rest/timers`):** Room **Temperature Setpoint** (`DP 5`, `DP 8`, `DP 11`), **All Rooms (`DP 1`, `5/0/2`)**, and **Ventilatsioon (`DP 19`, `5/0/3`)** Away/Home schedules.
-    - **Vallox Cooling (app-managed, persisted in `knx-state.json`):** Scheduled Cooling runs (`1–59 min`) with automatic heating/frost safety guards.
-    - **Vallox Target Temp (app-managed, persisted in `knx-state.json`, max 2):** Scheduled Home/Away supply air target temperatures (`5–18 °C`).
+    - **Vallox Cooling (app-managed, persisted in `cooling-timers.json`):** Scheduled Cooling runs (`1–59 min`) with automatic heating/frost safety guards.
+    - **Vallox Target Temp (app-managed, persisted in `vallox-temp-timers.json`, max 2):** Scheduled Home/Away supply air target temperatures (`5–18 °C`).
   - **Auto-staggered seconds:** Computes deterministic 5-second slots from the KNX group address (plus collision avoidance within the same `HH:MM`) so simultaneous BAOS timers do not collide on the 9600 bps KNX bus. Displays `HH:MM` in the table with full `HH:MM:SS` on hover.
 - **Settings, Logs & Info:**
-  - **Settings:** View and update Vallox per-mode settings (**Home**, **Away**, **Boost**, **Cooling**, **Fireplace** fan speeds and supply air target temperatures).
-  - **Logs:** Live KNX bus telegrams, Vallox WebSocket exchanges, and Java application server logs polled incrementally via `GET /api/logs` every **5 seconds** only while the Logs tab is active and visible. Live UI updates stream over Server-Sent Events (`/api/events`) as section-level `statePatch` diffs and `roomTempLogDelta` buckets on a **unified 60-second** broadcast/heartbeat timer (skipping redundant `ping` frames when a client was active within 45s, and pushing immediately on user actions and KNX heating flag changes). Backgrounded tabs unregister cleanly (`POST /api/events/close`), reconnect with a `{ bootId, tempRev }` cursor to fetch only missed 10-minute history buckets instead of resending 7 days of logs, and prompt to refresh when a new UI build is deployed. Static assets are cached gzip-only in memory (`~94 KiB`), version all CSS/JS and relative ES module imports with `?v=<uiHash>` (`Cache-Control: public, max-age=31536000, immutable`; `no-cache` on `/index.html`), and JSON REST responses `>= 1 KB` are gzip-compressed.
-  - **Info:** Live **Vallox 096 MV L**, **Shelly Smart Plug**, **Server** (active SSE clients & UI build hash), **BAOS 777 REST**, and **KNXnet/IP Tunnelling** diagnostics (including current-month **Heating Hours** and **Estimated Cost** with 3-month history tooltip), plus BAOS / KNX / Vallox / Shelly status badges in the header.
-- **Bus Safety & State Caching (`knx-state.json`, `knx-temp-log-YYYY-MM-DD.jsonl`):**
-  - **Startup:** Restores cached bus-only states, local Cooling/Vallox timers, monthly heating minutes (`heatingMinutesByMonth`), and 7-day room temperature/fan history from disk. Strictly **passive** on the KNX bus — never sends automatic `GroupValueRead` frames at startup or on reconnects.
-  - **Runtime & SD Wear:** Listens passively to KNXnet/IP Tunnelling (`UDP 3671`), polls BAOS REST via HTTP `GET` every **5 minutes** (`300s` default via `--poll-seconds` / `KNX_POLL_SECONDS`), polls Vallox via WebSocket `READ_TABLES` every **60 seconds** (`--vallox-poll-seconds` / `VALLOX_POLL_SECONDS`), and runs passive **4-hour Shelly health pings** (plus on startup and manual refresh) while Fireplace is idle. 10-minute history (`knx-temp-log-YYYY-MM-DD.jsonl`) and monthly heating minutes (`knx-state.json`) flush to disk on **10-minute bucket rollovers** (and on shutdown); bus-only state writes are debounced (`15s`) and skip `5/1/6` (`~10s` floor temp broadcasts) to minimize SD card wear.
+  - **Settings:**
+    - **Automatic CO₂ Mode Control:** Toggle SCD30-driven `Away ↔ Home ↔ Boost` switching (`POST /api/apartment/co2-auto`, persisted in `knx-settings.json`: `< 450 ppm` → Away, `≥ 480 ppm` → Home, `> 822 ppm` → Boost 27 min, `< 5 min` & `≥ 770 ppm` → `+25 min` up to 59 min, `< 770 ppm` → Home; pauses during Fireplace/Cooling and for 30 min on manual overrides).
+    - **Automatic Fireplace mode:** Toggle acceptance of external Shelly Fireplace API commands (`POST /api/apartment/fireplace-auto`, enabled by default, persisted in `knx-settings.json`).
+    - **Heating Finetune:** Physics-informed Bayesian Ridge Regression (`POST /api/apartment/heating-finetune`, persisted in `knx-finetune-state.json` & `knx-finetune-history.jsonl`) that runs a daily `05:29` cycle using Open-Meteo Tallinn daytime weather (outdoor temp calibrated against Vallox, RH, and vertical south-facing solar irradiance) to predict Elutuba's floor-heating cutoff for a target 23:00 temperature (`18.00–22.00 °C` in UI, default `20.80 °C`). Supports **Observe** mode, **Control** mode (automatically setting Elutuba Home/Away at the predicted cutoff), and **Exclude today** (also triggered automatically if Auto CO₂ starts Boost).
+    - **Vallox Mode Settings:** View and update per-mode settings (**Home**, **Away**, **Boost**, **Cooling**, **Fireplace** fan speeds and supply air target temperatures).
+    - **Vacation Mode:** One-shot scheduled start/end window (`POST /api/apartment/vacation-mode`, persisted in `knx-settings.json`) that switches all rooms Away, enables Auto CO₂, and pauses Heating Finetune at start, then restores Vannituba & Elutuba to Home and restores prior automation settings on end or manual cancel.
+  - **Logs:** Live KNX bus telegrams, Vallox WebSocket exchanges, **SCD30 CO₂ sensor readings**, and Java application server logs polled incrementally via `GET /api/logs` every **5 seconds** only while the Logs tab is active and visible. Live UI updates stream over Server-Sent Events (`/api/events`) as section-level `statePatch` diffs and `roomTempLogDelta` buckets on a **unified 60-second** broadcast/heartbeat timer (skipping redundant `ping` frames when a client was active within 45s, and pushing immediately on user actions and KNX heating flag changes). Backgrounded tabs unregister cleanly (`POST /api/events/close`), reconnect with a `{ bootId, tempRev }` cursor to fetch only missed 10-minute history buckets instead of resending 7 days of logs, and prompt to refresh when a new UI build is deployed. Static assets are cached gzip-only in memory (`~111 KiB`), version all CSS/JS and relative ES module imports with `?v=<uiHash>` (`Cache-Control: public, max-age=31536000, immutable`; `no-cache` on `/index.html`, `/manifest.webmanifest`, `/sw.js`), and JSON REST responses `>= 1 KB` are gzip-compressed.
+  - **Info:** Live **Vallox 096 MV L** (general telemetry, **Fault Diagnostics**, and mode configs), **Shelly Smart Plug**, **SCD30 CO₂ Sensor**, **BAOS 777 REST**, **KNXnet/IP Tunnelling**, and **Java 21 Server** (active SSE clients, host metrics & UI build hash) cards, plus an **Estimated Monthly Heating Cost** stacked bar chart (KNX floor + Vallox post-heater) and header connection badges.
+- **Bus Safety & State Caching (Per-Domain Stores):**
+  - **Startup:** Restores cached bus-only states (`knx-bus-state.json`), automation settings (`knx-settings.json`), local Cooling/Vallox timers (`cooling-timers.json`, `vallox-temp-timers.json`), monthly KNX/Vallox heating stats (`knx-heating-stats.json`), Heating Finetune state/history (`knx-finetune-state.json`, `knx-finetune-history.jsonl`), and 7-day room temperature/fan/CO₂ history (`knx-temp-log-YYYY-MM-DD.jsonl`) from disk. Strictly **passive** on the KNX bus — never sends automatic `GroupValueRead` frames at startup or on reconnects.
+  - **Runtime & SD Wear:** Listens passively to KNXnet/IP Tunnelling (`UDP 3671`), polls BAOS REST via HTTP `GET` every **5 minutes** (`300s` default via `--poll-seconds` / `KNX_POLL_SECONDS`), polls Vallox via WebSocket `READ_TABLES` every **60 seconds** (`--vallox-poll-seconds` / `VALLOX_POLL_SECONDS`), polls SCD30 CO₂ over I²C every **60 seconds** (`--co2-poll-seconds` / `CO2_POLL_SECONDS`), fetches Open-Meteo once daily at `05:29` when Heating Finetune is enabled, and runs passive **4-hour Shelly health pings** (plus on startup and manual refresh) while Fireplace is idle. All periodic stores (`knx-bus-state.json`, `knx-heating-stats.json`, `knx-finetune-state.json`/`knx-finetune-history.jsonl`, and append-only `knx-temp-log-YYYY-MM-DD.jsonl`) are serialized through `PeriodicDiskFlusher` on **10-minute UTC bucket rollovers** (`:00/:10/...`) only when dirty (and synchronously on shutdown), skipping `5/1/6` (`~10s` floor temp broadcasts) on `knx-bus-state.json` to minimize SD card wear.
   - **Protected GAs:** Never sends `GroupValueRead` to `5/0/2` (Comfort mode), BAOS-exposed GAs, `5/1/5` (Vannituba Away/Home), or `5/1/1` (Vannituba status object) — including on manual bus read requests.
 
 ---
@@ -82,7 +93,7 @@ Designed for **Shelly Plug S Gen3** (`http://192.168.0.190/`, configurable via `
 - **Disable (stop & restore previous Home/Away profile):** `http://server.local/api/fireplace/off`
 - **Status / JSON toggle:** `GET /api/fireplace` or `POST /api/fireplace` with `{"enabled": true|false}`
 
-API activation starts a **59-minute** session, while manually starting Fireplace from the Web UI uses the unit's configured `A_CYC_FIREPLACE_TIME` (defaulting to `15 min`). Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 3 min` remains without an `/off` call, a new 59-min session starts automatically. While Fireplace is idle, passive health pings run on startup, every **4 hours**, and on manual refresh to keep the Shelly status badge and Info card current without altering Fireplace state.
+API commands are gated by the **Automatic Fireplace mode** toggle in Settings (enabled by default; when disabled, API `ON`/`OFF` requests are ignored), and API `ON` also requires Vallox outdoor air temperature **`> 0.0 °C`**. Accepted API activation starts a **59-minute** session, while manually starting Fireplace from the Web UI uses the unit's configured `A_CYC_FIREPLACE_TIME` (defaulting to `15 min`). Whenever Fireplace is active (whether started via API, Web UI, or externally on Vallox), the app polls `http://192.168.0.190/rpc/Switch.GetStatus?id=0` every minute: if `apower <= 100 W` — or after **2 consecutive failed/unreachable polls** — Fireplace exits and restores Vallox to its previous Home/Away profile; if `> 100 W` when `<= 3 min` remains without an `/off` call, a new 59-min session starts automatically. While Fireplace is idle, passive health pings run on startup, every **4 hours**, and on manual refresh to keep the Shelly status badge and Info card current without altering Fireplace state.
 
 ---
 
@@ -265,9 +276,10 @@ Each Modbus-style register address maps into the `705`-word response via contigu
 
 ---
 
-## Planned Features
+## Additional Documentation
 
-- **Automatic CO₂ Mode Control (SCD30):** Automatic `Away ↔ Home ↔ Boost` ventilation switching driven by a Living Room Sensirion SCD30 sensor on the Raspberry Pi 3 B — see [docs/co2-auto.md](docs/co2-auto.md).
+- [APP.md](APP.md) — Build/test commands, CLI flags & environment variables, and Raspberry Pi 3 B `systemd` deployment guide.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Backend package map, frontend TypeScript module layout, persistence tiers, and feature hook-in guide.
 
 ---
 
