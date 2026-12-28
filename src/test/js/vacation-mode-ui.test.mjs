@@ -555,4 +555,65 @@ describe("Vacation Mode Settings UI & Home banner", () => {
     assert.equal(hintEl.classList.contains("vacation-hint-err"), false);
     assert.equal(saveBtn.disabled, false);
   });
+
+  it("does not swallow live phase transitions arriving during an in-flight save", async () => {
+    const startInput = byId.get("input-vacation-start");
+    const endInput = byId.get("input-vacation-end");
+    const saveBtn = byId.get("btn-vacation-save");
+
+    // Start in scheduled phase
+    currentState.apartment.vacationMode = {
+      enabled: true,
+      startAt: "2099-07-01T10:00",
+      endAt: "2099-07-05T18:00",
+      startTriggered: false,
+      phase: "scheduled"
+    };
+    renderSettings({}, {}, {}, currentState.apartment.vacationMode);
+
+    // User edits draft start & end and clicks Save
+    startInput.value = "2099-07-02T10:00";
+    await startInput.dispatch("input");
+    endInput.value = "2099-07-06T18:00";
+    await endInput.dispatch("input");
+
+    // Intercept fetch with a deferred failure so we can deliver an SSE phase transition mid-flight
+    const prevFetch = globalThis.fetch;
+    let rejectOrFinish;
+    globalThis.fetch = (url, opts = {}) => {
+      fetchCalls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : undefined });
+      return new Promise((resolve) => {
+        rejectOrFinish = () => resolve({
+          ok: false,
+          status: 502,
+          async json() { return { error: "Transient error" }; }
+        });
+      });
+    };
+
+    try {
+      const savePromise = saveBtn.dispatch("click");
+      assert.equal(saveBtn.disabled, true);
+
+      // While save is in flight, live state transitions from scheduled -> active via SSE
+      currentState.apartment.vacationMode = {
+        enabled: true,
+        startAt: "2099-07-01T10:00",
+        endAt: "2099-07-05T18:00",
+        startTriggered: true,
+        phase: "active"
+      };
+      renderSettings({}, {}, {}, currentState.apartment.vacationMode);
+
+      // Finish the in-flight save with failure -> finally reconciles the active phase transition
+      rejectOrFinish();
+      await savePromise;
+
+      assert.equal(startInput.disabled, true, "Start input must lock once active phase transition is reconciled");
+      assert.equal(startInput.value, "2099-07-01T10:00", "Draft start must reconcile to live active startAt");
+      assert.equal(endInput.value, "2099-07-06T18:00", "User draft end must remain preserved for retry");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
 });

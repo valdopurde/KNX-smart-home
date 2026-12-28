@@ -20,10 +20,10 @@ import java.util.logging.Logger;
  *
  * <ul>
  *   <li>Away entry: CO₂ &lt; 450 ppm switches Vallox to Away mode.</li>
- *   <li>Away exit: While in Away mode and CO₂ &ge; 480 ppm (up to 800 ppm), switches Vallox to Home mode.</li>
- *   <li>Boost entry: CO₂ &gt; 800 ppm (in Home or Away) switches Vallox to Boost for 27 min.</li>
- *   <li>Boost extend: While Boost is active with &lt; 5 min remaining and CO₂ &ge; 760 ppm, adds +25 min.</li>
- *   <li>Boost exit: While Boost is active and CO₂ &lt; 760 ppm, returns Vallox to Home mode (or Away if CO₂ &lt; 450 ppm).</li>
+ *   <li>Away exit: While in Away mode and CO₂ &ge; 480 ppm (up to 822 ppm), switches Vallox to Home mode.</li>
+ *   <li>Boost entry: CO₂ &gt; 822 ppm (in Home or Away) switches Vallox to Boost for 27 min.</li>
+ *   <li>Boost extend: While Boost is active with &lt; 5 min remaining and CO₂ &ge; 770 ppm, adds +25 min.</li>
+ *   <li>Boost exit: While Boost is active and CO₂ &lt; 770 ppm, returns Vallox to Home mode (or Away if CO₂ &lt; 450 ppm).</li>
  *   <li>Manual override: Manual mode changes pause Auto for 30 min.</li>
  *   <li>Fireplace / Cooling override: Pauses Auto completely until Fireplace / Cooling ends.</li>
  * </ul>

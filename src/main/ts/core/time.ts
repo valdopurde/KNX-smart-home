@@ -229,11 +229,14 @@ export function zonedDateTimeToEpochMs(raw: unknown, timeZone?: unknown): number
     return d.getTime();
   }
   let guess = targetUtcMs;
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const actualUtcMs = instantToWallUtcMs(guess, tz);
     const diff = targetUtcMs - actualUtcMs;
     if (diff === 0) break;
     guess += diff;
+  }
+  if (instantToWallUtcMs(guess, tz) !== targetUtcMs) {
+    return NaN;
   }
   return guess;
 }

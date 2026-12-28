@@ -369,7 +369,8 @@ describe("Home view Home and Away buttons", () => {
     const activeTip = co2El.getAttribute("data-tooltip");
     assert.ok(activeTip.includes("450 ppm"));
     assert.ok(activeTip.includes("480 ppm"));
-    assert.ok(activeTip.includes("800 ppm"));
+    assert.ok(activeTip.includes("770 ppm"));
+    assert.ok(activeTip.includes("822 ppm"));
 
     // Paused by manual override -> still enabled (yellow) with pause reason tooltip
     currentState.apartment.co2Auto = {

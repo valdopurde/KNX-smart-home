@@ -71,6 +71,13 @@ function getLiveHeatingFinetune(): HeatingFinetuneState {
   return storeRef?.getState()?.apartment?.heatingFinetune || {};
 }
 
+function isBusy(): boolean {
+  return finetuneState.savingToggle
+    || finetuneState.savingMode
+    || finetuneState.savingTarget
+    || finetuneState.savingExclude;
+}
+
 function updateHeatingFinetuneSlice(res: HeatingFinetuneState): void {
   storeRef?.update((prev) => ({
     ...prev,
@@ -138,11 +145,12 @@ function renderHeatingFinetuneCard(live: HeatingFinetuneState = {}): void {
   const controlMode = Boolean(live.controlMode);
   const waiting = enabled && (Boolean(live.waitingForCycle) || !live.predictedEndTime);
   const excluded = Boolean(live.excludeCurrentDay);
-  const busy = finetuneState.savingToggle || finetuneState.savingMode
-    || finetuneState.savingTarget || finetuneState.savingExclude;
+  const busy = isBusy();
 
-  if (toggle && !finetuneState.savingToggle) {
-    toggle.checked = enabled;
+  if (toggle) {
+    if (!finetuneState.savingToggle) {
+      toggle.checked = enabled;
+    }
     toggle.disabled = busy;
   }
 
@@ -231,10 +239,10 @@ function renderHeatingFinetuneCard(live: HeatingFinetuneState = {}): void {
   }
   if (slider) {
     slider.value = String(shownTarget);
-    slider.disabled = finetuneState.savingTarget;
+    slider.disabled = busy;
   }
-  if (decBtn) decBtn.disabled = finetuneState.savingTarget || shownTarget <= FINETUNE_TARGET_MIN;
-  if (incBtn) incBtn.disabled = finetuneState.savingTarget || shownTarget >= FINETUNE_TARGET_MAX;
+  if (decBtn) decBtn.disabled = busy || shownTarget <= FINETUNE_TARGET_MIN;
+  if (incBtn) incBtn.disabled = busy || shownTarget >= FINETUNE_TARGET_MAX;
 
   if (!enabled || excluded) {
     resetExcludeConfirm();
@@ -250,7 +258,7 @@ function renderHeatingFinetuneCard(live: HeatingFinetuneState = {}): void {
 
   if (saveBtn) {
     const dirty = finetuneTargetDirty(live);
-    saveBtn.disabled = finetuneState.savingTarget || !dirty;
+    saveBtn.disabled = busy || !dirty;
     saveBtn.textContent = finetuneState.savingTarget ? "Saving…" : "Save";
   }
 
@@ -281,7 +289,7 @@ function bindHeatingFinetuneCard(): void {
 
   const selectControlMode = async (nextControlMode: boolean) => {
     const live = getLiveHeatingFinetune();
-    if (!live.enabled || finetuneState.savingMode) {
+    if (!live.enabled || isBusy()) {
       return;
     }
     if (Boolean(live.controlMode) === nextControlMode) {
@@ -322,7 +330,7 @@ function bindHeatingFinetuneCard(): void {
 
   if (observeBtn) {
     observeBtn.addEventListener("blur", () => {
-      if (finetuneState.confirmingMode === false && !finetuneState.savingMode) {
+      if (finetuneState.confirmingMode === false && !isBusy()) {
         resetModeConfirm();
         renderHeatingFinetuneCard(getLiveHeatingFinetune());
       }
@@ -331,7 +339,7 @@ function bindHeatingFinetuneCard(): void {
   }
   if (controlBtn) {
     controlBtn.addEventListener("blur", () => {
-      if (finetuneState.confirmingMode === true && !finetuneState.savingMode) {
+      if (finetuneState.confirmingMode === true && !isBusy()) {
         resetModeConfirm();
         renderHeatingFinetuneCard(getLiveHeatingFinetune());
       }
@@ -341,10 +349,15 @@ function bindHeatingFinetuneCard(): void {
 
   if (toggle) {
     toggle.addEventListener("change", async () => {
-      if (finetuneState.savingToggle) return;
+      if (isBusy()) {
+        toggle.checked = Boolean(getLiveHeatingFinetune().enabled);
+        return;
+      }
       const nextEnabled = Boolean(toggle.checked);
       finetuneState.savingToggle = true;
-      toggle.disabled = true;
+      resetModeConfirm();
+      resetExcludeConfirm();
+      renderHeatingFinetuneCard(getLiveHeatingFinetune());
       try {
         const res = await apiPost<HeatingFinetuneResponse>("/api/apartment/heating-finetune", { enabled: nextEnabled });
         updateHeatingFinetuneSlice(res);
@@ -354,13 +367,13 @@ function bindHeatingFinetuneCard(): void {
         toast(errorMessage(e), "err");
       } finally {
         finetuneState.savingToggle = false;
-        toggle.disabled = false;
         renderHeatingFinetuneCard(getLiveHeatingFinetune());
       }
     });
   }
 
   const updateDraftTarget = (raw: number) => {
+    if (isBusy()) return;
     finetuneState.draftTarget = clampFinetuneTarget(raw);
     finetuneState.touchedTarget = true;
     renderHeatingFinetuneCard(getLiveHeatingFinetune());
@@ -379,7 +392,7 @@ function bindHeatingFinetuneCard(): void {
   if (saveBtn) {
     saveBtn.addEventListener("click", async () => {
       const live = getLiveHeatingFinetune();
-      if (finetuneState.savingTarget || !finetuneTargetDirty(live)) return;
+      if (isBusy() || !finetuneTargetDirty(live)) return;
       const targetTempC = finetuneState.draftTarget;
       finetuneState.savingTarget = true;
       renderHeatingFinetuneCard(live);
@@ -401,14 +414,14 @@ function bindHeatingFinetuneCard(): void {
 
   if (excludeBtn) {
     excludeBtn.addEventListener("blur", () => {
-      if (finetuneState.confirmingExclude && !finetuneState.savingExclude) {
+      if (finetuneState.confirmingExclude && !isBusy()) {
         resetExcludeConfirm();
         renderHeatingFinetuneCard(getLiveHeatingFinetune());
       }
     });
     excludeBtn.addEventListener("click", async () => {
       const live = getLiveHeatingFinetune();
-      if (!live.enabled || finetuneState.savingExclude) return;
+      if (!live.enabled || isBusy()) return;
       const currentlyExcluded = Boolean(live.excludeCurrentDay);
       if (!currentlyExcluded && !finetuneState.confirmingExclude) {
         finetuneState.confirmingExclude = true;

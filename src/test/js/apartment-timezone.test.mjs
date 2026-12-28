@@ -59,6 +59,27 @@ describe("Apartment timezone consistency across Vacation Mode, Timers, and Sched
       Date.parse("2026-07-15T09:00:00Z")
     );
 
+    // DST spring-forward non-existent wall times return NaN consistently across timezones
+    assert.ok(Number.isNaN(zonedDateTimeToEpochMs("2026-03-29T03:30", "Europe/Tallinn")));
+    assert.ok(Number.isNaN(zonedDateTimeToEpochMs("2026-03-08T02:30", "America/New_York")));
+    // Valid instants adjacent to spring-forward and during fall-back resolve cleanly
+    assert.equal(
+      zonedDateTimeToEpochMs("2026-03-29T02:59", "Europe/Tallinn"),
+      Date.parse("2026-03-29T00:59:00Z")
+    );
+    assert.equal(
+      zonedDateTimeToEpochMs("2026-03-29T04:00", "Europe/Tallinn"),
+      Date.parse("2026-03-29T01:00:00Z")
+    );
+    assert.equal(
+      zonedDateTimeToEpochMs("2026-03-08T03:30", "America/New_York"),
+      Date.parse("2026-03-08T07:30:00Z")
+    );
+    assert.equal(
+      formatDateTimeInZone(zonedDateTimeToEpochMs("2026-10-25T03:30", "Europe/Tallinn"), "Europe/Tallinn"),
+      "2026-10-25T03:30"
+    );
+
     // Invalid timezone strings normalize cleanly to null without throwing
     assert.equal(setApartmentTimeZone("Mars/Olympus_Mons"), null);
     assert.equal(getApartmentTimeZone(), null);

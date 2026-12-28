@@ -273,13 +273,13 @@ function vacationLiveKey(vm: VacationModeState = {}): string {
 }
 
 function syncVacationFromLive(live: VacationModeState = {}, force = false): void {
+  if (vacationState.saving && !force) {
+    return;
+  }
   const key = vacationLiveKey(live);
   const liveChanged = vacationState.lastLiveKey !== key;
   vacationState.lastLiveKey = key;
 
-  if (vacationState.saving && !force) {
-    return;
-  }
   if (!force && vacationState.editingDraft && !liveChanged) {
     return;
   }
@@ -418,7 +418,7 @@ function bindVacationModeCard(): void {
       toast(errorMessage(e), "err");
     } finally {
       vacationState.saving = false;
-      renderVacationModeCard(getLiveVacationMode());
+      renderVacationMode(getLiveVacationMode());
     }
   });
 
@@ -468,7 +468,7 @@ function bindVacationModeCard(): void {
       toast(errorMessage(e), "err");
     } finally {
       vacationState.saving = false;
-      renderVacationModeCard(getLiveVacationMode());
+      renderVacationMode(getLiveVacationMode());
     }
   });
 }

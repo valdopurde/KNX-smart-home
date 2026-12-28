@@ -426,4 +426,73 @@ describe("Heating Finetune Settings UI", () => {
     assert.equal(banner.classList.contains("hidden"), true);
     assert.equal(container.classList.contains("hidden"), true);
   });
+
+  it("disables all controls and blocks overlapping POSTs while toggle save is in flight", async () => {
+    currentState.apartment.heatingFinetune = {
+      enabled: true,
+      controlMode: false,
+      targetTempC: 20.8,
+      waitingForCycle: false,
+      excludeCurrentDay: false,
+      predictedEndMin: 555,
+      predictedEndTime: "09:15",
+      trainedDays: 5,
+      excludedDays: 0
+    };
+    renderSettings({}, {}, {}, {}, currentState.apartment.heatingFinetune);
+
+    const toggle = byId.get("toggle-heating-finetune");
+    const observeBtn = byId.get("btn-finetune-observe");
+    const controlBtn = byId.get("btn-finetune-control");
+    const excludeBtn = byId.get("btn-finetune-exclude");
+    const slider = byId.get("slider-finetune-target");
+    const saveBtn = byId.get("btn-finetune-save");
+
+    // Make target dirty before toggling off so saveBtn would otherwise be clickable
+    slider.value = "21.00";
+    await slider.dispatch("input");
+    assert.equal(saveBtn.disabled, false);
+
+    const prevFetch = globalThis.fetch;
+    let finishToggle;
+    globalThis.fetch = (url, opts = {}) => {
+      fetchCalls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : undefined });
+      return new Promise((resolve) => {
+        finishToggle = () => resolve({
+          ok: true,
+          status: 200,
+          async json() { return { ...currentState.apartment.heatingFinetune, enabled: false }; }
+        });
+      });
+    };
+
+    try {
+      toggle.checked = false;
+      const togglePromise = toggle.dispatch("change");
+
+      // Immediately while toggle POST is in flight, every control must be disabled
+      assert.equal(fetchCalls.length, 1);
+      assert.equal(toggle.disabled, true);
+      assert.equal(observeBtn.disabled, true);
+      assert.equal(controlBtn.disabled, true);
+      assert.equal(excludeBtn.disabled, true);
+      assert.equal(slider.disabled, true);
+      assert.equal(saveBtn.disabled, true);
+
+      // Attempting overlapping actions while busy must NOT issue additional POSTs
+      await saveBtn.dispatch("click");
+      await controlBtn.dispatch("click");
+      await controlBtn.dispatch("click");
+      await excludeBtn.dispatch("click");
+      await excludeBtn.dispatch("click");
+      assert.equal(fetchCalls.length, 1, "No overlapping POSTs allowed while toggle save is in flight");
+
+      finishToggle();
+      await togglePromise;
+      assert.equal(toggle.disabled, false);
+      assert.equal(toggle.checked, false);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
 });
