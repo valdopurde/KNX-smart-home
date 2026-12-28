@@ -156,6 +156,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
     private @Nullable PredictionState prediction = null;
 
     private boolean stateDirty = false;
+    private boolean historyNeedsLeadingNewline = false;
+    private boolean pendingHistoryNewlineHealed = false;
     private long revision = 0L;
     private volatile boolean hydrated = false;
 
@@ -458,6 +460,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
         List<DailyRecord> appendsSnap;
         JsonMap stateRoot;
         long revSnap;
+        boolean prependNewline;
         synchronized (lock) {
             if (!stateDirty && pendingHistoryAppends.isEmpty()) {
                 return null;
@@ -465,6 +468,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
             revSnap = revision;
             if (pendingHistoryAppends.isEmpty()) {
                 appendsSnap = List.of();
+                prependNewline = false;
+                pendingHistoryNewlineHealed = false;
             } else {
                 List<DailyRecord> copy = new ArrayList<>(pendingHistoryAppends.size());
                 for (PendingHistoryAppend item : pendingHistoryAppends) {
@@ -473,6 +478,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
                     }
                 }
                 appendsSnap = copy;
+                prependNewline = historyNeedsLeadingNewline && !copy.isEmpty();
+                pendingHistoryNewlineHealed = prependNewline;
             }
             stateRoot = new JsonMap();
             stateRoot.put("savedAt", Instant.now().toString());
@@ -498,6 +505,9 @@ public final class HeatingFinetuneStore implements FlushableStore {
         List<FileOperation> ops = new ArrayList<>(2);
         if (!appendsSnap.isEmpty()) {
             StringBuilder sb = new StringBuilder(appendsSnap.size() * 320);
+            if (prependNewline) {
+                sb.append('\n');
+            }
             for (DailyRecord rec : appendsSnap) {
                 sb.append(Json.stringify(roundForDisk(rec))).append('\n');
             }
@@ -508,9 +518,22 @@ public final class HeatingFinetuneStore implements FlushableStore {
     }
 
     @Override
+    public void markAppendFailed(Path file) {
+        if (historyFile.equals(file)) {
+            synchronized (lock) {
+                historyNeedsLeadingNewline = true;
+            }
+        }
+    }
+
+    @Override
     public void markFlushed(long token) {
         synchronized (lock) {
             pendingHistoryAppends.removeIf(item -> item.revision() <= token);
+            if (pendingHistoryNewlineHealed) {
+                historyNeedsLeadingNewline = false;
+                pendingHistoryNewlineHealed = false;
+            }
             if (revision == token) {
                 stateDirty = false;
             }

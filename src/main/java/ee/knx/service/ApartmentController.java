@@ -163,7 +163,9 @@ public final class ApartmentController implements AutoCloseable {
     private final VacationModeService vacationModeService;
     private final KnxBusHandler busHandler;
     private final SideEffectExecutor sideEffects = new SideEffectExecutor();
-    private final PeriodicDiskFlusher diskFlusher = new PeriodicDiskFlusher(sideEffects);
+    private final PeriodicDiskFlusher diskFlusher = new PeriodicDiskFlusher(true);
+    private final ExecutorService asyncTasks = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("knx-async-", 0).factory());
     private final MinuteSampler minuteSampler;
     private final SnapshotBuilder snapshotBuilder;
     private final StateBroadcaster broadcaster;
@@ -342,20 +344,13 @@ public final class ApartmentController implements AutoCloseable {
             broadcastStateImmediate();
             return;
         }
-        if (!refreshInFlight.compareAndSet(false, true)) {
-            return;
-        }
-        Thread.ofVirtual().name("knx-refresh-all").start(() -> {
-            try {
-                baosPoller.pollQuietly();
-                valloxService.pollQuietly();
-                valloxService.pingSmartPlugQuietly();
+        submitAsyncTask("manual refresh", refreshInFlight, () -> {
+            baosPoller.pollQuietly();
+            valloxService.pollQuietly();
+            valloxService.pingSmartPlugQuietly();
+            broadcastStateImmediate();
+            if (co2SensorService.pollQuietly()) {
                 broadcastStateImmediate();
-                if (co2SensorService.pollQuietly()) {
-                    broadcastStateImmediate();
-                }
-            } finally {
-                refreshInFlight.set(false);
             }
         });
     }
@@ -438,9 +433,10 @@ public final class ApartmentController implements AutoCloseable {
         } else {
             demoFireplaceHeater.cancel();
         }
+        // 1. Stop periodic schedulers so no new polls, timer ticks, or broadcasts start.
         shutdownExecutor("timerScheduler", timerScheduler);
         shutdownExecutor("pollScheduler", pollScheduler);
-        runQuietly("sideEffects", sideEffects::close);
+        // 2. Stop inbound network/hardware producers before draining async tasks and side effects.
         runQuietly("valloxService", valloxService::close);
         runQuietly("co2SensorService", co2SensorService::close);
         KnxTunnelClient tunnel = this.knxTunnel;
@@ -449,9 +445,15 @@ public final class ApartmentController implements AutoCloseable {
         }
         runQuietly("baosPoller", baosPoller::close);
         runQuietly("weatherClient", weatherClient::close);
+        // 3. Join/interrupt background virtual tasks so no store mutations occur after flush.
+        shutdownExecutor("asyncTasks", asyncTasks);
+        runQuietly("heatingFinetuneService", heatingFinetuneService::close);
+        // 4. Drain queued side effects, then close shared HTTP client.
+        runQuietly("sideEffects", sideEffects::close);
         if (sharedHttpClient != null) {
             runQuietly("sharedHttpClient", () -> HttpClients.close(sharedHttpClient));
         }
+        // 5. Flush all remaining dirty stores synchronously (waiting for any in-flight flush).
         runQuietly("diskFlusher", diskFlusher::close);
     }
 
@@ -522,38 +524,33 @@ public final class ApartmentController implements AutoCloseable {
             broadcastStateImmediate();
         }
         ZonedDateTime now = ZonedDateTime.now();
-        if (valloxTimerCheckInFlight.compareAndSet(false, true)) {
-            Thread.ofVirtual().name("knx-vallox-temp-timer").start(() -> {
-                try {
-                    valloxTempTimerService.checkAndTriggerDueTimers(now);
-                } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Vallox target temp timer scheduler error: " + ex.getMessage());
-                } finally {
-                    valloxTimerCheckInFlight.set(false);
-                }
-            });
+        submitAsyncTask("Vallox target temp timer scheduler", valloxTimerCheckInFlight,
+                () -> valloxTempTimerService.checkAndTriggerDueTimers(now));
+        submitAsyncTask("Vacation Mode scheduler", vacationCheckInFlight,
+                vacationModeService::checkAndRun);
+        submitAsyncTask("Heating Finetune Control scheduler", finetuneControlCheckInFlight,
+                heatingFinetuneService::checkAndRunControlActions);
+    }
+
+    private void submitAsyncTask(String name, AtomicBoolean inFlightFlag, Runnable task) {
+        if (!inFlightFlag.compareAndSet(false, true)) {
+            return;
         }
-        if (vacationCheckInFlight.compareAndSet(false, true)) {
-            Thread.ofVirtual().name("knx-vacation-mode").start(() -> {
+        try {
+            asyncTasks.execute(() -> {
                 try {
-                    vacationModeService.checkAndRun();
+                    task.run();
                 } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Vacation Mode scheduler error: " + ex.getMessage());
+                    LOG.log(Level.WARNING, name + " error: " + ex.getMessage());
                 } finally {
-                    vacationCheckInFlight.set(false);
+                    inFlightFlag.set(false);
                 }
             });
-        }
-        if (finetuneControlCheckInFlight.compareAndSet(false, true)) {
-            Thread.ofVirtual().name("knx-finetune-control").start(() -> {
-                try {
-                    heatingFinetuneService.checkAndRunControlActions();
-                } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Heating Finetune Control scheduler error: " + ex.getMessage());
-                } finally {
-                    finetuneControlCheckInFlight.set(false);
-                }
-            });
+        } catch (RuntimeException ex) {
+            inFlightFlag.set(false);
+            if (!asyncTasks.isShutdown()) {
+                LOG.log(Level.WARNING, "Could not start " + name + ": " + ex.getMessage());
+            }
         }
     }
 
@@ -622,6 +619,7 @@ public final class ApartmentController implements AutoCloseable {
             try {
                 if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
                     executor.shutdownNow();
+                    executor.awaitTermination(1, TimeUnit.SECONDS);
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();

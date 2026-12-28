@@ -667,6 +667,13 @@ public final class RoomTemperatureLogService implements FlushableStore {
     }
 
     @Override
+    public void markAppendFailed(Path file) {
+        synchronized (dataLock) {
+            filesNeedingLeadingNewline.add(file);
+        }
+    }
+
+    @Override
     public void markFlushed(long token) {
         synchronized (dataLock) {
             if (token != pendingFlushToken) {

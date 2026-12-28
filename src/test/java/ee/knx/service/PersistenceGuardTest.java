@@ -82,8 +82,7 @@ class PersistenceGuardTest {
         AtomicInteger activeWrites = new AtomicInteger(0);
         AtomicBoolean failingDirty = new AtomicBoolean(true);
 
-        try (SideEffectExecutor sideEffects = new SideEffectExecutor();
-             PeriodicDiskFlusher flusher = new PeriodicDiskFlusher(sideEffects)) {
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher(true)) {
             flusher.register("clean", new FlushableStore() {
                 @Override
                 public boolean isDirty() {
@@ -222,6 +221,99 @@ class PersistenceGuardTest {
         assertFalse(dirty.get());
         assertEquals("{\"rev\":2}", Files.readString(file),
                 "Final file must hold newer rev=2 rather than being overwritten by slower rev=1");
+    }
+
+    @Test
+    void asyncDiskFlushIsNotInterruptedOnCloseAndCompletesCleanly(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("async-flush.json");
+        CountDownLatch flushEntered = new CountDownLatch(1);
+        CountDownLatch releaseFlush = new CountDownLatch(1);
+        AtomicBoolean interruptedDuringFlush = new AtomicBoolean(false);
+        AtomicBoolean dirty = new AtomicBoolean(true);
+
+        PeriodicDiskFlusher flusher = new PeriodicDiskFlusher(true);
+        flusher.register("slowStore", new FlushableStore() {
+            @Override
+            public boolean isDirty() {
+                return dirty.get();
+            }
+
+            @Override
+            public PreparedWrite prepareWrite() {
+                flushEntered.countDown();
+                try {
+                    releaseFlush.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ie) {
+                    interruptedDuringFlush.set(true);
+                    Thread.currentThread().interrupt();
+                }
+                return new PreparedWrite(file, "{\"ok\":true}", 1L);
+            }
+
+            @Override
+            public void markFlushed(long token) {
+                dirty.set(false);
+            }
+        });
+
+        // Prime initial bucket, then cross 10-minute boundary to trigger async flush on knx-disk-flusher
+        flusher.onTick(Instant.parse("2026-12-13T10:05:00Z"), true);
+        flusher.onTick(Instant.parse("2026-12-13T10:10:00Z"), true);
+        assertTrue(flushEntered.await(2, TimeUnit.SECONDS));
+
+        // close() must wait for the in-flight async flush without interrupting it
+        Thread closer = new Thread(flusher::close, "test-flusher-close");
+        closer.start();
+        Thread.sleep(40);
+        assertTrue(closer.isAlive(), "close() must wait on ioLock for in-flight async flush");
+        assertFalse(interruptedDuringFlush.get(), "close() must NOT interrupt active disk flush thread");
+
+        releaseFlush.countDown();
+        closer.join(5000);
+
+        assertFalse(interruptedDuringFlush.get(), "Active disk flush must complete without interruption");
+        assertFalse(dirty.get());
+        assertEquals("{\"ok\":true}", Files.readString(file));
+    }
+
+    @Test
+    void failedNdjsonAppendHealsTornLineWithLeadingNewlineOnRetry(@TempDir Path dir) throws Exception {
+        Path baseFile = dir.resolve("knx-temp-log.jsonl");
+        ee.knx.service.history.RoomTemperatureLogService logService =
+                new ee.knx.service.history.RoomTemperatureLogService(baseFile, true);
+        logService.loadFromDisk();
+
+        Instant sampleTime = Instant.now().minusSeconds(600);
+        logService.recordSample(new ee.knx.service.history.RoomTemperatureLogService.TempSample(
+                sampleTime.getEpochSecond(), 22.0, 21.5, 20.0, false, false, 40, 550));
+
+        // Simulate a failed append: make the target daily path a directory temporarily so FileChannel.open fails
+        java.time.LocalDate sampleDate = sampleTime.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        Path dailyFile = dir.resolve("knx-temp-log-" + sampleDate + ".jsonl");
+        Files.createDirectory(dailyFile);
+
+        PeriodicDiskFlusher flusher = new PeriodicDiskFlusher();
+        flusher.flushStore("roomTempLog", logService);
+        assertTrue(logService.isDirty(), "Failed append must leave store dirty for retry");
+
+        // Replace directory with a torn partial JSON line lacking a trailing newline
+        Files.delete(dailyFile);
+        Files.writeString(dailyFile, "{\"ts\":1765620000,\"elutuba\":21", StandardCharsets.UTF_8);
+
+        // Retry flush -> must prepend '\n' so the retried JSON object starts on its own valid line
+        flusher.flushStore("roomTempLog", logService);
+        assertFalse(logService.isDirty());
+
+        String content = Files.readString(dailyFile, StandardCharsets.UTF_8);
+        String[] lines = content.split("\n");
+        assertEquals(2, lines.length, "Retried JSON must be separated onto a new line: " + content);
+        assertTrue(lines[1].startsWith("{\"ts\":"), "Second line must be clean JSON: " + lines[1]);
+
+        // Reloading from disk recovers the valid retried sample cleanly
+        ee.knx.service.history.RoomTemperatureLogService reloaded =
+                new ee.knx.service.history.RoomTemperatureLogService(baseFile, true);
+        reloaded.loadFromDisk();
+        assertEquals(1, reloaded.recentSamples(sampleTime.plusSeconds(60)).size());
     }
 
     @Test

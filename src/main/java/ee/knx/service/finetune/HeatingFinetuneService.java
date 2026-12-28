@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -38,7 +39,7 @@ import java.util.logging.Logger;
  *       and solves Elutuba's live BAOS ramp for the predicted heating cutoff time.</li>
  * </ol>
  */
-public final class HeatingFinetuneService {
+public final class HeatingFinetuneService implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(HeatingFinetuneService.class.getName());
 
@@ -105,6 +106,8 @@ public final class HeatingFinetuneService {
     private final Object modelLock = new Object();
     private final ReentrantLock controlLock = new ReentrantLock();
     private final AtomicBoolean cycleInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final AtomicReference<@Nullable Thread> activeCycleThread = new AtomicReference<>();
 
     private record PendingStartReadings(
             String date,
@@ -415,7 +418,7 @@ public final class HeatingFinetuneService {
      * 05:30 daily train+predict cycle asynchronously (or synchronously in unit tests).
      */
     public void onMinuteSample(Instant now, boolean asyncWeatherFetch) {
-        if (!enabled) {
+        if (!enabled || closed.get()) {
             return;
         }
         ZonedDateTime localNow = now.atZone(zoneId);
@@ -453,19 +456,43 @@ public final class HeatingFinetuneService {
                 return;
             }
             if (asyncWeatherFetch) {
-                Thread.ofVirtual().name("knx-finetune-cycle").start(() -> {
+                Thread cycleThread = Thread.ofVirtual().name("knx-finetune-cycle").unstarted(() -> {
                     try {
-                        runDailyCycle(today, now);
+                        if (!closed.get()) {
+                            runDailyCycle(today, now);
+                        }
                     } finally {
+                        activeCycleThread.set(null);
                         cycleInFlight.set(false);
                     }
                 });
+                activeCycleThread.set(cycleThread);
+                if (closed.get()) {
+                    activeCycleThread.compareAndSet(cycleThread, null);
+                    cycleInFlight.set(false);
+                    return;
+                }
+                cycleThread.start();
             } else {
                 try {
                     runDailyCycle(today, now);
                 } finally {
                     cycleInFlight.set(false);
                 }
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        closed.set(true);
+        Thread t = activeCycleThread.get();
+        if (t != null && t != Thread.currentThread()) {
+            t.interrupt();
+            try {
+                t.join(2000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
             }
         }
     }

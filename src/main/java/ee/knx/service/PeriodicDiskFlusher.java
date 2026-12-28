@@ -9,7 +9,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
@@ -18,8 +22,8 @@ import java.util.logging.Logger;
 /**
  * Central 10-minute disk writer for all registered {@link FlushableStore} instances.
  * Owns the single {@link ReentrantLock} serializing all periodic and shutdown disk writes,
- * flushing only dirty stores on each 10-minute UTC boundary ({@code :00, :10, :20, :30, :40, :50})
- * and waiting for any in-flight flush before completing a final dirty flush on {@link #close()}.
+ * running asynchronous 10-minute flushes on its own dedicated uninterruptible worker so slow
+ * network side effects or shutdown interrupts never tear active {@code FileChannel} writes.
  */
 public final class PeriodicDiskFlusher implements AutoCloseable {
 
@@ -29,21 +33,37 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
 
     private record Entry(String name, FlushableStore store) {}
 
-    private final @Nullable SideEffectExecutor sideEffects;
+    private final @Nullable ExecutorService flushExecutor;
     private final ReentrantLock ioLock = new ReentrantLock();
     private final List<Entry> stores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean flushPending = new AtomicBoolean(false);
+    private final AtomicBoolean closed = new AtomicBoolean(false);
     private volatile long lastFlushBucket = Long.MIN_VALUE;
 
     /**
      * Creates a synchronous-only flusher (useful in unit tests without a background executor).
      */
     public PeriodicDiskFlusher() {
-        this.sideEffects = null;
+        this(false);
     }
 
-    PeriodicDiskFlusher(SideEffectExecutor sideEffects) {
-        this.sideEffects = sideEffects;
+    PeriodicDiskFlusher(boolean asyncEnabled) {
+        if (asyncEnabled) {
+            ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                    1, 1, 60L, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(2),
+                    r -> {
+                        Thread t = new Thread(r, "knx-disk-flusher");
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    new ThreadPoolExecutor.DiscardPolicy()
+            );
+            exec.allowCoreThreadTimeOut(true);
+            this.flushExecutor = exec;
+        } else {
+            this.flushExecutor = null;
+        }
     }
 
     public static long alignToFlushBucket(long epochSeconds) {
@@ -72,11 +92,20 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
         }
         lastFlushBucket = bucket;
         if (hasAnyDirty()) {
-            if (asyncFlush && sideEffects != null) {
-                sideEffects.submitCoalesced(
-                        "10-minute disk flush",
-                        () -> flushAllDirty(lastFlushBucket, true),
-                        flushPending);
+            if (asyncFlush && flushExecutor != null && !closed.get()) {
+                if (flushPending.compareAndSet(false, true)) {
+                    try {
+                        flushExecutor.execute(() -> {
+                            flushPending.set(false);
+                            flushAllDirty(lastFlushBucket, true);
+                        });
+                    } catch (RuntimeException ex) {
+                        flushPending.set(false);
+                        if (!closed.get()) {
+                            LOG.log(Level.WARNING, "Could not schedule async disk flush: " + ex.getMessage());
+                        }
+                    }
+                }
             } else {
                 flushAllDirty(bucket, true);
             }
@@ -119,9 +148,21 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
 
     @Override
     public void close() {
+        closed.set(true);
+        if (flushExecutor != null) {
+            // Orderly shutdown without interrupting active FileChannel writes/fsyncs
+            flushExecutor.shutdown();
+        }
         // Acquires ioLock so shutdown waits for any in-flight 10-minute flush to finish,
         // then flushes any remaining dirty state synchronously (including active buckets).
         flushAllDirty();
+        if (flushExecutor != null) {
+            try {
+                flushExecutor.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private static void flushStoreLocked(
@@ -140,7 +181,12 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
             }
             for (FlushableStore.FileOperation op : prepared.writes()) {
                 if (op.mode() == FlushableStore.WriteMode.APPEND) {
-                    AtomicJsonFile.append(op.file(), op.content());
+                    try {
+                        AtomicJsonFile.append(op.file(), op.content());
+                    } catch (IOException ex) {
+                        store.markAppendFailed(op.file());
+                        throw ex;
+                    }
                 } else {
                     AtomicJsonFile.write(op.file(), op.content());
                 }

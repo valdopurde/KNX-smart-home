@@ -12,9 +12,10 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Bounded single-threaded executor for asynchronous side effects (disk flushes, safety checks,
- * SSE notifications). Supports coalesced single-flight tasks via {@link AtomicBoolean} flags and
- * evicts expendable unflagged tasks before dropping flagged tasks when saturated.
+ * Bounded single-threaded executor for asynchronous side effects (safety checks, Vallox/bus
+ * sync, and SSE notifications). Disk flushes run on {@link PeriodicDiskFlusher}'s own dedicated
+ * uninterruptible worker. Supports coalesced single-flight tasks via {@link AtomicBoolean} flags
+ * and evicts expendable unflagged tasks before dropping flagged tasks when saturated.
  */
 final class SideEffectExecutor implements AutoCloseable {
 

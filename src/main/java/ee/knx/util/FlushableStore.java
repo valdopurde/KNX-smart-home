@@ -51,4 +51,11 @@ public interface FlushableStore {
      * Clears the dirty flag only if no newer mutation occurred since {@code token}.
      */
     void markFlushed(long token);
+
+    /**
+     * Optional hook invoked by {@code PeriodicDiskFlusher} when a {@link WriteMode#APPEND}
+     * operation fails with an {@link java.io.IOException}, so append-only NDJSON stores can
+     * prepend a leading newline on the next retry in case the failed write left a torn line.
+     */
+    default void markAppendFailed(Path file) {}
 }
