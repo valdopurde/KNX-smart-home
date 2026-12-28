@@ -2,9 +2,6 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 export const HEALTH_PING_TIMEOUT_MS = 1_000;
 
 function withTimeout(opts: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): { opts: RequestInit; cleanup: () => void } {
-  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-    return { opts: { ...opts, signal: AbortSignal.timeout(timeoutMs) }, cleanup: () => {} };
-  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("Request timed out")), timeoutMs);
   return { opts: { ...opts, signal: controller.signal }, cleanup: () => clearTimeout(timer) };
