@@ -133,16 +133,23 @@ final class ValloxEvaluator {
                 }
             }
             case "fireplace" -> {
-                if (extractFanPct != null) {
-                    int pct = validateFanPct("Fireplace extract fan", extractFanPct, 0, 100);
-                    if (data.fireplaceExtractFanPct() != pct) {
-                        writes.put(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, pct);
+                if (extractFanPct != null || supplyFanPct != null) {
+                    int nextExtract = extractFanPct != null
+                            ? validateFanPct("Fireplace extract fan", extractFanPct, 0, 100)
+                            : data.fireplaceExtractFanPct();
+                    int nextSupply = supplyFanPct != null
+                            ? validateFanPct("Fireplace supply fan", supplyFanPct, 0, 100)
+                            : data.fireplaceSupplyFanPct();
+                    if (nextSupply <= 0 || nextExtract > nextSupply) {
+                        throw new IllegalArgumentException(
+                                "Fireplace mode requires positive pressure "
+                                        + "(supply fan must be > 0% and >= extract fan)");
                     }
-                }
-                if (supplyFanPct != null) {
-                    int pct = validateFanPct("Fireplace supply fan", supplyFanPct, 0, 100);
-                    if (data.fireplaceSupplyFanPct() != pct) {
-                        writes.put(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN, pct);
+                    if (extractFanPct != null && data.fireplaceExtractFanPct() != nextExtract) {
+                        writes.put(ValloxProtocol.A_CYC_FIREPLACE_EXTR_FAN, nextExtract);
+                    }
+                    if (supplyFanPct != null && data.fireplaceSupplyFanPct() != nextSupply) {
+                        writes.put(ValloxProtocol.A_CYC_FIREPLACE_SUPP_FAN, nextSupply);
                     }
                 }
             }

@@ -63,10 +63,23 @@ class ValloxServiceTest {
             assertEquals(60, running.extraSupplyFanPct());
             assertEquals(8.0, running.extraTargetTempC(), 0.05);
 
-            // Fireplace mode (allows 0..100% fans)
+            // Fireplace mode (requires supply > 0% and supply >= extract to avoid negative pressure)
             ValloxProtocol.ValloxData afterFp = svc.updateModeSettings("fireplace", null, 0, 80, null);
             assertEquals(0, afterFp.fireplaceExtractFanPct());
             assertEquals(80, afterFp.fireplaceSupplyFanPct());
+
+            // Negative-pressure and zero-supply Fireplace configs must be rejected (both full and partial updates)
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings("fireplace", null, 80, 30, null));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings("fireplace", null, 0, 0, null));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings("fireplace", null, 90, null, null));
+            ValloxProtocol.ValloxData afterFpBalanced = svc.updateModeSettings("fireplace", null, 50, 50, null);
+            assertEquals(50, afterFpBalanced.fireplaceExtractFanPct());
+            assertEquals(50, afterFpBalanced.fireplaceSupplyFanPct());
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings("fireplace", null, null, 40, null));
 
             // Validation errors
             assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("bogus", 50, null, null, null));
