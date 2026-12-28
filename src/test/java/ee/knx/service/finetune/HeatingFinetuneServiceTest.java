@@ -242,6 +242,56 @@ class HeatingFinetuneServiceTest {
     }
 
     @Test
+    void markFlushedPreservesHistoryRecordsCommittedDuringInFlightFlush(@TempDir Path dir) throws Exception {
+        Path stateFile = dir.resolve("knx-finetune-state.json");
+        Path historyFile = dir.resolve("knx-finetune-history.jsonl");
+        HeatingFinetuneStore store = new HeatingFinetuneStore(stateFile, historyFile, true);
+
+        // 1. Store becomes dirty without any pending history append (e.g., flag/evening update)
+        store.setExcludeCurrentDay(true);
+        var flush1 = store.prepareWrite();
+        assertNotNull(flush1);
+        assertEquals(1, flush1.writes().size(), "First flush should only write stateFile");
+
+        // 2. While flush1 is in flight, commitDailyCycle appends day1
+        HeatingFinetuneStore.DailyRecord day1 = new HeatingFinetuneStore.DailyRecord(
+                "2026-12-20", 20.5, 21.0, 20.8, 645, 5.0, 12.0,
+                3.0, 3.0, 3.0, 0.0, 80.0, 40.0, 0.5, 620, 20.8, false
+        );
+        store.commitDailyCycle(day1, 0.0, 1, "2026-12-21", null, null);
+
+        // 3. flush1 finishes -> must NOT clear day1 (which has revision > flush1.token())
+        store.markFlushed(flush1.token());
+        assertTrue(store.isDirty(), "Store must remain dirty with unpersisted day1 history");
+
+        // 4. flush2 snapshots day1; while flush2 is in flight, day2 is committed
+        var flush2 = store.prepareWrite();
+        assertNotNull(flush2);
+        assertEquals(2, flush2.writes().size(), "Second flush must include history append for day1");
+        assertTrue(flush2.writes().get(0).content().contains("\"date\":\"2026-12-20\""));
+
+        HeatingFinetuneStore.DailyRecord day2 = new HeatingFinetuneStore.DailyRecord(
+                "2026-12-21", 20.6, 21.1, 20.8, 630, 4.8, 11.5,
+                2.5, 2.5, 2.5, 0.0, 82.0, 41.0, 0.4, 615, 20.8, false
+        );
+        store.commitDailyCycle(day2, 0.0, 2, "2026-12-22", null, null);
+
+        // Executing flush2 via markFlushed(flush2.token()) removes day1 but retains day2
+        store.markFlushed(flush2.token());
+        assertTrue(store.isDirty(), "Store must remain dirty with unpersisted day2 history");
+
+        // 5. flush3 writes ONLY day2 (not duplicating day1)
+        var flush3 = store.prepareWrite();
+        assertNotNull(flush3);
+        assertEquals(2, flush3.writes().size());
+        assertFalse(flush3.writes().get(0).content().contains("\"date\":\"2026-12-20\""));
+        assertTrue(flush3.writes().get(0).content().contains("\"date\":\"2026-12-21\""));
+
+        store.markFlushed(flush3.token());
+        assertFalse(store.isDirty(), "Store must be clean once all revisions are flushed");
+    }
+
+    @Test
     void vacationModeTransitionsClearStalePredictionPreventCorruptTrainingAndPredictFirstMorning(@TempDir Path dir)
             throws Exception {
         SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);

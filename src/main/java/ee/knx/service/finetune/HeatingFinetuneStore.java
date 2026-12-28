@@ -138,13 +138,15 @@ public final class HeatingFinetuneStore implements FlushableStore {
             @Nullable String computedAt
     ) {}
 
+    private record PendingHistoryAppend(long revision, DailyRecord record) {}
+
     private final Path stateFile;
     private final Path historyFile;
     private final boolean enabled;
     private final Object lock = new Object();
 
     private final List<DailyRecord> history = new ArrayList<>();
-    private final List<DailyRecord> pendingHistoryAppends = new ArrayList<>();
+    private final List<PendingHistoryAppend> pendingHistoryAppends = new ArrayList<>();
     private double valloxOffsetC = 0.0;
     private int valloxOffsetSamples = 0;
     private boolean excludeCurrentDay = false;
@@ -155,7 +157,6 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
     private boolean stateDirty = false;
     private long revision = 0L;
-    private long persistedHistoryRev = 0L;
     private volatile boolean hydrated = false;
 
     public HeatingFinetuneStore(Path stateFile, Path historyFile, boolean enabled) {
@@ -201,7 +202,6 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 this.prediction = parsePrediction(root.getObject("prediction"));
             }
             stateDirty = false;
-            persistedHistoryRev = revision;
         }
         hydrated = true;
     }
@@ -341,9 +341,12 @@ public final class HeatingFinetuneStore implements FlushableStore {
             @Nullable PredictionState nextPrediction
     ) {
         synchronized (lock) {
+            markDirtyLocked();
             if (finalizedYesterday != null) {
                 history.add(finalizedYesterday);
-                pendingHistoryAppends.add(finalizedYesterday);
+                if (enabled) {
+                    pendingHistoryAppends.add(new PendingHistoryAppend(revision, finalizedYesterday));
+                }
             }
             if (nextValloxOffsetC != null && Double.isFinite(nextValloxOffsetC)) {
                 this.valloxOffsetC = nextValloxOffsetC;
@@ -355,7 +358,6 @@ public final class HeatingFinetuneStore implements FlushableStore {
             this.lastCycleDate = todayDate;
             this.activeDay = nextActiveDay;
             this.prediction = nextPrediction;
-            markDirtyLocked();
         }
     }
 
@@ -460,8 +462,18 @@ public final class HeatingFinetuneStore implements FlushableStore {
             if (!stateDirty && pendingHistoryAppends.isEmpty()) {
                 return null;
             }
-            appendsSnap = pendingHistoryAppends.isEmpty() ? List.of() : List.copyOf(pendingHistoryAppends);
             revSnap = revision;
+            if (pendingHistoryAppends.isEmpty()) {
+                appendsSnap = List.of();
+            } else {
+                List<DailyRecord> copy = new ArrayList<>(pendingHistoryAppends.size());
+                for (PendingHistoryAppend item : pendingHistoryAppends) {
+                    if (item.revision() <= revSnap) {
+                        copy.add(item.record());
+                    }
+                }
+                appendsSnap = copy;
+            }
             stateRoot = new JsonMap();
             stateRoot.put("savedAt", Instant.now().toString());
             stateRoot.put("valloxOffsetC", round4(valloxOffsetC));
@@ -498,10 +510,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
     @Override
     public void markFlushed(long token) {
         synchronized (lock) {
-            if (token >= persistedHistoryRev) {
-                pendingHistoryAppends.clear();
-                persistedHistoryRev = token;
-            }
+            pendingHistoryAppends.removeIf(item -> item.revision() <= token);
             if (revision == token) {
                 stateDirty = false;
             }
