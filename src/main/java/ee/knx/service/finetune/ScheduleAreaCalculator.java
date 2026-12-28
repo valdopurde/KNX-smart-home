@@ -116,26 +116,20 @@ final class ScheduleAreaCalculator {
             return new ElutubaSchedule(fallback, DEFAULT_CUTOFF_MIN, sp, sp, false);
         }
 
-        double minSp = Double.POSITIVE_INFINITY;
-        double maxSp = Double.NEGATIVE_INFINITY;
-        for (Segment seg : window) {
-            minSp = Math.min(minSp, seg.setpointC());
-            maxSp = Math.max(maxSp, seg.setpointC());
-        }
-
-        // Find the last downward transition dropping to the setback floor (e.g., 10:45 -> 20.0°C).
-        int cutoffIdx = -1;
-        if (maxSp - minSp > 0.05) {
-            for (int i = 1; i < window.size(); i++) {
-                double prev = window.get(i - 1).setpointC();
-                double cur = window.get(i).setpointC();
-                if (prev > minSp + 0.05 && cur <= minSp + 0.05) {
-                    cutoffIdx = i;
-                }
-            }
+        // Detect the daytime heating cutoff (e.g. 10:45 -> 20.0°C) within [05:30, 15:00] first so
+        // a deeper evening/night setback (e.g. 22:00 -> 19.0°C) does not mask the daytime cutoff.
+        int cutoffIdx = findCutoffIndex(window, MAX_PREDICTED_END_MIN);
+        if (cutoffIdx < 0) {
+            cutoffIdx = findCutoffIndex(window, END_MINUTE);
         }
 
         if (cutoffIdx < 0) {
+            double minSp = Double.POSITIVE_INFINITY;
+            double maxSp = Double.NEGATIVE_INFINITY;
+            for (Segment seg : window) {
+                minSp = Math.min(minSp, seg.setpointC());
+                maxSp = Math.max(maxSp, seg.setpointC());
+            }
             int endMin = Math.min(DEFAULT_CUTOFF_MIN, END_MINUTE);
             List<Segment> active = truncateSegments(window, endMin);
             double extSp = active.isEmpty() ? maxSp : active.get(active.size() - 1).setpointC();
@@ -243,8 +237,40 @@ final class ScheduleAreaCalculator {
     }
 
     static int roundAndClampMinute(double rawMinute) {
-        int rounded = (int) Math.round(rawMinute / ROUNDING_MINUTES) * ROUNDING_MINUTES;
+        if (Double.isNaN(rawMinute)) {
+            return MIN_PREDICTED_END_MIN;
+        }
+        double clamped = Math.max(MIN_PREDICTED_END_MIN, Math.min(MAX_PREDICTED_END_MIN, rawMinute));
+        int rounded = (int) Math.round(clamped / ROUNDING_MINUTES) * ROUNDING_MINUTES;
         return Math.max(MIN_PREDICTED_END_MIN, Math.min(MAX_PREDICTED_END_MIN, rounded));
+    }
+
+    private static int findCutoffIndex(List<Segment> window, int maxCutoffStartMin) {
+        double minSp = Double.POSITIVE_INFINITY;
+        double maxSp = Double.NEGATIVE_INFINITY;
+        for (Segment seg : window) {
+            if (seg.startMin() > maxCutoffStartMin) {
+                break;
+            }
+            minSp = Math.min(minSp, seg.setpointC());
+            maxSp = Math.max(maxSp, seg.setpointC());
+        }
+        if (maxSp - minSp <= 0.05) {
+            return -1;
+        }
+        int cutoffIdx = -1;
+        for (int i = 1; i < window.size(); i++) {
+            Segment curSeg = window.get(i);
+            if (curSeg.startMin() > maxCutoffStartMin) {
+                break;
+            }
+            double prev = window.get(i - 1).setpointC();
+            double cur = curSeg.setpointC();
+            if (prev > minSp + 0.05 && cur <= minSp + 0.05) {
+                cutoffIdx = i;
+            }
+        }
+        return cutoffIdx;
     }
 
     private static List<Segment> truncateSegments(List<Segment> window, int maxEndMin) {
@@ -336,8 +362,11 @@ final class ScheduleAreaCalculator {
             return true;
         }
         for (String d : days) {
-            if (d != null && dayKey.equalsIgnoreCase(d.trim())) {
-                return true;
+            if (d != null) {
+                String trimmed = d.trim();
+                if ("*".equals(trimmed) || dayKey.equalsIgnoreCase(trimmed)) {
+                    return true;
+                }
             }
         }
         return false;

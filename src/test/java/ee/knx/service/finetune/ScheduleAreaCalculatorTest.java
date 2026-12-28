@@ -96,6 +96,61 @@ class ScheduleAreaCalculatorTest {
         assertEquals(32.0, otherArea, 0.001);
     }
 
+    @Test
+    void roundAndClampMinuteAndSolveEndMinuteNeverOverflowInt() {
+        assertEquals(ScheduleAreaCalculator.MAX_PREDICTED_END_MIN,
+                ScheduleAreaCalculator.roundAndClampMinute(2.4e9));
+        assertEquals(ScheduleAreaCalculator.MAX_PREDICTED_END_MIN,
+                ScheduleAreaCalculator.roundAndClampMinute(Double.POSITIVE_INFINITY));
+        assertEquals(ScheduleAreaCalculator.MIN_PREDICTED_END_MIN,
+                ScheduleAreaCalculator.roundAndClampMinute(-2.4e9));
+        assertEquals(ScheduleAreaCalculator.MIN_PREDICTED_END_MIN,
+                ScheduleAreaCalculator.roundAndClampMinute(Double.NaN));
+
+        // Tiny extension margin above EPS (1.5e-6) previously overflowed 32-bit int to 05:30 instead of 15:00
+        ScheduleAreaCalculator.ElutubaSchedule sched =
+                ScheduleAreaCalculator.analyzeElutubaSchedule(elutubaGradualRampTimers(), DayOfWeek.MONDAY, 20.0);
+        double nearExtensionStart = sched.extensionSetpointC() - 1.5e-6;
+        assertEquals(ScheduleAreaCalculator.MAX_PREDICTED_END_MIN,
+                sched.solveEndMinute(60.0, nearExtensionStart),
+                "Huge extension minute must clamp to 15:00 rather than overflowing to 05:30");
+    }
+
+    @Test
+    void wildcardDayOfWeekTimersMatchEveryDay() {
+        List<BaosRestClient.BaosTimer> wildcardTimers = List.of(
+                new BaosRestClient.BaosTimer(1, "Start", true, "cron", "", List.of("*"),
+                        5, 30, 0, null, 8, 21.5, JsonMap.EMPTY),
+                new BaosRestClient.BaosTimer(2, "End", true, "cron", "", List.of("*"),
+                        10, 45, 0, null, 8, 20.0, JsonMap.EMPTY)
+        );
+        ScheduleAreaCalculator.ElutubaSchedule sched =
+                ScheduleAreaCalculator.analyzeElutubaSchedule(wildcardTimers, DayOfWeek.WEDNESDAY, 20.0);
+        assertTrue(sched.hasCutoffTimer());
+        assertEquals(10 * 60 + 45, sched.currentEndMin());
+        assertEquals(21.5, sched.extensionSetpointC(), 0.001);
+        assertEquals(20.0, sched.setbackSetpointC(), 0.001);
+    }
+
+    @Test
+    void detectsDaytimeCutoffEvenWhenDeeperNightSetbackExists() {
+        List<BaosRestClient.BaosTimer> multiStage = List.of(
+                timer(1, 8, 20.5, 5, 30),
+                timer(2, 8, 21.0, 6, 30),
+                timer(3, 8, 21.5, 8, 25),
+                timer(4, 8, 21.0, 9, 20),
+                timer(5, 8, 20.0, 10, 45),
+                timer(6, 8, 19.0, 22, 0)
+        );
+        ScheduleAreaCalculator.ElutubaSchedule sched =
+                ScheduleAreaCalculator.analyzeElutubaSchedule(multiStage, DayOfWeek.MONDAY, 20.0);
+        assertTrue(sched.hasCutoffTimer());
+        assertEquals(10 * 60 + 45, sched.currentEndMin(),
+                "Deeper 22:00 night setback must not mask the 10:45 daytime cutoff");
+        assertEquals(21.0, sched.extensionSetpointC(), 0.001);
+        assertEquals(20.0, sched.setbackSetpointC(), 0.001);
+    }
+
     private static BaosRestClient.BaosTimer timer(int id, int dpId, double temp, int hour, int minute) {
         return new BaosRestClient.BaosTimer(
                 id, "T" + id, true, "cron", "", WeeklySchedule.ORDERED_DAYS,
