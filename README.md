@@ -1,5 +1,7 @@
 # KNX Apartment Control
 
+[![CI](https://github.com/valdopurde/KNX-smart-home/actions/workflows/ci.yml/badge.svg)](https://github.com/valdopurde/KNX-smart-home/actions/workflows/ci.yml)
+
 A production home-automation web application running 24/7 on a **Raspberry Pi 3 B**, built in **Java 21** and strict **TypeScript 7.1** with **zero runtime dependencies** (`~675 KB` JAR, `-Xmx64m`). It unifies a KNX heating bus, a reverse-engineered Vallox ventilation unit, a Shelly smart plug, an I²C CO₂ sensor, and Open-Meteo solar/weather forecasts into a real-time installable PWA.
 
 `Java 21` · `Zero Runtime Deps` · `~675 KB JAR` · `64 MB Heap (Pi 3 B)` · `Strict TypeScript 7.1` · `369 In-Memory Tests`
@@ -72,3 +74,4 @@ Open-Meteo HTTPS   ──► OpenMeteoClient ────┘    Per-domain JSON 
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Backend package map, frontend TypeScript module layout, static-asset caching, and feature hook-in guide.
 - [DEVGUIDE.md](DEVGUIDE.md) — Build/test commands, JVM tuning, CLI flags, Raspberry Pi `systemd` deployment, KNX group address table, and Vallox binary protocol reference.
+- [LICENSE](LICENSE) — MIT License.
