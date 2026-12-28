@@ -46,6 +46,13 @@ body::before {
     calc(16px + env(safe-area-inset-left, 0px));
 }
 
+@media (orientation: landscape) {
+  .app-shell {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
 .topbar {
   display: flex;
   flex-wrap: wrap;
