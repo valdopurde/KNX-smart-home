@@ -27,7 +27,6 @@ import ee.knx.service.knx.BaosPoller;
 import ee.knx.service.knx.KnxBusHandler;
 import ee.knx.service.knx.KnxBusStateStore;
 import ee.knx.service.knx.KnxWriteRouter;
-import ee.knx.service.timer.CoolingTimerService;
 import ee.knx.service.timer.LocalTimerStore;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.timer.ValloxTempTimerService;
@@ -155,7 +154,6 @@ public final class ApartmentController implements AutoCloseable {
     private final DemoFireplaceHeater demoFireplaceHeater = new DemoFireplaceHeater();
     private final ValloxClient valloxClient;
     private final ValloxService valloxService;
-    private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
     private final RoomTemperatureLogService roomTempLogService;
     private final Co2SensorService co2SensorService;
@@ -187,7 +185,6 @@ public final class ApartmentController implements AutoCloseable {
     });
 
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
-    private final AtomicBoolean coolingTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean valloxTimerCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean vacationCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean finetuneControlCheckInFlight = new AtomicBoolean(false);
@@ -246,9 +243,6 @@ public final class ApartmentController implements AutoCloseable {
                 settingsStore, valloxService, this::broadcastStateImmediate, b.clock);
         this.valloxService.configureAutomationHooks(
                 settingsStore, co2AutoControlService::pauseForManualOverride, this::broadcastStateImmediate);
-        this.coolingTimerService = new CoolingTimerService(
-                LocalTimerStore.coolingTimers(config.coolingTimersFile(), persist),
-                valloxService, this::broadcastStateImmediate);
         this.valloxTempTimerService = new ValloxTempTimerService(
                 LocalTimerStore.valloxTempTimers(config.valloxTempTimersFile(), persist),
                 valloxService, this::broadcastStateImmediate);
@@ -299,7 +293,7 @@ public final class ApartmentController implements AutoCloseable {
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
                 valloxService::isFireplaceAutoEnabled, vacationModeService, heatingFinetuneService, timerService,
-                coolingTimerService, valloxTempTimerService, roomTempLogService,
+                valloxTempTimerService, roomTempLogService,
                 heatingStatsStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount,
                 () -> this.uiHash, minuteSampler::cachedServerEndpoint, minuteSampler::cachedSystemMetrics));
         this.broadcaster = new StateBroadcaster(sseHub, snapshotBuilder, roomTempLogService, sideEffects);
@@ -310,7 +304,6 @@ public final class ApartmentController implements AutoCloseable {
     public Co2SensorService co2SensorService() { return co2SensorService; }
     public Co2AutoControlService co2AutoControlService() { return co2AutoControlService; }
     public TimerService timerService() { return timerService; }
-    public CoolingTimerService coolingTimerService() { return coolingTimerService; }
     public ValloxTempTimerService valloxTempTimerService() { return valloxTempTimerService; }
     public KnxWriteRouter writeRouter() { return writeRouter; }
     public VacationModeService vacationModeService() { return vacationModeService; }
@@ -333,7 +326,6 @@ public final class ApartmentController implements AutoCloseable {
         busStateStore.loadInto(states);
         heatingStatsStore.loadFromDisk();
         roomTempLogService.loadFromDisk();
-        coolingTimerService.loadFromStore();
         valloxTempTimerService.loadFromStore();
         co2AutoControlService.loadFromStore();
         heatingFinetuneService.loadFromStore();
@@ -451,7 +443,6 @@ public final class ApartmentController implements AutoCloseable {
         baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
         roomTempLogService.initDemoHistory(Instant.now());
         demoSimulator.initDemoHeatingStats(heatingStatsStore);
-        coolingTimerService.initDemoTimers();
         valloxTempTimerService.initDemoTimers();
         valloxService.pollQuietly();
         co2SensorService.pollQuietly();
@@ -514,17 +505,6 @@ public final class ApartmentController implements AutoCloseable {
             broadcastStateImmediate();
         }
         ZonedDateTime now = ZonedDateTime.now();
-        if (coolingTimerCheckInFlight.compareAndSet(false, true)) {
-            Thread.ofVirtual().name("knx-cooling-timer").start(() -> {
-                try {
-                    coolingTimerService.checkAndTriggerDueTimers(now);
-                } catch (Exception ex) {
-                    LOG.log(Level.WARNING, "Cooling timer scheduler error: " + ex.getMessage());
-                } finally {
-                    coolingTimerCheckInFlight.set(false);
-                }
-            });
-        }
         if (valloxTimerCheckInFlight.compareAndSet(false, true)) {
             Thread.ofVirtual().name("knx-vallox-temp-timer").start(() -> {
                 try {

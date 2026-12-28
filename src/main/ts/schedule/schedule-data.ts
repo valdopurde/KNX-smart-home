@@ -39,16 +39,6 @@ export interface BuiltRoomSchedule {
   transitions: ScheduleTransition[];
 }
 
-export interface CoolingWindow {
-  id: number | string;
-  start: number;
-  end: number;
-  durationMinutes: number;
-  label: string;
-  fullRangeLabel: string;
-  isCarryOver: boolean;
-}
-
 export interface BooleanLogWindow {
   start: number;
   end: number;
@@ -464,69 +454,6 @@ export function buildValloxTempSchedule(
     targetValue: typeof t.targetTempC === "number" ? t.targetTempC : t.targetValue
   }));
   return buildRoomSchedule(pseudoRoom, normalizedTimers, dayKey, isToday, curMin);
-}
-
-export function buildCoolingSchedule(
-  coolingTimers: readonly WeeklyTimer[] | null | undefined,
-  dayKey: DayKey
-): CoolingWindow[] {
-  const active = (coolingTimers || []).filter(
-    (t): t is WeeklyTimer & { hour: number; minute: number; durationMinutes: number } =>
-      t.enabled === true &&
-      typeof t.hour === "number" &&
-      typeof t.minute === "number" &&
-      typeof t.durationMinutes === "number" &&
-      t.durationMinutes > 0
-  );
-  if (!active.length) return [];
-
-  const windows: CoolingWindow[] = [];
-  const dayIdx = ALL_DAYS.indexOf(dayKey);
-  if (dayIdx >= 0) {
-    const prevKey = ALL_DAYS[(dayIdx - 1 + 7) % 7];
-    for (const t of active) {
-      if (!timerRunsOnDay(t, prevKey)) continue;
-      const startMin = t.hour * 60 + t.minute;
-      const endMin = startMin + t.durationMinutes;
-      if (endMin > 1440) {
-        const carryEnd = Math.min(1440, endMin - 1440);
-        windows.push({
-          id: t.id,
-          start: 0,
-          end: carryEnd,
-          durationMinutes: t.durationMinutes,
-          label: t.description || `Cooling #${t.id}`,
-          fullRangeLabel: `${DAY_LABELS[prevKey]} ${fmtMinutes(startMin)}–${fmtMinutes(carryEnd)}`,
-          isCarryOver: true
-        });
-      }
-    }
-  }
-
-  for (const t of active) {
-    if (!timerRunsOnDay(t, dayKey)) continue;
-    const startMin = Math.max(0, Math.min(1439, t.hour * 60 + t.minute));
-    const rawEnd = startMin + t.durationMinutes;
-    const endMin = Math.min(1440, rawEnd);
-    const rangeEndLabel = rawEnd > 1440 ? `${fmtMinutes(rawEnd - 1440)} (+1d)` : fmtMinutes(endMin);
-    windows.push({
-      id: t.id,
-      start: startMin,
-      end: endMin,
-      durationMinutes: t.durationMinutes,
-      label: t.description || `Cooling #${t.id}`,
-      fullRangeLabel: `${fmtMinutes(startMin)}–${rangeEndLabel}`,
-      isCarryOver: false
-    });
-  }
-
-  windows.sort((a, b) => a.start - b.start || a.end - b.end || (Number(a.id) || 0) - (Number(b.id) || 0));
-  return windows;
-}
-
-export function coolingAtMinute(coolingWindows: readonly CoolingWindow[] | null | undefined, min: number): CoolingWindow[] {
-  if (!Array.isArray(coolingWindows) || !coolingWindows.length) return [];
-  return coolingWindows.filter((w) => min >= w.start && min < w.end);
 }
 
 function collectDayLogEntries<T extends TimedPoint>(

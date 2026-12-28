@@ -53,7 +53,7 @@ public final class WebServer implements AutoCloseable {
                 controller::refreshAll);
         this.valloxRoutes = new ValloxRoutes(controller.valloxService(), controller.co2AutoControlService());
         this.timerRoutes = new TimerRoutes(
-                controller.timerService(), controller.coolingTimerService(), controller.valloxTempTimerService());
+                controller.timerService(), controller.valloxTempTimerService());
 
         this.server = server;
         this.executor = Executors.newVirtualThreadPerTaskExecutor();

@@ -1,7 +1,6 @@
 package ee.knx.service.vallox;
 
 import ee.knx.knx.GaValueState;
-import ee.knx.model.CoolingTimer;
 import ee.knx.vallox.ValloxProtocol;
 
 import java.io.IOException;
@@ -12,7 +11,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Manages Vallox Cooling (EXTRA timer) eligibility checks, manual/timer starts,
+ * Manages Vallox Cooling (EXTRA timer) eligibility checks, manual starts,
  * and heating safety auto-stop.
  */
 final class CoolingControlService {
@@ -102,34 +101,6 @@ final class CoolingControlService {
         return evaluate();
     }
 
-    ValloxService.TimerTriggerOutcome startCoolingFromTimer(
-            String timerName, int durationMinutes, boolean notifyOnChange
-    ) throws IOException {
-        validateDuration(durationMinutes);
-        ValloxService.TimerTriggerOutcome outcome = gateway.inLock(() -> {
-            ValloxService.CoolingStatus current = evaluate();
-            if (ValloxService.STATE_RUNNING.equals(current.state())) {
-                String msg = "Already running (" + current.remainingMinutes() + " min left)";
-                gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
-                return new ValloxService.TimerTriggerOutcome(false, msg);
-            }
-            if (!ValloxService.STATE_ENABLED.equals(current.state())) {
-                String msg = String.join(" · ", current.disabledReasons());
-                gateway.recordEvent("RX", "TIMER_SKIP", "Timer '" + timerName + "'", msg);
-                return new ValloxService.TimerTriggerOutcome(false, msg);
-            }
-            boolean keptRunning = executeStartCoolingLocked(durationMinutes, "Timer '" + timerName + "'");
-            if (!keptRunning) {
-                return new ValloxService.TimerTriggerOutcome(false, "Stopped: a room entered heating mode");
-            }
-            return new ValloxService.TimerTriggerOutcome(true, "Started " + durationMinutes + " min");
-        });
-        if (notifyOnChange && outcome.started()) {
-            onStateChanged.run();
-        }
-        return outcome;
-    }
-
     boolean enforceSafetyStopIfHeating() {
         if (!ValloxEvaluator.anyRoomHeating(states)) {
             return false;
@@ -190,11 +161,11 @@ final class CoolingControlService {
     }
 
     private static void validateDuration(int durationMinutes) {
-        if (durationMinutes < CoolingTimer.MIN_DURATION_MINUTES
-                || durationMinutes > CoolingTimer.MAX_DURATION_MINUTES) {
+        if (durationMinutes < ValloxService.COOLING_MIN_MINUTES
+                || durationMinutes > ValloxService.COOLING_MAX_MINUTES) {
             throw new IllegalArgumentException("Cooling duration must be between "
-                    + CoolingTimer.MIN_DURATION_MINUTES + " and "
-                    + CoolingTimer.MAX_DURATION_MINUTES + " minutes");
+                    + ValloxService.COOLING_MIN_MINUTES + " and "
+                    + ValloxService.COOLING_MAX_MINUTES + " minutes");
         }
     }
 }

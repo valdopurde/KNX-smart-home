@@ -6,7 +6,6 @@ import {
   booleanWindowAtMinute,
   buildCellStateSeries,
   buildCo2Series,
-  buildCoolingSchedule,
   buildFanPctSeries,
   buildRoomSchedule,
   buildRoomTempSeries,
@@ -18,7 +17,6 @@ import {
   collectHiddenLegendIds,
   computeCo2Domain,
   computeFanPctDomain,
-  coolingAtMinute,
   FAN_PCT_ID,
   fanPctToY,
   fmtMinutes,
@@ -118,34 +116,6 @@ describe("schedule-chart pure scheduling logic", () => {
     const yOf = (t) => 100 - t;
     assert.equal(stepPathFromSegments(segs, xOf, yOf), "M 0.0 80.0 L 72.0 80.0 L 72.0 78.0 L 144.0 78.0");
     assert.equal(areaPathFromSegments(segs, xOf, yOf, 120), "M 0.0 80.0 L 72.0 80.0 L 72.0 78.0 L 144.0 78.0 L 144.0 120.0 L 0.0 120.0 Z");
-  });
-
-  it("builds Cooling schedule windows including midnight carry-over and filters disabled timers", () => {
-    const coolingTimers = [
-      { id: 1, enabled: true, description: "Late Sun Cool", durationMinutes: 35, hour: 23, minute: 40, daysOfWeek: ["sun"] },
-      { id: 2, enabled: true, description: "Mon Evening", durationMinutes: 25, hour: 21, minute: 30, daysOfWeek: ["mon"] },
-      { id: 3, enabled: false, description: "Disabled", durationMinutes: 20, hour: 12, minute: 0, daysOfWeek: ["mon"] }
-    ];
-
-    const sunWindows = buildCoolingSchedule(coolingTimers, "sun");
-    assert.equal(sunWindows.length, 1);
-    assert.equal(sunWindows[0].start, 23 * 60 + 40);
-    assert.equal(sunWindows[0].end, 1440);
-    assert.equal(sunWindows[0].isCarryOver, false);
-
-    const monWindows = buildCoolingSchedule(coolingTimers, "mon");
-    assert.equal(monWindows.length, 2);
-    // Carry-over from Sunday 23:40 + 35min -> 00:00..00:15 on Monday
-    assert.equal(monWindows[0].start, 0);
-    assert.equal(monWindows[0].end, 15);
-    assert.equal(monWindows[0].isCarryOver, true);
-    // Monday 21:30 + 25min -> 21:30..21:55
-    assert.equal(monWindows[1].start, 21 * 60 + 30);
-    assert.equal(monWindows[1].end, 21 * 60 + 55);
-
-    assert.equal(coolingAtMinute(monWindows, 10).length, 1);
-    assert.equal(coolingAtMinute(monWindows, 15).length, 0);
-    assert.equal(coolingAtMinute(monWindows, 21 * 60 + 45)[0].label, "Mon Evening");
   });
 
   it("builds logged Vallox Cell bypass windows and resolves Bypass vs Heat Recovery at any hovered minute", () => {
@@ -708,7 +678,6 @@ describe("schedule-chart left temperature axis visibility", () => {
           { id: "magamistuba", name: "Magamistuba", home: true, setpoint: 20.0 }
         ],
         timers: [],
-        coolingTimers: [],
         valloxTempTimers: [
           { id: 1, enabled: true, targetTempC: 18.0, hour: 7, minute: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }
         ],
@@ -819,7 +788,6 @@ describe("schedule-chart left temperature axis visibility", () => {
       const state = {
         rooms: [{ id: "elutuba", name: "Elutuba", home: true, setpoint: 21.5 }],
         timers: [],
-        coolingTimers: [],
         valloxTempTimers: [],
         connections: { vallox: null },
         roomTempLog: [
@@ -998,7 +966,6 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
           { id: 1, enabled: true, roomId: "elutuba", dpt: "9.001", targetValue: 23.0, hour: 5, minute: 30, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Morning" },
           { id: 2, enabled: true, roomId: "elutuba", dpt: "9.001", targetValue: 20.0, hour: 10, minute: 45, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Day" }
         ],
-        coolingTimers: [],
         valloxTempTimers: [],
         connections: { vallox: null },
         roomTempLog: [],

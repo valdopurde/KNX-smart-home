@@ -169,21 +169,6 @@ class RoomTemperatureLogServiceTest {
             assertTrue(hasBypassHeatingOverlap,
                     "Demo history should contain at least one overlapping Cell Bypass & Vallox Heating bucket");
 
-            // Demo cooling timers and demo cellBypass history overlap in local time
-            List<Object> demoCoolingTimers = Json.asList(demoSnap.get("coolingTimers"));
-            assertEquals(2, demoCoolingTimers.size());
-            boolean hasOverlap = demoLog.stream()
-                    .map(Json::asObject)
-                    .anyMatch(sample -> {
-                        if (!Boolean.TRUE.equals(sample.get("cellBypass"))) return false;
-                        long ts = ((Number) sample.get("ts")).longValue();
-                        var zdt = Instant.ofEpochSecond(ts).atZone(java.time.ZoneId.systemDefault());
-                        int min = zdt.getHour() * 60 + zdt.getMinute();
-                        return (min >= 8 * 60 + 30 && min < 9 * 60)
-                                || (min >= 21 * 60 + 30 && min < 21 * 60 + 55);
-                    });
-            assertTrue(hasOverlap, "Demo history should include cellBypass overlapping scheduled cooling");
-
             var zone = java.time.ZoneId.systemDefault();
             var fullBypassDay = Instant.now().atZone(zone).toLocalDate().minusDays(2);
             List<JsonMap> fullDaySamples = demoLog.stream()

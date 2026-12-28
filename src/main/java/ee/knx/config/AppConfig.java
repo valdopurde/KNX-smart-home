@@ -225,10 +225,6 @@ public record AppConfig(
         return stateSiblingFile("knx-bus-state.json", "bus.json");
     }
 
-    public Path coolingTimersFile() {
-        return stateSiblingFile("cooling-timers.json", "cooling-timers.json");
-    }
-
     public Path valloxTempTimersFile() {
         return stateSiblingFile("vallox-temp-timers.json", "vallox-temp-timers.json");
     }

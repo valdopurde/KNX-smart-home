@@ -1,10 +1,6 @@
 import { apiDelete, apiPost, apiPut } from "../core/api.ts";
 import { $, ALL_DAYS, errorMessage, escapeHtml, TEMP_MAX, TEMP_MIN, toast } from "../core/dom.ts";
 import {
-  COOLING_DEFAULT_MINUTES,
-  COOLING_DP_KEY,
-  COOLING_MAX_MINUTES,
-  COOLING_MIN_MINUTES,
   TIMER_KINDS,
   VALLOX_TEMP_DEFAULT,
   VALLOX_TEMP_DP_KEY,
@@ -28,15 +24,6 @@ const DEFAULT_TIMER_TARGETS: TimerTarget[] = [
   }
 ];
 
-const COOLING_DATAPOINT: TimerDatapoint = {
-  kind: "cooling",
-  dpId: COOLING_DP_KEY,
-  label: "Cooling",
-  dpt: "cooling-min",
-  minMinutes: COOLING_MIN_MINUTES,
-  maxMinutes: COOLING_MAX_MINUTES
-};
-
 const VALLOX_TEMP_DATAPOINT: TimerDatapoint = {
   kind: "valloxTemp",
   dpId: VALLOX_TEMP_DP_KEY,
@@ -57,7 +44,6 @@ let activeDeleteModalToken = 0;
 
 function getDatapointKey(dp: TimerDatapoint | null | undefined): string {
   if (!dp) return "";
-  if (dp.kind === "cooling") return COOLING_DP_KEY;
   if (dp.kind === "valloxTemp") return VALLOX_TEMP_DP_KEY;
   return String(dp.dpId ?? "");
 }
@@ -70,7 +56,6 @@ function getTimerTargets(): TimerTarget[] {
   return base.map((t) => {
     if (t.roomId !== "apartment") return t;
     const dps = Array.isArray(t.datapoints) ? [...t.datapoints] : [];
-    if (!dps.some((d) => d.kind === "cooling")) dps.push(COOLING_DATAPOINT);
     if (!dps.some((d) => d.kind === "valloxTemp")) dps.push(VALLOX_TEMP_DATAPOINT);
     return { ...t, datapoints: dps };
   });
@@ -78,9 +63,8 @@ function getTimerTargets(): TimerTarget[] {
 
 function getAvailableDatapoints(target: TimerTarget | undefined): TimerDatapoint[] {
   const dps = target?.datapoints || [];
-  if (editingTimerKind === "cooling") return dps.filter((d) => d.kind === "cooling");
   if (editingTimerKind === "valloxTemp") return dps.filter((d) => d.kind === "valloxTemp");
-  if (editingTimerKind === "baos") return dps.filter((d) => d.kind !== "cooling" && d.kind !== "valloxTemp");
+  if (editingTimerKind === "baos") return dps.filter((d) => d.kind !== "valloxTemp");
   return dps;
 }
 
@@ -128,44 +112,23 @@ function coerceBoolValue(val: unknown, defaultVal = true): boolean {
 function updateAddTimerValueUI(presetValue?: unknown): void {
   const dp = getSelectedTimerDatapoint();
   const tempWrap = $("timer-val-temp-wrap");
-  const durWrap = $("timer-val-duration-wrap");
   const boolWrap = $("timer-val-bool-wrap");
   const valLabel = $("timer-val-label");
 
   const tempInp = $<HTMLInputElement>("timer-temp-val");
-  const durInp = $<HTMLInputElement>("timer-dur-val");
 
   if (!dp) {
     tempWrap?.classList.add("hidden");
-    durWrap?.classList.add("hidden");
     boolWrap?.classList.add("hidden");
     if (tempInp) tempInp.disabled = true;
-    if (durInp) durInp.disabled = true;
     return;
   }
 
-  if (dp.kind === "cooling") {
-    tempWrap?.classList.add("hidden");
-    boolWrap?.classList.add("hidden");
-    durWrap?.classList.remove("hidden");
-    if (tempInp) tempInp.disabled = true;
-    if (durInp) durInp.disabled = false;
-    if (valLabel) {
-      valLabel.textContent = "Duration (1–59 min)";
-      valLabel.setAttribute("for", "timer-dur-val");
-    }
-    const rawMin = presetValue === undefined ? COOLING_DEFAULT_MINUTES : Math.round(Number(presetValue));
-    const clamped = Number.isNaN(rawMin)
-      ? COOLING_DEFAULT_MINUTES
-      : Math.min(COOLING_MAX_MINUTES, Math.max(COOLING_MIN_MINUTES, rawMin));
-    if (durInp) durInp.value = String(clamped);
-  } else if (dp.kind === "valloxTemp" || dp.dpt === "9.001") {
+  if (dp.kind === "valloxTemp" || dp.dpt === "9.001") {
     const isVx = dp.kind === "valloxTemp";
     tempWrap?.classList.remove("hidden");
-    durWrap?.classList.add("hidden");
     boolWrap?.classList.add("hidden");
     if (tempInp) tempInp.disabled = false;
-    if (durInp) durInp.disabled = true;
     if (valLabel) {
       valLabel.textContent = isVx ? "Target Temp (5–18 °C)" : "Target Value";
       valLabel.setAttribute("for", "timer-temp-val");
@@ -190,10 +153,8 @@ function updateAddTimerValueUI(presetValue?: unknown): void {
     if (tempInp) tempInp.value = Math.min(maxT, Math.max(minT, rawVal)).toFixed(1);
   } else {
     tempWrap?.classList.add("hidden");
-    durWrap?.classList.add("hidden");
     boolWrap?.classList.remove("hidden");
     if (tempInp) tempInp.disabled = true;
-    if (durInp) durInp.disabled = true;
     if (valLabel) {
       valLabel.textContent = "Target Value";
       valLabel.removeAttribute("for");
@@ -207,7 +168,6 @@ function updateAddTimerValueUI(presetValue?: unknown): void {
 }
 
 function formatDpOptionLabel(dp: TimerDatapoint, disabled = false): string {
-  if (dp.kind === "cooling") return `${escapeHtml(dp.label)} (Vallox · App Timer)`;
   if (dp.kind === "valloxTemp") {
     return disabled
       ? `${escapeHtml(dp.label)} (Max ${VALLOX_TEMP_MAX_TIMERS} reached)`
@@ -233,9 +193,7 @@ function updateAddTimerDatapointUI(presetDpKey: number | string | null = null, p
   } else if (dps.length === 1) {
     const dp = dps[0];
     if (staticEl) {
-      if (dp.kind === "cooling") {
-        staticEl.innerHTML = `<span>${escapeHtml(dp.label)} (Vallox · App Timer)</span><span class="mono static-field-meta is-cool">A_CYC_EXTRA_TIMER</span>`;
-      } else if (dp.kind === "valloxTemp") {
+      if (dp.kind === "valloxTemp") {
         staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta is-boost">20508 / 20502</span>`;
       } else {
         staticEl.innerHTML = `<span>${escapeHtml(dp.label)}</span><span class="mono static-field-meta text-muted">DP ${escapeHtml(dp.dpId)} · ${escapeHtml(dp.ga)}</span>`;
@@ -269,7 +227,7 @@ function updateAddTimerDatapointUI(presetDpKey: number | string | null = null, p
 
 function renderAddTimerRoomPills(): void {
   let targets = getTimerTargets();
-  if (editingTimerKind === "cooling" || editingTimerKind === "valloxTemp") {
+  if (editingTimerKind === "valloxTemp") {
     targets = targets.filter((t) => t.roomId === "apartment");
   }
   const wrap = $("timer-room-pills");
@@ -372,12 +330,8 @@ export function openEditTimerModal(timer: WeeklyTimer): void {
   const days = Array.isArray(timer.daysOfWeek) && timer.daysOfWeek.length ? timer.daysOfWeek : ALL_DAYS;
   setSelectedDays(days);
   renderAddTimerRoomPills();
-  const presetKey = kind === "cooling"
-    ? COOLING_DP_KEY
-    : (kind === "valloxTemp" ? VALLOX_TEMP_DP_KEY : (timer.targetDpId ?? null));
-  const presetVal = kind === "cooling"
-    ? timer.durationMinutes
-    : (kind === "valloxTemp" ? timer.targetTempC : timer.targetValue);
+  const presetKey = kind === "valloxTemp" ? VALLOX_TEMP_DP_KEY : (timer.targetDpId ?? null);
+  const presetVal = kind === "valloxTemp" ? timer.targetTempC : timer.targetValue;
   updateAddTimerDatapointUI(presetKey, presetVal);
   $("modal-add-timer")?.classList.remove("hidden");
   setTimeout(() => $<HTMLInputElement>("timer-name")?.focus(), 20);
@@ -422,15 +376,6 @@ function buildValidatedSubmission(
   hour: number,
   minute: number
 ): { kind: TimerKind; payload: Record<string, unknown> } {
-  if (dp.kind === "cooling") {
-    const durationMinutes = Math.round(Number($<HTMLInputElement>("timer-dur-val")?.value));
-    if (Number.isNaN(durationMinutes)
-        || durationMinutes < COOLING_MIN_MINUTES
-        || durationMinutes > COOLING_MAX_MINUTES) {
-      throw new Error(`Cooling duration must be between ${COOLING_MIN_MINUTES} and ${COOLING_MAX_MINUTES} minutes`);
-    }
-    return { kind: "cooling", payload: { name, durationMinutes, days, hour, minute } };
-  }
   if (dp.kind === "valloxTemp") {
     if (isValloxTempLimitReached()) {
       throw new Error(`Maximum of ${VALLOX_TEMP_MAX_TIMERS} Vallox Target Temp timers allowed`);
@@ -483,16 +428,6 @@ export function initTimerModals(getState: () => AppState | null): void {
   };
   $("btn-timer-temp-down")?.addEventListener("click", () => stepTemp(-1));
   $("btn-timer-temp-up")?.addEventListener("click", () => stepTemp(1));
-
-  const stepDur = (dir: number) => {
-    const inp = $<HTMLInputElement>("timer-dur-val");
-    if (!inp) return;
-    const parsed = Math.round(Number(inp.value));
-    const cur = (inp.value !== "" && !Number.isNaN(parsed)) ? parsed : COOLING_DEFAULT_MINUTES;
-    inp.value = String(Math.min(COOLING_MAX_MINUTES, Math.max(COOLING_MIN_MINUTES, cur + dir)));
-  };
-  $("btn-timer-dur-down")?.addEventListener("click", () => stepDur(-1));
-  $("btn-timer-dur-up")?.addEventListener("click", () => stepDur(1));
 
   $("timer-days-grid")?.querySelectorAll(".day-pill").forEach((btn) => {
     btn.addEventListener("click", () => btn.classList.toggle("active"));

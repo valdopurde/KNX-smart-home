@@ -22,7 +22,7 @@ Open-Meteo HTTPS   ──► OpenMeteoClient ────┘    Per-domain JSON 
 |---|---|---|
 | `ee.knx` | Process bootstrap, logging setup, shutdown hook | `Main` |
 | `ee.knx.config` | CLI flags & env var parsing | `AppConfig` |
-| `ee.knx.model` | Domain models & static KNX group address table | `GroupAddressRegistry`, `GroupAddressSpec`, `RoomId`, `DptType`, `WeeklyTimer`, `CoolingTimer`, `ValloxTempTimer` |
+| `ee.knx.model` | Domain models & static KNX group address table | `GroupAddressRegistry`, `GroupAddressSpec`, `RoomId`, `DptType`, `WeeklyTimer`, `ValloxTempTimer` |
 | `ee.knx.knx` | KNXnet/IP tunnelling protocol, cEMI/DPT codecs, live GA value cache | `KnxTunnelClient`, `CemiFrame`, `DptCodec`, `KnxValueCodec`, `GaValueState`, `GroupAddress`, `PhysicalAddress` |
 | `ee.knx.baos` | Weinzierl BAOS 777 REST client, structured view parser, cron timer codec | `BaosRestClient`, `BaosStructuredViewParser`, `BaosTimerCodec` |
 | `ee.knx.vallox` | Vallox 096 MV L WebSocket client, binary protocol, demo client | `ValloxClient`, `ValloxWebSocketClient`, `ValloxProtocol`, `DemoValloxClient` |
@@ -31,7 +31,7 @@ Open-Meteo HTTPS   ──► OpenMeteoClient ────┘    Per-domain JSON 
 | `ee.knx.weather` | Open-Meteo daytime weather & vertical south solar irradiance client & demo client | `WeatherClient`, `OpenMeteoClient`, `DemoWeatherClient` |
 | `ee.knx.service` | Wiring/lifecycle root, 10-min disk flusher, snapshot assembler, settings & Vacation Mode | `ApartmentController` (`.Builder`), `PeriodicDiskFlusher`, `SnapshotBuilder`, `SettingsStore`, `VacationModeService` (+ package-private `MinuteSampler`, `StateBroadcaster`, `SideEffectExecutor`) |
 | `ee.knx.service.vallox` | Vallox ventilation facade + package-private control & snapshot helpers | `ValloxService` (facade) |
-| `ee.knx.service.timer` | BAOS & local weekly/cooling/Vallox temp timers + timer store/snapshots | `TimerService`, `CoolingTimerService`, `ValloxTempTimerService`, `LocalTimerStore`, `WeeklySchedule`, `TimerSnapshotBuilder` |
+| `ee.knx.service.timer` | BAOS & local weekly/Vallox temp timers + timer store/snapshots | `TimerService`, `ValloxTempTimerService`, `LocalTimerStore`, `WeeklySchedule`, `TimerSnapshotBuilder` |
 | `ee.knx.service.co2` | SCD30 CO₂ polling, snapshots & automatic Away/Home/Boost control | `Co2SensorService`, `Co2AutoControlService` |
 | `ee.knx.service.finetune` | Elutuba Heating Finetune engine (Bayesian Ridge model, schedule-area solver, store) | `HeatingFinetuneService`, `HeatingFinetuneStore` (+ package-private `HeatingFinetuneModel`, `ScheduleAreaCalculator`) |
 | `ee.knx.service.knx` | BAOS REST polling, KNX write routing, incoming frame handling, bus state store & KNX snapshots | `BaosPoller`, `KnxWriteRouter`, `KnxBusHandler`, `KnxBusStateStore`, `KnxSnapshotBuilder` |
@@ -70,7 +70,6 @@ Open-Meteo HTTPS   ──► OpenMeteoClient ────┘    Per-domain JSON 
     - `FireplaceMonitorService` (Fireplace mode + Shelly Plug power supervision)
 - **Timers & Schedules (`ee.knx.service.timer`)**
   - `TimerService` — BAOS weekly timers + local weekly timer coordination (using package-private `LocalWeeklyTimerService`).
-  - `CoolingTimerService` — app-managed Vallox Cooling timers (`cooling-timers.json`).
   - `ValloxTempTimerService` — app-managed Vallox Home/Away target temp timers (`vallox-temp-timers.json`).
   - `LocalTimerStore` — generic crash-safe JSON persistence for local weekly timers.
   - `WeeklySchedule` — shared weekly day/time validation and normalization.
@@ -96,7 +95,7 @@ TypeScript 7.1 (strict mode) sources live under `src/main/ts/` and are compiled 
   - `dashboard/` — `ventilation.ts` (Vallox Cooling/Boost/Fireplace controls, mode buttons, banners, telemetry), `room-cards.ts` (room cards & setpoint debounce state machine), `room-svg.ts` (7-segment LCD, presence & 3D jog/mode SVGs).
   - `schedule/` — `schedule-data.ts` (pure weekly schedule, 7-day log series/domains & cursor-aware `mergeStateRoomTempLog`/`applyRoomTempLogEvent`), `schedule-svg.ts` (SVG grid/axes/series/now renderers), `schedule-tooltip.ts` (hover snap, crosshair & touch scrubbing), `schedule-chart.ts` (chart coordinator, day pills & legend).
   - `settings/` — `settings.ts` (coordinator), `vallox-modes.ts` (Vallox mode settings cards), `auto-toggles.ts` (CO₂ Auto & Fireplace Auto toggles), `heating-finetune.ts` (Heating Finetune card), `vacation-mode.ts` (Vacation Mode scheduling & validation).
-  - `timers/` — `timers.ts`, `timer-modal.ts`, `timer-kinds.ts` (weekly/cooling/Vallox temp timers CRUD & grouping).
+  - `timers/` — `timers.ts`, `timer-modal.ts`, `timer-kinds.ts` (weekly/Vallox temp timers CRUD & grouping).
   - `views/` — `gateway-info.ts` (BAOS, Vallox, CO₂, Shelly & Pi metrics), `cost-chart.ts` (monthly heating cost series & stacked SVG bar chart), `bus-monitor.ts` (live KNX, Vallox, CO₂ & server logs).
 - **Styles:** `css/tokens.css`, `css/base.css`, `css/components.css`, `css/dashboard.css`, `css/schedule.css`, `css/views.css`, `css/info.css`.
 - **Static Asset Serving & Caching (`StaticAssetHandler` / `HttpIO`):** Allowlisted files are cached gzip-only in memory (`~111 KiB`, streaming `GZIPInputStream` only for non-gzip clients) with distinct `-gzip` ETags and `Vary: Accept-Encoding`. Startup rewrites inject `?v=<uiHash>` into `index.html` asset links and relative `/js/*.js` ES imports so versioned CSS/JS serve `Cache-Control: public, max-age=31536000, immutable` (`/index.html`, `/manifest.webmanifest`, and `/sw.js` stay `no-cache`; unversioned `/favicon.svg` and `.png` icons use `max-age=86400`), while JSON REST responses `>= 1 KB` gzip on demand. Any new static file under `static/` or `.ts` module under `src/main/ts/` **must** also be added to `StaticAssetHandler.STATIC_ALLOWLIST`.

@@ -745,7 +745,7 @@ class WebServerIntegrationTest {
     }
 
     @Test
-    void managesTimersCoolingTimersAndValloxSettingsAndTimers() throws Exception {
+    void managesTimersAndValloxSettingsAndTimers() throws Exception {
         try (DemoServer env = new DemoServer()) {
             WebServer server = env.server;
 
@@ -780,39 +780,6 @@ class WebServerIntegrationTest {
             TestResponse badTimer = postJson(server, "/api/timers",
                     "{\"name\":\"\",\"dpId\":5,\"value\":24.5,\"days\":[\"mon\"],\"hour\":6,\"minute\":45}");
             assertEquals(400, badTimer.statusCode());
-
-            // App-managed Cooling timer CRUD via /api/cooling-timers (1..59 min)
-            TestResponse createCoolTimer = postJson(server, "/api/cooling-timers",
-                    "{\"name\":\"Night Cool\",\"durationMinutes\":35,\"days\":[\"mon\",\"fri\"],\"hour\":22,\"minute\":10}");
-            assertEquals(201, createCoolTimer.statusCode());
-            int coolTimerId = Json.asInt(Json.parseObject(createCoolTimer.body()).get("id"));
-
-            TestResponse toggleCoolTimer = postJson(server, "/api/cooling-timers/" + coolTimerId + "/enabled",
-                    "{\"enabled\":false}");
-            assertEquals(200, toggleCoolTimer.statusCode());
-
-            TestResponse editCoolTimer = putJson(server, "/api/cooling-timers/" + coolTimerId,
-                    "{\"name\":\"Night Cool Edited\",\"durationMinutes\":59,\"days\":[\"sat\",\"sun\"],\"hour\":23,\"minute\":5}");
-            assertEquals(200, editCoolTimer.statusCode());
-
-            Map<String, Object> coolStateAfterEdit = getJson(server, "/api/state");
-            Map<String, Object> editedCool = Json.asList(coolStateAfterEdit.get("coolingTimers")).stream()
-                    .map(Json::asObject)
-                    .filter(m -> Json.asInt(m.get("id")) == coolTimerId)
-                    .findFirst()
-                    .orElseThrow();
-            assertEquals("Night Cool Edited", editedCool.get("description"));
-            assertEquals(59, Json.asInt(editedCool.get("durationMinutes")));
-            assertEquals("23:05", editedCool.get("timeFormatted"));
-            assertEquals(Boolean.FALSE, editedCool.get("enabled"));
-
-            assertEquals(200, delete(server, "/api/cooling-timers/" + coolTimerId).statusCode());
-
-            // Duration out of 1..59 min range rejected with 400
-            assertEquals(400, postJson(server, "/api/cooling-timers",
-                    "{\"name\":\"Zero\",\"durationMinutes\":0,\"days\":[\"mon\"],\"hour\":12,\"minute\":0}").statusCode());
-            assertEquals(400, postJson(server, "/api/cooling-timers",
-                    "{\"name\":\"Sixty\",\"durationMinutes\":60,\"days\":[\"mon\"],\"hour\":12,\"minute\":0}").statusCode());
 
             // Vallox Home/Away Target Temperature setting & app-managed timers (5..18 °C)
             TestResponse setVxTemp = postJson(server, "/api/vallox/target-temp", "{\"value\":17.0}");

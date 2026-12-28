@@ -17,7 +17,6 @@ import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.knx.BaosPoller;
 import ee.knx.service.knx.KnxSnapshotBuilder;
-import ee.knx.service.timer.CoolingTimerService;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.timer.TimerSnapshotBuilder;
 import ee.knx.service.timer.ValloxTempTimerService;
@@ -56,7 +55,6 @@ public final class SnapshotBuilder {
             VacationModeService vacationModeService,
             HeatingFinetuneService heatingFinetuneService,
             TimerService timerService,
-            CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService,
             RoomTemperatureLogService roomTempLogService,
             HeatingStatsStore heatingStatsStore,
@@ -123,7 +121,6 @@ public final class SnapshotBuilder {
             root.put("groupAddresses", KnxSnapshotBuilder.buildGroupAddresses(s.states()));
         }
         root.put("timers", TimerSnapshotBuilder.buildTimers(s.timerService(), s.discoveredRoomNames()));
-        root.put("coolingTimers", TimerSnapshotBuilder.buildCoolingTimers(s.coolingTimerService()));
         root.put("valloxTempTimers", TimerSnapshotBuilder.buildValloxTempTimers(s.valloxTempTimerService()));
         if (includeRoomTempLog) {
             putRoomTempLogSection(root, clientBootId, sinceTempLogRev);
@@ -152,9 +149,8 @@ public final class SnapshotBuilder {
         Map<String, Object> connCo2 = new LinkedHashMap<>(1);
         connCo2.put("co2", connections.get("co2"));
 
-        Map<String, Object> timersBundle = new LinkedHashMap<>(4);
+        Map<String, Object> timersBundle = new LinkedHashMap<>(3);
         timersBundle.put("timers", TimerSnapshotBuilder.buildTimers(s.timerService(), s.discoveredRoomNames()));
-        timersBundle.put("coolingTimers", TimerSnapshotBuilder.buildCoolingTimers(s.coolingTimerService()));
         timersBundle.put("valloxTempTimers", TimerSnapshotBuilder.buildValloxTempTimers(s.valloxTempTimerService()));
         timersBundle.put("timerTargets", TimerSnapshotBuilder.buildTimerTargets(
                 s.discoveredWriteDp(), s.discoveredRoomNames()));
@@ -183,9 +179,8 @@ public final class SnapshotBuilder {
         Map<String, Object> connCo2 = new LinkedHashMap<>(1);
         connCo2.put("co2", connections.get("co2"));
 
-        Map<String, Object> timersBundle = new LinkedHashMap<>(4);
+        Map<String, Object> timersBundle = new LinkedHashMap<>(3);
         timersBundle.put("timers", snapshot.get("timers"));
-        timersBundle.put("coolingTimers", snapshot.get("coolingTimers"));
         timersBundle.put("valloxTempTimers", snapshot.get("valloxTempTimers"));
         timersBundle.put("timerTargets", snapshot.get("timerTargets"));
 

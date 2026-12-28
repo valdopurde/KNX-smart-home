@@ -77,24 +77,6 @@ public final class TimerSnapshotBuilder {
         return list;
     }
 
-    public static List<JsonMap> buildCoolingTimers(
-            @Nullable CoolingTimerService coolingTimerService) {
-        if (coolingTimerService == null) {
-            return List.of();
-        }
-        return buildLocalTimers(coolingTimerService.timers(), "cooling", "Cooling", (t, m) -> {
-            m.put("durationMinutes", t.durationMinutes());
-            m.put("targetValue", t.durationMinutes());
-            m.put("formattedValue", t.durationMinutes() + " min");
-            CoolingTimerService.TriggerResult last = coolingTimerService.lastTriggerResult(t.id());
-            if (last != null) {
-                m.put("lastTriggeredAt", last.triggeredAt().toString());
-                m.put("lastTriggerStarted", last.started());
-                m.put("lastTriggerMessage", last.message());
-            }
-        });
-    }
-
     public static List<JsonMap> buildValloxTempTimers(
             @Nullable ValloxTempTimerService valloxTempTimerService) {
         if (valloxTempTimerService == null) {

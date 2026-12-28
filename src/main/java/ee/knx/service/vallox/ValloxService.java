@@ -36,6 +36,7 @@ public final class ValloxService implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(ValloxService.class.getName());
 
+    public static final int COOLING_MIN_MINUTES = 1;
     public static final int COOLING_DURATION_MINUTES = 25;
     public static final int COOLING_EXTEND_INCREMENT_MINUTES = 15;
     public static final int COOLING_MAX_MINUTES = 59;
@@ -97,8 +98,6 @@ public final class ValloxService implements AutoCloseable {
             return STATE_RUNNING.equals(state);
         }
     }
-
-    public record TimerTriggerOutcome(boolean started, String message) {}
 
     public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted, @Nullable String reason) {
         public FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {
@@ -343,12 +342,6 @@ public final class ValloxService implements AutoCloseable {
 
     CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
         return coolingControl.startCooling(durationMinutes, sourceLabel);
-    }
-
-    public TimerTriggerOutcome startCoolingFromTimer(
-            String timerName, int durationMinutes, boolean notifyOnChange
-    ) throws IOException {
-        return coolingControl.startCoolingFromTimer(timerName, durationMinutes, notifyOnChange);
     }
 
     public BoostStatus startBoost() throws IOException {

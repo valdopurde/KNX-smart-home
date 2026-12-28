@@ -135,10 +135,9 @@ export function mergeStatePatch(
     next.server = patch.server;
     changed.server = true;
   }
-  if (Array.isArray(patch.timers) || Array.isArray(patch.coolingTimers)
-      || Array.isArray(patch.valloxTempTimers) || Array.isArray(patch.timerTargets)) {
+  if (Array.isArray(patch.timers) || Array.isArray(patch.valloxTempTimers)
+      || Array.isArray(patch.timerTargets)) {
     if (Array.isArray(patch.timers)) next.timers = patch.timers;
-    if (Array.isArray(patch.coolingTimers)) next.coolingTimers = patch.coolingTimers;
     if (Array.isArray(patch.valloxTempTimers)) next.valloxTempTimers = patch.valloxTempTimers;
     if (Array.isArray(patch.timerTargets)) next.timerTargets = patch.timerTargets;
     changed.timers = true;

@@ -134,7 +134,6 @@ describe("Timers view Heating Finetune skew warning banner", () => {
   it("renders and hides the DOM banner in renderTimersFromState even when timer rows are unchanged", () => {
     const state = {
       timers: BAOS_TIMERS,
-      coolingTimers: [],
       valloxTempTimers: [],
       rooms: ROOMS,
       timerTargets: [],

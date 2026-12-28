@@ -170,7 +170,6 @@ function buildNowIndicatorRow(group: TimerRoomGroup, nextInfo: NextTimerInfo): H
 
 export function renderTimers(
   baosTimers: readonly WeeklyTimer[],
-  coolingTimers: readonly WeeklyTimer[] = [],
   valloxTempTimers: readonly WeeklyTimer[] = [],
   rooms: readonly RoomState[] = [],
   timerTargets: readonly TimerTarget[] = [],
@@ -184,7 +183,6 @@ export function renderTimers(
 
   const combined: WeeklyTimer[] = [
     ...(baosTimers || []).map((t) => ({ ...t, kind: "baos" as const })),
-    ...(coolingTimers || []).map((t) => ({ ...t, kind: "cooling" as const })),
     ...(valloxTempTimers || []).map((t) => ({ ...t, kind: "valloxTemp" as const }))
   ];
   const roomColorMap = buildRoomColorMap(rooms, timerTargets);
@@ -311,7 +309,6 @@ export function renderTimersFromState(
   if (!st) return;
   renderTimers(
     st.timers || [],
-    st.coolingTimers || [],
     st.valloxTempTimers || [],
     st.rooms || [],
     st.timerTargets || [],

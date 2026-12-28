@@ -3,7 +3,6 @@ import { isRecentTouchScroll } from "../core/touch-guard.ts";
 import {
   booleanWindowAtMinute,
   cellBypassWindowAtMinute,
-  coolingAtMinute,
   fmtMinutes,
   loggedBucketAtMinute,
   loggedCellStateAtMinute,
@@ -14,13 +13,11 @@ import {
   type BooleanLogWindow,
   type CellBypassPoint,
   type Co2Point,
-  type CoolingWindow,
   type FanPctPoint,
   type ValloxHeatingPoint
 } from "./schedule-data.ts";
 import {
   CO2_PPM_COLOR,
-  COOLING_COLOR,
   FAN_PCT_COLOR,
   FINETUNE_COLOR,
   HEAT_RECOVERY_COLOR,
@@ -35,7 +32,6 @@ export interface ScheduleHoverContext {
   selectedDay: DayKey;
   actualHidden: boolean;
   visible: ScheduleSeriesItem[];
-  coolingWindows: CoolingWindow[];
   actualCoolingWindows: BooleanLogWindow[];
   cellPoints: CellBypassPoint[];
   valloxHeatingWindows: BooleanLogWindow[];
@@ -59,7 +55,6 @@ interface ChartTouchGesture {
 function snapMinuteToFeatures(
   rawMin: number,
   visible: readonly ScheduleSeriesItem[],
-  coolingWindows: readonly CoolingWindow[],
   actualCoolingWindows: readonly BooleanLogWindow[],
   valloxHeatingWindows: readonly BooleanLogWindow[]
 ): number {
@@ -79,13 +74,6 @@ function snapMinuteToFeatures(
         bestSnapDist = d;
         snapped = s.finetuneCutoff.min;
       }
-    }
-  }
-  for (const cw of coolingWindows) {
-    const ds = Math.abs(cw.start - rawMin);
-    if (ds < bestSnapDist) {
-      bestSnapDist = ds;
-      snapped = cw.start;
     }
   }
   for (const aw of [...actualCoolingWindows, ...valloxHeatingWindows]) {
@@ -131,7 +119,6 @@ export function createScheduleHoverController({
       selectedDay,
       actualHidden,
       visible,
-      coolingWindows,
       actualCoolingWindows,
       cellPoints,
       valloxHeatingWindows,
@@ -145,7 +132,6 @@ export function createScheduleHoverController({
 
     if (
       !visible.length &&
-      !coolingWindows.length &&
       !actualCoolingWindows.length &&
       !cellPoints.length &&
       !valloxHeatingWindows.length &&
@@ -162,7 +148,7 @@ export function createScheduleHoverController({
     const svgX = ((clientX - rect.left) / rect.width) * W;
     const clampedX = Math.max(padL, Math.min(padL + plotW, svgX));
     const rawMin = ((clampedX - padL) / plotW) * 1440;
-    const min = snapMinuteToFeatures(rawMin, visible, coolingWindows, actualCoolingWindows, valloxHeatingWindows);
+    const min = snapMinuteToFeatures(rawMin, visible, actualCoolingWindows, valloxHeatingWindows);
 
     const hoverLayer = svg.querySelector<SVGElement>("#chart-hover-layer");
     if (hoverLayer) {
@@ -253,15 +239,6 @@ export function createScheduleHoverController({
       `;
     }).join("");
 
-    const activeCooling = coolingAtMinute(coolingWindows, min);
-    const scheduledCoolingHtml = activeCooling.map((cw) => `
-      <div class="st-row">
-        <span class="st-room"><span class="legend-swatch" style="background:${COOLING_COLOR}"></span>Cooling (Scheduled)</span>
-        <span class="st-val">${cw.durationMinutes} min</span>
-      </div>
-      <div class="st-src">${escapeHtml(cw.label)} (${escapeHtml(cw.fullRangeLabel)})</div>
-    `).join("");
-
     const cellPt = loggedCellStateAtMinute(cellPoints, min);
     const activeBypass = cellBypassWindowAtMinute(actualCoolingWindows, min);
     let actualCoolingHtml = "";
@@ -324,7 +301,7 @@ export function createScheduleHoverController({
       `;
     }
 
-    tooltip.innerHTML = `<div class="st-time">${DAY_LABELS[selectedDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${finetuneHtml}${fanPctHtml}${co2Html}${scheduledCoolingHtml}${actualCoolingHtml}${valloxHeatingHtml}`;
+    tooltip.innerHTML = `<div class="st-time">${DAY_LABELS[selectedDay]} · ${fmtMinutes(min)}</div>${rowsHtml}${finetuneHtml}${fanPctHtml}${co2Html}${actualCoolingHtml}${valloxHeatingHtml}`;
     tooltip.classList.remove("hidden");
 
     const relX = clientX - rect.left;

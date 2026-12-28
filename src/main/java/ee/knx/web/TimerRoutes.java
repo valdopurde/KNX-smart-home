@@ -3,7 +3,6 @@ package ee.knx.web;
 import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.JsonList;
 import ee.knx.json.JsonMap;
-import ee.knx.service.timer.CoolingTimerService;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.timer.ValloxTempTimerService;
 
@@ -12,14 +11,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * REST route handlers for BAOS weekly timers, Cooling timers, and Vallox target-temp timers.
+ * REST route handlers for BAOS weekly timers and Vallox target-temp timers.
  * Talks directly to the timer domain services.
  */
 final class TimerRoutes {
 
     private record TimerCommonFields(String name, List<String> days, int hour, int minute) {}
     private record BaosTimerFields(TimerCommonFields common, int dpId, Object value) {}
-    private record CoolingTimerFields(TimerCommonFields common, int durationMinutes) {}
     private record ValloxTempTimerFields(TimerCommonFields common, double targetTemp) {}
 
     private interface TimerItemOps {
@@ -29,16 +27,13 @@ final class TimerRoutes {
     }
 
     private final TimerService timerService;
-    private final CoolingTimerService coolingTimerService;
     private final ValloxTempTimerService valloxTempTimerService;
 
     TimerRoutes(
             TimerService timerService,
-            CoolingTimerService coolingTimerService,
             ValloxTempTimerService valloxTempTimerService
     ) {
         this.timerService = timerService;
-        this.coolingTimerService = coolingTimerService;
         this.valloxTempTimerService = valloxTempTimerService;
     }
 
@@ -49,14 +44,6 @@ final class TimerRoutes {
         }
         if (path.startsWith("/api/timers/")) {
             handleTimerItem(ex, method, path);
-            return true;
-        }
-        if ("/api/cooling-timers".equals(path) && "POST".equals(method)) {
-            handleCreateCoolingTimer(ex);
-            return true;
-        }
-        if (path.startsWith("/api/cooling-timers/")) {
-            handleCoolingTimerItem(ex, method, path);
             return true;
         }
         if ("/api/vallox-temp-timers".equals(path) && "POST".equals(method)) {
@@ -94,34 +81,6 @@ final class TimerRoutes {
             @Override
             public void delete(int id) throws IOException {
                 timerService.deleteTimer(id);
-            }
-        });
-    }
-
-    private void handleCreateCoolingTimer(HttpExchange ex) throws IOException {
-        CoolingTimerFields f = parseCoolingTimerBody(HttpIO.readJsonBody(ex));
-        int id = coolingTimerService.createTimer(
-                f.common().name(), f.durationMinutes(), f.common().days(), f.common().hour(), f.common().minute());
-        HttpIO.sendJson(ex, 201, Map.of("ok", true, "id", id));
-    }
-
-    private void handleCoolingTimerItem(HttpExchange ex, String method, String path) throws IOException {
-        handleTimerCrudItem(ex, method, path, "/api/cooling-timers/", "cooling timer id", new TimerItemOps() {
-            @Override
-            public void update(int id, JsonMap body) {
-                CoolingTimerFields f = parseCoolingTimerBody(body);
-                coolingTimerService.updateTimer(
-                        id, f.common().name(), f.durationMinutes(), f.common().days(), f.common().hour(), f.common().minute());
-            }
-
-            @Override
-            public void setEnabled(int id, boolean enabled) {
-                coolingTimerService.setTimerEnabled(id, enabled);
-            }
-
-            @Override
-            public void delete(int id) {
-                coolingTimerService.deleteTimer(id);
             }
         });
     }
@@ -215,16 +174,6 @@ final class TimerRoutes {
             throw new IllegalArgumentException(msg);
         }
         return new BaosTimerFields(c, dpId, value);
-    }
-
-    private static CoolingTimerFields parseCoolingTimerBody(JsonMap body) {
-        String msg = "Fields 'name', 'durationMinutes', 'days', 'hour', and 'minute' are required";
-        TimerCommonFields c = parseTimerCommon(body, msg);
-        Integer duration = body.getInt("durationMinutes");
-        if (duration == null) {
-            throw new IllegalArgumentException(msg);
-        }
-        return new CoolingTimerFields(c, duration);
     }
 
     private static ValloxTempTimerFields parseValloxTempTimerBody(JsonMap body) {

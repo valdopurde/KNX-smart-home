@@ -295,7 +295,7 @@ interface ServerState {
   [key: string]: unknown;
 }
 
-type TimerKind = "baos" | "local" | "cooling" | "valloxTemp";
+type TimerKind = "baos" | "local" | "valloxTemp";
 
 interface TimerDatapoint {
   kind?: string;
@@ -305,8 +305,6 @@ interface TimerDatapoint {
   dpt: string;
   trueLabel?: string;
   falseLabel?: string;
-  minMinutes?: number;
-  maxMinutes?: number;
   minTemp?: number;
   maxTemp?: number;
 }
@@ -333,7 +331,6 @@ interface WeeklyTimer {
   lastTriggerMessage?: string | null;
   targetValue?: unknown;
   value?: unknown;
-  durationMinutes?: number | null;
   profile?: string | null;
   targetTempC?: number | null;
   [key: string]: unknown;
@@ -389,7 +386,6 @@ interface AppState {
   connections?: ConnectionsState;
   server?: ServerState;
   timers?: WeeklyTimer[];
-  coolingTimers?: WeeklyTimer[];
   valloxTempTimers?: WeeklyTimer[];
   timerTargets?: TimerTarget[];
   roomTempLog?: RoomTempLogEntry[];
@@ -406,7 +402,6 @@ interface StatePatch {
   apartment?: ApartmentState;
   server?: ServerState;
   timers?: WeeklyTimer[];
-  coolingTimers?: WeeklyTimer[];
   valloxTempTimers?: WeeklyTimer[];
   timerTargets?: TimerTarget[];
   connections?: Partial<ConnectionsState>;

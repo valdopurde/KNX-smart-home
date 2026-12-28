@@ -9,14 +9,12 @@ import {
   type BooleanLogWindow,
   type BuiltRoomSchedule,
   type Co2Series,
-  type CoolingWindow,
   type FanPctSeries,
   type FinetuneControlCutoff,
   type RoomTempSeries
 } from "./schedule-data.ts";
 
 export const VALLOX_TARGET_COLOR = "var(--chart-vallox-target)";
-export const COOLING_COLOR = "var(--chart-cooling)";
 export const ACTUAL_COOLING_COLOR = "var(--chart-actual-cooling)";
 export const VALLOX_HEATING_COLOR = "var(--chart-vallox-heating)";
 export const FAN_PCT_COLOR = "var(--chart-fan)";
@@ -169,8 +167,6 @@ function renderStripedBandsSvg(
 export interface RenderSeriesOptions {
   scale: ScheduleScale;
   visibleSeries: readonly ScheduleSeriesItem[];
-  coolingWindows: readonly CoolingWindow[];
-  coolingHidden: boolean;
   actualBypassWindows: readonly BooleanLogWindow[];
   actualCoolingHidden: boolean;
   valloxHeatingWindows: readonly BooleanLogWindow[];
@@ -185,8 +181,6 @@ export interface RenderSeriesOptions {
 export function renderSeriesSvg({
   scale,
   visibleSeries,
-  coolingWindows,
-  coolingHidden,
   actualBypassWindows,
   actualCoolingHidden,
   valloxHeatingWindows,
@@ -201,17 +195,6 @@ export function renderSeriesSvg({
   const parts: string[] = [];
   const cutoffOverlays: string[] = [];
 
-  if (!coolingHidden && coolingWindows.length > 0) {
-    for (const cw of coolingWindows) {
-      const x1 = xOf(cw.start);
-      const x2 = xOf(cw.end);
-      const rectW = Math.max(4, x2 - x1);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="${plotH}" fill="${COOLING_COLOR}" fill-opacity="0.14"/>`);
-      parts.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${rectW.toFixed(1)}" height="4" fill="${COOLING_COLOR}"/>`);
-      parts.push(`<line x1="${x1.toFixed(1)}" y1="${padT}" x2="${x1.toFixed(1)}" y2="${padT + plotH}" stroke="${COOLING_COLOR}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>`);
-    }
-  }
-
   if (!actualCoolingHidden && actualBypassWindows.length > 0) {
     renderStripedBandsSvg(parts, actualBypassWindows, "pat-actual-cooling", ACTUAL_COOLING_COLOR, padT, plotH, xOf, 4);
   }
@@ -222,8 +205,7 @@ export function renderSeriesSvg({
 
   const hasVisibleFan = !fanPctHidden && (fanPctSeries?.runs?.length || 0) > 0;
   const hasVisibleCo2 = !co2Hidden && (co2Series?.runs?.length || 0) > 0;
-  const hasVisibleOverlays = (!coolingHidden && coolingWindows.length > 0)
-    || (!actualCoolingHidden && actualBypassWindows.length > 0)
+  const hasVisibleOverlays = (!actualCoolingHidden && actualBypassWindows.length > 0)
     || (!valloxHeatingHidden && valloxHeatingWindows.length > 0)
     || hasVisibleFan
     || hasVisibleCo2;

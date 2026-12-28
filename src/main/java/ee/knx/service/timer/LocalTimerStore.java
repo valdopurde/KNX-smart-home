@@ -3,7 +3,6 @@ package ee.knx.service.timer;
 import ee.knx.json.Json;
 import ee.knx.json.JsonList;
 import ee.knx.json.JsonMap;
-import ee.knx.model.CoolingTimer;
 import ee.knx.model.ValloxTempTimer;
 import ee.knx.model.WeeklyTimer;
 import ee.knx.util.AtomicJsonFile;
@@ -24,7 +23,7 @@ import java.util.logging.Logger;
 
 /**
  * Crash-safe JSON persistence for a single list of app-managed weekly timers
- * (e.g. {@code cooling-timers.json} or {@code vallox-temp-timers.json}).
+ * (e.g. {@code vallox-temp-timers.json}).
  */
 public final class LocalTimerStore<T extends WeeklyTimer<T>> {
 
@@ -54,10 +53,6 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         this.enabled = enabled;
         this.label = label;
         this.itemParser = itemParser;
-    }
-
-    public static LocalTimerStore<CoolingTimer> coolingTimers(Path file, boolean enabled) {
-        return new LocalTimerStore<>(file, enabled, "Cooling", LocalTimerStore::parseCoolingItem);
     }
 
     public static LocalTimerStore<ValloxTempTimer> valloxTempTimers(Path file, boolean enabled) {
@@ -101,18 +96,6 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         } finally {
             fileLock.unlock();
         }
-    }
-
-    private static @Nullable CoolingTimer parseCoolingItem(
-            int id, String name, boolean enabled, JsonMap m, List<String> days, int hour, int minute
-    ) {
-        Integer duration = m.getInt("durationMinutes");
-        if (duration == null
-                || duration < CoolingTimer.MIN_DURATION_MINUTES
-                || duration > CoolingTimer.MAX_DURATION_MINUTES) {
-            return null;
-        }
-        return new CoolingTimer(id, name, enabled, duration, days, hour, minute);
     }
 
     private static @Nullable ValloxTempTimer parseValloxTempItem(

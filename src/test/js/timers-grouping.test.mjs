@@ -72,7 +72,6 @@ describe("shared KNX room color mapping and timers grouping", () => {
       { id: 2, kind: "baos", roomId: "living", roomName: "Living", targetLabel: "Temperature Setpoint" },
       { id: 3, kind: "baos", roomId: "home", roomName: "Home", targetLabel: "All Rooms (Away / Home)" },
       { id: 4, kind: "baos", roomId: "bath", roomName: "Bath", targetLabel: "Temperature Setpoint" },
-      { id: 5, kind: "cooling", roomId: "home", roomName: "Home", targetLabel: "Cooling" },
       { id: 6, kind: "valloxTemp", roomId: "home", roomName: "Home", targetLabel: "Vallox Target Temp" },
       { id: 7, kind: "baos", roomId: "sauna", roomName: "Sauna", targetLabel: "Temperature Setpoint" }
     ];
@@ -82,7 +81,7 @@ describe("shared KNX room color mapping and timers grouping", () => {
       groups.map((g) => ({ key: g.key, displayName: g.displayName, colorClass: g.colorClass, ids: g.timers.map((t) => t.id) })),
       [
         { key: "living", displayName: "Living", colorClass: "timer-room-slot-1", ids: [1, 2] },
-        { key: "home", displayName: "Home", colorClass: "timer-room-slot-2", ids: [3, 5, 6] },
+        { key: "home", displayName: "Home", colorClass: "timer-room-slot-2", ids: [3, 6] },
         { key: "bath", displayName: "Bath", colorClass: "timer-room-slot-0", ids: [4] },
         { key: "sauna", displayName: "Sauna", colorClass: "timer-room-slot-3", ids: [7] }
       ]
@@ -92,14 +91,13 @@ describe("shared KNX room color mapping and timers grouping", () => {
   it("formats target labels without repeating the room prefix", () => {
     assert.equal(TIMER_KINDS.baos.formatTargetLabel({ roomName: "Bath", targetLabel: "Temperature Setpoint" }), "Temperature Setpoint");
     assert.equal(TIMER_KINDS.baos.formatTargetLabel({}), "—");
-    assert.equal(TIMER_KINDS.cooling.formatTargetLabel({}), "Cooling");
     assert.equal(TIMER_KINDS.valloxTemp.formatTargetLabel({}), "Vallox Target Temp");
   });
 
   it("sorts timers chronologically within each room group across BAOS and App kinds", () => {
     const timers = [
       { id: 1, kind: "baos", roomId: "apartment", roomName: "Korter", hour: 18, minute: 0, second: 10 },
-      { id: 2, kind: "cooling", roomId: "apartment", roomName: "Korter", hour: 12, minute: 30, second: 0 },
+      { id: 2, kind: "valloxTemp", roomId: "apartment", roomName: "Korter", hour: 12, minute: 30, second: 0 },
       { id: 3, kind: "valloxTemp", roomId: "apartment", roomName: "Korter", hour: 6, minute: 15, second: 0 },
       { id: 4, kind: "baos", roomId: "apartment", roomName: "Korter", hour: 18, minute: 0, second: 5 },
       { id: 5, kind: "baos", roomId: "apartment", roomName: "Korter" }
@@ -235,7 +233,7 @@ describe("timers current-time indicator placement", () => {
     const timers = [
       { id: 1, kind: "baos", enabled: true, hour: 7, minute: 0, second: 5, daysOfWeek: ALL },
       { id: 2, kind: "valloxTemp", enabled: true, hour: 7, minute: 0, second: 0, daysOfWeek: ALL },
-      { id: 3, kind: "cooling", enabled: true, hour: 18, minute: 0, second: 0, daysOfWeek: ALL }
+      { id: 3, kind: "baos", enabled: true, hour: 18, minute: 0, second: 0, daysOfWeek: ALL }
     ];
     const next = findNextTimerInGroup(timers, localDate(7, 6, 30));
     assert.equal(next.insertBeforeIndex, 0);
@@ -316,7 +314,7 @@ describe("renderTimers DOM indicator rows", () => {
     // - Vannituba: between 07:00 and 23:00
     // - Elutuba: before 07:00 (since 22:30 is disabled, 07:00 Tomorrow is next)
     // - Magamistuba: no indicator (all disabled)
-    renderTimers(baosTimers, [], [], rooms, [], new Date(2026, 11, 7, 15, 0, 0));
+    renderTimers(baosTimers, [], rooms, [], new Date(2026, 11, 7, 15, 0, 0));
 
     const summary = tbody.children.map((tr) => ({
       room: tr.dataset.roomKey,
@@ -347,7 +345,7 @@ describe("renderTimers DOM indicator rows", () => {
     assert.equal(bedRows.some((r) => r.isNow), false);
 
     // Advance time to 23:15 -> Vannituba indicator moves before 07:00 (Tomorrow)
-    renderTimers(baosTimers, [], [], rooms, [], new Date(2026, 11, 7, 23, 15, 0));
+    renderTimers(baosTimers, [], rooms, [], new Date(2026, 11, 7, 23, 15, 0));
     const bathRowsLate = tbody.children
       .filter((tr) => tr.dataset.roomKey === "vannituba")
       .map((tr) => (tr.classList.contains("timer-group-row") ? "group" : tr.classList.contains("timer-now-row") ? "now" : tr.classList.contains("timer-row-next") ? "next" : "row"));

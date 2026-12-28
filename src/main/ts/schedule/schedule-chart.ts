@@ -3,7 +3,6 @@ import { resolveTimeZone, zonedDayKey, zonedMinutesOfDay } from "../core/time.ts
 import {
   buildCellStateSeries,
   buildCo2Series,
-  buildCoolingSchedule,
   buildFanPctSeries,
   buildRoomSchedule,
   buildRoomTempSeries,
@@ -25,14 +24,12 @@ import {
   type BooleanLogWindow,
   type CellBypassPoint,
   type Co2Point,
-  type CoolingWindow,
   type FanPctPoint,
   type ValloxHeatingPoint
 } from "./schedule-data.ts";
 import {
   ACTUAL_COOLING_COLOR,
   CO2_PPM_COLOR,
-  COOLING_COLOR,
   FAN_PCT_COLOR,
   renderGridSvg,
   renderNowMarkerSvg,
@@ -56,7 +53,6 @@ let lastNowSig: string | null = null;
 let lastLegendSig: string | null = null;
 let lastRenderedCurMin: number | null = null;
 let scheduleSeriesCache: ScheduleSeriesItem[] = [];
-let scheduleCoolingCache: CoolingWindow[] = [];
 let scheduleActualCoolingCache: BooleanLogWindow[] = [];
 let scheduleCellPointsCache: CellBypassPoint[] = [];
 let scheduleValloxHeatingCache: BooleanLogWindow[] = [];
@@ -87,7 +83,6 @@ export function renderScheduleChartFromState(st: AppState | null | undefined): v
   renderScheduleChart(
     st.rooms || [],
     st.timers || [],
-    st.coolingTimers || [],
     st.valloxTempTimers || [],
     st.connections?.vallox || null,
     st.roomTempLog || [],
@@ -219,8 +214,6 @@ interface RenderLegendOptions {
   actualHidden: boolean;
   roomTempLog: readonly RoomTempLogEntry[];
   totalDayTempPoints: number;
-  enabledCoolingCount: number;
-  coolingHidden: boolean;
   hasCellLog: boolean;
   actualCoolingHidden: boolean;
   hasValloxHeatingLog: boolean;
@@ -237,8 +230,6 @@ function renderLegend({
   actualHidden,
   roomTempLog,
   totalDayTempPoints,
-  enabledCoolingCount,
-  coolingHidden,
   hasCellLog,
   actualCoolingHidden,
   hasValloxHeatingLog,
@@ -256,9 +247,6 @@ function renderLegend({
   }));
   if ((roomTempLog && roomTempLog.length > 0) || totalDayTempPoints > 0) {
     items.push({ toggleId: ACTUAL_TEMPS_ID, label: "Readings", hidden: actualHidden, dotted: true });
-  }
-  if (enabledCoolingCount > 0) {
-    items.push({ toggleId: "cooling", label: "Cooling", hidden: coolingHidden, swatchColor: COOLING_COLOR });
   }
   if (hasCellLog) {
     items.push({ toggleId: ACTUAL_COOLING_ID, label: "Cell Bypass", hidden: actualCoolingHidden, swatchColor: ACTUAL_COOLING_COLOR, striped: "blue" });
@@ -293,7 +281,6 @@ function renderLegend({
 export function renderScheduleChart(
   rooms: readonly RoomState[],
   timers: readonly WeeklyTimer[],
-  coolingTimers: readonly WeeklyTimer[] = [],
   valloxTempTimers: readonly WeeklyTimer[] = [],
   valloxInfo: ValloxState | null = null,
   roomTempLog: readonly RoomTempLogEntry[] = [],
@@ -335,8 +322,6 @@ export function renderScheduleChart(
     timers: (timers || [])
       .filter((t) => t.dpt === "9.001")
       .map((t) => [t.id, t.enabled, t.roomId, t.targetValue, t.hour, t.minute, t.second, t.daysOfWeek, t.description]),
-    coolingTimers: (coolingTimers || [])
-      .map((t) => [t.id, t.enabled, t.durationMinutes, t.hour, t.minute, t.daysOfWeek, t.description]),
     valloxTempTimers: (valloxTempTimers || [])
       .map((t) => [t.id, t.enabled, t.targetTempC, t.hour, t.minute, t.daysOfWeek, t.description]),
     valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null],
@@ -393,11 +378,6 @@ export function renderScheduleChart(
   }
   scheduleSeriesCache = series;
 
-  const coolingWindows = buildCoolingSchedule(coolingTimers, selectedScheduleDay);
-  const coolingHidden = resolveLegendHidden("cooling", rooms, legendHiddenOverrides);
-  const enabledCoolingCount = (coolingTimers || []).filter((t) => t.enabled === true).length;
-  scheduleCoolingCache = coolingHidden ? [] : coolingWindows;
-
   const cellSeries = buildCellStateSeries(roomTempLog, selectedScheduleDay, nowMs, tz);
   const actualBypassWindows = cellSeries.bypassWindows;
   const actualCoolingHidden = resolveLegendHidden(ACTUAL_COOLING_ID, rooms, legendHiddenOverrides);
@@ -433,8 +413,6 @@ export function renderScheduleChart(
     actualHidden,
     roomTempLog,
     totalDayTempPoints,
-    enabledCoolingCount,
-    coolingHidden,
     hasCellLog,
     actualCoolingHidden,
     hasValloxHeatingLog,
@@ -480,8 +458,6 @@ export function renderScheduleChart(
     ...renderSeriesSvg({
       scale: scheduleScaleCache,
       visibleSeries,
-      coolingWindows,
-      coolingHidden,
       actualBypassWindows,
       actualCoolingHidden,
       valloxHeatingWindows,
@@ -520,7 +496,6 @@ export function initScheduleChart(getState: () => AppState | null): void {
         selectedDay: selectedScheduleDay,
         actualHidden,
         visible: getVisibleSeries(scheduleSeriesCache, actualHidden),
-        coolingWindows: scheduleCoolingCache,
         actualCoolingWindows: scheduleActualCoolingCache,
         cellPoints: scheduleCellPointsCache,
         valloxHeatingWindows: scheduleValloxHeatingCache,

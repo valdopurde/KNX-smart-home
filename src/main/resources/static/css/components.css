@@ -886,10 +886,6 @@
   font-size: 0.78rem;
 }
 
-.static-field-meta.is-cool {
-  color: var(--cool);
-}
-
 .static-field-meta.is-boost {
   color: var(--boost);
 }

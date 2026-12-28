@@ -113,7 +113,6 @@ describe("Section-level SSE statePatch merging", () => {
     apartment: { anyHeating: false },
     rooms: [{ id: "elutuba", heating: false, setpoint: 21.5 }],
     timers: [{ id: 1, description: "Morning" }],
-    coolingTimers: [],
     valloxTempTimers: [],
     timerTargets: [{ roomId: "elutuba" }],
     connections: {
@@ -164,12 +163,11 @@ describe("Section-level SSE statePatch merging", () => {
     const { state: next, changed } = mergeStatePatch(baseState, {
       timestamp: "2026-12-26T12:03:00Z",
       timers: [{ id: 1, description: "Morning" }, { id: 2, description: "Night" }],
-      coolingTimers: [{ id: 10 }],
-      valloxTempTimers: [],
+      valloxTempTimers: [{ id: 10 }],
       timerTargets: baseState.timerTargets
     });
     assert.equal(next.timers.length, 2);
-    assert.equal(next.coolingTimers.length, 1);
+    assert.equal(next.valloxTempTimers.length, 1);
     assert.equal(changed.timers, true);
     assert.equal(changed.rooms, false);
     assert.equal(changed.server, false);

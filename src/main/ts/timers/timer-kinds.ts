@@ -1,11 +1,6 @@
 import { ALL_DAYS, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor, timerRunsOnDay } from "../core/dom.ts";
 import { getZonedParts } from "../core/time.ts";
 
-export const COOLING_MIN_MINUTES = 1;
-export const COOLING_MAX_MINUTES = 59;
-export const COOLING_DEFAULT_MINUTES = 25;
-export const COOLING_DP_KEY = "cooling";
-
 export const VALLOX_TEMP_MIN = 5.0;
 export const VALLOX_TEMP_MAX = 18.0;
 export const VALLOX_TEMP_DEFAULT = 18.0;
@@ -37,18 +32,6 @@ export const TIMER_KINDS: Record<string, TimerKindConfig> = {
     formatTarget: (t) => (t.roomName ? `${t.roomName} · ${t.targetLabel}` : (t.targetLabel || "—")),
     formatTargetLabel: (t) => t.targetLabel || "—",
     badgeHtml: (t) => (t.targetGa ? ` <span class="mono text-muted">(${escapeHtml(t.targetGa)})</span>` : "")
-  },
-  cooling: {
-    collectionEndpoint: "/api/cooling-timers",
-    itemEndpoint: (id) => `/api/cooling-timers/${id}`,
-    enabledEndpoint: (id) => `/api/cooling-timers/${id}/enabled`,
-    editTitle: "Edit Cooling Timer",
-    editSubtitle: "App-managed Vallox schedule (knx-state.json)",
-    deleteLocation: "the local app schedule (knx-state.json)",
-    isAppTimer: true,
-    formatTarget: (t) => `${t.roomName || "Korter"} · ${t.targetLabel || "Cooling"}`,
-    formatTargetLabel: (t) => t.targetLabel || "Cooling",
-    badgeHtml: () => ` <span class="pill pill-cool pill-app">App</span>`
   },
   valloxTemp: {
     collectionEndpoint: "/api/vallox-temp-timers",
