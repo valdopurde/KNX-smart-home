@@ -199,13 +199,17 @@ public final class HeatingFinetuneService implements AutoCloseable {
     /**
      * Marks today as excluded from Heating Finetune training when an automatic event indicates
      * non-typical thermal conditions (for example, Auto CO₂ switching Vallox into Boost mode due
-     * to guests). No-op if Heating Finetune is disabled or today is already excluded.
+     * to guests). No-op if Heating Finetune is disabled, outside an active unfinished 05:29–22:59
+     * thermal window for today, or today is already excluded.
      */
     public boolean excludeCurrentDayForReason(String reason) {
-        if (!enabled || store.isExcludeCurrentDay()) {
+        if (!enabled) {
             return false;
         }
-        store.setExcludeCurrentDay(true);
+        String todayStr = clock.instant().atZone(zoneId).toLocalDate().toString();
+        if (!store.markActiveDayExcluded(todayStr)) {
+            return false;
+        }
         LOG.info("Heating finetune: excluded current day from training (" + reason + ")");
         onStateChanged.run();
         return true;

@@ -818,11 +818,17 @@ class Co2AutoControlServiceTest {
     void autoCo2BoostExcludesCurrentDayFromHeatingFinetuneTraining(@TempDir Path dir) throws Exception {
         AppConfig cfg = demoConfig(dir.resolve("state.json"));
         DemoValloxClient demoVallox = new DemoValloxClient("127.0.0.1", 80);
+        java.time.ZoneId localZone = java.time.ZoneId.systemDefault();
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 26);
+        Instant daytime = java.time.ZonedDateTime.of(today, java.time.LocalTime.of(14, 0), localZone).toInstant();
+        Instant morning = java.time.ZonedDateTime.of(today, java.time.LocalTime.of(5, 30), localZone).toInstant();
         try (ApartmentController ctrl = ApartmentController.builder(cfg, new SseHub())
                 .valloxClient(demoVallox)
                 .smartPlugClient(new DemoSmartPlugClient("http://127.0.0.1"))
                 .co2SensorClient(new DemoCo2SensorClient())
+                .clock(Clock.fixed(daytime, localZone))
                 .build()) {
+            ctrl.start();
             ctrl.valloxService().pollQuietly();
             ctrl.co2AutoControlService().setEnabled(true);
 
@@ -832,9 +838,10 @@ class Co2AutoControlServiceTest {
                     new Co2SensorClient.Co2Reading(Co2AutoControlService.ENTRY_CO2_PPM + 20.0, 22.0, 45.0)));
             assertFalse(ctrl.heatingFinetuneService().status().excludeCurrentDay());
 
-            // Exit Boost back to Home and enable Heating Finetune
+            // Exit Boost back to Home, enable Heating Finetune, and start today's 05:30 active window
             assertTrue(ctrl.co2AutoControlService().onCo2Reading(new Co2SensorClient.Co2Reading(600.0, 22.0, 45.0)));
             ctrl.heatingFinetuneService().setEnabled(true);
+            ctrl.heatingFinetuneService().onMinuteSample(morning, false);
             assertFalse(ctrl.heatingFinetuneService().status().excludeCurrentDay());
 
             // Home -> Away and Away -> Home transitions must NOT exclude today

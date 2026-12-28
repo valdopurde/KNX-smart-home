@@ -401,6 +401,25 @@ public final class HeatingFinetuneStore implements FlushableStore {
     }
 
     /**
+     * Atomically marks {@code expectedDate} excluded only while it is the active, unfinished
+     * thermal day ({@code tEndElutuba2300 == null}). Prevents overnight events (22:59–05:29) from
+     * retroactively excluding an already-completed previous day.
+     */
+    boolean markActiveDayExcluded(String expectedDate) {
+        synchronized (lock) {
+            if (excludeCurrentDay
+                    || activeDay == null
+                    || activeDay.tEndElutuba2300() != null
+                    || !expectedDate.equals(activeDay.date())) {
+                return false;
+            }
+            this.excludeCurrentDay = true;
+            markDirtyLocked();
+            return true;
+        }
+    }
+
+    /**
      * Clears any stale prediction readout (so re-enabling shows "Waiting for 05:30 cycle") and
      * discards an unfinished intraday {@code activeDay} so mid-day disables (e.g. Vacation Mode)
      * cannot later record a partial AWAY day at 23:00. A completed 23:00 snapshot is preserved so

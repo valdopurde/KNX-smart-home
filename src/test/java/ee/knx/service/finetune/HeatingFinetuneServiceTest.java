@@ -755,6 +755,79 @@ class HeatingFinetuneServiceTest {
         assertNull(service.status().lastError(), "Disabled Finetune must not record stale fetch error");
     }
 
+    @Test
+    void overnightAutoBoostDoesNotExcludeCompletedPreviousDay(@TempDir Path dir) throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.4);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 21.5, 5, 30),
+                timer(2, 8, 20.0, 10, 45)
+        );
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        LocalDate d2 = d1.plusDays(1);
+        AtomicReference<Instant> clockNow = new AtomicReference<>(
+                ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant());
+        Clock mutableClock = new Clock() {
+            @Override public ZoneId getZone() { return TALLINN; }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return clockNow.get(); }
+        };
+        AtomicReference<WeatherClient.WeatherBundle> weatherRef = new AtomicReference<>(
+                new WeatherClient.WeatherBundle(
+                        new WeatherClient.DayWeatherSummary(d1.minusDays(1), 1.0, 80.0, 0.4),
+                        new WeatherClient.DayWeatherSummary(d1, 0.5, 80.0, 0.5)));
+
+        try (HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, (today, z) -> weatherRef.get(),
+                states, () -> valloxData(0.5, 40), () -> timers,
+                (room, home) -> setGa(states, GroupAddressRegistry.roomHomeGa(room), home),
+                () -> {}, mutableClock, TALLINN)) {
+            service.loadFromStore();
+            service.updateSettings(true, false, null, null);
+
+            // Before first cycle (activeDay == null): Auto Boost does not exclude
+            assertFalse(service.excludeCurrentDayForReason("Auto CO2 Boost"));
+
+            // Day 1 05:29 cycle starts active window; 22:59 evening snapshot completes Day 1
+            service.onMinuteSample(clockNow.get(), false);
+            clockNow.set(ZonedDateTime.of(d1, LocalTime.of(22, 59), TALLINN).toInstant());
+            setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 21.0);
+            service.onMinuteSample(clockNow.get(), false);
+
+            // Overnight Auto CO2 Boost at 23:30 (Day 1) and 02:15 (Day 2) must NOT exclude completed Day 1
+            clockNow.set(ZonedDateTime.of(d1, LocalTime.of(23, 30), TALLINN).toInstant());
+            assertFalse(service.excludeCurrentDayForReason("Auto CO2 Boost"));
+            assertFalse(service.status().excludeCurrentDay());
+
+            clockNow.set(ZonedDateTime.of(d2, LocalTime.of(2, 15), TALLINN).toInstant());
+            assertFalse(service.excludeCurrentDayForReason("Auto CO2 Boost"));
+            assertFalse(service.status().excludeCurrentDay());
+
+            // Day 2 05:29 cycle finalizes Day 1 as INCLUDED (trainedDays == 1, excludedDays == 0)
+            clockNow.set(ZonedDateTime.of(d2, LocalTime.of(5, 29), TALLINN).toInstant());
+            weatherRef.set(new WeatherClient.WeatherBundle(
+                    new WeatherClient.DayWeatherSummary(d1, 0.5, 80.0, 0.5),
+                    new WeatherClient.DayWeatherSummary(d2, 0.0, 80.0, 0.6)));
+            service.onMinuteSample(clockNow.get(), false);
+            assertEquals(1, service.status().trainedDays());
+            assertEquals(0, service.status().excludedDays());
+
+            // Daytime Auto CO2 Boost at 14:00 during active Day 2 window DOES exclude Day 2
+            clockNow.set(ZonedDateTime.of(d2, LocalTime.of(14, 0), TALLINN).toInstant());
+            assertTrue(service.excludeCurrentDayForReason("Auto CO2 Boost"));
+            assertTrue(service.status().excludeCurrentDay());
+        }
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");
