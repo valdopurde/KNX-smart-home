@@ -341,6 +341,12 @@ public final class VacationModeService {
             persistAndApplyLocked(new ModeState.Scheduled(scheduled.startAt(), scheduled.endAt(), saved));
         }
 
+        boolean disabledFinetune = false;
+        if (heatingFinetuneService.isEnabled()) {
+            heatingFinetuneService.setEnabled(false);
+            disabledFinetune = true;
+        }
+
         List<RoomId> writtenAway;
         try {
             writtenAway = writeRoomsStaggered(ALL_ROOMS, false);
@@ -355,12 +361,6 @@ public final class VacationModeService {
         if (!co2AutoControlService.isEnabled()) {
             co2AutoControlService.setEnabled(true);
             enabledCo2 = true;
-        }
-
-        boolean disabledFinetune = false;
-        if (heatingFinetuneService.isEnabled()) {
-            heatingFinetuneService.setEnabled(false);
-            disabledFinetune = true;
         }
 
         persistAndApplyLocked(new ModeState.Active(scheduled.startAt(), scheduled.endAt(), saved));

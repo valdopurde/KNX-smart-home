@@ -626,6 +626,135 @@ class HeatingFinetuneServiceTest {
         assertTrue(afterEdit.predictedEndMin() <= afterEdit.currentScheduledEndMin());
     }
 
+    @Test
+    void midFlightDisableDuringWeatherFetchSkipsKnxWriteAndStateCommit(@TempDir Path dir) throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.1);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, false);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, false);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 21.5, 5, 30),
+                timer(2, 8, 20.0, 10, 45)
+        );
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        WeatherClient.WeatherBundle weather = new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), 0.0, 80.0, 0.5),
+                new WeatherClient.DayWeatherSummary(d1, -5.0, 80.0, 0.3));
+
+        java.util.concurrent.CountDownLatch fetchEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowReturn = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch fetchExited = new java.util.concurrent.CountDownLatch(1);
+        List<String> modeWrites = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        WeatherClient blockingWeather = (today, z) -> {
+            fetchEntered.countDown();
+            try {
+                assertTrue(allowReturn.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                return weather;
+            } finally {
+                fetchExited.countDown();
+            }
+        };
+
+        HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, blockingWeather,
+                states, () -> valloxData(-5.0, 38), () -> timers,
+                (room, home) -> {
+                    modeWrites.add(room.id() + ":" + (home ? "HOME" : "AWAY"));
+                    setGa(states, GroupAddressRegistry.roomHomeGa(room), home);
+                },
+                () -> {}, Clock.systemUTC(), TALLINN);
+        service.loadFromStore();
+        service.updateSettings(true, true, null, null);
+
+        // Kick off async 05:29 cycle (blocks in weather fetch)
+        service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant(), true);
+        assertTrue(fetchEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        // Disable Finetune (e.g. Vacation Mode start) while weather fetch is in flight
+        service.setEnabled(false);
+        allowReturn.countDown();
+        assertTrue(fetchExited.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        // Give the virtual thread a brief moment to run post-fetch checks and exit
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            if (modeWrites.isEmpty() && finetuneStore.activeDay() == null && finetuneStore.prediction() == null) {
+                Thread.sleep(20);
+                break;
+            }
+            Thread.sleep(10);
+        }
+
+        assertTrue(modeWrites.isEmpty(), "Disabled Finetune must not write Elutuba HOME/AWAY: " + modeWrites);
+        assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+        assertNull(finetuneStore.activeDay(), "Disabled Finetune must not commit activeDay");
+        assertNull(finetuneStore.prediction(), "Disabled Finetune must not commit prediction");
+        assertNull(service.status().lastError());
+    }
+
+    @Test
+    void midFlightDisableDuringFailedWeatherFetchSkipsFallbackHomeWrite(@TempDir Path dir) throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.1);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, false);
+
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        java.util.concurrent.CountDownLatch fetchEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowFail = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch fetchExited = new java.util.concurrent.CountDownLatch(1);
+        List<String> modeWrites = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        WeatherClient failingWeather = (today, z) -> {
+            fetchEntered.countDown();
+            try {
+                assertTrue(allowFail.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            } finally {
+                fetchExited.countDown();
+            }
+            throw new java.io.IOException("Simulated Open-Meteo timeout");
+        };
+
+        HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, failingWeather,
+                states, () -> valloxData(-5.0, 38), List::of,
+                (room, home) -> {
+                    modeWrites.add(room.id() + ":" + (home ? "HOME" : "AWAY"));
+                    setGa(states, GroupAddressRegistry.roomHomeGa(room), home);
+                },
+                () -> {}, Clock.systemUTC(), TALLINN);
+        service.loadFromStore();
+        service.updateSettings(true, true, null, null);
+
+        service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant(), true);
+        assertTrue(fetchEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        service.setEnabled(false);
+        allowFail.countDown();
+        assertTrue(fetchExited.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        Thread.sleep(50);
+
+        assertTrue(modeWrites.isEmpty(), "Disabled Finetune must not execute fallback Home write: " + modeWrites);
+        assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+        assertNull(service.status().lastError(), "Disabled Finetune must not record stale fetch error");
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

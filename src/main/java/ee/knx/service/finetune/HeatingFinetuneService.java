@@ -305,11 +305,16 @@ public final class HeatingFinetuneService {
             this.controlMode = resolvedControlMode;
             this.targetTempC = resolvedTarget;
             if (!resolvedEnabled) {
-                this.lastError = null;
-                this.nextRetryAfter = null;
-                this.nextControlRetryAfter = null;
-                this.pendingStartReadings = null;
-                store.onDisabled();
+                // Ensure any in-flight Control mode KNX write completes before returning
+                controlLock.lock();
+                controlLock.unlock();
+                synchronized (modelLock) {
+                    this.lastError = null;
+                    this.nextRetryAfter = null;
+                    this.nextControlRetryAfter = null;
+                    this.pendingStartReadings = null;
+                    store.onDisabled();
+                }
             }
         }
 
@@ -516,24 +521,44 @@ public final class HeatingFinetuneService {
     }
 
     private void runDailyCycle(LocalDate today, Instant now) {
+        if (!this.enabled) {
+            return;
+        }
         String todayStr = today.toString();
         WeatherClient.WeatherBundle weather;
         try {
             weather = weatherClient.fetchDaytimeWeather(today, zoneId);
         } catch (IOException ex) {
+            if (!this.enabled) {
+                return;
+            }
             // In Control mode, ensure Elutuba starts heating at 05:30 even if Open-Meteo is offline
             ensureElutubaHomeOnMorningFallback();
-            this.lastError = "Open-Meteo fetch failed: " + ex.getMessage();
-            this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
+            synchronized (modelLock) {
+                if (!this.enabled) {
+                    return;
+                }
+                this.lastError = "Open-Meteo fetch failed: " + ex.getMessage();
+                this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
+            }
             LOG.log(Level.WARNING, "Heating finetune weather fetch failed, retrying in 15m: " + ex.getMessage());
             onStateChanged.run();
             return;
         }
 
+        if (!this.enabled) {
+            return;
+        }
+
         if (weather == null || weather.today() == null) {
             ensureElutubaHomeOnMorningFallback();
-            this.lastError = "Open-Meteo returned no forecast for " + todayStr;
-            this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
+            synchronized (modelLock) {
+                if (!this.enabled) {
+                    return;
+                }
+                this.lastError = "Open-Meteo returned no forecast for " + todayStr;
+                this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
+            }
             onStateChanged.run();
             return;
         }
@@ -640,8 +665,13 @@ public final class HeatingFinetuneService {
         }
 
         if (tStartEl == null || !Double.isFinite(tStartEl)) {
-            this.lastError = "Elutuba temperature unavailable at 05:30";
-            this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
+            synchronized (modelLock) {
+                if (!this.enabled) {
+                    return;
+                }
+                this.lastError = "Elutuba temperature unavailable at 05:30";
+                this.nextRetryAfter = now.plusSeconds(RETRY_BACKOFF_SECONDS);
+            }
             onStateChanged.run();
             return;
         }
@@ -690,7 +720,14 @@ public final class HeatingFinetuneService {
         if (isControl) {
             controlLock.lock();
             try {
-                if (predictedEndMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN || curMin >= predictedEndMin) {
+                if (!this.enabled) {
+                    return;
+                }
+                isControl = this.controlMode;
+                if (!isControl) {
+                    controlCutoffMin = null;
+                } else if (predictedEndMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN
+                        || curMin >= predictedEndMin) {
                     // Predicted end is 05:30 (skip heating) or already passed during retry -> ensure Away
                     try {
                         writeElutubaModeIfNeeded(false);
@@ -764,6 +801,9 @@ public final class HeatingFinetuneService {
         );
 
         synchronized (modelLock) {
+            if (!this.enabled) {
+                return;
+            }
             store.commitDailyCycle(
                     finalizedYesterday, nextOffset, nextOffsetSamples, todayStr, nextActive, nextPred);
             this.fittedModel = nextModel;
@@ -833,11 +873,14 @@ public final class HeatingFinetuneService {
     }
 
     private void ensureElutubaHomeOnMorningFallback() {
-        if (!controlMode) {
+        if (!enabled || !controlMode) {
             return;
         }
         controlLock.lock();
         try {
+            if (!enabled || !controlMode) {
+                return;
+            }
             writeElutubaModeIfNeeded(true);
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Heating finetune Control mode fallback Home write failed: " + ex.getMessage());

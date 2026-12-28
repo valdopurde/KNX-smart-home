@@ -427,4 +427,38 @@ class VacationModeServiceTest {
         assertTrue(gap1Ms >= 30L, "Expected stagger between room 1 and 2, got " + gap1Ms + " ms");
         assertTrue(gap2Ms >= 30L, "Expected stagger between room 2 and 3, got " + gap2Ms + " ms");
     }
+
+    @Test
+    void disablesHeatingFinetuneBeforeWritingRoomsAway(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.heatingFinetune.setEnabled(true);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, true);
+
+        List<Boolean> finetuneEnabledAtWrite = new ArrayList<>();
+        VacationModeService observed = new VacationModeService(
+                fx.settingsStore,
+                fx.states,
+                (room, home) -> {
+                    finetuneEnabledAtWrite.add(fx.heatingFinetune.isEnabled());
+                    fx.setRoomState(room, home);
+                },
+                fx.co2Auto,
+                fx.heatingFinetune,
+                fx.stateChanges::incrementAndGet,
+                fx.clock,
+                TEST_ZONE,
+                0L
+        );
+
+        observed.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+        assertTrue(observed.checkAndRun());
+
+        assertEquals(List.of(false, false, false), finetuneEnabledAtWrite,
+                "Heating Finetune must already be disabled before any room Away write runs");
+    }
 }
