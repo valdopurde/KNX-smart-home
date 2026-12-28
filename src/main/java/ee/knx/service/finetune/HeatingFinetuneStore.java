@@ -12,7 +12,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Crash-safe persistence store for the Heating Finetuning Engine:
@@ -206,6 +208,75 @@ public final class HeatingFinetuneStore implements FlushableStore {
             stateDirty = false;
         }
         hydrated = true;
+    }
+
+    private boolean ensureHydratedForWrite() {
+        if (hydrated) {
+            return true;
+        }
+        AtomicJsonFile.ReadLinesResult histRes = AtomicJsonFile.readJsonLines(historyFile, "heating finetune history");
+        AtomicJsonFile.ReadResult stateRes = AtomicJsonFile.readObject(stateFile, "heating finetune state");
+        if (!histRes.isReadable() || !stateRes.isSafeToOverwrite()) {
+            return false;
+        }
+
+        List<DailyRecord> loadedHistory = new ArrayList<>();
+        if (histRes.status() == AtomicJsonFile.ReadStatus.OK) {
+            for (JsonMap obj : histRes.objects()) {
+                DailyRecord rec = parseDailyRecord(obj);
+                if (rec != null) {
+                    loadedHistory.add(rec);
+                }
+            }
+        }
+
+        synchronized (lock) {
+            if (!loadedHistory.isEmpty()) {
+                Set<String> inMemoryDates = new HashSet<>();
+                for (DailyRecord rec : history) {
+                    inMemoryDates.add(rec.date());
+                }
+                List<DailyRecord> merged = new ArrayList<>(loadedHistory.size() + history.size());
+                for (DailyRecord rec : loadedHistory) {
+                    if (!inMemoryDates.contains(rec.date())) {
+                        merged.add(rec);
+                    }
+                }
+                merged.addAll(history);
+                history.clear();
+                history.addAll(merged);
+            }
+            JsonMap root = stateRes.root();
+            if (stateRes.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+                if (this.valloxOffsetSamples == 0) {
+                    Double off = root.getDouble("valloxOffsetC");
+                    Integer offN = root.getInt("valloxOffsetSamples");
+                    if (off != null && Double.isFinite(off)) {
+                        this.valloxOffsetC = off;
+                    }
+                    if (offN != null && offN >= 0) {
+                        this.valloxOffsetSamples = offN;
+                    }
+                }
+                if (this.lastCycleDate == null) {
+                    this.lastCycleDate = cleanOptionalDate(root.getString("lastCycleDate"));
+                }
+                if (this.lastEveningDate == null) {
+                    this.lastEveningDate = cleanOptionalDate(root.getString("lastEveningDate"));
+                }
+                if (this.activeDay == null) {
+                    this.activeDay = parseActiveDay(root.getObject("activeDay"));
+                }
+                if (this.prediction == null) {
+                    this.prediction = parsePrediction(root.getObject("prediction"));
+                }
+                if (!this.excludeCurrentDay && Boolean.TRUE.equals(root.getBoolean("excludeCurrentDay"))) {
+                    this.excludeCurrentDay = true;
+                }
+            }
+        }
+        hydrated = true;
+        return true;
     }
 
     List<DailyRecord> historySnapshot() {
@@ -507,13 +578,13 @@ public final class HeatingFinetuneStore implements FlushableStore {
         if (!enabled) {
             return null;
         }
-        if (!hydrated) {
-            // Ensure we never clobber an unreadable state file
-            AtomicJsonFile.ReadResult check = AtomicJsonFile.readObject(stateFile, "heating finetune state");
-            if (!check.isSafeToOverwrite()) {
+        synchronized (lock) {
+            if (!stateDirty && pendingHistoryAppends.isEmpty()) {
                 return null;
             }
-            hydrated = true;
+        }
+        if (!ensureHydratedForWrite()) {
+            return null;
         }
 
         List<DailyRecord> appendsSnap;

@@ -9,6 +9,8 @@ import ee.knx.vallox.DemoValloxClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -111,5 +113,42 @@ class ValloxTempTimerServiceTest {
             svc.deleteTimer(id);
             assertTrue(svc.timers().isEmpty());
         }
+    }
+
+    @Test
+    void localTimerStoreRefusesToOverwriteAfterIoErrorOrUnreadNonEmptyFile(@TempDir Path dir) throws Exception {
+        Path timersFile = dir.resolve("vallox-temp-timers.json");
+        ValloxTempTimer existing = new ValloxTempTimer(1, "Morning", true, 17.5, List.of("mon"), 7, 15);
+        ValloxTempTimer replacement = new ValloxTempTimer(2, "Evening", true, 16.0, List.of("tue"), 22, 0);
+
+        LocalTimerStore<ValloxTempTimer> writer = LocalTimerStore.valloxTempTimers(timersFile, true);
+        writer.save(List.of(existing));
+        String originalJson = Files.readString(timersFile);
+
+        // 1. A fresh store that never called load() must refuse to clobber a non-empty file on disk
+        LocalTimerStore<ValloxTempTimer> unhydrated = LocalTimerStore.valloxTempTimers(timersFile, true);
+        assertThrows(UncheckedIOException.class, () -> unhydrated.save(List.of(replacement)));
+        assertEquals(originalJson, Files.readString(timersFile));
+
+        // 2. After IO_ERROR on load() (directory instead of file), save() must refuse to overwrite
+        Path dirAsFile = dir.resolve("unreadable-timers.json");
+        Files.createDirectory(dirAsFile);
+        LocalTimerStore<ValloxTempTimer> ioErrStore = LocalTimerStore.valloxTempTimers(dirAsFile, true);
+        assertTrue(ioErrStore.load().isEmpty());
+        assertThrows(UncheckedIOException.class, () -> ioErrStore.save(List.of(replacement)));
+        assertTrue(Files.isDirectory(dirAsFile));
+
+        // 3. Even if the real non-empty file reappears later, the unhydrated store still refuses to clobber it
+        Files.delete(dirAsFile);
+        Files.writeString(dirAsFile, originalJson);
+        assertThrows(UncheckedIOException.class, () -> ioErrStore.save(List.of(replacement)));
+        assertEquals(originalJson, Files.readString(dirAsFile));
+
+        // 4. Once load() succeeds, save() is allowed again
+        List<ValloxTempTimer> loaded = ioErrStore.load();
+        assertEquals(1, loaded.size());
+        assertEquals("Morning", loaded.get(0).name());
+        ioErrStore.save(List.of(existing, replacement));
+        assertEquals(2, LocalTimerStore.valloxTempTimers(dirAsFile, true).load().size());
     }
 }

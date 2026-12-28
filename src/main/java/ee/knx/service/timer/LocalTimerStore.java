@@ -47,6 +47,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
     private final String label;
     private final TimerItemParser<T> itemParser;
     private final ReentrantLock fileLock = new ReentrantLock();
+    private boolean hydrated = false;
 
     public LocalTimerStore(Path file, boolean enabled, String label, TimerItemParser<T> itemParser) {
         this.file = file;
@@ -66,6 +67,10 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         fileLock.lock();
         try {
             AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, label + " timers");
+            if (!result.isSafeToOverwrite()) {
+                return List.of();
+            }
+            hydrated = true;
             JsonMap root = result.root();
             if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
                 return List.of();
@@ -86,6 +91,19 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
         }
         fileLock.lock();
         try {
+            if (!hydrated) {
+                AtomicJsonFile.ReadResult check = AtomicJsonFile.readObject(file, label + " timers");
+                if (!check.isSafeToOverwrite()) {
+                    throw new UncheckedIOException(new IOException(
+                            "Cannot persist " + label + " timers because existing file " + file + " could not be read"));
+                }
+                if (check.status() == AtomicJsonFile.ReadStatus.OK && check.root() != null
+                        && !parseWeeklyTimers(check.root().getList("timers"), itemParser).isEmpty()) {
+                    throw new UncheckedIOException(new IOException(
+                            "Refusing to overwrite unread " + label + " timers file " + file));
+                }
+                hydrated = true;
+            }
             JsonMap root = new JsonMap();
             root.put("savedAt", Instant.now().toString());
             root.put("timers", timers != null ? List.copyOf(timers) : List.of());

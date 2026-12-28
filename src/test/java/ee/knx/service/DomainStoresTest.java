@@ -201,4 +201,55 @@ class DomainStoresTest {
         assertTrue(reader2.loadCo2AutoEnabled());
         assertTrue(reader2.loadFireplaceAutoEnabled());
     }
+
+    @Test
+    void busStateStoreBlocksOverwriteAfterIoErrorAndMergesLazilyOnceReadable(@TempDir Path dir) throws Exception {
+        Path busFile = dir.resolve("knx-bus-state.json");
+        // Seed a valid existing bus state file on disk containing GA 5/2/3 = false
+        Map<String, GaValueState> seeded = emptyStates();
+        seeded.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
+        KnxBusStateStore seeder = new KnxBusStateStore(busFile, true);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("seeder", seeder);
+            seeder.markDirty(seeded);
+            flusher.flushAllDirty();
+        }
+        byte[] savedBytes = Files.readAllBytes(busFile);
+
+        // Simulate transient IO_ERROR at startup by temporarily replacing the file with a directory
+        Files.delete(busFile);
+        Files.createDirectory(busFile);
+
+        KnxBusStateStore store = new KnxBusStateStore(busFile, true);
+        Map<String, GaValueState> live = emptyStates();
+        store.loadInto(live);
+        assertNull(live.get("5/2/3").value());
+
+        live.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
+        store.markDirty(live);
+
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("knx-bus-state", store);
+            // While unreadable (IO_ERROR), prepareWrite() must refuse to overwrite
+            assertNull(store.prepareWrite());
+            flusher.flushAllDirty();
+            assertTrue(store.isDirty(), "Store must remain dirty until hydrated and flushed");
+            assertTrue(Files.isDirectory(busFile));
+
+            // Restore the real file on disk -> next flush lazily hydrates & merges 5/2/3 with live 5/1/5
+            Files.delete(busFile);
+            Files.write(busFile, savedBytes);
+
+            flusher.flushAllDirty();
+            assertFalse(store.isDirty());
+        }
+
+        assertEquals(Boolean.FALSE, live.get("5/2/3").value(), "Disk-cached GA must be merged into live state");
+        assertEquals(Boolean.TRUE, live.get("5/1/5").value(), "Live GA must be preserved");
+
+        Map<String, GaValueState> reloaded = emptyStates();
+        new KnxBusStateStore(busFile, true).loadInto(reloaded);
+        assertEquals(Boolean.FALSE, reloaded.get("5/2/3").value(), "Merged flush must preserve existing disk GA");
+        assertEquals(Boolean.TRUE, reloaded.get("5/1/5").value(), "Merged flush must persist new live GA");
+    }
 }

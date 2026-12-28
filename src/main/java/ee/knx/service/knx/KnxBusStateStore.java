@@ -32,6 +32,7 @@ public final class KnxBusStateStore implements FlushableStore {
     private final Object stateLock = new Object();
     private boolean dirty = false;
     private long revision = 0L;
+    private volatile boolean hydrated = false;
     private @Nullable Map<String, GaValueState> pendingStates;
     private Map<String, Object> lastWrittenEntries = Map.of();
     private Map<String, Object> lastPreparedEntries = Map.of();
@@ -50,6 +51,27 @@ public final class KnxBusStateStore implements FlushableStore {
             return;
         }
         AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "KNX bus state");
+        if (!result.isSafeToOverwrite()) {
+            return;
+        }
+        applyLoadedResult(result, states);
+        hydrated = true;
+    }
+
+    private boolean ensureHydratedForWrite(Map<String, GaValueState> states) {
+        if (hydrated) {
+            return true;
+        }
+        AtomicJsonFile.ReadResult result = AtomicJsonFile.readObject(file, "KNX bus state");
+        if (!result.isSafeToOverwrite()) {
+            return false;
+        }
+        applyLoadedResult(result, states);
+        hydrated = true;
+        return true;
+    }
+
+    private void applyLoadedResult(AtomicJsonFile.ReadResult result, Map<String, GaValueState> states) {
         JsonMap root = result.root();
         if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
             return;
@@ -118,13 +140,18 @@ public final class KnxBusStateStore implements FlushableStore {
         }
         Map<String, GaValueState> target;
         long revSnap;
-        Map<String, Object> previous;
         synchronized (stateLock) {
             if (!dirty || pendingStates == null) {
                 return null;
             }
             target = pendingStates;
             revSnap = revision;
+        }
+        if (!ensureHydratedForWrite(target)) {
+            return null;
+        }
+        Map<String, Object> previous;
+        synchronized (stateLock) {
             previous = lastWrittenEntries;
         }
         Map<String, Object> entries = buildEntries(target);
@@ -136,7 +163,9 @@ public final class KnxBusStateStore implements FlushableStore {
             }
             return null;
         }
-        this.lastPreparedEntries = entries;
+        synchronized (stateLock) {
+            this.lastPreparedEntries = entries;
+        }
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("savedAt", Instant.now().toString());
         root.put("busOnlyStates", entries);

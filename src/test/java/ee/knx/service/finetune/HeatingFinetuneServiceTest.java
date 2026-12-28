@@ -975,6 +975,77 @@ class HeatingFinetuneServiceTest {
         assertEquals(601, after.controlCutoffExecutedMin(), "Executed cutoff minute must be preserved");
     }
 
+    @Test
+    void finetuneStoreBlocksOverwriteAfterIoErrorAndHydratesExistingStateAndHistory(@TempDir Path dir)
+            throws Exception {
+        Path stateFile = dir.resolve("knx-finetune-state.json");
+        Path historyFile = dir.resolve("knx-finetune-history.jsonl");
+
+        // Seed valid state + history on disk
+        HeatingFinetuneStore seeder = new HeatingFinetuneStore(stateFile, historyFile, true);
+        HeatingFinetuneStore.DailyRecord existingRec = new HeatingFinetuneStore.DailyRecord(
+                "2026-12-25", 20.2, 20.9, 20.8, 645, 5.0, 9.0,
+                1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
+        HeatingFinetuneStore.ActiveDayState existingActive = new HeatingFinetuneStore.ActiveDayState(
+                "2026-12-26", 20.4, 22.0, 19.5, 40.0,
+                8.0, 4, 2.0, 75.0, 0.5,
+                null, 645, 5.0, 10.0, 615, 20.8, 645);
+        seeder.commitDailyCycle(existingRec, 1.25, 7, "2026-12-26", existingActive, null);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("seeder", seeder);
+            flusher.flushAllDirty();
+        }
+        byte[] savedStateBytes = java.nio.file.Files.readAllBytes(stateFile);
+        byte[] savedHistBytes = java.nio.file.Files.readAllBytes(historyFile);
+
+        // Replace stateFile with a directory to force IO_ERROR during startup loadFromDisk()
+        java.nio.file.Files.delete(stateFile);
+        java.nio.file.Files.createDirectory(stateFile);
+
+        HeatingFinetuneStore store = new HeatingFinetuneStore(stateFile, historyFile, true);
+        store.loadFromDisk();
+        assertTrue(store.historySnapshot().isEmpty());
+        assertEquals(0, store.valloxOffsetSamples());
+
+        // Mutate a single flag in memory while unhydrated
+        store.setExcludeCurrentDay(true);
+        assertTrue(store.isDirty());
+
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("finetune", store);
+            // While stateFile still produces IO_ERROR, prepareWrite() must return null
+            assertNull(store.prepareWrite());
+            flusher.flushAllDirty();
+            assertTrue(store.isDirty());
+            assertTrue(java.nio.file.Files.isDirectory(stateFile));
+
+            // Also verify IO_ERROR on historyFile blocks prepareWrite()
+            java.nio.file.Files.delete(stateFile);
+            java.nio.file.Files.write(stateFile, savedStateBytes);
+            java.nio.file.Files.delete(historyFile);
+            java.nio.file.Files.createDirectory(historyFile);
+            assertNull(store.prepareWrite());
+
+            // Restore historyFile -> prepareWrite() lazily loads & merges existing disk state/history
+            java.nio.file.Files.delete(historyFile);
+            java.nio.file.Files.write(historyFile, savedHistBytes);
+            flusher.flushAllDirty();
+            assertFalse(store.isDirty());
+        }
+
+        // Verify disk state and history were preserved alongside the in-memory excludeCurrentDay=true
+        HeatingFinetuneStore reloaded = new HeatingFinetuneStore(stateFile, historyFile, true);
+        reloaded.loadFromDisk();
+        assertEquals(1, reloaded.historySnapshot().size());
+        assertEquals("2026-12-25", reloaded.historySnapshot().get(0).date());
+        assertEquals(1.25, reloaded.valloxOffsetC(), 1e-4);
+        assertEquals(7, reloaded.valloxOffsetSamples());
+        assertEquals("2026-12-26", reloaded.lastCycleDate());
+        assertNotNull(reloaded.activeDay());
+        assertEquals("2026-12-26", reloaded.activeDay().date());
+        assertTrue(reloaded.isExcludeCurrentDay());
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");
