@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Authoritative registry of all KNX group addresses documented in README.md.
+ * Authoritative registry of all KNX group addresses documented in DEVGUIDE.md.
  */
 public final class GroupAddressRegistry {
 
