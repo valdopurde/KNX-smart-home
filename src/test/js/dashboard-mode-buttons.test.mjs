@@ -468,7 +468,7 @@ describe("Home view Home and Away buttons", () => {
     assert.deepEqual(fetchCalls[0].body, { home: true });
   });
 
-  it("shows Filter Reminder banner when due or in demo mode, and generic Fault banner when Vallox has an active fault", async () => {
+  it("shows Filter Reminder banner when due in live mode (hidden in demo mode), and generic Fault banner when Vallox has an active fault", async () => {
     const container = byId.get("home-alert-banners");
     const faultBanner = byId.get("banner-vallox-fault");
     const faultDesc = byId.get("banner-vallox-fault-desc");
@@ -485,16 +485,15 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(faultBanner.classList.contains("hidden"), true);
     assert.equal(filterBanner.classList.contains("hidden"), true);
 
-    // 2. Demo mode -> Filter Reminder banner is ALWAYS shown even if filterChangeDue is false
+    // 2. Demo mode -> Filter Reminder banner is hidden even when filterChangeDue is true
     renderApartment(
       currentState.apartment,
-      { connected: true, filterChangeDue: false, filterNextChangeDate: "2026-11-27", hasActiveFault: false },
+      { connected: true, filterChangeDue: true, filterNextChangeDate: "2026-11-27", hasActiveFault: false },
       "demo"
     );
-    assert.equal(container.classList.contains("hidden"), false);
-    assert.equal(filterBanner.classList.contains("hidden"), false);
+    assert.equal(container.classList.contains("hidden"), true);
+    assert.equal(filterBanner.classList.contains("hidden"), true);
     assert.equal(faultBanner.classList.contains("hidden"), true);
-    assert.match(filterDesc.textContent, /2026-11-27/);
 
     // 3. Live mode, filter due AND active fault -> both banners shown; fault banner stays generic
     renderApartment(
@@ -511,6 +510,7 @@ describe("Home view Home and Away buttons", () => {
     assert.equal(container.classList.contains("hidden"), false);
     assert.equal(filterBanner.classList.contains("hidden"), false);
     assert.equal(faultBanner.classList.contains("hidden"), false);
+    assert.match(filterDesc.textContent, /2026-11-01/);
     assert.match(faultDesc.textContent, /Info tab/);
     assert.doesNotMatch(faultDesc.textContent, /Extract air fan/);
 

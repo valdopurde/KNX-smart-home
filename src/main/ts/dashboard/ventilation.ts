@@ -262,7 +262,7 @@ export function formatValloxBanners(
   const online = Boolean(valloxOnline);
   const isDemo = mode === "demo";
   const showFault = online && Boolean(data.hasActiveFault);
-  const showFilter = isDemo || (online && Boolean(data.filterChangeDue));
+  const showFilter = !isDemo && online && Boolean(data.filterChangeDue);
   const adjustMode = typeof data.supplyHeatingAdjustMode === "number" && Number.isFinite(data.supplyHeatingAdjustMode)
     ? data.supplyHeatingAdjustMode
     : null;
