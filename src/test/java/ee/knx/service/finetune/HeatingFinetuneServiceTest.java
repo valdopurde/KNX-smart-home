@@ -828,6 +828,109 @@ class HeatingFinetuneServiceTest {
         }
     }
 
+    @Test
+    void disarmPreservesStoreOnKnxFailureRetainsExecutedCutoffForEveningAndManualDisableRestoresHome(
+            @TempDir Path dir
+    ) throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 22.0, 5, 30),
+                timer(2, 8, 20.0, 15, 0)
+        );
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        AtomicReference<Instant> clockNow = new AtomicReference<>(
+                ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant());
+        Clock mutableClock = new Clock() {
+            @Override public ZoneId getZone() { return TALLINN; }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return clockNow.get(); }
+        };
+        WeatherClient.WeatherBundle weather = new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), 2.0, 75.0, 0.5),
+                new WeatherClient.DayWeatherSummary(d1, 2.0, 75.0, 0.5));
+
+        java.util.concurrent.atomic.AtomicBoolean failNextWrite = new java.util.concurrent.atomic.AtomicBoolean(false);
+        try (HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, (today, z) -> weather,
+                states, () -> valloxData(2.0, 40), () -> timers,
+                (room, home) -> {
+                    if (failNextWrite.compareAndSet(true, false)) {
+                        throw new java.io.IOException("Simulated KNX write error");
+                    }
+                    setGa(states, GroupAddressRegistry.roomHomeGa(room), home);
+                },
+                () -> {}, mutableClock, TALLINN)) {
+            service.loadFromStore();
+            service.updateSettings(true, true, null, null);
+            service.onMinuteSample(clockNow.get(), false);
+
+            Integer cutoffMin = service.status().controlCutoffMin();
+            assertNotNull(cutoffMin);
+            assertTrue(cutoffMin > 5 * 60 + 30 && cutoffMin < 15 * 60,
+                    "Expected mid-day cutoff between 05:30 and 15:00, got " + cutoffMin);
+
+            // Execute cutoff at cutoffMin -> Elutuba becomes Away
+            clockNow.set(ZonedDateTime.of(d1, LocalTime.of(cutoffMin / 60, cutoffMin % 60), TALLINN).toInstant());
+            assertTrue(service.checkAndRunControlActions());
+            assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+
+            // 1. Failing KNX write during Control -> Observe disarm must leave store cutoff intact
+            failNextWrite.set(true);
+            assertThrows(java.io.IOException.class, () -> service.updateSettings(null, false, null, null));
+            assertTrue(service.isControlMode());
+            assertEquals(cutoffMin, finetuneStore.activeDay().controlCutoffMin());
+            assertTrue(finetuneStore.activeDay().controlCutoffTriggered());
+
+            // 2. Successful Control -> Observe disarm restores Home, clears pending cutoff,
+            //    and retains executed cutoff so 22:59 snapshot logs actual heated end time
+            service.updateSettings(null, false, null, null);
+            assertFalse(service.isControlMode());
+            assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+            assertNull(finetuneStore.activeDay().controlCutoffMin());
+            assertEquals(cutoffMin, finetuneStore.activeDay().controlCutoffExecutedMin());
+
+            clockNow.set(ZonedDateTime.of(d1, LocalTime.of(22, 59), TALLINN).toInstant());
+            setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 21.0);
+            service.onMinuteSample(clockNow.get(), false);
+            assertEquals(cutoffMin, finetuneStore.activeDay().elutubaEndMin(),
+                    "Evening snapshot must record actual executed cutoff rather than full 15:00 BAOS schedule");
+
+            // 3. Re-arm Control mode (now past cutoff -> Away), then test manual UI disable vs setEnabled(false)
+            service.updateSettings(null, true, null, null);
+            assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+            service.setEnabled(false); // Vacation Mode path: must NOT restore Home
+            assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+
+            // Re-enable, run Day 2 cycle + cutoff, then direct UI updateSettings(false, ...) MUST restore Home
+            LocalDate d2 = d1.plusDays(1);
+            setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.5);
+            setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
+            clockNow.set(ZonedDateTime.of(d2, LocalTime.of(5, 30), TALLINN).toInstant());
+            service.updateSettings(true, true, null, null);
+            service.onMinuteSample(clockNow.get(), false);
+            Integer d2Cutoff = service.status().controlCutoffMin();
+            assertNotNull(d2Cutoff);
+            clockNow.set(ZonedDateTime.of(d2, LocalTime.of(d2Cutoff / 60, d2Cutoff % 60), TALLINN).toInstant());
+            assertTrue(service.checkAndRunControlActions());
+            assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+
+            service.updateSettings(false, null, null, null);
+            assertFalse(service.isEnabled());
+            assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME),
+                    "Direct UI disable after Control Mode cutoff must restore Elutuba Home");
+        }
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

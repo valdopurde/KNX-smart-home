@@ -185,7 +185,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
 
     public FinetuneStatus setEnabled(boolean nextEnabled) {
         try {
-            return updateSettings(nextEnabled, null, null, null);
+            return updateSettingsInternal(nextEnabled, null, null, null, false);
         } catch (IOException ex) {
             // setEnabled only toggles master enabled (never writes KNX room modes)
             throw new IllegalStateException("Unexpected I/O error toggling Heating Finetune", ex);
@@ -284,6 +284,16 @@ public final class HeatingFinetuneService implements AutoCloseable {
             @Nullable Double nextTargetTempC,
             @Nullable Boolean nextExcludeCurrentDay
     ) throws IOException {
+        return updateSettingsInternal(nextEnabled, nextControlMode, nextTargetTempC, nextExcludeCurrentDay, true);
+    }
+
+    private FinetuneStatus updateSettingsInternal(
+            @Nullable Boolean nextEnabled,
+            @Nullable Boolean nextControlMode,
+            @Nullable Double nextTargetTempC,
+            @Nullable Boolean nextExcludeCurrentDay,
+            boolean restoreHomeOnDisable
+    ) throws IOException {
         boolean prevEnabled = this.enabled;
         boolean prevControlMode = this.controlMode;
         boolean resolvedEnabled = nextEnabled != null ? nextEnabled : prevEnabled;
@@ -292,14 +302,16 @@ public final class HeatingFinetuneService implements AutoCloseable {
                 ? validateTargetTemp(nextTargetTempC)
                 : this.targetTempC;
 
-        // Perform explicit Control <-> Observe KNX room mode actions before persisting config
-        // so a KNX write failure leaves persisted state clean and surfaces a clear error.
+        // Perform explicit Control <-> Observe (or manual UI disable after cutoff) KNX room mode
+        // actions before persisting config so a KNX write failure leaves persisted state clean.
         if (resolvedEnabled && prevEnabled && prevControlMode != resolvedControlMode) {
             if (resolvedControlMode) {
                 armControlModeForTodayIfReady();
             } else {
                 disarmControlModeAndRestoreHome();
             }
+        } else if (restoreHomeOnDisable && prevEnabled && !resolvedEnabled && prevControlMode) {
+            restoreElutubaHomeOnManualDisable();
         }
 
         boolean cfgChanged = (resolvedEnabled != prevEnabled)
@@ -891,13 +903,33 @@ public final class HeatingFinetuneService implements AutoCloseable {
     private void disarmControlModeAndRestoreHome() throws IOException {
         controlLock.lock();
         try {
+            writeElutubaModeIfNeeded(true);
             this.nextControlRetryAfter = null;
             HeatingFinetuneStore.ActiveDayState active = store.activeDay();
-            if (active != null && (active.controlCutoffMin() != null || active.controlCutoffTriggered())) {
-                store.updateControlState(active.date(), active.controlStartHomeApplied(), null, false, null);
+            if (active != null && active.controlCutoffMin() != null) {
+                // Clear pending cutoff trigger while retaining executed cutoff metadata so the
+                // 22:59 evening snapshot still computes the true heated area.
+                store.updateControlState(
+                        active.date(),
+                        active.controlStartHomeApplied(),
+                        null,
+                        active.controlCutoffTriggered(),
+                        active.controlCutoffExecutedMin());
             }
-            writeElutubaModeIfNeeded(true);
             LOG.info("Heating finetune switched to Observe mode: restored Elutuba Home");
+        } finally {
+            controlLock.unlock();
+        }
+    }
+
+    private void restoreElutubaHomeOnManualDisable() throws IOException {
+        controlLock.lock();
+        try {
+            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            if (active != null && active.controlCutoffTriggered()) {
+                writeElutubaModeIfNeeded(true);
+                LOG.info("Heating finetune disabled after Control mode cutoff: restored Elutuba Home");
+            }
         } finally {
             controlLock.unlock();
         }
