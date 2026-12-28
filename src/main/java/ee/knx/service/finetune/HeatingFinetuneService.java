@@ -961,77 +961,65 @@ public final class HeatingFinetuneService implements AutoCloseable {
     }
 
     private void recomputeCurrentPredictionForTarget(double newTargetTempC) {
-        HeatingFinetuneStore.ActiveDayState active = store.activeDay();
-        HeatingFinetuneStore.PredictionState curPred = store.prediction();
-        if (active == null || curPred == null || active.tStartElutuba() == null
-                || active.forecastOutTempC() == null || active.forecastOutRhPct() == null
-                || active.forecastSolarSouthKwh() == null) {
-            return;
-        }
-        LocalDate date = LocalDate.parse(active.date());
-        List<BaosRestClient.BaosTimer> timers = safeTimers();
-        Double elSp = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT);
-        ScheduleAreaCalculator.ElutubaSchedule elSched =
-                ScheduleAreaCalculator.analyzeElutubaSchedule(timers, date.getDayOfWeek(), elSp);
-        double otherArea = active.otherArea() != null
-                ? active.otherArea()
-                : ScheduleAreaCalculator.computeOtherRoomsArea(
-                        timers, date.getDayOfWeek(), states, active.tStartVannituba(), active.tStartMagamistuba());
+        controlLock.lock();
+        try {
+            if (!this.enabled) {
+                return;
+            }
+            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            HeatingFinetuneStore.PredictionState curPred = store.prediction();
+            if (active == null || curPred == null || active.tStartElutuba() == null
+                    || active.forecastOutTempC() == null || active.forecastOutRhPct() == null
+                    || active.forecastSolarSouthKwh() == null) {
+                return;
+            }
+            LocalDate date = LocalDate.parse(active.date());
+            List<BaosRestClient.BaosTimer> timers = safeTimers();
+            Double elSp = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT);
+            ScheduleAreaCalculator.ElutubaSchedule elSched =
+                    ScheduleAreaCalculator.analyzeElutubaSchedule(timers, date.getDayOfWeek(), elSp);
+            double otherArea = active.otherArea() != null
+                    ? active.otherArea()
+                    : ScheduleAreaCalculator.computeOtherRoomsArea(
+                            timers, date.getDayOfWeek(), states,
+                            active.tStartVannituba(), active.tStartMagamistuba());
 
-        double offset = store.valloxOffsetC();
-        double calibratedOut = active.forecastOutTempC() + offset;
-        double inRh = active.inRh530Pct() != null ? active.inRh530Pct() : DEFAULT_INDOOR_RH_PCT;
-        HeatingFinetuneModel.FittedModel model = this.fittedModel;
-        double reqArea = model.solveRequiredElutubaArea(newTargetTempC, new HeatingFinetuneModel.Features(
-                active.tStartElutuba(), 0.0, otherArea, calibratedOut,
-                active.forecastOutRhPct(), inRh, active.forecastSolarSouthKwh()));
-        int predEndMin = elSched.solveEndMinute(reqArea, active.tStartElutuba());
+            double offset = store.valloxOffsetC();
+            double calibratedOut = active.forecastOutTempC() + offset;
+            double inRh = active.inRh530Pct() != null ? active.inRh530Pct() : DEFAULT_INDOOR_RH_PCT;
+            HeatingFinetuneModel.FittedModel model = this.fittedModel;
+            double reqArea = model.solveRequiredElutubaArea(newTargetTempC, new HeatingFinetuneModel.Features(
+                    active.tStartElutuba(), 0.0, otherArea, calibratedOut,
+                    active.forecastOutRhPct(), inRh, active.forecastSolarSouthKwh()));
+            int predEndMin = elSched.solveEndMinute(reqArea, active.tStartElutuba());
 
-        Integer nextCutoffMin = active.controlCutoffMin();
-        if (this.controlMode && !active.controlCutoffTriggered()) {
-            nextCutoffMin = predEndMin;
+            HeatingFinetuneStore.PredictionState updatedPred = new HeatingFinetuneStore.PredictionState(
+                    active.date(),
+                    predEndMin,
+                    ScheduleAreaCalculator.formatMinuteOfDay(predEndMin),
+                    elSched.currentEndMin(),
+                    ScheduleAreaCalculator.formatMinuteOfDay(elSched.currentEndMin()),
+                    predEndMin - elSched.currentEndMin(),
+                    active.tStartElutuba(),
+                    active.forecastOutTempC(),
+                    calibratedOut,
+                    offset,
+                    active.forecastOutRhPct(),
+                    inRh,
+                    active.forecastSolarSouthKwh(),
+                    newTargetTempC,
+                    clock.instant().toString()
+            );
+            store.updatePredictionForActiveDay(
+                    active.date(),
+                    predEndMin,
+                    elSched.currentEndMin(),
+                    otherArea,
+                    this.controlMode,
+                    updatedPred);
+        } finally {
+            controlLock.unlock();
         }
-        HeatingFinetuneStore.ActiveDayState updatedActive = new HeatingFinetuneStore.ActiveDayState(
-                active.date(),
-                active.tStartElutuba(),
-                active.tStartVannituba(),
-                active.tStartMagamistuba(),
-                active.inRh530Pct(),
-                active.valloxOutTempSum(),
-                active.valloxOutTempCount(),
-                active.forecastOutTempC(),
-                active.forecastOutRhPct(),
-                active.forecastSolarSouthKwh(),
-                active.tEndElutuba2300(),
-                active.elutubaEndMin(),
-                active.elutubaArea(),
-                otherArea,
-                predEndMin,
-                active.predictedEndTempC(),
-                elSched.currentEndMin(),
-                active.controlStartHomeApplied(),
-                nextCutoffMin,
-                active.controlCutoffTriggered(),
-                active.controlCutoffExecutedMin()
-        );
-        HeatingFinetuneStore.PredictionState updatedPred = new HeatingFinetuneStore.PredictionState(
-                active.date(),
-                predEndMin,
-                ScheduleAreaCalculator.formatMinuteOfDay(predEndMin),
-                elSched.currentEndMin(),
-                ScheduleAreaCalculator.formatMinuteOfDay(elSched.currentEndMin()),
-                predEndMin - elSched.currentEndMin(),
-                active.tStartElutuba(),
-                active.forecastOutTempC(),
-                calibratedOut,
-                offset,
-                active.forecastOutRhPct(),
-                inRh,
-                active.forecastSolarSouthKwh(),
-                newTargetTempC,
-                clock.instant().toString()
-        );
-        store.updatePredictionOnly(updatedActive, updatedPred);
     }
 
     private void refitModelFromStore() {

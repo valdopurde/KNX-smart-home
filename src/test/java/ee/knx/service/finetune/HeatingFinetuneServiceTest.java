@@ -931,6 +931,50 @@ class HeatingFinetuneServiceTest {
         }
     }
 
+    @Test
+    void updatePredictionForActiveDayPreservesConcurrentValloxEveningAndControlUpdates(@TempDir Path dir) {
+        HeatingFinetuneStore store = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+        HeatingFinetuneStore.ActiveDayState initial = new HeatingFinetuneStore.ActiveDayState(
+                "2026-12-26", 20.4, 22.0, 19.5, 40.0,
+                10.0, 2, 2.0, 75.0, 0.5,
+                null, 645, 5.0, 10.0, 600, 20.8, 645,
+                true, 600, false, null
+        );
+        HeatingFinetuneStore.PredictionState initialPred = new HeatingFinetuneStore.PredictionState(
+                "2026-12-26", 600, "10:00", 645, "10:45", -45,
+                20.4, 2.0, 2.0, 0.0, 75.0, 40.0, 0.5, 20.8, "2026-12-26T03:30:00Z"
+        );
+        store.commitDailyCycle(null, null, null, "2026-12-26", initial, initialPred);
+
+        // Concurrent mutations happen on the live activeDay: Vallox outdoor temp + Control cutoff + 22:59 snapshot
+        store.accumulateValloxOutdoorTemp("2026-12-26", 3.5);
+        store.updateControlState("2026-12-26", true, 600, true, 601);
+        store.recordEveningSnapshot("2026-12-26", 21.1, 601, 4.2, 11.0);
+
+        HeatingFinetuneStore.PredictionState recomputedPred = new HeatingFinetuneStore.PredictionState(
+                "2026-12-26", 630, "10:30", 645, "10:45", -15,
+                20.4, 2.0, 2.0, 0.0, 75.0, 40.0, 0.5, 21.2, "2026-12-26T12:00:00Z"
+        );
+
+        // Stale date is rejected without mutating store
+        assertFalse(store.updatePredictionForActiveDay("2026-12-25", 630, 645, 11.0, true, recomputedPred));
+
+        // Matching date patches prediction fields while preserving all concurrent mutations
+        assertTrue(store.updatePredictionForActiveDay("2026-12-26", 630, 645, 11.0, true, recomputedPred));
+        HeatingFinetuneStore.ActiveDayState after = store.activeDay();
+        assertNotNull(after);
+        assertEquals(630, after.predictedEndMin());
+        assertEquals(13.5, after.valloxOutTempSum(), 1e-6, "Vallox temp sum must be preserved");
+        assertEquals(3, after.valloxOutTempCount(), "Vallox temp count must be preserved");
+        assertEquals(21.1, after.tEndElutuba2300(), 1e-6, "Evening snapshot temp must be preserved");
+        assertEquals(601, after.elutubaEndMin(), "Evening snapshot end min must be preserved");
+        assertEquals(4.2, after.elutubaArea(), 1e-6, "Evening snapshot area must be preserved");
+        assertTrue(after.controlCutoffTriggered(), "Executed cutoff flag must be preserved");
+        assertEquals(600, after.controlCutoffMin(), "Triggered cutoff must not be overwritten");
+        assertEquals(601, after.controlCutoffExecutedMin(), "Executed cutoff minute must be preserved");
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

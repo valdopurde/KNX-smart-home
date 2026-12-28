@@ -363,13 +363,53 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
     }
 
-    void updatePredictionOnly(@Nullable ActiveDayState updatedActiveDay, @Nullable PredictionState updatedPrediction) {
+    /**
+     * Atomically patches prediction fields onto the live {@code activeDay} for {@code expectedDate}
+     * without clobbering concurrent Vallox outdoor-temperature accumulation, evening snapshot
+     * fields, or Control Mode cutoff execution state.
+     */
+    boolean updatePredictionForActiveDay(
+            String expectedDate,
+            int predictedEndMin,
+            int currentScheduledEndMin,
+            double otherArea,
+            boolean updateControlCutoff,
+            PredictionState updatedPrediction
+    ) {
         synchronized (lock) {
-            if (updatedActiveDay != null) {
-                this.activeDay = updatedActiveDay;
+            if (activeDay == null || !expectedDate.equals(activeDay.date())) {
+                return false;
             }
+            Integer nextCutoffMin = activeDay.controlCutoffMin();
+            if (updateControlCutoff && !activeDay.controlCutoffTriggered()) {
+                nextCutoffMin = predictedEndMin;
+            }
+            this.activeDay = new ActiveDayState(
+                    activeDay.date(),
+                    activeDay.tStartElutuba(),
+                    activeDay.tStartVannituba(),
+                    activeDay.tStartMagamistuba(),
+                    activeDay.inRh530Pct(),
+                    activeDay.valloxOutTempSum(),
+                    activeDay.valloxOutTempCount(),
+                    activeDay.forecastOutTempC(),
+                    activeDay.forecastOutRhPct(),
+                    activeDay.forecastSolarSouthKwh(),
+                    activeDay.tEndElutuba2300(),
+                    activeDay.elutubaEndMin(),
+                    activeDay.elutubaArea(),
+                    otherArea,
+                    predictedEndMin,
+                    activeDay.predictedEndTempC(),
+                    currentScheduledEndMin,
+                    activeDay.controlStartHomeApplied(),
+                    nextCutoffMin,
+                    activeDay.controlCutoffTriggered(),
+                    activeDay.controlCutoffExecutedMin()
+            );
             this.prediction = updatedPrediction;
             markDirtyLocked();
+            return true;
         }
     }
 
