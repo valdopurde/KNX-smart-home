@@ -9,6 +9,8 @@ import {
 } from "./api.ts";
 
 export const SSE_CONNECT_TIMEOUT_MS = HEALTH_PING_TIMEOUT_MS;
+export const SSE_RECONNECT_BASE_MS = 2_000;
+export const SSE_RECONNECT_MAX_MS = 15_000;
 const SSE_WAKE_STALE_MS = 135_000;
 const SSE_WATCHDOG_CHECK_MS = 30_000;
 const SSE_WATCHDOG_STALE_MS = 150_000;
@@ -29,6 +31,14 @@ function getNetworkConnection(): NetworkInformationLike | null {
 
 function isTabVisible(): boolean {
   return document.visibilityState !== "hidden";
+}
+
+function isBrowserOffline(): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return true;
+  }
+  const netConn = getNetworkConnection();
+  return netConn?.type === "none";
 }
 
 function getEventSourceClosedState(): number {
@@ -55,6 +65,8 @@ export interface SseLifecycleOptions {
   onVisibilityChange?: (visible: boolean) => void;
   connectTimeoutMs?: number;
   watchdogCheckMs?: number;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
   connectSseFn?: typeof connectSse;
   pingServerFn?: (timeoutMs?: number) => Promise<boolean>;
 }
@@ -72,6 +84,8 @@ export function createSseLifecycle({
   onVisibilityChange,
   connectTimeoutMs = SSE_CONNECT_TIMEOUT_MS,
   watchdogCheckMs = SSE_WATCHDOG_CHECK_MS,
+  reconnectBaseDelayMs = SSE_RECONNECT_BASE_MS,
+  reconnectMaxDelayMs = SSE_RECONNECT_MAX_MS,
   connectSseFn = connectSse,
   pingServerFn = pingServer
 }: SseLifecycleOptions) {
@@ -84,6 +98,8 @@ export function createSseLifecycle({
   let activeClientId: string | null = null;
   let initialLoadTimer: ReturnType<typeof setTimeout> | null = null;
   let connectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempts = 0;
   let watchdogTimer: ReturnType<typeof setInterval> | null = null;
   let wakeFetchInFlight = false;
   let healthProbeSeq = 0;
@@ -96,6 +112,30 @@ export function createSseLifecycle({
     }
   }
 
+  function clearReconnectTimer(): void {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  function scheduleReconnect(): void {
+    clearReconnectTimer();
+    if (!isTabVisible() || isBrowserOffline()) {
+      return;
+    }
+    const exp = Math.min(reconnectAttempts, 4);
+    const delay = Math.min(reconnectMaxDelayMs, reconnectBaseDelayMs * Math.pow(2, exp));
+    reconnectAttempts++;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!isTabVisible() || isBrowserOffline()) {
+        return;
+      }
+      startSse({ notifyServer: false });
+    }, delay);
+  }
+
   function setLost(nextLost: boolean): void {
     sseLost = nextLost;
     onConnectionChange?.(sseLost);
@@ -103,6 +143,8 @@ export function createSseLifecycle({
 
   function markConnected(notifyIfHasState: boolean): void {
     clearConnectTimer();
+    clearReconnectTimer();
+    reconnectAttempts = 0;
     healthProbeSeq++;
     sseOpened = true;
     lastSseActivityAtMs = Date.now();
@@ -149,6 +191,7 @@ export function createSseLifecycle({
       initialLoadTimer = null;
     }
     clearConnectTimer();
+    clearReconnectTimer();
     healthProbeSeq++;
     const prevCid = activeClientId;
     const wasOpened = sseOpened;
@@ -176,8 +219,9 @@ export function createSseLifecycle({
       return;
     }
     stop({ notifyServer });
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    if (isBrowserOffline()) {
       setLost(true);
+      return;
     }
     const cid = generateClientId();
     activeClientId = cid;
@@ -199,13 +243,14 @@ export function createSseLifecycle({
       },
       onError() {
         if (activeClientId !== cid) return;
-        clearConnectTimer();
-        sseOpened = false;
+        // Close immediately so native EventSource never auto-reconnects with a stale
+        // bootId/tempRev cursor or reused cid; schedule a fresh connection with backoff.
+        stop({ notifyServer: false });
         if (!isTabVisible()) {
-          stop({ notifyServer: false });
           return;
         }
         setLost(true);
+        scheduleReconnect();
       },
       onPing() {
         if (activeClientId !== cid) return;
@@ -214,6 +259,8 @@ export function createSseLifecycle({
       onState(data) {
         if (activeClientId !== cid) return;
         clearConnectTimer();
+        clearReconnectTimer();
+        reconnectAttempts = 0;
         healthProbeSeq++;
         sseOpened = true;
         lastSseActivityAtMs = Date.now();
@@ -225,6 +272,8 @@ export function createSseLifecycle({
         if (activeClientId !== cid) return;
         const wasLost = sseLost;
         clearConnectTimer();
+        clearReconnectTimer();
+        reconnectAttempts = 0;
         healthProbeSeq++;
         sseOpened = true;
         lastSseActivityAtMs = Date.now();
@@ -245,7 +294,10 @@ export function createSseLifecycle({
   }
 
   async function checkWatchdog(): Promise<void> {
-    if (!isTabVisible()) {
+    if (!isTabVisible() || isBrowserOffline()) {
+      return;
+    }
+    if (reconnectTimer) {
       return;
     }
     const closed = !esRef || esRef.readyState === getEventSourceClosedState();
@@ -260,7 +312,7 @@ export function createSseLifecycle({
       return;
     }
     const reachable = await verifyServerReachable();
-    if (!reachable && isTabVisible()) {
+    if (!reachable && isTabVisible() && !isBrowserOffline()) {
       setLost(true);
       startSse({ notifyServer: false });
     }
@@ -278,6 +330,12 @@ export function createSseLifecycle({
     }
     onVisibilityChange?.(true);
     onWake?.();
+    if (isBrowserOffline()) {
+      stop({ notifyServer: false });
+      setLost(true);
+      return;
+    }
+    reconnectAttempts = 0;
     const stale = lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs > SSE_WAKE_STALE_MS);
     const needsReconnect = forceReconnect
       || !esRef
@@ -288,7 +346,7 @@ export function createSseLifecycle({
       startSse({ notifyServer: !sseLost && sseOpened });
     } else {
       const reachable = await verifyServerReachable();
-      if (!reachable && isTabVisible()) {
+      if (!reachable && isTabVisible() && !isBrowserOffline()) {
         setLost(true);
         startSse({ notifyServer: false });
       }
@@ -397,12 +455,18 @@ export function createSseLifecycle({
     if (!isTabVisible()) {
       return !sseLost;
     }
+    if (isBrowserOffline()) {
+      stop({ notifyServer: false });
+      setLost(true);
+      return false;
+    }
+    reconnectAttempts = 0;
     if (sseLost || !esRef || esRef.readyState === getEventSourceClosedState()) {
       startSse({ notifyServer: false });
       return !sseLost;
     }
     const reachable = await verifyServerReachable();
-    if (!reachable && isTabVisible()) {
+    if (!reachable && isTabVisible() && !isBrowserOffline()) {
       setLost(true);
       startSse({ notifyServer: false });
       return false;

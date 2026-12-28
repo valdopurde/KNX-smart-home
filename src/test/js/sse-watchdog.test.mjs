@@ -226,18 +226,19 @@ function withMockBrowserEnv({ connectionType = "wifi", onLine = true } = {}, fn)
     removeEventListener: winTarget.removeEventListener,
     dispatch: winTarget.dispatch
   };
+  const nav = {
+    onLine,
+    connection: conn,
+    sendBeacon: () => true
+  };
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
-    value: {
-      onLine,
-      connection: conn,
-      sendBeacon: () => true
-    }
+    value: nav
   });
   globalThis.EventSource = { CONNECTING: 0, OPEN: 1, CLOSED: 2 };
 
   return Promise.resolve()
-    .then(() => fn({ doc: globalThis.document, win: globalThis.window, conn }))
+    .then(() => fn({ doc: globalThis.document, win: globalThis.window, conn, nav }))
     .finally(() => {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;
@@ -519,6 +520,127 @@ describe("SSE outside-network connect timeout and reachability lifecycle", () =>
         connections[2].es.readyState = 1;
         connections[2].opts.onOpen();
         assert.equal(sse.isLost(), false);
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("closes EventSource on onError and schedules a fresh reconnect with updated cursor and backoff", async () => {
+    await withMockBrowserEnv({}, async () => {
+      const connections = [];
+      let cursor = null;
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        getRoomTempLogCursor: () => cursor,
+        connectTimeoutMs: 500,
+        watchdogCheckMs: 60_000,
+        reconnectBaseDelayMs: 30,
+        reconnectMaxDelayMs: 120,
+        pingServerFn: async () => true,
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        assert.equal(connections.length, 1);
+        assert.equal(connections[0].opts.roomTempLogCursor, null);
+
+        // Initial snapshot + live delta advance cursor before transient Wi-Fi drop
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        connections[0].opts.onState(state);
+        cursor = { bootId: "boot-1", tempRev: 42 };
+
+        // Transient error must close old EventSource immediately and NOT reconnect synchronously
+        connections[0].opts.onError();
+        assert.equal(connections[0].es.closed, true, "onError must close EventSource to prevent stale native reconnect");
+        assert.equal(sse.isLost(), true);
+        assert.equal(connections.length, 1);
+
+        // After base backoff (~30ms), reconnect opens fresh EventSource with updated cursor & new cid
+        await sleep(55);
+        assert.equal(connections.length, 2);
+        assert.deepEqual(connections[1].opts.roomTempLogCursor, { bootId: "boot-1", tempRev: 42 });
+        assert.notEqual(connections[1].opts.clientId, connections[0].opts.clientId);
+
+        // Second consecutive error backs off to 2x base (~60ms)
+        connections[1].opts.onError();
+        assert.equal(connections[1].es.closed, true);
+        await sleep(25);
+        assert.equal(connections.length, 2, "Second retry must respect doubled backoff delay");
+        await sleep(60);
+        assert.equal(connections.length, 3);
+
+        // Successful open resets backoff back to base (~30ms)
+        connections[2].es.readyState = 1;
+        connections[2].opts.onOpen();
+        assert.equal(sse.isLost(), false);
+        cursor = { bootId: "boot-1", tempRev: 55 };
+        connections[2].opts.onError();
+        await sleep(50);
+        assert.equal(connections.length, 4);
+        assert.deepEqual(connections[3].opts.roomTempLogCursor, { bootId: "boot-1", tempRev: 55 });
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("skips watchdog restarts and error backoff retries while browser is offline, then resumes on online", async () => {
+    await withMockBrowserEnv({ onLine: true }, async ({ win, nav }) => {
+      const connections = [];
+      let pingCalls = 0;
+      let cursor = { bootId: "boot-1", tempRev: 10 };
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        getRoomTempLogCursor: () => cursor,
+        connectTimeoutMs: 40,
+        watchdogCheckMs: 30,
+        reconnectBaseDelayMs: 20,
+        reconnectMaxDelayMs: 80,
+        pingServerFn: async () => {
+          pingCalls++;
+          return false;
+        },
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        connections[0].opts.onState(state);
+        assert.equal(connections.length, 1);
+
+        // Browser goes offline -> closes EventSource, marks lost, and watchdog must NOT restart it
+        nav.onLine = false;
+        win.dispatch("offline");
+        assert.equal(connections[0].es.closed, true);
+        assert.equal(sse.isLost(), true);
+
+        await sleep(110);
+        assert.equal(connections.length, 1, "Watchdog must not restart SSE while navigator.onLine is false");
+        assert.equal(pingCalls, 0, "Watchdog must not probe health while offline");
+
+        // Browser comes back online -> immediately opens fresh SSE with current cursor
+        nav.onLine = true;
+        cursor = { bootId: "boot-1", tempRev: 15 };
+        win.dispatch("online");
+        assert.equal(connections.length, 2);
+        assert.deepEqual(connections[1].opts.roomTempLogCursor, { bootId: "boot-1", tempRev: 15 });
       } finally {
         sse.destroy();
       }
