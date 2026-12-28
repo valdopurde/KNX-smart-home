@@ -1031,4 +1031,84 @@ class ApartmentControllerTest {
             assertEquals("2026-12-12", f0.get("lastDate"));
         }
     }
+
+    @Test
+    void sseJoinReconcilesStatePatchesAndTempLogDeltasBroadcastDuringJoinWindow() throws Exception {
+        AppConfig liveCfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, false
+        );
+        PhysicalAddress pa = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x01);
+
+        // Scenario 1: First client joins when 0 clients connected; state + tempLog mutate and flush while !hasClients()
+        try (SseHub sse = new SseHub();
+             ApartmentController ctrl = new ApartmentController(liveCfg, sse)) {
+            ApartmentController.JoiningSseSnapshot joiningA = ctrl.prepareJoiningSseSnapshot(null, 0L);
+
+            // Before client A activates, KNX frame updates rooms + tempLog and periodic flush runs while 0 clients
+            ctrl.onKnxFrame(new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/1"),
+                    CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(22.7)));
+            ctrl.flushPendingState();
+
+            java.io.ByteArrayOutputStream outA = new java.io.ByteArrayOutputStream();
+            SseHub.Client clientA;
+            try (SseHub.Reservation rA = sse.tryReserve()) {
+                assertNotNull(rA);
+                clientA = rA.activate("client-a", outA, "state", Json.stringify(joiningA.snapshot()));
+            }
+            assertNotNull(clientA);
+            ctrl.reconcileJoinedSseClient(clientA, joiningA);
+
+            long deadlineA = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (System.nanoTime() < deadlineA) {
+                String text = outA.toString(java.nio.charset.StandardCharsets.UTF_8);
+                if (text.contains("event: statePatch\n") && text.contains("event: roomTempLogDelta\n")) {
+                    break;
+                }
+                Thread.sleep(10);
+            }
+            String deliveredA = outA.toString(java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(deliveredA.startsWith("event: state\n"), "Initial state must arrive first");
+            assertTrue(deliveredA.contains("event: statePatch\n") && deliveredA.contains("22.7"),
+                    "First client must receive rooms statePatch missed before activation: " + deliveredA);
+            assertTrue(deliveredA.contains("event: roomTempLogDelta\n"),
+                    "First client must receive roomTempLogDelta missed before activation: " + deliveredA);
+
+            // Scenario 2: Second client joins while Client A is connected; state + tempLog mutate and broadcast to A
+            ApartmentController.JoiningSseSnapshot joiningB = ctrl.prepareJoiningSseSnapshot(null, 0L);
+
+            ctrl.onKnxFrame(new CemiFrame(
+                    CemiFrame.L_DATA_IND, false, pa, GroupAddress.parse("5/2/1"),
+                    CemiFrame.APCI_GROUP_WRITE, 0, DptCodec.encodeDpt9(23.4)));
+            ctrl.flushPendingState();
+
+            java.io.ByteArrayOutputStream outB = new java.io.ByteArrayOutputStream();
+            SseHub.Client clientB;
+            try (SseHub.Reservation rB = sse.tryReserve()) {
+                assertNotNull(rB);
+                clientB = rB.activate("client-b", outB, "state", Json.stringify(joiningB.snapshot()));
+            }
+            assertNotNull(clientB);
+            ctrl.reconcileJoinedSseClient(clientB, joiningB);
+
+            long deadlineB = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (System.nanoTime() < deadlineB) {
+                String text = outB.toString(java.nio.charset.StandardCharsets.UTF_8);
+                if (text.contains("23.4") && text.contains("event: roomTempLogDelta\n")) {
+                    break;
+                }
+                Thread.sleep(10);
+            }
+            String deliveredB = outB.toString(java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(deliveredB.startsWith("event: state\n"), "Initial state must arrive first");
+            assertTrue(deliveredB.contains("event: statePatch\n") && deliveredB.contains("23.4"),
+                    "Second client must receive rooms statePatch broadcast before activation: " + deliveredB);
+            assertTrue(deliveredB.contains("event: roomTempLogDelta\n"),
+                    "Second client must receive roomTempLogDelta broadcast before activation: " + deliveredB);
+
+            sse.unregister(clientB);
+            sse.unregister(clientA);
+        }
+    }
 }

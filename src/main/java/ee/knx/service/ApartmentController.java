@@ -377,17 +377,34 @@ public final class ApartmentController implements AutoCloseable {
         return snapshotBuilder.build(false, true, null, clientBootId, sinceTempLogRev);
     }
 
+    public record JoiningSseSnapshot(
+            Map<String, Object> snapshot,
+            SnapshotBuilder.SectionPayloads sections,
+            long tempLogRev
+    ) {}
+
     public Map<String, Object> sseInitialSnapshotForJoiningClient() {
         return sseInitialSnapshotForJoiningClient(null, 0L);
     }
 
     public Map<String, Object> sseInitialSnapshotForJoiningClient(
             @Nullable String clientBootId, long sinceTempLogRev) {
+        return prepareJoiningSseSnapshot(clientBootId, sinceTempLogRev).snapshot();
+    }
+
+    public JoiningSseSnapshot prepareJoiningSseSnapshot(
+            @Nullable String clientBootId, long sinceTempLogRev) {
         minuteSampler.refreshSystemMetricsIfStale();
         Map<String, Object> snapshot = snapshotBuilder.build(
                 false, true, sseHub.clientCount() + 1, clientBootId, sinceTempLogRev);
-        broadcaster.seedBaselineFromInitialSnapshotIfEmpty(snapshot);
-        return snapshot;
+        SnapshotBuilder.SectionPayloads sections = SnapshotBuilder.extractSectionPayloads(snapshot);
+        Object rawRev = snapshot.get("roomTempLogRev");
+        long tempLogRev = rawRev instanceof Number n ? n.longValue() : roomTempLogService.revision();
+        return new JoiningSseSnapshot(snapshot, sections, tempLogRev);
+    }
+
+    public void reconcileJoinedSseClient(SseHub.Client client, JoiningSseSnapshot joining) {
+        broadcaster.reconcileJoinedClient(client, joining.sections(), joining.tempLogRev());
     }
 
     public Map<String, Object> logsSnapshot(long sinceTgSeq, long sinceVxSeq, long sinceAppSeq) {

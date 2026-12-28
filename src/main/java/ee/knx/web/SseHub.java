@@ -435,6 +435,16 @@ public final class SseHub implements AutoCloseable {
         }
     }
 
+    public void sendCoalesced(@Nullable Client client, CoalescedSlot slot, String eventName, String jsonData) {
+        if (client == null || !client.isOpen()) {
+            return;
+        }
+        byte[] payload = formatEvent(eventName, jsonData);
+        if (!client.enqueueCoalesced(slot, payload)) {
+            unregister(client);
+        }
+    }
+
     public void broadcast(String eventName, String jsonData) {
         if (clients.isEmpty() || closed.get()) {
             return;

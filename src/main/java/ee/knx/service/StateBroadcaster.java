@@ -7,7 +7,6 @@ import ee.knx.web.SseHub;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -20,6 +19,8 @@ import java.util.logging.Logger;
 final class StateBroadcaster {
 
     private static final Logger LOG = Logger.getLogger(StateBroadcaster.class.getName());
+
+    private record TempLogEvent(String eventName, String payload) {}
 
     private final SseHub sseHub;
     private final SnapshotBuilder snapshotBuilder;
@@ -44,13 +45,53 @@ final class StateBroadcaster {
     }
 
     void syncTempLogRevision() {
-        this.lastBroadcastTempLogRev = roomTempLogService.revision();
+        synchronized (tempLogBroadcastLock) {
+            this.lastBroadcastTempLogRev = roomTempLogService.revision();
+        }
     }
 
-    void seedBaselineFromInitialSnapshotIfEmpty(Map<String, Object> initialSnapshot) {
+    /**
+     * Reconciles a newly activated SSE client against any section updates or roomTempLog deltas
+     * that occurred between capturing its initial snapshot and registering it in {@link SseHub}.
+     */
+    void reconcileJoinedClient(
+            SseHub.Client client,
+            SnapshotBuilder.SectionPayloads initialSections,
+            long initialTempLogRev
+    ) {
         synchronized (sectionDiffLock) {
-            if (lastBroadcastSections == null && !sseHub.hasClients()) {
-                lastBroadcastSections = SnapshotBuilder.extractSectionPayloads(initialSnapshot);
+            if (!client.isOpen()) {
+                return;
+            }
+            boolean wasUnseeded = (this.lastBroadcastSections == null);
+            SnapshotBuilder.SectionPayloads baseline = this.lastBroadcastSections;
+            if (baseline == null) {
+                baseline = snapshotBuilder.buildSectionPayloads();
+                this.lastBroadcastSections = baseline;
+            }
+            // When another client is already connected, onSseClientsChanged(true, count > 1)
+            // immediately broadcasts the authoritative server section (with updated client count),
+            // so avoid downgrading this client's server section from an older baseline.
+            boolean includeServer = wasUnseeded || sseHub.clientCount() <= 1;
+            sendChangedSectionsToClient(client, initialSections, baseline, includeServer);
+        }
+
+        synchronized (tempLogBroadcastLock) {
+            if (!client.isOpen()) {
+                return;
+            }
+            long currentRev = roomTempLogService.revision();
+            if (lastBroadcastTempLogRev > initialTempLogRev) {
+                RoomTemperatureLogService.Delta delta = roomTempLogService.deltaSince(initialTempLogRev);
+                sendTempLogDeltaToClient(client, delta);
+            } else if (sseHub.clientCount() <= 1 && currentRev > initialTempLogRev) {
+                RoomTemperatureLogService.Delta delta = roomTempLogService.deltaSince(initialTempLogRev);
+                if (delta != null) {
+                    lastBroadcastTempLogRev = delta.revision();
+                    sendTempLogDeltaToClient(client, delta);
+                }
+            } else if (sseHub.clientCount() <= 1 && lastBroadcastTempLogRev < initialTempLogRev) {
+                lastBroadcastTempLogRev = initialTempLogRev;
             }
         }
     }
@@ -95,9 +136,7 @@ final class StateBroadcaster {
 
     void onSseClientsChanged(boolean joined, int activeClients) {
         if (activeClients <= 0) {
-            synchronized (sectionDiffLock) {
-                lastBroadcastSections = null;
-            }
+            resetBaselinesIfEmpty();
             return;
         }
         // When the first client joins, it already received activeClients=1 in its initial snapshot.
@@ -112,12 +151,22 @@ final class StateBroadcaster {
         }
     }
 
-    private void flushStateToClients(boolean sendState) {
-        if (!sseHub.hasClients()) {
-            synchronized (sectionDiffLock) {
+    private void resetBaselinesIfEmpty() {
+        synchronized (sectionDiffLock) {
+            if (!sseHub.hasClients()) {
                 lastBroadcastSections = null;
             }
-            lastBroadcastTempLogRev = roomTempLogService.revision();
+        }
+        synchronized (tempLogBroadcastLock) {
+            if (!sseHub.hasClients()) {
+                lastBroadcastTempLogRev = roomTempLogService.revision();
+            }
+        }
+    }
+
+    private void flushStateToClients(boolean sendState) {
+        if (!sseHub.hasClients()) {
+            resetBaselinesIfEmpty();
             return;
         }
         if (sendState) {
@@ -164,6 +213,43 @@ final class StateBroadcaster {
         }
     }
 
+    private void sendChangedSectionsToClient(
+            SseHub.Client client,
+            SnapshotBuilder.SectionPayloads initial,
+            SnapshotBuilder.SectionPayloads baseline,
+            boolean includeServer
+    ) {
+        String ts = Instant.now().toString();
+        if (!Objects.equals(initial.roomsJson(), baseline.roomsJson())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.ROOMS, "statePatch",
+                    wrapSection(ts, "rooms", baseline.roomsJson()));
+        }
+        if (!Objects.equals(initial.apartmentJson(), baseline.apartmentJson())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.APARTMENT, "statePatch",
+                    wrapSection(ts, "apartment", baseline.apartmentJson()));
+        }
+        if (!Objects.equals(initial.connKnxJson(), baseline.connKnxJson())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.CONN_KNX, "statePatch",
+                    wrapSection(ts, "connections", baseline.connKnxJson()));
+        }
+        if (!Objects.equals(initial.connValloxJson(), baseline.connValloxJson())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.CONN_VALLOX, "statePatch",
+                    wrapSection(ts, "connections", baseline.connValloxJson()));
+        }
+        if (!Objects.equals(initial.connCo2Json(), baseline.connCo2Json())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.CONN_CO2, "statePatch",
+                    wrapSection(ts, "connections", baseline.connCo2Json()));
+        }
+        if (includeServer && !Objects.equals(initial.serverJson(), baseline.serverJson())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.SERVER, "statePatch",
+                    wrapSection(ts, "server", baseline.serverJson()));
+        }
+        if (!Objects.equals(initial.timersJson(), baseline.timersJson())) {
+            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.TIMERS, "statePatch",
+                    wrapTimersBundle(ts, baseline.timersJson()));
+        }
+    }
+
     private static String wrapSection(String timestamp, String key, String sectionJson) {
         StringBuilder sb = new StringBuilder(timestamp.length() + key.length() + sectionJson.length() + 24);
         sb.append("{\"timestamp\":\"").append(timestamp)
@@ -192,25 +278,42 @@ final class StateBroadcaster {
                 return;
             }
             lastBroadcastTempLogRev = delta.revision();
-            if (delta.fullSnapshot()) {
-                JsonMap body = new JsonMap();
-                body.put("roomTempLog", delta.samples());
-                body.put("rev", delta.revision());
-                String payload = Json.stringify(body, 65536);
-                sseHub.broadcast("roomTempLog", payload);
-            } else if (delta.samples().size() == 1) {
-                JsonMap body = new JsonMap();
-                body.put("sample", delta.samples().get(0));
-                body.put("rev", delta.revision());
-                String payload = Json.stringify(body, 256);
-                sseHub.broadcast("roomTempLogDelta", payload);
-            } else if (!delta.samples().isEmpty()) {
-                JsonMap body = new JsonMap();
-                body.put("samples", delta.samples());
-                body.put("rev", delta.revision());
-                String payload = Json.stringify(body, 1024);
-                sseHub.broadcast("roomTempLogDelta", payload);
+            TempLogEvent event = formatTempLogDelta(delta);
+            if (event != null) {
+                sseHub.broadcast(event.eventName(), event.payload());
             }
         }
+    }
+
+    private void sendTempLogDeltaToClient(SseHub.Client client, RoomTemperatureLogService.@Nullable Delta delta) {
+        if (delta == null) {
+            return;
+        }
+        TempLogEvent event = formatTempLogDelta(delta);
+        if (event != null) {
+            sseHub.sendEvent(client, event.eventName(), event.payload());
+        }
+    }
+
+    private static @Nullable TempLogEvent formatTempLogDelta(RoomTemperatureLogService.Delta delta) {
+        if (delta.fullSnapshot()) {
+            JsonMap body = new JsonMap();
+            body.put("roomTempLog", delta.samples());
+            body.put("rev", delta.revision());
+            return new TempLogEvent("roomTempLog", Json.stringify(body, 65536));
+        }
+        if (delta.samples().size() == 1) {
+            JsonMap body = new JsonMap();
+            body.put("sample", delta.samples().get(0));
+            body.put("rev", delta.revision());
+            return new TempLogEvent("roomTempLogDelta", Json.stringify(body, 256));
+        }
+        if (!delta.samples().isEmpty()) {
+            JsonMap body = new JsonMap();
+            body.put("samples", delta.samples());
+            body.put("rev", delta.revision());
+            return new TempLogEvent("roomTempLogDelta", Json.stringify(body, 1024));
+        }
+        return null;
     }
 }

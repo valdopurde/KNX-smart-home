@@ -156,13 +156,14 @@ public final class WebServer implements AutoCloseable {
             return;
         }
         SseHub.Client client;
+        ApartmentController.JoiningSseSnapshot joining;
         try (reservation) {
             // Build initial snapshot (state + full or cursor-delta 7-day temp/cell log, omitting unused Logs buffers)
             // BEFORE committing 200 headers so any error returns a clean HTTP error and frees the slot.
             long sinceTempRev = HttpIO.parseLongQueryParam(ex, "tempRev", 0L);
             String clientBootId = HttpIO.sanitizeClientId(HttpIO.queryParam(ex, "bootId"));
-            String initialStateJson = Json.stringify(
-                    controller.sseInitialSnapshotForJoiningClient(clientBootId, sinceTempRev), 8192);
+            joining = controller.prepareJoiningSseSnapshot(clientBootId, sinceTempRev);
+            String initialStateJson = Json.stringify(joining.snapshot(), 8192);
 
             Headers h = ex.getResponseHeaders();
             h.set("Content-Type", "text/event-stream; charset=utf-8");
@@ -179,6 +180,7 @@ public final class WebServer implements AutoCloseable {
             ex.close();
             return;
         }
+        controller.reconcileJoinedSseClient(client, joining);
         try {
             client.awaitClose();
         } catch (InterruptedException ie) {
