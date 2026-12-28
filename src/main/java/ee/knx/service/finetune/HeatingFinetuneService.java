@@ -593,7 +593,10 @@ public final class HeatingFinetuneService implements AutoCloseable {
             return;
         }
 
-        if (weather == null || weather.today() == null) {
+        if (weather == null || weather.today() == null
+                || !Double.isFinite(weather.today().avgTempC())
+                || !Double.isFinite(weather.today().avgRelativeHumidityPct())
+                || !Double.isFinite(weather.today().solarSouthKwhM2())) {
             ensureElutubaHomeOnMorningFallback();
             synchronized (modelLock) {
                 if (!this.enabled) {

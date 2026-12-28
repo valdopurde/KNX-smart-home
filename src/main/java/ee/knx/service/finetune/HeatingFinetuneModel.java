@@ -47,6 +47,16 @@ final class HeatingFinetuneModel {
             double indoorRh530Pct,
             double solarSouthKwh
     ) {
+        boolean isFinite() {
+            return Double.isFinite(tStartElutuba)
+                    && Double.isFinite(elutubaArea)
+                    && Double.isFinite(otherArea)
+                    && Double.isFinite(outdoorTempC)
+                    && Double.isFinite(outdoorRhPct)
+                    && Double.isFinite(indoorRh530Pct)
+                    && Double.isFinite(solarSouthKwh);
+        }
+
         double[] toVector() {
             return new double[] {
                     1.0,
@@ -86,6 +96,9 @@ final class HeatingFinetuneModel {
          * {@code targetTempC} at 23:00 given the other known 05:30 &amp; forecast features.
          */
         double solveRequiredElutubaArea(double targetTempC, Features fWithoutArea) {
+            if (!Double.isFinite(targetTempC) || !fWithoutArea.isFinite()) {
+                throw new IllegalArgumentException("Non-finite input to solveRequiredElutubaArea");
+            }
             double[] x = fWithoutArea.toVector();
             double unheatedDeltaT = 0.0;
             for (int i = 0; i < FEATURE_COUNT; i++) {
@@ -97,6 +110,9 @@ final class HeatingFinetuneModel {
             double desiredDeltaT = targetTempC - fWithoutArea.tStartElutuba();
             double slope = Math.max(MIN_ELUTUBA_AREA_SLOPE, weights[2]);
             double required = (desiredDeltaT - unheatedDeltaT) / slope;
+            if (!Double.isFinite(required)) {
+                throw new IllegalArgumentException("Non-finite required heating area");
+            }
             return Math.max(0.0, required);
         }
     }
@@ -111,6 +127,16 @@ final class HeatingFinetuneModel {
         if (samples == null || samples.isEmpty()) {
             return FittedModel.priorOnly();
         }
+        List<Sample> finiteSamples = new java.util.ArrayList<>(samples.size());
+        for (Sample s : samples) {
+            if (s != null && s.features().isFinite() && Double.isFinite(s.actualEndTempC())) {
+                finiteSamples.add(s);
+            }
+        }
+        if (finiteSamples.isEmpty()) {
+            return FittedModel.priorOnly();
+        }
+
         double[][] a = new double[FEATURE_COUNT][FEATURE_COUNT];
         double[] b = new double[FEATURE_COUNT];
 
@@ -120,9 +146,9 @@ final class HeatingFinetuneModel {
             b[i] = PRIOR_LAMBDA[i] * PRIOR_MEAN[i];
         }
 
-        int n = samples.size();
+        int n = finiteSamples.size();
         for (int idx = 0; idx < n; idx++) {
-            Sample s = samples.get(idx);
+            Sample s = finiteSamples.get(idx);
             double ageDays = (n - 1) - idx;
             double recencyWeight = Math.pow(DECAY_PER_DAY, ageDays);
             double[] x = s.features().toVector();
@@ -147,16 +173,55 @@ final class HeatingFinetuneModel {
             return FittedModel.priorOnly();
         }
         if (w[2] < MIN_ELUTUBA_AREA_SLOPE) {
-            w[2] = MIN_ELUTUBA_AREA_SLOPE;
+            // Exact KKT re-solve of the remaining 6 weights with w[2] fixed at MIN_ELUTUBA_AREA_SLOPE
+            // so clamping does not leave w[0]/w[1] biased upward and under-heat Elutuba.
+            double[] constrained = solveWithFixedWeight(a, b, 2, MIN_ELUTUBA_AREA_SLOPE);
+            if (constrained == null) {
+                return FittedModel.priorOnly();
+            }
+            w = constrained;
         }
 
         FittedModel model = new FittedModel(w, n, null);
         double absErrSum = 0.0;
-        for (Sample s : samples) {
+        for (Sample s : finiteSamples) {
             absErrSum += Math.abs(model.predictEndTemp(s.features()) - s.actualEndTempC());
         }
         double mae = absErrSum / n;
         return new FittedModel(w, n, mae);
+    }
+
+    private static double @Nullable [] solveWithFixedWeight(
+            double[][] a, double[] b, int fixedIdx, double fixedVal
+    ) {
+        int subSize = FEATURE_COUNT - 1;
+        double[][] subA = new double[subSize][subSize];
+        double[] subB = new double[subSize];
+        int sr = 0;
+        for (int r = 0; r < FEATURE_COUNT; r++) {
+            if (r == fixedIdx) {
+                continue;
+            }
+            subB[sr] = b[r] - a[r][fixedIdx] * fixedVal;
+            int sc = 0;
+            for (int c = 0; c < FEATURE_COUNT; c++) {
+                if (c == fixedIdx) {
+                    continue;
+                }
+                subA[sr][sc++] = a[r][c];
+            }
+            sr++;
+        }
+        double[] subW = solveLinearSystem(subA, subB);
+        if (subW == null) {
+            return null;
+        }
+        double[] w = new double[FEATURE_COUNT];
+        int si = 0;
+        for (int i = 0; i < FEATURE_COUNT; i++) {
+            w[i] = (i == fixedIdx) ? fixedVal : subW[si++];
+        }
+        return w;
     }
 
     private static double @Nullable [] solveLinearSystem(double[][] matrix, double[] rhs) {

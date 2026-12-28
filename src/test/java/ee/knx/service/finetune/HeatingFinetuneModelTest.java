@@ -93,4 +93,57 @@ class HeatingFinetuneModelTest {
                 20.1, reqArea, 22.0, -3.0, 80.0, 38.0, 1.5));
         assertEquals(20.8, predicted, 0.02);
     }
+
+    @Test
+    void constrainedSlopeReSolvesRemainingWeightsWithoutUpwardBias() {
+        // Construct noisy collinear history where higher elutubaArea coincides with lower ΔT,
+        // driving unconstrained w[2] below MIN_ELUTUBA_AREA_SLOPE (0.05).
+        List<HeatingFinetuneModel.Sample> samples = new ArrayList<>();
+        for (int day = 0; day < 30; day++) {
+            double tStart = 20.4;
+            double elArea = 1.0 + 4.0 * ((day % 5) / 4.0); // 1..5 °C·h
+            double outTemp = 2.0;
+            // Artificially negative relationship with elArea around mean ΔT = +0.20°C
+            double actualEnd = tStart + 0.60 - 0.15 * elArea;
+            samples.add(new HeatingFinetuneModel.Sample(
+                    new HeatingFinetuneModel.Features(tStart, elArea, 20.0, outTemp, 80.0, 40.0, 0.5),
+                    actualEnd));
+        }
+
+        HeatingFinetuneModel.FittedModel fitted = HeatingFinetuneModel.fit(samples);
+        assertEquals(HeatingFinetuneModel.MIN_ELUTUBA_AREA_SLOPE, fitted.weights()[2], 1e-12);
+
+        // Mean prediction across training set must stay centered near the actual mean (not biased +0.6°C high)
+        double meanErr = 0.0;
+        for (HeatingFinetuneModel.Sample s : samples) {
+            meanErr += fitted.predictEndTemp(s.features()) - s.actualEndTempC();
+        }
+        meanErr /= samples.size();
+        assertTrue(Math.abs(meanErr) < 0.05,
+                "KKT constrained refit must eliminate post-hoc clamping mean bias, got meanErr=" + meanErr);
+    }
+
+    @Test
+    void ignoresNonFiniteTrainingSamplesAndRejectsNonFiniteSolveInputs() {
+        List<HeatingFinetuneModel.Sample> samples = List.of(
+                new HeatingFinetuneModel.Sample(
+                        new HeatingFinetuneModel.Features(20.2, 3.0, 20.0, 1.0, 80.0, 40.0, 0.8), 20.9),
+                new HeatingFinetuneModel.Sample(
+                        new HeatingFinetuneModel.Features(20.2, Double.NaN, 20.0, 1.0, 80.0, 40.0, 0.8), 20.9),
+                new HeatingFinetuneModel.Sample(
+                        new HeatingFinetuneModel.Features(20.3, 4.0, 22.0, -2.0, 85.0, 38.0, 0.4), Double.POSITIVE_INFINITY),
+                new HeatingFinetuneModel.Sample(
+                        new HeatingFinetuneModel.Features(20.3, 4.0, 22.0, -2.0, 85.0, 38.0, 0.4), 20.8)
+        );
+
+        HeatingFinetuneModel.FittedModel fitted = HeatingFinetuneModel.fit(samples);
+        assertEquals(2, fitted.trainedDays(), "Must fit on the 2 finite samples instead of collapsing to priorOnly");
+        assertNotNull(fitted.maeC());
+        assertTrue(Double.isFinite(fitted.maeC()));
+
+        assertThrows(IllegalArgumentException.class, () -> fitted.solveRequiredElutubaArea(
+                20.8, new HeatingFinetuneModel.Features(20.2, 0.0, 20.0, Double.NaN, 80.0, 40.0, 0.5)));
+        assertThrows(IllegalArgumentException.class, () -> fitted.solveRequiredElutubaArea(
+                Double.NaN, new HeatingFinetuneModel.Features(20.2, 0.0, 20.0, 1.0, 80.0, 40.0, 0.5)));
+    }
 }

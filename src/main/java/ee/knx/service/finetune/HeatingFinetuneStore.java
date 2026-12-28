@@ -709,16 +709,26 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 || inRh == null || solar == null) {
             return null;
         }
-        Double vxOut = obj.getDouble("valloxOutTempC");
-        Double omOut = obj.getDouble("openMeteoOutTempC");
-        Double off = obj.getDouble("valloxOffsetC");
+        if (!Double.isFinite(tStart) || !Double.isFinite(tEnd) || !Double.isFinite(target)
+                || !Double.isFinite(elArea) || !Double.isFinite(otherArea)
+                || !Double.isFinite(usedOut) || !Double.isFinite(outRh)
+                || !Double.isFinite(inRh) || !Double.isFinite(solar)) {
+            return null;
+        }
+        Double vxOut = finiteOrNull(obj.getDouble("valloxOutTempC"));
+        Double omOut = finiteOrNull(obj.getDouble("openMeteoOutTempC"));
+        Double off = finiteOrNull(obj.getDouble("valloxOffsetC"));
         Integer predMin = obj.getInt("predictedEndMin");
-        Double predTemp = obj.getDouble("predictedEndTempC");
+        Double predTemp = finiteOrNull(obj.getDouble("predictedEndTempC"));
         boolean excluded = Boolean.TRUE.equals(obj.getBoolean("excluded"));
         return new DailyRecord(
                 date, tStart, tEnd, target, endMin, elArea, otherArea,
                 vxOut, omOut, usedOut, off != null ? off : 0.0,
                 outRh, inRh, solar, predMin, predTemp, excluded);
+    }
+
+    private static @Nullable Double finiteOrNull(@Nullable Double v) {
+        return (v != null && Double.isFinite(v)) ? v : null;
     }
 
     private static @Nullable ActiveDayState parseActiveDay(@Nullable JsonMap obj) {
