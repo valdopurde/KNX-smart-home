@@ -386,8 +386,73 @@ class PersistenceGuardTest {
     }
 
     private static String stripCommentsAndStrings(String source) {
-        String noBlockComments = source.replaceAll("(?s)/\\*.*?\\*/", " ");
-        String noLineComments = noBlockComments.replaceAll("//.*", " ");
-        return noLineComments.replaceAll("\"(?:\\\\.|[^\"\\\\])*\"", "\"\"");
+        int len = source.length();
+        StringBuilder out = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            char c = source.charAt(i);
+            char next = (i + 1 < len) ? source.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                out.append(' ');
+                i += 2;
+                while (i < len && source.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (c == '/' && next == '*') {
+                out.append(' ');
+                i += 2;
+                while (i + 1 < len && !(source.charAt(i) == '*' && source.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                i = Math.min(len, i + 2);
+            } else if (c == '"' && i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                out.append("\"\"");
+                i += 3;
+                while (i < len) {
+                    if (source.charAt(i) == '\\') {
+                        i = Math.min(len, i + 2);
+                    } else if (i + 2 < len && source.charAt(i) == '"'
+                            && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                        while (i + 3 < len && source.charAt(i + 3) == '"') {
+                            i++;
+                        }
+                        i += 3;
+                        break;
+                    } else {
+                        i++;
+                    }
+                }
+            } else if (c == '"') {
+                out.append("\"\"");
+                i++;
+                while (i < len) {
+                    char ch = source.charAt(i++);
+                    if (ch == '\\') {
+                        if (i < len) {
+                            i++;
+                        }
+                    } else if (ch == '"' || ch == '\n') {
+                        break;
+                    }
+                }
+            } else if (c == '\'') {
+                out.append("''");
+                i++;
+                while (i < len) {
+                    char ch = source.charAt(i++);
+                    if (ch == '\\') {
+                        if (i < len) {
+                            i++;
+                        }
+                    } else if (ch == '\'' || ch == '\n') {
+                        break;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
     }
 }
