@@ -194,10 +194,9 @@
                         </goals>
                         <configuration>
                             <skip>${skipFeTests}</skip>
-                            <executable>node</executable>
+                            <executable>npm</executable>
                             <arguments>
-                                <argument>--test</argument>
-                                <argument>src/test/js</argument>
+                                <argument>test</argument>
                             </arguments>
                         </configuration>
                     </execution>
