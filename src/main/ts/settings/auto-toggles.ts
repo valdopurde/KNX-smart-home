@@ -3,15 +3,21 @@ import { $, errorMessage, toast } from "../core/dom.ts";
 
 let storeRef: Store | null = null;
 
-interface AutoToggleConfig {
+interface AutoToggleConfig<K extends "co2Auto" | "fireplaceAuto"> {
   toggleId: string;
   endpoint: string;
   label: string;
-  sliceKey: "co2Auto" | "fireplaceAuto";
+  sliceKey: K;
   renderAfter: () => void;
 }
 
-function createAutoToggleController({ toggleId, endpoint, label, sliceKey, renderAfter }: AutoToggleConfig) {
+function createAutoToggleController<K extends "co2Auto" | "fireplaceAuto">({
+  toggleId,
+  endpoint,
+  label,
+  sliceKey,
+  renderAfter
+}: AutoToggleConfig<K>) {
   let saving = false;
   let bound = false;
 
@@ -26,7 +32,7 @@ function createAutoToggleController({ toggleId, endpoint, label, sliceKey, rende
       saving = true;
       toggle.disabled = true;
       try {
-        const res = await apiPost(endpoint, { enabled: nextEnabled });
+        const res = await apiPost<NonNullable<ApartmentState[K]> & ApiOkResponse>(endpoint, { enabled: nextEnabled });
         storeRef?.update((prev) => ({
           ...prev,
           apartment: { ...(prev.apartment || {}), [sliceKey]: res }

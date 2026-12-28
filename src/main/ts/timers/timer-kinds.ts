@@ -20,7 +20,7 @@ export interface TimerKindConfig {
   badgeHtml: (t: WeeklyTimer) => string;
 }
 
-export const TIMER_KINDS: Record<string, TimerKindConfig> = {
+export const TIMER_KINDS: Record<TimerKind, TimerKindConfig> = {
   baos: {
     collectionEndpoint: "/api/timers",
     itemEndpoint: (id) => `/api/timers/${id}`,

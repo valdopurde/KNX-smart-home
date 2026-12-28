@@ -18,7 +18,7 @@ import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible }
 
 const store = createStore();
 let roomTempLogCursor: RoomTempLogCursor | null = null;
-let pendingRoomTempLogUpdates: RoomTempLogDelta[] = [];
+let pendingRoomTempLogUpdates: RoomTempLogEvent[] = [];
 
 function setConnBadge(el: HTMLElement | null, label: string, ok: boolean): void {
   if (!el) return;
@@ -191,7 +191,7 @@ refreshBtn?.addEventListener("click", async () => {
   refreshBtn.disabled = true;
   void sse.checkConnection();
   try {
-    await apiPost("/api/ga/read", {});
+    await apiPost<GaReadResponse>("/api/ga/read", {});
     refreshLogsIfActive();
     toast("Refreshing all data…");
   } catch (e) {

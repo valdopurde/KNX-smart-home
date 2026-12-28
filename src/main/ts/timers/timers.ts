@@ -283,7 +283,7 @@ export function renderTimers(
         const nextEnabled = toggle.checked;
         toggle.disabled = true;
         try {
-          await apiPost(kindCfg.enabledEndpoint(t.id), { enabled: nextEnabled });
+          await apiPost<TimerEnabledResponse>(kindCfg.enabledEndpoint(t.id), { enabled: nextEnabled });
           toast(`Timer "${t.description || t.id}" ${nextEnabled ? "enabled" : "disabled"}`);
         } catch (e) {
           if (toggle.isConnected) toggle.checked = !nextEnabled;

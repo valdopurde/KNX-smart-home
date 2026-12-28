@@ -49,7 +49,7 @@ export interface SseLifecycleOptions {
   onConnectionChange?: (lost: boolean) => void;
   onState?: (data: AppState) => void;
   onStatePatch?: (data: StatePatch) => void;
-  onRoomTempLog?: (data: RoomTempLogDelta) => void;
+  onRoomTempLog?: (data: RoomTempLogEvent) => void;
   onInitialLoadError?: (err: unknown) => void;
   onWake?: (opts?: { beforeRender?: boolean }) => void;
   onVisibilityChange?: (visible: boolean) => void;

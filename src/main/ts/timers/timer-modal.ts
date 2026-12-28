@@ -369,13 +369,17 @@ function closeDeleteTimerModal(): void {
   $("modal-delete-timer")?.classList.add("hidden");
 }
 
+type TimerSubmission =
+  | { kind: "baos"; payload: BaosTimerRequest }
+  | { kind: "valloxTemp"; payload: ValloxTempTimerRequest };
+
 function buildValidatedSubmission(
   dp: TimerDatapoint,
   name: string,
   days: string[],
   hour: number,
   minute: number
-): { kind: TimerKind; payload: Record<string, unknown> } {
+): TimerSubmission {
   if (dp.kind === "valloxTemp") {
     if (isValloxTempLimitReached()) {
       throw new Error(`Maximum of ${VALLOX_TEMP_MAX_TIMERS} Vallox Target Temp timers allowed`);
@@ -469,9 +473,9 @@ export function initTimerModals(getState: () => AppState | null): void {
       const { kind, payload } = buildValidatedSubmission(dp, name, days, hour, minute);
       const kindCfg = TIMER_KINDS[kind];
       if (isEdit && targetId !== null) {
-        await apiPut(kindCfg.itemEndpoint(targetId), payload);
+        await apiPut<TimerCreateOrUpdateResponse>(kindCfg.itemEndpoint(targetId), payload);
       } else {
-        await apiPost(kindCfg.collectionEndpoint, payload);
+        await apiPost<TimerCreateOrUpdateResponse>(kindCfg.collectionEndpoint, payload);
       }
       if (modalToken === activeModalToken) {
         closeAddTimerModal();
@@ -500,7 +504,7 @@ export function initTimerModals(getState: () => AppState | null): void {
     const deleteToken = activeDeleteModalToken;
     btn.disabled = true;
     try {
-      await apiDelete(kindCfg.itemEndpoint(t.id));
+      await apiDelete<TimerDeleteResponse>(kindCfg.itemEndpoint(t.id));
       if (deleteToken === activeDeleteModalToken) {
         closeDeleteTimerModal();
       }

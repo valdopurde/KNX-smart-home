@@ -408,7 +408,7 @@ function bindVacationModeCard(): void {
     vacationState.saving = true;
     renderVacationModeCard(live);
     try {
-      const res = await apiPost<VacationModeState>("/api/apartment/vacation-mode", { enabled: false });
+      const res = await apiPost<VacationModeResponse>("/api/apartment/vacation-mode", { enabled: false });
       syncVacationFromLive(res, true);
       updateVacationModeSlice(res);
       toast(wasActive ? "Vacation Mode disabled · Vannituba & Elutuba set to Home" : "Vacation Mode disabled");
@@ -460,7 +460,7 @@ function bindVacationModeCard(): void {
     vacationState.saving = true;
     renderVacationModeCard(live);
     try {
-      const res = await apiPost<VacationModeState>("/api/apartment/vacation-mode", payload);
+      const res = await apiPost<VacationModeResponse>("/api/apartment/vacation-mode", payload);
       syncVacationFromLive(res, true);
       updateVacationModeSlice(res);
       toast("Saved Vacation Mode");

@@ -501,9 +501,13 @@ function collectDayLogEntries<T extends TimedPoint>(
   return points;
 }
 
+function isRoomTempLogRoomKey(roomId: string): roomId is RoomTempLogRoomKey {
+  return roomId === "vannituba" || roomId === "elutuba" || roomId === "magamistuba";
+}
+
 function buildBooleanLogSeries<K extends string>(
   roomTempLog: readonly RoomTempLogEntry[] | null | undefined,
-  fieldName: string,
+  fieldName: "cellBypass" | "valloxHeating",
   valueProp: K,
   dayKey: DayKey,
   nowMs: number,
@@ -654,6 +658,9 @@ export function buildRoomTempSeries(
   nowMs = Date.now(),
   timeZone?: unknown
 ): RoomTempSeries {
+  if (!isRoomTempLogRoomKey(roomId)) {
+    return { roomId, points: [], runs: [] };
+  }
   const points = collectDayLogEntries<TempPoint>(roomTempLog, dayKey, nowMs, (entry, min) => {
     const val = entry[roomId];
     if (typeof val !== "number" || Number.isNaN(val)) return null;
@@ -821,13 +828,6 @@ export function loggedCo2AtMinute(
   return loggedTempAtMinute(points, min, maxDistMin);
 }
 
-export interface RoomTempLogPayload {
-  roomTempLog?: RoomTempLogEntry[];
-  sample?: RoomTempLogEntry;
-  samples?: RoomTempLogEntry[];
-  rev?: number;
-}
-
 /**
  * Applies either a full roomTempLog replacement ({ roomTempLog: [...] }) or an incremental
  * single/multi-bucket delta ({ sample: {...} } / { samples: [...] }) onto the existing sorted log,
@@ -835,20 +835,19 @@ export interface RoomTempLogPayload {
  */
 export function applyRoomTempLogUpdate(
   existingLog: readonly RoomTempLogEntry[] | null | undefined,
-  payload: RoomTempLogPayload | RoomTempLogDelta | null | undefined,
+  payload: RoomTempLogEvent | null | undefined,
   nowMs = Date.now()
 ): RoomTempLogEntry[] {
   if (!payload || typeof payload !== "object") {
     return Array.isArray(existingLog) ? [...existingLog] : [];
   }
-  const p = payload as RoomTempLogPayload;
-  if (Array.isArray(p.roomTempLog)) {
-    return p.roomTempLog;
+  if ("roomTempLog" in payload && Array.isArray(payload.roomTempLog)) {
+    return payload.roomTempLog;
   }
-  const incoming = p.sample && typeof p.sample.ts === "number"
-    ? [p.sample]
-    : (Array.isArray(p.samples)
-      ? p.samples.filter((s) => s && typeof s.ts === "number")
+  const incoming = "sample" in payload && payload.sample && typeof payload.sample.ts === "number"
+    ? [payload.sample]
+    : ("samples" in payload && Array.isArray(payload.samples)
+      ? payload.samples.filter((s) => s && typeof s.ts === "number")
       : []);
   if (!incoming.length) {
     return Array.isArray(existingLog) ? [...existingLog] : [];
@@ -890,7 +889,7 @@ export function mergeStateRoomTempLog(
   prevLog: readonly RoomTempLogEntry[] | null | undefined,
   prevCursor: RoomTempLogCursor | null,
   nextState: AppState | null | undefined,
-  pendingUpdates: readonly (RoomTempLogDelta | RoomTempLogPayload)[] = [],
+  pendingUpdates: readonly RoomTempLogEvent[] = [],
   nowMs = Date.now()
 ): { roomTempLog: RoomTempLogEntry[]; cursor: RoomTempLogCursor | null } {
   const nextBootId = typeof nextState?.server?.bootId === "string" && nextState.server.bootId
@@ -907,7 +906,7 @@ export function mergeStateRoomTempLog(
     log = nextState.roomTempLog;
     cursor = nextBootId && nextRev !== null ? { bootId: nextBootId, tempRev: nextRev } : null;
   } else if (Array.isArray(nextState?.roomTempLogDelta)) {
-    log = applyRoomTempLogUpdate(prevLog || [], { samples: nextState.roomTempLogDelta as RoomTempLogEntry[] }, nowMs);
+    log = applyRoomTempLogUpdate(prevLog || [], { samples: nextState.roomTempLogDelta }, nowMs);
     if (nextBootId && nextRev !== null) {
       cursor = { bootId: nextBootId, tempRev: nextRev };
     }
@@ -940,13 +939,13 @@ export function mergeStateRoomTempLog(
 export function applyRoomTempLogEvent(
   prevLog: readonly RoomTempLogEntry[] | null | undefined,
   prevCursor: RoomTempLogCursor | null,
-  data: RoomTempLogDelta | RoomTempLogPayload | null | undefined,
+  data: RoomTempLogEvent | null | undefined,
   nowMs = Date.now()
 ): { roomTempLog: RoomTempLogEntry[]; cursor: RoomTempLogCursor | null } {
   const nextLog = applyRoomTempLogUpdate(prevLog || [], data, nowMs);
   let nextCursor = prevCursor;
   if (prevCursor?.bootId && typeof data?.rev === "number" && Number.isInteger(data.rev)) {
-    const nextRev = Array.isArray((data as RoomTempLogPayload)?.roomTempLog)
+    const nextRev = "roomTempLog" in data && Array.isArray(data.roomTempLog)
       ? data.rev
       : Math.max(prevCursor.tempRev || 0, data.rev);
     nextCursor = { bootId: prevCursor.bootId, tempRev: nextRev };

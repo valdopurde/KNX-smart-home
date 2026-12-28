@@ -2,7 +2,7 @@ export const TEMP_MIN = 18.0;
 export const TEMP_MAX = 26.0;
 export const ALL_DAYS: readonly DayKey[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 export const JS_DAY_TO_KEY: readonly DayKey[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-export const DAY_LABELS: Record<string, string> = {
+export const DAY_LABELS: Record<DayKey, string> = {
   mon: "Mon",
   tue: "Tue",
   wed: "Wed",

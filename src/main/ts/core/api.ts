@@ -10,7 +10,7 @@ function withTimeout(opts: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): { 
   return { opts: { ...opts, signal: controller.signal }, cleanup: () => clearTimeout(timer) };
 }
 
-async function apiRequest<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+async function apiRequest<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
   const baseOpts: RequestInit = { method };
   if (body !== undefined) {
     baseOpts.headers = { "Content-Type": "application/json" };
@@ -23,29 +23,30 @@ async function apiRequest<T = any>(method: string, url: string, body?: unknown):
       const errData = await resp.json().catch(() => ({})) as { error?: string };
       throw new Error(errData.error || `HTTP ${resp.status}`);
     }
-    const data = await resp.json() as T & { ok?: boolean; error?: string };
-    if (data && data.ok === false) {
-      throw new Error(data.error || `HTTP ${resp.status}`);
+    const raw: unknown = await resp.json();
+    if (raw && typeof raw === "object" && (raw as { ok?: unknown }).ok === false) {
+      const errMsg = (raw as { error?: unknown }).error;
+      throw new Error(typeof errMsg === "string" && errMsg ? errMsg : `HTTP ${resp.status}`);
     }
-    return data;
+    return raw as T;
   } finally {
     cleanup();
   }
 }
 
-export function apiGet<T = any>(url: string): Promise<T> {
+export function apiGet<T = unknown>(url: string): Promise<T> {
   return apiRequest<T>("GET", url);
 }
 
-export function apiPost<T = any>(url: string, body: unknown = {}): Promise<T> {
+export function apiPost<T = unknown>(url: string, body: unknown = {}): Promise<T> {
   return apiRequest<T>("POST", url, body);
 }
 
-export function apiPut<T = any>(url: string, body: unknown = {}): Promise<T> {
+export function apiPut<T = unknown>(url: string, body: unknown = {}): Promise<T> {
   return apiRequest<T>("PUT", url, body);
 }
 
-export function apiDelete<T = any>(url: string): Promise<T> {
+export function apiDelete<T = unknown>(url: string): Promise<T> {
   return apiRequest<T>("DELETE", url);
 }
 
@@ -180,7 +181,21 @@ export interface ConnectSseOptions {
   onPing?: () => void;
   onState?: (data: AppState) => void;
   onStatePatch?: (data: StatePatch) => void;
-  onRoomTempLog?: (data: RoomTempLogDelta) => void;
+  onRoomTempLog?: (data: RoomTempLogEvent) => void;
+}
+
+function addJsonEventListener<T>(
+  es: EventSource,
+  eventName: string,
+  handler: ((data: T) => void) | undefined
+): void {
+  es.addEventListener(eventName, (ev) => {
+    try {
+      handler?.(JSON.parse((ev as MessageEvent<string>).data) as T);
+    } catch (err) {
+      console.error(`Bad ${eventName} event`, err);
+    }
+  });
 }
 
 export function connectSse({
@@ -198,21 +213,10 @@ export function connectSse({
   es.onopen = () => onOpen?.();
   es.onerror = () => onError?.();
   es.addEventListener("ping", () => onPing?.());
-  const listeners: [string, ((data: any) => void) | undefined][] = [
-    ["state", onState],
-    ["statePatch", onStatePatch],
-    ["roomTempLog", onRoomTempLog],
-    ["roomTempLogDelta", onRoomTempLog]
-  ];
-  for (const [eventName, handler] of listeners) {
-    es.addEventListener(eventName, (ev) => {
-      try {
-        handler?.(JSON.parse((ev as MessageEvent<string>).data));
-      } catch (err) {
-        console.error(`Bad ${eventName} event`, err);
-      }
-    });
-  }
+  addJsonEventListener<AppState>(es, "state", onState);
+  addJsonEventListener<StatePatch>(es, "statePatch", onStatePatch);
+  addJsonEventListener<RoomTempLogFullEvent>(es, "roomTempLog", onRoomTempLog);
+  addJsonEventListener<RoomTempLogSingleEvent | RoomTempLogBatchEvent>(es, "roomTempLogDelta", onRoomTempLog);
   return es;
 }
 

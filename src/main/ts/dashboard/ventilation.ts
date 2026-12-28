@@ -71,7 +71,7 @@ async function setVentilationMode(home: boolean): Promise<void> {
   const wasBoost = apt?.boost?.state === "RUNNING";
   const wasFireplace = apt?.fireplace?.state === "RUNNING";
   try {
-    await apiPost("/api/apartment/ventilation", { home });
+    await apiPost<VentilationModeResponse>("/api/apartment/ventilation", { home });
     if (wasCooling) toast(`Stopped Cooling & set Ventilation to ${modeLabel}`);
     else if (wasBoost) toast(`Stopped Boost & set Ventilation to ${modeLabel}`);
     else if (wasFireplace) toast(`Stopped Fireplace & set Ventilation to ${modeLabel}`);
@@ -141,7 +141,7 @@ export function initVentilation(getState: () => AppState | null): void {
       ventActionInFlight = true;
       const added = boost.extendMinutes;
       try {
-        const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/boost/extend", {});
+        const res = await apiPost<BoostStatusResponse>("/api/apartment/boost/extend", {});
         toast(`Extended Boost +${added}min (${res.remainingMinutes}min left)`);
       } catch (e) {
         toast(errorMessage(e), "err");
@@ -156,7 +156,7 @@ export function initVentilation(getState: () => AppState | null): void {
     }
     ventActionInFlight = true;
     try {
-      const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/boost", {});
+      const res = await apiPost<BoostStatusResponse>("/api/apartment/boost", {});
       toast(`Started Boost ${res.remainingMinutes || 25}min on Vallox`);
     } catch (e) {
       toast(errorMessage(e), "err");
@@ -177,7 +177,7 @@ export function initVentilation(getState: () => AppState | null): void {
       ventActionInFlight = true;
       const added = cooling.extendMinutes;
       try {
-        const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/cooling/extend", {});
+        const res = await apiPost<CoolingStatusResponse>("/api/apartment/cooling/extend", {});
         toast(`Extended Cooling +${added}min (${res.remainingMinutes}min left)`);
       } catch (e) {
         toast(errorMessage(e), "err");
@@ -195,7 +195,7 @@ export function initVentilation(getState: () => AppState | null): void {
     }
     ventActionInFlight = true;
     try {
-      const res = await apiPost<{ remainingMinutes?: number }>("/api/apartment/cooling", {});
+      const res = await apiPost<CoolingStatusResponse>("/api/apartment/cooling", {});
       toast(`Started Cooling ${res.remainingMinutes || 25}min on Vallox`);
     } catch (e) {
       toast(errorMessage(e), "err");
@@ -217,7 +217,7 @@ export function initVentilation(getState: () => AppState | null): void {
     }
     ventActionInFlight = true;
     try {
-      const res = await apiPost<{ buttonLabel?: string }>("/api/apartment/fireplace", {});
+      const res = await apiPost<FireplaceStatusResponse>("/api/apartment/fireplace", {});
       toast(`Started ${res.buttonLabel || "Fireplace"} on Vallox`);
     } catch (e) {
       toast(errorMessage(e), "err");

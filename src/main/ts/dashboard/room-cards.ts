@@ -255,7 +255,7 @@ async function sendRoomMode(roomId: string, home: boolean): Promise<void> {
   if (room?.home === home) return;
   roomModeInFlight.add(roomId);
   try {
-    await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/mode`, { home });
+    await apiPost<RoomModeResponse>(`/api/rooms/${encodeURIComponent(roomId)}/mode`, { home });
     toast(`${roomId} set to ${home ? "Home" : "Away"}`);
   } catch (e) {
     toast(errorMessage(e), "err");
@@ -278,7 +278,7 @@ async function sendRoomSetpoint(roomId: string, value: number, reqId: number): P
   const rounded = Math.round(value * 10) / 10;
   let succeeded = false;
   try {
-    await apiPost(`/api/rooms/${encodeURIComponent(roomId)}/setpoint`, { value: rounded });
+    await apiPost<RoomSetpointResponse>(`/api/rooms/${encodeURIComponent(roomId)}/setpoint`, { value: rounded });
     succeeded = true;
     toast(`${roomId} setpoint -> ${rounded.toFixed(1)} °C`);
   } catch (e) {

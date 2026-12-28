@@ -4,53 +4,6 @@ import { $, escapeHtml } from "../core/dom.ts";
 const LOGS_POLL_INTERVAL_MS = 5000;
 const safeClassToken = (v: unknown): string => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
 
-interface TelegramLogEntry {
-  time?: string;
-  kind?: string;
-  source?: string;
-  destination?: string;
-  apci?: string;
-  decoded?: string;
-  label?: string;
-}
-
-interface ValloxLogEntry {
-  time?: string;
-  kind?: string;
-  command?: string;
-  summary?: string;
-  details?: string;
-}
-
-interface Co2LogEntry {
-  time?: string;
-  kind?: string;
-  co2Ppm?: number;
-  tempC?: number;
-  rhPct?: number;
-  summary?: string;
-  details?: string;
-}
-
-interface AppLogEntry {
-  time?: string;
-  level?: string;
-  logger?: string;
-  message?: string;
-}
-
-interface LogsApiResponse {
-  telegrams?: TelegramLogEntry[];
-  valloxEvents?: ValloxLogEntry[];
-  co2Events?: Co2LogEntry[];
-  appLogs?: AppLogEntry[];
-  tgSeq?: number;
-  vxSeq?: number;
-  co2Seq?: number;
-  appSeq?: number;
-  bootId?: string;
-}
-
 interface LogStreamOptions<T> {
   elId: string;
   pauseBtnId: string;
@@ -143,7 +96,7 @@ const telegramStream = createLogStream<TelegramLogEntry>({
     </div>`
 });
 
-const valloxStream = createLogStream<ValloxLogEntry>({
+const valloxStream = createLogStream<ValloxEventLogEntry>({
   elId: "vallox-log",
   pauseBtnId: "btn-pause-vallox-log",
   clearBtnId: "btn-clear-vallox-log",
@@ -159,7 +112,7 @@ const valloxStream = createLogStream<ValloxLogEntry>({
     </div>`
 });
 
-const co2Stream = createLogStream<Co2LogEntry>({
+const co2Stream = createLogStream<Co2EventLogEntry>({
   elId: "co2-log",
   pauseBtnId: "btn-pause-co2-log",
   clearBtnId: "btn-clear-co2-log",

@@ -1,5 +1,36 @@
 type DayKey = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
+type AppMode = "live" | "demo";
+
+type RoomTempLogRoomKey = "vannituba" | "elutuba" | "magamistuba";
+
+type KnownRoomId = RoomTempLogRoomKey | "apartment";
+
+type ValloxActionStatus = "DISABLED" | "ENABLED" | "RUNNING";
+
+type Co2PauseReason = "offline" | "fireplace" | "cooling" | "manual";
+
+type VacationPhase = "off" | "scheduled" | "active";
+
+type TimerKind = "baos" | "valloxTemp";
+
+type ValloxModeId = "home" | "away" | "boost" | "cooling" | "fireplace";
+
+type ValloxModeFieldKey = "fanSpeedPct" | "extractFanPct" | "supplyFanPct" | "targetTempC";
+
+type ValloxNumericSettingKey =
+  | "homeSpeedPct"
+  | "homeTargetTempC"
+  | "awaySpeedPct"
+  | "awayTargetTempC"
+  | "boostSpeedPct"
+  | "boostTargetTempC"
+  | "extraExtractFanPct"
+  | "extraSupplyFanPct"
+  | "extraTargetTempC"
+  | "fireplaceExtractFanPct"
+  | "fireplaceSupplyFanPct";
+
 type StoreKey =
   | "rooms"
   | "apartment"
@@ -13,21 +44,9 @@ type StoreKey =
   | "tz"
   | "mode";
 
-interface StateChangedFlags {
+type StateChangedFlags = {
   all?: boolean;
-  rooms?: boolean;
-  apartment?: boolean;
-  server?: boolean;
-  timers?: boolean;
-  connections?: boolean;
-  connKnx?: boolean;
-  connVallox?: boolean;
-  connCo2?: boolean;
-  roomTempLog?: boolean;
-  tz?: boolean;
-  mode?: boolean;
-  [key: string]: boolean | undefined;
-}
+} & Partial<Record<StoreKey, boolean>>;
 
 interface Store {
   getState(): AppState | null;
@@ -50,63 +69,97 @@ interface RoomColorInfo {
   colorClass: string;
 }
 
+interface RoomGroupAddresses {
+  airTemp: string;
+  setpoint: string;
+  home: string;
+  heating: string;
+  floorTemp?: string;
+  setpointMirror?: string;
+  status?: string;
+}
+
 interface RoomState {
   id: string;
   name: string;
-  airTemp?: number | null;
-  floorTemp?: number | null;
+  englishName?: string;
+  controllerPa?: string;
   hasFloorSensor?: boolean;
+  airTemp?: number | null;
   setpoint?: number | null;
-  heating?: boolean | null;
   home?: boolean | null;
-  roomId?: string;
+  heating?: boolean | null;
+  floorTemp?: number | null;
+  floorUpdatedAt?: string | null;
+  setpointMirror?: number | null;
+  controllerStatus?: boolean | null;
+  gas?: RoomGroupAddresses;
+  updatedAt?: string | null;
+}
+
+interface GroupAddressSnapshot {
+  ga: string;
+  key: string;
+  room: string;
+  roomName: string;
+  dpt: string;
+  unit: string;
+  baosDps: number[];
+  writable: boolean;
+  busReadSafe: boolean;
+  label: string;
+  notes: string;
+  value: unknown;
+  formattedValue: string;
+  lastSource: string | null;
+  channel: string | null;
+  updatedAt: string | null;
 }
 
 interface BoostState {
-  active?: boolean;
-  state?: string;
+  state?: ValloxActionStatus;
   remainingMinutes?: number;
+  indefinite?: boolean;
+  buttonLabel?: string;
+  disabledReason?: string | null;
   canExtend?: boolean;
   extendMinutes?: number;
-  buttonLabel?: string;
-  disabledReason?: string;
-  [key: string]: unknown;
 }
 
 interface CoolingState {
-  active?: boolean;
-  state?: string;
+  state?: ValloxActionStatus;
   remainingMinutes?: number;
-  maxMinutes?: number;
-  canExtend?: boolean;
-  extendMinutes?: number;
+  indefinite?: boolean;
   buttonLabel?: string;
   disabledReasons?: string[];
-  [key: string]: unknown;
+  canExtend?: boolean;
+  extendMinutes?: number;
 }
 
 interface FireplaceState {
-  active?: boolean;
-  state?: string;
+  state?: ValloxActionStatus;
   remainingMinutes?: number;
+  indefinite?: boolean;
+  configuredMinutes?: number;
   buttonLabel?: string;
-  disabledReason?: string;
-  [key: string]: unknown;
+  disabledReason?: string | null;
+  lastPlugWatts?: number | null;
+  lastPlugPollAt?: string | null;
+  lastPlugError?: string | null;
+  fireplaceActive?: boolean;
 }
 
 interface Co2AutoState {
   enabled?: boolean;
   paused?: boolean;
-  pauseReason?: string | null;
-  pillLabel?: string | null;
-  boostActive?: boolean;
+  pauseReason?: Co2PauseReason | null;
   manualPauseRemainingMinutes?: number;
-  [key: string]: unknown;
+  manualPauseUntil?: string | null;
+  pillLabel?: string | null;
 }
 
 interface FireplaceAutoState {
   enabled?: boolean;
-  [key: string]: unknown;
 }
 
 interface VacationModeState {
@@ -114,61 +167,72 @@ interface VacationModeState {
   startAt?: string | null;
   endAt?: string | null;
   startTriggered?: boolean;
-  phase?: string;
-  [key: string]: unknown;
+  phase?: VacationPhase;
 }
 
 interface HeatingFinetuneState {
   enabled?: boolean;
   controlMode?: boolean;
+  targetTempC?: number | null;
   waitingForCycle?: boolean;
-  predictedEndTime?: string | null;
+  excludeCurrentDay?: boolean;
+  predictionDate?: string | null;
   predictedEndMin?: number | null;
-  currentScheduledEndTime?: string | null;
+  predictedEndTime?: string | null;
   currentScheduledEndMin?: number | null;
+  currentScheduledEndTime?: string | null;
   deltaMinutes?: number | null;
   controlCutoffMin?: number | null;
   controlCutoffTime?: string | null;
   controlCutoffTriggered?: boolean;
   controlCutoffExecutedTime?: string | null;
-  excludeCurrentDay?: boolean;
-  targetTempC?: number | null;
   startTempElutubaC?: number | null;
+  forecastOutTempC?: number | null;
   calibratedOutTempC?: number | null;
+  valloxOffsetC?: number;
+  valloxOffsetSamples?: number;
+  forecastOutRhPct?: number | null;
+  startInRhPct?: number | null;
   forecastSolarSouthKwh?: number | null;
   trainedDays?: number;
   excludedDays?: number;
   maeC?: number | null;
   lastError?: string | null;
-  predictionDate?: string | null;
-  [key: string]: unknown;
 }
 
 interface ApartmentState {
   title?: string;
-  home?: boolean | null;
-  valloxConnected?: boolean;
+  comfortMode?: boolean | null;
   ventilationHome?: boolean | null;
-  ventilationHeating?: boolean | null;
-  boost?: BoostState;
+  statusFlag?: boolean | null;
+  roomsHomeCount?: number;
+  roomsKnownCount?: number;
+  allRoomsHome?: boolean;
+  allRoomsAway?: boolean;
+  anyHeating?: boolean;
+  valloxConnected?: boolean;
   cooling?: CoolingState;
+  boost?: BoostState;
   fireplace?: FireplaceState;
   co2Auto?: Co2AutoState;
   fireplaceAuto?: FireplaceAutoState;
   vacationMode?: VacationModeState;
   heatingFinetune?: HeatingFinetuneState;
-  [key: string]: unknown;
+  ventilationHeating?: boolean | null;
 }
 
 interface BaosRestState {
   connected?: boolean;
   host?: string;
+  error?: string | null;
+  deviceName?: string;
   buildVersion?: string;
   systemTime?: string;
   timeMode?: string;
   timezone?: string;
-  error?: string | null;
-  [key: string]: unknown;
+  busConnected?: boolean;
+  configuredDatapoints?: number;
+  maxDatapoints?: number;
 }
 
 interface KnxTunnelState {
@@ -176,24 +240,24 @@ interface KnxTunnelState {
   host?: string;
   port?: number;
   channelId?: number | null;
+  tunnelAddress?: string | null;
   error?: string | null;
-  heatingMinutesByMonth?: Record<string, number>;
   heatingMinutesMonth?: string | null;
   heatingMinutesCurrentMonth?: number | null;
-  [key: string]: unknown;
+  heatingMinutesByMonth?: Record<string, number>;
 }
 
 interface ValloxFault {
   slot?: number;
   code?: number;
-  active?: boolean;
-  solved?: boolean;
+  message?: string;
+  severity?: number;
+  severityLabel?: string;
   severe?: boolean;
   status?: number;
-  severity?: number;
   statusLabel?: string;
-  severityLabel?: string;
-  message?: string;
+  active?: boolean;
+  solved?: boolean;
   count?: number | null;
   firstDate?: string | null;
   lastDate?: string | null;
@@ -204,74 +268,81 @@ interface ValloxState {
   host?: string;
   port?: number;
   error?: string | null;
-  state?: number | null;
-  profile?: string | null;
-  cellState?: number | null;
-  cellStateLabel?: string | null;
-  heaterOn?: boolean | null;
-  estimatedHeaterWatts?: number | null;
-  fanSpeedPct?: number | null;
-  outdoorAirTempC?: number | null;
-  supplyAirTempC?: number | null;
-  supplyCellAirTempC?: number | null;
-  extractAirTempC?: number | null;
-  exhaustAirTempC?: number | null;
-  rhPct?: number | null;
-  homeSpeedPct?: number | null;
-  homeTargetTempC?: number | null;
-  awaySpeedPct?: number | null;
-  awayTargetTempC?: number | null;
-  boostSpeedPct?: number | null;
-  boostTargetTempC?: number | null;
-  boostActive?: boolean;
-  boostTimerMinutes?: number | null;
-  extraExtractFanPct?: number | null;
-  extraSupplyFanPct?: number | null;
-  extraTargetTempC?: number | null;
-  extraTimerMinutes?: number | null;
-  fireplaceExtractFanPct?: number | null;
-  fireplaceSupplyFanPct?: number | null;
-  fireplaceActive?: boolean;
-  fireplaceTimerMinutes?: number | null;
   smartPlugUrl?: string | null;
   smartPlugWatts?: number | null;
   smartPlugError?: string | null;
-  filterChangedDate?: string | null;
-  filterNextChangeDate?: string | null;
-  filterChangeIntervalDays?: number | null;
-  remainingFilterDays?: number | null;
-  filterReminderEnabled?: boolean;
-  filterChangeDue?: boolean;
+  state?: number | null;
+  profile?: string | null;
+  extraTimerMinutes?: number | null;
+  extraIndefinite?: boolean;
+  boostTimerMinutes?: number | null;
+  boostIndefinite?: boolean;
+  boostActive?: boolean;
+  fireplaceTimerMinutes?: number | null;
+  fireplaceIndefinite?: boolean;
+  fireplaceActive?: boolean;
+  fireplaceExtractFanPct?: number | null;
+  fireplaceSupplyFanPct?: number | null;
+  fireplaceTimeMinutes?: number | null;
+  cellState?: number | null;
+  cellStateLabel?: string | null;
+  ioHeater?: number | null;
+  heaterOn?: boolean | null;
+  estimatedHeaterWatts?: number | null;
   supplyHeatingAdjustMode?: number | null;
   supplyHeatingAdjustModeLabel?: string | null;
+  fanSpeedPct?: number | null;
+  extractAirTempC?: number | null;
+  exhaustAirTempC?: number | null;
+  outdoorAirTempC?: number | null;
+  supplyCellAirTempC?: number | null;
+  supplyAirTempC?: number | null;
+  rhPct?: number | null;
+  targetTempC?: number | null;
+  homeSpeedPct?: number | null;
+  awaySpeedPct?: number | null;
+  boostSpeedPct?: number | null;
+  homeTargetTempC?: number | null;
+  awayTargetTempC?: number | null;
+  boostTargetTempC?: number | null;
+  extraTargetTempC?: number | null;
+  extraExtractFanPct?: number | null;
+  extraSupplyFanPct?: number | null;
+  remainingFilterDays?: number | null;
+  filterChangeIntervalDays?: number | null;
+  filterReminderEnabled?: boolean;
+  filterChangedDate?: string | null;
+  filterNextChangeDate?: string | null;
+  filterChangeDue?: boolean;
   limpMode?: boolean;
+  totalFaultCount?: number;
+  activeFaultCount?: number;
   hasActiveFault?: boolean;
   faults?: ValloxFault[];
-  heatingWattMinutesByMonth?: Record<string, number>;
+  updatedAt?: string | null;
   heatingWattMinutesMonth?: string | null;
   heatingWattMinutesCurrentMonth?: number | null;
-  [key: string]: unknown;
+  heatingWattMinutesByMonth?: Record<string, number>;
 }
 
 interface ShellyState {
   connected?: boolean;
-  polling?: boolean;
   url?: string | null;
+  polling?: boolean;
   watts?: number | null;
   thresholdWatts?: number | null;
   lastPollAt?: string | null;
   error?: string | null;
-  [key: string]: unknown;
 }
 
 interface Co2SensorState {
   connected?: boolean;
+  source?: string | null;
   co2Ppm?: number | null;
   tempC?: number | null;
   rhPct?: number | null;
   lastReadAt?: string | null;
   error?: string | null;
-  [key: string]: unknown;
 }
 
 interface ConnectionsState {
@@ -283,26 +354,24 @@ interface ConnectionsState {
 }
 
 interface ServerState {
-  timeZone?: string;
-  uiHash?: string;
   bootId?: string;
-  endpoint?: string;
+  endpoint?: string | null;
   clients?: number;
+  uiHash?: string;
   cpuTempC?: number | null;
   uptimeSeconds?: number | null;
   freeMemoryMb?: number | null;
   totalMemoryMb?: number | null;
-  [key: string]: unknown;
+  timeZone?: string;
 }
 
-type TimerKind = "baos" | "local" | "valloxTemp";
-
 interface TimerDatapoint {
-  kind?: string;
+  kind?: "valloxTemp";
   dpId: number | string;
   ga?: string;
   label: string;
   dpt: string;
+  unit?: string;
   trueLabel?: string;
   falseLabel?: string;
   minTemp?: number;
@@ -314,51 +383,43 @@ interface WeeklyTimer {
   kind?: TimerKind;
   description?: string;
   enabled?: boolean;
-  hour?: number;
-  minute?: number;
-  second?: number;
-  dpt?: string;
+  triggerType?: string;
+  schedule?: string;
   daysOfWeek?: string[];
-  datapointId?: number | null;
+  hour?: number | null;
+  minute?: number | null;
+  second?: number | null;
+  timeFormatted?: string | null;
   targetDpId?: number | null;
-  targetGa?: string | null;
-  targetName?: string | null;
+  targetValue?: number | boolean | string | null;
   targetLabel?: string | null;
+  targetGa?: string | null;
   roomId?: string | null;
   roomName?: string | null;
-  timeFormatted?: string | null;
+  dpt?: string | null;
   formattedValue?: string | null;
-  lastTriggerMessage?: string | null;
-  targetValue?: unknown;
-  value?: unknown;
-  profile?: string | null;
   targetTempC?: number | null;
-  [key: string]: unknown;
+  lastTriggeredAt?: string | null;
+  lastTriggerStarted?: boolean;
+  lastTriggerMessage?: string | null;
 }
 
 interface TimerTarget {
-  id?: string;
   roomId: string;
-  roomName?: string;
-  datapointId?: number;
   name: string;
   englishName?: string;
-  label?: string;
-  kind?: TimerKind;
   datapoints?: TimerDatapoint[];
-  [key: string]: unknown;
 }
 
 interface RoomTempLogEntry {
   ts: number;
-  temps?: Record<string, number>;
-  cellState?: number | null;
-  heaterOn?: boolean | null;
-  fanSpeedPct?: number | null;
-  outdoorAirTempC?: number | null;
-  supplyAirTempC?: number | null;
-  co2Ppm?: number | null;
-  [key: string]: unknown;
+  vannituba?: number;
+  elutuba?: number;
+  magamistuba?: number;
+  cellBypass?: boolean;
+  valloxHeating?: boolean;
+  fanPct?: number;
+  co2Ppm?: number;
 }
 
 interface RoomTempLogCursor {
@@ -366,38 +427,100 @@ interface RoomTempLogCursor {
   tempRev: number;
 }
 
-interface RoomTempLogDelta {
-  bootId?: string;
-  tempRev?: number;
+interface RoomTempLogFullEvent {
+  roomTempLog: RoomTempLogEntry[];
   rev?: number;
-  full?: boolean;
-  unchanged?: boolean;
-  entries?: RoomTempLogEntry[];
-  entry?: RoomTempLogEntry;
-  minTs?: number;
-  [key: string]: unknown;
+}
+
+interface RoomTempLogSingleEvent {
+  sample: RoomTempLogEntry;
+  rev?: number;
+}
+
+interface RoomTempLogBatchEvent {
+  samples: RoomTempLogEntry[];
+  rev?: number;
+}
+
+type RoomTempLogEvent =
+  | RoomTempLogFullEvent
+  | RoomTempLogSingleEvent
+  | RoomTempLogBatchEvent;
+
+interface TelegramLogEntry {
+  time?: string;
+  epochMs?: number;
+  kind?: string;
+  source?: string;
+  destination?: string;
+  apci?: string;
+  decoded?: string;
+  label?: string;
+}
+
+interface ValloxEventLogEntry {
+  time?: string;
+  epochMs?: number;
+  kind?: string;
+  command?: string;
+  summary?: string;
+  details?: string;
+}
+
+interface Co2EventLogEntry {
+  time?: string;
+  epochMs?: number;
+  kind?: string;
+  co2Ppm?: number | null;
+  tempC?: number | null;
+  rhPct?: number | null;
+  summary?: string;
+  details?: string;
+}
+
+interface AppLogEntry {
+  time?: string;
+  epochMs?: number;
+  level?: string;
+  logger?: string;
+  message?: string;
+}
+
+interface LogsApiResponse {
+  bootId?: string;
+  tgSeq?: number;
+  vxSeq?: number;
+  co2Seq?: number;
+  appSeq?: number;
+  telegrams?: TelegramLogEntry[];
+  valloxEvents?: ValloxEventLogEntry[];
+  co2Events?: Co2EventLogEntry[];
+  appLogs?: AppLogEntry[];
 }
 
 interface AppState {
+  mode?: AppMode;
   timestamp?: string;
-  mode?: string;
-  rooms?: RoomState[];
-  apartment?: ApartmentState;
   connections?: ConnectionsState;
   server?: ServerState;
+  apartment?: ApartmentState;
+  rooms?: RoomState[];
+  groupAddresses?: GroupAddressSnapshot[];
   timers?: WeeklyTimer[];
   valloxTempTimers?: WeeklyTimer[];
   timerTargets?: TimerTarget[];
   roomTempLog?: RoomTempLogEntry[];
-  roomTempLogDelta?: RoomTempLogDelta;
-  roomTempLogBootId?: string;
+  roomTempLogDelta?: RoomTempLogEntry[];
   roomTempLogRev?: number;
-  [key: string]: unknown;
+  telegrams?: TelegramLogEntry[];
+  valloxEvents?: ValloxEventLogEntry[];
+  co2Events?: Co2EventLogEntry[];
+  appLogs?: AppLogEntry[];
 }
 
 interface StatePatch {
   timestamp?: string;
-  mode?: string;
+  mode?: AppMode;
   rooms?: RoomState[];
   apartment?: ApartmentState;
   server?: ServerState;
@@ -406,3 +529,76 @@ interface StatePatch {
   timerTargets?: TimerTarget[];
   connections?: Partial<ConnectionsState>;
 }
+
+interface ApiOkResponse {
+  ok?: boolean;
+}
+
+interface GaReadResponse extends ApiOkResponse {
+  scope?: "all";
+  ga?: string;
+}
+
+interface RoomModeResponse extends ApiOkResponse {
+  room: string;
+  home: boolean;
+}
+
+interface RoomSetpointResponse extends ApiOkResponse {
+  room: string;
+  setpoint: number;
+}
+
+interface VentilationModeResponse extends ApiOkResponse {
+  home: boolean;
+}
+
+interface TimerCreateOrUpdateResponse extends ApiOkResponse {
+  id: number;
+}
+
+interface TimerDeleteResponse extends ApiOkResponse {
+  deletedId: number;
+}
+
+interface TimerEnabledResponse extends ApiOkResponse {
+  id: number;
+  enabled: boolean;
+}
+
+interface BaosTimerRequest {
+  name: string;
+  dpId: number | string;
+  value: number | boolean;
+  days: string[];
+  hour: number;
+  minute: number;
+}
+
+interface ValloxTempTimerRequest {
+  name: string;
+  targetTemp: number;
+  days: string[];
+  hour: number;
+  minute: number;
+}
+
+interface ValloxModeSettingsRequest {
+  mode: ValloxModeId;
+  fanSpeedPct?: number;
+  extractFanPct?: number;
+  supplyFanPct?: number;
+  targetTempC?: number;
+}
+
+interface ValloxModeSettingsResponse extends ApiOkResponse, Pick<ValloxState, ValloxNumericSettingKey> {
+  mode?: ValloxModeId;
+}
+
+type BoostStatusResponse = BoostState & ApiOkResponse;
+type CoolingStatusResponse = CoolingState & ApiOkResponse;
+type FireplaceStatusResponse = FireplaceState & ApiOkResponse;
+type Co2AutoResponse = Co2AutoState & ApiOkResponse;
+type FireplaceAutoResponse = FireplaceAutoState & ApiOkResponse;
+type VacationModeResponse = VacationModeState & ApiOkResponse;
+type HeatingFinetuneResponse = HeatingFinetuneState & ApiOkResponse;

@@ -2,9 +2,9 @@ import { apiPost } from "../core/api.ts";
 import { $, errorMessage, escapeHtml, toast } from "../core/dom.ts";
 
 export interface ModeFieldDef {
-  key: string;
-  liveKey?: string;
-  liveKeys?: string[];
+  key: ValloxModeFieldKey;
+  liveKey?: ValloxNumericSettingKey;
+  liveKeys?: readonly ValloxNumericSettingKey[];
   label: string;
   unit: string;
   min: number;
@@ -15,14 +15,14 @@ export interface ModeFieldDef {
 }
 
 export interface ModeDef {
-  id: string;
+  id: ValloxModeId;
   title: string;
   fields: ModeFieldDef[];
 }
 
 export interface ModeDraftState {
-  draft: Record<string, number>;
-  touchedFields: Set<string>;
+  draft: Partial<Record<ValloxModeFieldKey, number>>;
+  touchedFields: Set<ValloxModeFieldKey>;
   saving?: boolean;
   graceUntil?: number;
 }
@@ -95,7 +95,7 @@ export const MODE_DEFS: ModeDef[] = [
 ];
 
 let storeRef: Store | null = null;
-const modeState = new Map<string, ModeDraftState>();
+const modeState = new Map<ValloxModeId, ModeDraftState>();
 
 for (const def of MODE_DEFS) {
   modeState.set(def.id, { draft: {}, touchedFields: new Set(), saving: false, graceUntil: 0 });
@@ -113,7 +113,7 @@ function clampField(field: ModeFieldDef, val: unknown): number {
 }
 
 function getLiveNumericValues(field: ModeFieldDef, vallox: ValloxState): number[] {
-  if (Array.isArray(field.liveKeys)) {
+  if (field.liveKeys && field.liveKeys.length > 0) {
     return field.liveKeys.map((k) => vallox[k]).filter((v): v is number => typeof v === "number");
   }
   const v = field.liveKey ? vallox[field.liveKey] : undefined;
@@ -203,8 +203,9 @@ function buildCards(): void {
           const st = modeState.get(def.id)!;
           const vallox = getLiveVallox();
           const liveCanonical = getLiveCanonicalVal(f, vallox);
-          const cur = typeof st.draft[f.key] === "number"
-            ? st.draft[f.key]
+          const draftVal = st.draft[f.key];
+          const cur = typeof draftVal === "number"
+            ? draftVal
             : (typeof liveCanonical === "number" ? liveCanonical : f.min);
           updateDraftField(def, f, cur + Number(btn.dataset.delta));
         });
@@ -259,11 +260,12 @@ export function buildModeSettingsPayload(
   def: ModeDef,
   st: ModeDraftState,
   vallox: ValloxState
-): Record<string, string | number> {
-  const payload: Record<string, string | number> = { mode: def.id };
+): ValloxModeSettingsRequest {
+  const payload: ValloxModeSettingsRequest = { mode: def.id };
   for (const f of def.fields) {
-    if (fieldShouldApply(f, st.draft[f.key], st.touchedFields.has(f.key), vallox)) {
-      payload[f.key] = st.draft[f.key];
+    const val = st.draft[f.key];
+    if (typeof val === "number" && fieldShouldApply(f, val, st.touchedFields.has(f.key), vallox)) {
+      payload[f.key] = val;
     }
   }
   return payload;
@@ -333,17 +335,18 @@ async function applyMode(def: ModeDef): Promise<void> {
   st.saving = true;
   updateModeCard(def, vallox);
   try {
-    const res = await apiPost<ValloxState>("/api/vallox/mode-settings", payload);
+    const res = await apiPost<ValloxModeSettingsResponse>("/api/vallox/mode-settings", payload);
+    const { ok: _ok, mode: _mode, ...updatedFields } = res;
     st.touchedFields.clear();
     st.graceUntil = Date.now() + 2000;
-    syncDraftFromLive(def, res, true);
+    syncDraftFromLive(def, updatedFields, true);
     storeRef?.update((prev) => {
       if (!prev.connections?.vallox) return prev;
       return {
         ...prev,
         connections: {
           ...prev.connections,
-          vallox: { ...prev.connections.vallox, ...res }
+          vallox: { ...prev.connections.vallox, ...updatedFields }
         }
       };
     }, ["connVallox", "connections"]);

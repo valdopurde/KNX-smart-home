@@ -309,7 +309,7 @@ function bindHeatingFinetuneCard(): void {
     finetuneState.savingMode = true;
     renderHeatingFinetuneCard(live);
     try {
-      const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { controlMode: nextControlMode });
+      const res = await apiPost<HeatingFinetuneResponse>("/api/apartment/heating-finetune", { controlMode: nextControlMode });
       updateHeatingFinetuneSlice(res);
       toast(nextControlMode ? "Heating Finetune: Control mode" : "Heating Finetune: Observe mode");
     } catch (e) {
@@ -346,7 +346,7 @@ function bindHeatingFinetuneCard(): void {
       finetuneState.savingToggle = true;
       toggle.disabled = true;
       try {
-        const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { enabled: nextEnabled });
+        const res = await apiPost<HeatingFinetuneResponse>("/api/apartment/heating-finetune", { enabled: nextEnabled });
         updateHeatingFinetuneSlice(res);
         toast(`Heating Finetune ${nextEnabled ? "enabled" : "disabled"}`);
       } catch (e) {
@@ -384,7 +384,7 @@ function bindHeatingFinetuneCard(): void {
       finetuneState.savingTarget = true;
       renderHeatingFinetuneCard(live);
       try {
-        const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { targetTempC });
+        const res = await apiPost<HeatingFinetuneResponse>("/api/apartment/heating-finetune", { targetTempC });
         finetuneState.touchedTarget = false;
         finetuneState.graceUntil = Date.now() + 2000;
         syncFinetuneTargetFromLive(res, true);
@@ -429,7 +429,7 @@ function bindHeatingFinetuneCard(): void {
       finetuneState.savingExclude = true;
       renderHeatingFinetuneCard(live);
       try {
-        const res = await apiPost<HeatingFinetuneState>("/api/apartment/heating-finetune", { excludeCurrentDay: nextExcluded });
+        const res = await apiPost<HeatingFinetuneResponse>("/api/apartment/heating-finetune", { excludeCurrentDay: nextExcluded });
         updateHeatingFinetuneSlice(res);
         toast(nextExcluded ? "Current day excluded from training" : "Current day included in training");
       } catch (e) {
