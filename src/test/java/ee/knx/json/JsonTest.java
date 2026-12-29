@@ -1,5 +1,6 @@
 package ee.knx.json;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -84,9 +85,9 @@ class JsonTest {
             String name,
             int count,
             boolean active,
-            Double optionalTemp,
+            @Nullable Double optionalTemp,
             List<String> tags,
-            @JsonIgnore String internalSecret
+            @JsonIgnore @Nullable String internalSecret
     ) {
         @JsonProperty("summary")
         String summary() {
@@ -97,19 +98,10 @@ class JsonTest {
     @JsonObject(omitNulls = true)
     private record SparseDto(
             @JsonProperty("ts") long epochSec,
-            Double value,
+            @Nullable Double value,
             Mode mode,
             SimpleDto nested
     ) {}
-
-    @JsonObject
-    private record ValidatedDto(int port) {
-        ValidatedDto {
-            if (port < 1 || port > 65535) {
-                throw new IllegalArgumentException("Invalid port: " + port);
-            }
-        }
-    }
 
     @JsonObject
     private record DuplicateKeyDto(
@@ -128,17 +120,10 @@ class JsonTest {
     private record PlainRecord(String x) {}
 
     @JsonObject
-    private record NonNullListDto(List<String> daysOfWeek) {
-        NonNullListDto {
-            daysOfWeek = daysOfWeek != null ? List.copyOf(daysOfWeek) : List.of();
-        }
-    }
-
-    @JsonObject
-    private record FloatAndIntMapDto(float level, Map<Integer, String> labels) {}
+    private record IntKeyMapDto(float level, Map<Integer, String> labels) {}
 
     @Test
-    void serializesAndDeserializesJsonObjectRecords() {
+    void serializesJsonObjectRecordsDirectlyAndViaMaps() {
         SimpleDto dto = new SimpleDto("living", 3, true, null, List.of("mon", "tue"), "secret");
         String json = Json.stringify(dto);
         assertEquals(
@@ -147,13 +132,23 @@ class JsonTest {
                 json
         );
 
-        SimpleDto parsed = Json.parse(json, SimpleDto.class);
-        assertEquals("living", parsed.name());
-        assertEquals(3, parsed.count());
-        assertTrue(parsed.active());
-        assertNull(parsed.optionalTemp());
-        assertEquals(List.of("mon", "tue"), parsed.tags());
-        assertNull(parsed.internalSecret(), "@JsonIgnore component must not be populated from JSON");
+        JsonMap parsed = Json.parseObject(json);
+        assertEquals("living", parsed.getString("name"));
+        assertEquals(3, parsed.getInt("count"));
+        assertEquals(Boolean.TRUE, parsed.getBoolean("active"));
+        assertTrue(parsed.containsKey("optionalTemp"));
+        assertNull(parsed.get("optionalTemp"));
+        assertEquals(List.of("mon", "tue"), parsed.getList("tags"));
+        assertFalse(parsed.containsKey("internalSecret"), "@JsonIgnore component must be omitted");
+        assertEquals("living:3", parsed.getString("summary"));
+
+        // Passing @JsonObject records directly by reference inside JsonMap/JsonList without .toMap()
+        JsonMap envelope = new JsonMap();
+        envelope.put("room", dto);
+        envelope.put("list", List.of(dto));
+        JsonMap parsedEnvelope = Json.parseObject(Json.stringify(envelope));
+        assertEquals("living", parsedEnvelope.getObject("room").getString("name"));
+        assertEquals("living:3", parsedEnvelope.getList("list").getObject(0).getString("summary"));
 
         // toMap & asObject honor @JsonProperty, @JsonIgnore, and omitNulls
         Map<String, Object> asMap = Json.toMap(dto);
@@ -167,64 +162,28 @@ class JsonTest {
         assertFalse(sparseJson.contains("\"value\""), "omitNulls must skip null fields");
         assertTrue(sparseJson.startsWith("{\"ts\":1700000000,\"mode\":\"HOME\",\"nested\":{"));
 
-        SparseDto roundTrip = Json.parse(sparseJson, SparseDto.class);
-        assertEquals(1700000000L, roundTrip.epochSec());
-        assertNull(roundTrip.value());
-        assertEquals(Mode.HOME, roundTrip.mode());
-        assertNotNull(roundTrip.nested());
-        assertEquals("living", roundTrip.nested().name());
-        assertEquals(List.of("mon", "tue"), roundTrip.nested().tags());
-
         // toMap converts nested @JsonObject records too
         Map<String, Object> sparseMap = Json.toMap(sparse);
         assertFalse(sparseMap.containsKey("value"));
         assertEquals(1700000000L, sparseMap.get("ts"));
         assertEquals("living", Json.asObject(sparseMap.get("nested")).get("name"));
+
+        // Non-string map keys serialize as strings in both stringify and toMap
+        IntKeyMapDto typedMap = new IntKeyMapDto(12.5f, Map.of(1, "one"));
+        assertEquals("one", Json.parseObject(Json.stringify(typedMap)).getObject("labels").getString("1"));
+        assertEquals("one", Json.asObject(Json.toMap(typedMap).get("labels")).get("1"));
     }
 
     @Test
-    void validatesRecordDeserializationAndAnnotations() {
-        // Missing required primitive field fails fast
-        assertThrows(IllegalArgumentException.class, () -> Json.parse("{\"name\":\"x\"}", SimpleDto.class));
-
-        // Compact constructor validation exception propagates directly
-        IllegalArgumentException ctorErr = assertThrows(
-                IllegalArgumentException.class,
-                () -> Json.parse("{\"port\":70000}", ValidatedDto.class)
-        );
-        assertTrue(ctorErr.getMessage().contains("Invalid port"));
-        assertEquals(8080, Json.parse("{\"port\":8080}", ValidatedDto.class).port());
-
-        // Non-@JsonObject record is rejected by toMap/parse, and falls back to toString in stringify
+    void validatesJsonObjectAnnotationsAndRejectsPlainRecords() {
+        // Non-@JsonObject record is rejected by toMap, and falls back to toString in stringify
         PlainRecord plain = new PlainRecord("hi");
         assertThrows(IllegalArgumentException.class, () -> Json.toMap(plain));
-        assertThrows(IllegalArgumentException.class, () -> Json.parse("{\"x\":\"hi\"}", PlainRecord.class));
         assertNull(Json.asObject(plain));
 
         // Misconfigured annotations fail fast
         assertThrows(IllegalStateException.class, () -> Json.stringify(new DuplicateKeyDto("a", "b")));
         assertThrows(IllegalStateException.class, () -> Json.stringify(new BadMethodDto("a")));
-
-        // Null list element triggering List.copyOf NPE in compact ctor wraps as IllegalArgumentException
-        assertThrows(IllegalArgumentException.class,
-                () -> Json.parse("{\"daysOfWeek\":[null]}", NonNullListDto.class));
-
-        // Float narrowing rejects finite doubles that overflow to Infinity
-        assertThrows(IllegalArgumentException.class,
-                () -> Json.parse("{\"level\":1e40,\"labels\":{}}", FloatAndIntMapDto.class));
-        assertThrows(IllegalArgumentException.class,
-                () -> Json.parse("{\"level\":-1e40,\"labels\":{}}", FloatAndIntMapDto.class));
-
-        // Typed Map<Integer, String> converts keys accurately and rejects invalid keys
-        FloatAndIntMapDto typedMap = Json.parse(
-                "{\"level\":12.5,\"labels\":{\"1\":\"one\",\"2\":\"two\"}}", FloatAndIntMapDto.class);
-        assertEquals(12.5f, typedMap.level(), 0.001f);
-        assertEquals("one", typedMap.labels().get(1));
-        assertEquals("two", typedMap.labels().get(2));
-        Map<String, Object> serializedMap = Json.toMap(typedMap);
-        assertEquals("one", Json.asObject(serializedMap.get("labels")).get("1"));
-        assertThrows(IllegalArgumentException.class,
-                () -> Json.parse("{\"level\":1.0,\"labels\":{\"notAnInt\":\"x\"}}", FloatAndIntMapDto.class));
     }
 
     @Test

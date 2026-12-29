@@ -6,7 +6,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a Java {@code record} for automatic JSON serialization and deserialization by {@link Json}.
+ * Marks a Java {@code record} for automatic JSON serialization by {@link Json}.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

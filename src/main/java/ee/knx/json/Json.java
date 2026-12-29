@@ -6,19 +6,13 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
-import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,26 +62,6 @@ public final class Json {
             return JsonList.wrap(list);
         }
         throw new IllegalArgumentException("Expected JSON array");
-    }
-
-    /**
-     * Parses a JSON object directly into a {@link JsonObject}-annotated Java record.
-     */
-    public static <T extends Record> T parse(String text, Class<T> type) {
-        return fromMap(parseObject(text), type);
-    }
-
-    /**
-     * Converts a parsed JSON object map into a {@link JsonObject}-annotated Java record.
-     */
-    public static <T extends Record> T fromMap(Map<String, ? extends @Nullable Object> map, Class<T> type) {
-        if (map == null) {
-            throw new IllegalArgumentException("JSON map is null");
-        }
-        if (type == null) {
-            throw new IllegalArgumentException("Target type is null");
-        }
-        return type.cast(codecFor(type).fromMap(map));
     }
 
     /**
@@ -307,23 +281,13 @@ public final class Json {
 
     private static final class RecordCodec {
         private record PropertyWriter(String name, MethodHandle getter) {}
-        private record ComponentReader(String name, Class<?> rawType, Type genericType, boolean ignored) {}
 
         private final boolean omitNulls;
         private final List<PropertyWriter> writers;
-        private final List<ComponentReader> readers;
-        private final Constructor<?> canonicalCtor;
 
-        private RecordCodec(
-                boolean omitNulls,
-                List<PropertyWriter> writers,
-                List<ComponentReader> readers,
-                Constructor<?> canonicalCtor
-        ) {
+        private RecordCodec(boolean omitNulls, List<PropertyWriter> writers) {
             this.omitNulls = omitNulls;
             this.writers = writers;
-            this.readers = readers;
-            this.canonicalCtor = canonicalCtor;
         }
 
         static RecordCodec build(Class<?> type) {
@@ -333,35 +297,30 @@ public final class Json {
                         "Type must be a Java record annotated with @JsonObject: " + type.getName());
             }
             RecordComponent[] components = type.getRecordComponents();
-            Class<?>[] paramTypes = new Class<?>[components.length];
             List<PropertyWriter> writers = new ArrayList<>(components.length);
-            List<ComponentReader> readers = new ArrayList<>(components.length);
             Set<String> componentMethodNames = new HashSet<>(components.length);
             Set<String> seenJsonKeys = new HashSet<>(components.length);
             MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-            for (int i = 0; i < components.length; i++) {
-                RecordComponent rc = components[i];
+            for (RecordComponent rc : components) {
                 Method accessor = rc.getAccessor();
-                paramTypes[i] = rc.getType();
                 componentMethodNames.add(accessor.getName());
 
                 boolean ignored = rc.isAnnotationPresent(JsonIgnore.class)
                         || accessor.isAnnotationPresent(JsonIgnore.class);
+                if (ignored) {
+                    continue;
+                }
                 JsonProperty prop = rc.getAnnotation(JsonProperty.class);
                 if (prop == null) {
                     prop = accessor.getAnnotation(JsonProperty.class);
                 }
                 String jsonKey = resolvePropertyName(prop, rc.getName(), type);
-                readers.add(new ComponentReader(jsonKey, rc.getType(), rc.getGenericType(), ignored));
-
-                if (!ignored) {
-                    if (!seenJsonKeys.add(jsonKey)) {
-                        throw new IllegalStateException(
-                                "Duplicate JSON property '" + jsonKey + "' on " + type.getName());
-                    }
-                    writers.add(new PropertyWriter(jsonKey, unreflectGetter(lookup, accessor)));
+                if (!seenJsonKeys.add(jsonKey)) {
+                    throw new IllegalStateException(
+                            "Duplicate JSON property '" + jsonKey + "' on " + type.getName());
                 }
+                writers.add(new PropertyWriter(jsonKey, unreflectGetter(lookup, accessor)));
             }
 
             List<PropertyWriter> computed = new ArrayList<>();
@@ -393,14 +352,7 @@ public final class Json {
             computed.sort(Comparator.comparing(PropertyWriter::name));
             writers.addAll(computed);
 
-            Constructor<?> ctor;
-            try {
-                ctor = type.getDeclaredConstructor(paramTypes);
-                ctor.setAccessible(true);
-            } catch (NoSuchMethodException ex) {
-                throw new IllegalStateException("Canonical constructor not found for " + type.getName(), ex);
-            }
-            return new RecordCodec(meta.omitNulls(), List.copyOf(writers), List.copyOf(readers), ctor);
+            return new RecordCodec(meta.omitNulls(), List.copyOf(writers));
         }
 
         private static String resolvePropertyName(@Nullable JsonProperty prop, String fallback, Class<?> type) {
@@ -453,40 +405,6 @@ public final class Json {
             return map;
         }
 
-        Object fromMap(Map<String, ? extends @Nullable Object> map) {
-            @Nullable Object[] args = new @Nullable Object[readers.size()];
-            for (int i = 0; i < readers.size(); i++) {
-                ComponentReader r = readers.get(i);
-                if (r.ignored()) {
-                    args[i] = defaultValueFor(r.rawType());
-                } else {
-                    args[i] = convertValue(map.get(r.name()), r.rawType(), r.genericType(), r.name());
-                }
-            }
-            try {
-                return canonicalCtor.newInstance(args);
-            } catch (InvocationTargetException ex) {
-                Throwable cause = ex.getCause();
-                if (cause instanceof IllegalArgumentException iae) {
-                    throw iae;
-                }
-                if (cause instanceof NullPointerException npe) {
-                    throw new IllegalArgumentException(
-                            "Invalid or missing field while constructing "
-                                    + canonicalCtor.getDeclaringClass().getSimpleName()
-                                    + (npe.getMessage() != null ? ": " + npe.getMessage() : ""),
-                            npe);
-                }
-                if (cause instanceof RuntimeException re) {
-                    throw re;
-                }
-                throw new IllegalArgumentException("Failed constructing " + canonicalCtor.getDeclaringClass().getName()
-                        + ": " + (cause != null ? cause.getMessage() : ex.getMessage()), cause);
-            } catch (ReflectiveOperationException ex) {
-                throw new IllegalStateException("Failed constructing " + canonicalCtor.getDeclaringClass().getName(), ex);
-            }
-        }
-
         private static @Nullable Object invokeGetter(PropertyWriter w, Object instance) {
             try {
                 return w.getter().invokeExact(instance);
@@ -495,128 +413,6 @@ public final class Json {
             } catch (Throwable ex) {
                 throw new IllegalStateException("Failed reading property '" + w.name() + "'", ex);
             }
-        }
-
-        private static @Nullable Object defaultValueFor(Class<?> rawType) {
-            if (!rawType.isPrimitive()) return null;
-            if (rawType == boolean.class) return Boolean.FALSE;
-            if (rawType == int.class) return 0;
-            if (rawType == long.class) return 0L;
-            if (rawType == double.class) return 0.0;
-            if (rawType == float.class) return 0.0f;
-            if (rawType == short.class) return (short) 0;
-            if (rawType == byte.class) return (byte) 0;
-            if (rawType == char.class) return '\0';
-            return null;
-        }
-
-        @SuppressWarnings({"unchecked", "rawtypes"})
-        private static @Nullable Object convertValue(@Nullable Object raw, Class<?> rawType, Type genericType, String fieldName) {
-            if (raw == null) {
-                if (rawType.isPrimitive()) {
-                    throw new IllegalArgumentException("Missing required field '" + fieldName + "'");
-                }
-                return null;
-            }
-            if (rawType == Object.class) {
-                return raw;
-            }
-            if (rawType == String.class) {
-                return asString(raw);
-            }
-            if (rawType == int.class || rawType == Integer.class) {
-                return asInt(raw);
-            }
-            if (rawType == long.class || rawType == Long.class) {
-                return asLong(raw);
-            }
-            if (rawType == double.class || rawType == Double.class) {
-                return asDouble(raw);
-            }
-            if (rawType == float.class || rawType == Float.class) {
-                Double boxed = asDouble(raw);
-                if (boxed == null) {
-                    throw new IllegalArgumentException("Missing numeric value for field '" + fieldName + "'");
-                }
-                double d = boxed;
-                float f = (float) d;
-                if (!Float.isFinite(f)) {
-                    throw new IllegalArgumentException(
-                            "Numeric value out of float range for field '" + fieldName + "': " + raw);
-                }
-                return f;
-            }
-            if (rawType == boolean.class || rawType == Boolean.class) {
-                return asBoolean(raw);
-            }
-            if (rawType.isEnum()) {
-                String name = String.valueOf(raw);
-                try {
-                    return Enum.valueOf((Class<? extends Enum>) rawType, name);
-                } catch (IllegalArgumentException ex) {
-                    throw new IllegalArgumentException("Invalid enum value '" + name + "' for field '" + fieldName + "'", ex);
-                }
-            }
-            if (rawType.isRecord() && rawType.isAnnotationPresent(JsonObject.class)) {
-                JsonMap nested = asObject(raw);
-                if (nested == null) {
-                    throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
-                }
-                return RECORD_CODECS.get(rawType).fromMap(nested);
-            }
-            if (rawType == List.class || rawType == Collection.class) {
-                JsonList rawList = asList(raw);
-                if (rawList == null) {
-                    throw new IllegalArgumentException("Expected JSON array for field '" + fieldName + "'");
-                }
-                Type elemType = Object.class;
-                if (genericType instanceof ParameterizedType pt && pt.getActualTypeArguments().length == 1) {
-                    elemType = pt.getActualTypeArguments()[0];
-                }
-                Class<?> elemClass = rawClassOf(elemType);
-                JsonList converted = new JsonList(rawList.size());
-                for (Object item : rawList) {
-                    converted.add(convertValue(item, elemClass, elemType, fieldName));
-                }
-                return Collections.unmodifiableList(converted);
-            }
-            if (rawType == Map.class) {
-                JsonMap rawMap = asObject(raw);
-                if (rawMap == null) {
-                    throw new IllegalArgumentException("Expected JSON object for field '" + fieldName + "'");
-                }
-                Type keyType = String.class;
-                Type valType = Object.class;
-                if (genericType instanceof ParameterizedType pt && pt.getActualTypeArguments().length == 2) {
-                    keyType = pt.getActualTypeArguments()[0];
-                    valType = pt.getActualTypeArguments()[1];
-                }
-                Class<?> keyClass = rawClassOf(keyType);
-                Class<?> valClass = rawClassOf(valType);
-                Map<@Nullable Object, @Nullable Object> converted = new LinkedHashMap<>(rawMap.size());
-                for (Map.Entry<String, @Nullable Object> entry : rawMap.entrySet()) {
-                    Object key = (keyClass == String.class || keyClass == Object.class)
-                            ? entry.getKey()
-                            : convertValue(entry.getKey(), keyClass, keyType, fieldName);
-                    converted.put(key, convertValue(entry.getValue(), valClass, valType, fieldName));
-                }
-                return Collections.unmodifiableMap(converted);
-            }
-            if (rawType.isInstance(raw)) {
-                return raw;
-            }
-            throw new IllegalArgumentException(
-                    "Unsupported field type " + rawType.getName() + " for field '" + fieldName + "'");
-        }
-
-        private static Class<?> rawClassOf(Type type) {
-            if (type instanceof Class<?> c) {
-                return c;
-            }
-            if (type instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> c) {
-                return c;
-            }
-            return Object.class;
         }
     }
 
