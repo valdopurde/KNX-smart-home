@@ -461,4 +461,114 @@ class VacationModeServiceTest {
         assertEquals(List.of(false, false, false), finetuneEnabledAtWrite,
                 "Heating Finetune must already be disabled before any room Away write runs");
     }
+
+    @Test
+    void reschedulingDuringPartialStartRestoresAutomationAndRooms(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.heatingFinetune.setEnabled(true);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+
+        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+
+        // Fail second room -> enters Starting state with Heating Finetune disabled and Vannituba Away
+        fx.failNextRoom = RoomId.ELUTUBA;
+        assertFalse(fx.service.checkAndRun());
+        assertEquals(VacationModeService.Phase.SCHEDULED, fx.service.status().phase());
+        assertFalse(fx.heatingFinetune.isEnabled());
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
+
+        // Rescheduling while in Starting must restore Vannituba Home and Heating Finetune ON
+        // before applying the new future schedule
+        VacationModeService.VacationStatus rescheduled =
+                fx.service.update(true, "2026-12-22T10:00", "2026-12-24T10:00");
+        assertEquals(VacationModeService.Phase.SCHEDULED, rescheduled.phase());
+        assertEquals("2026-12-22T10:00", rescheduled.startAt());
+        assertEquals("2026-12-24T10:00", rescheduled.endAt());
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA),
+                "Partially started Away room must be restored Home on reschedule");
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.ELUTUBA));
+        assertTrue(fx.heatingFinetune.isEnabled(),
+                "Saved Heating Finetune ON state must be restored on reschedule");
+
+        // Persisted settings must no longer carry stale saved automation flags
+        SettingsStore.VacationModeData persisted = fx.settingsStore.loadVacationMode();
+        assertTrue(persisted.enabled());
+        assertFalse(persisted.startTriggered());
+        assertNull(persisted.savedCo2AutoEnabled());
+        assertNull(persisted.savedHeatingFinetuneEnabled());
+    }
+
+    @Test
+    void failedRescheduleCleanupDuringPartialStartPreservesStartingState(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.heatingFinetune.setEnabled(true);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+
+        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+
+        // Partial start: Vannituba switched Away, Elutuba fails
+        fx.failNextRoom = RoomId.ELUTUBA;
+        assertFalse(fx.service.checkAndRun());
+        assertFalse(fx.heatingFinetune.isEnabled());
+        assertEquals(Boolean.FALSE, fx.roomState(RoomId.VANNITUBA));
+
+        // Reschedule cleanup fails to restore Vannituba -> throws IOException and keeps Starting state intact
+        fx.failNextRoom = RoomId.VANNITUBA;
+        assertThrows(IOException.class,
+                () -> fx.service.update(true, "2026-12-22T10:00", "2026-12-24T10:00"));
+        assertEquals("2026-12-20T10:10", fx.service.status().startAt());
+        assertEquals("2026-12-21T10:10", fx.service.status().endAt());
+
+        // Subsequent manual disable still has saved automation state and restores Heating Finetune + rooms
+        VacationModeService.VacationStatus disabled = fx.service.update(false, null, null);
+        assertEquals(VacationModeService.Phase.OFF, disabled.phase());
+        assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
+        assertTrue(fx.heatingFinetune.isEnabled(),
+                "Saved Heating Finetune state must still be intact after failed reschedule cleanup");
+    }
+
+    @Test
+    void partiallyStartedStateSurvivesRestartAndRestoresOnExpiry(@TempDir Path dir) throws Exception {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
+        Fixture fx = new Fixture(dir, base, 0L);
+
+        fx.heatingFinetune.setEnabled(true);
+        fx.setRoomState(RoomId.VANNITUBA, true);
+        fx.setRoomState(RoomId.ELUTUBA, true);
+        fx.setRoomState(RoomId.MAGAMISTUBA, false);
+
+        fx.service.update(true, "2026-12-20T10:10", "2026-12-20T11:10");
+        fx.clock.advance(Duration.ofMinutes(10));
+
+        // Partial start fails on Elutuba
+        fx.failNextRoom = RoomId.ELUTUBA;
+        assertFalse(fx.service.checkAndRun());
+        assertFalse(fx.heatingFinetune.isEnabled());
+
+        // Restart past endAt -> loadFromStore restores ModeState.Starting, checkAndRun restores rooms & Finetune
+        Fixture restarted = new Fixture(dir, Instant.parse("2026-12-20T10:00:00Z"), 0L); // 12:00 Tallinn
+        restarted.setRoomState(RoomId.VANNITUBA, false);
+        restarted.setRoomState(RoomId.ELUTUBA, true);
+        restarted.setRoomState(RoomId.MAGAMISTUBA, false);
+        restarted.co2Auto.loadFromStore();
+        restarted.heatingFinetune.loadFromStore();
+        restarted.service.loadFromStore();
+
+        assertEquals(VacationModeService.Phase.SCHEDULED, restarted.service.status().phase());
+        assertTrue(restarted.service.checkAndRun());
+        assertEquals(VacationModeService.Phase.OFF, restarted.service.status().phase());
+        assertEquals(Boolean.TRUE, restarted.roomState(RoomId.VANNITUBA));
+        assertTrue(restarted.heatingFinetune.isEnabled());
+    }
 }
