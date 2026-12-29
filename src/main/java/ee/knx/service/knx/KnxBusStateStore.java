@@ -29,24 +29,25 @@ public final class KnxBusStateStore implements FlushableStore {
 
     private final Path file;
     private final boolean enabled;
+    private final Map<String, GaValueState> states;
     private final Object stateLock = new Object();
     private boolean dirty = false;
     private long revision = 0L;
     private volatile boolean hydrated = false;
-    private @Nullable Map<String, GaValueState> pendingStates;
     private Map<String, Object> lastWrittenEntries = Map.of();
     private Map<String, Object> lastPreparedEntries = Map.of();
 
     public static KnxBusStateStore disabled() {
-        return new KnxBusStateStore(DISABLED_PATH, false);
+        return new KnxBusStateStore(DISABLED_PATH, false, Map.of());
     }
 
-    public KnxBusStateStore(Path file, boolean enabled) {
+    public KnxBusStateStore(Path file, boolean enabled, Map<String, GaValueState> states) {
         this.file = file;
         this.enabled = enabled;
+        this.states = states;
     }
 
-    public void loadInto(Map<String, GaValueState> states) {
+    public void loadInto() {
         if (!enabled) {
             return;
         }
@@ -54,11 +55,11 @@ public final class KnxBusStateStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return;
         }
-        applyLoadedResult(result, states);
+        applyLoadedResult(result);
         hydrated = true;
     }
 
-    private boolean ensureHydratedForWrite(Map<String, GaValueState> states) {
+    private boolean ensureHydratedForWrite() {
         if (hydrated) {
             return true;
         }
@@ -66,12 +67,12 @@ public final class KnxBusStateStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        applyLoadedResult(result, states);
+        applyLoadedResult(result);
         hydrated = true;
         return true;
     }
 
-    private void applyLoadedResult(AtomicJsonFile.ReadResult result, Map<String, GaValueState> states) {
+    private void applyLoadedResult(AtomicJsonFile.ReadResult result) {
         JsonMap root = result.root();
         if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
             return;
@@ -112,12 +113,11 @@ public final class KnxBusStateStore implements FlushableStore {
         }
     }
 
-    public void markDirty(Map<String, GaValueState> states) {
-        if (!enabled || states == null) {
+    public void markDirty() {
+        if (!enabled) {
             return;
         }
         synchronized (stateLock) {
-            this.pendingStates = states;
             this.dirty = true;
             this.revision++;
         }
@@ -138,23 +138,21 @@ public final class KnxBusStateStore implements FlushableStore {
         if (!enabled) {
             return null;
         }
-        Map<String, GaValueState> target;
         long revSnap;
         synchronized (stateLock) {
-            if (!dirty || pendingStates == null) {
+            if (!dirty) {
                 return null;
             }
-            target = pendingStates;
             revSnap = revision;
         }
-        if (!ensureHydratedForWrite(target)) {
+        if (!ensureHydratedForWrite()) {
             return null;
         }
         Map<String, Object> previous;
         synchronized (stateLock) {
             previous = lastWrittenEntries;
         }
-        Map<String, Object> entries = buildEntries(target);
+        Map<String, Object> entries = buildEntries(states);
         if (entries.equals(previous) && Files.exists(file)) {
             synchronized (stateLock) {
                 if (revision == revSnap) {

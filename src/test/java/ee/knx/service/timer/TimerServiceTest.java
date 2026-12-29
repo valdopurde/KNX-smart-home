@@ -1,12 +1,16 @@
 package ee.knx.service.timer;
 
 import ee.knx.baos.BaosRestClient;
+import ee.knx.http.InMemoryHttpClient;
 import ee.knx.json.JsonMap;
 import ee.knx.knx.GroupAddress;
 import ee.knx.model.GroupAddressRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +22,7 @@ class TimerServiceTest {
 
     @Test
     void validatesNameTimeDaysDatapointAndTemperatureBounds() {
-        TimerService svc = new TimerService(true, Map.of(), () -> {});
+        TimerService svc = TimerService.demo(Map.of(), () -> {});
 
         // Name validation
         assertThrows(IllegalArgumentException.class, () -> svc.createWeeklyTimer(null, 5, 22.0, List.of("mon"), 7, 0));
@@ -50,7 +54,7 @@ class TimerServiceTest {
     void remapsTargetDatapointViaDiscoveredWriteDpAndPerformsDemoCrud() throws Exception {
         AtomicInteger changes = new AtomicInteger();
         Map<String, Integer> discovered = Map.of(GroupAddressRegistry.GA_VANNITUBA_SETPOINT, 42);
-        TimerService svc = new TimerService(true, discovered, changes::incrementAndGet);
+        TimerService svc = TimerService.demo(discovered, changes::incrementAndGet);
 
         // DP 5 corresponds to GA 5/1/7 (Vannituba Setpoint), remapped to discovered write DP 42
         int id = svc.createWeeklyTimer("  Bath Warm  ", 5, 24.5, List.of("fri", "mon", "MON"), 7, 15);
@@ -116,18 +120,25 @@ class TimerServiceTest {
     }
 
     @Test
-    void liveModeThrowsIoExceptionWhenBaosClientIsNotAttached() {
-        TimerService liveSvc = new TimerService(false, Map.of(), () -> {});
+    void liveModePropagatesBaosIoErrors(@TempDir Path dir) throws Exception {
+        Path secret = dir.resolve("secret.json");
+        Files.writeString(secret, "{\"username\":\"admin\",\"password\":\"pw\"}");
+        InMemoryHttpClient failingHttp = new InMemoryHttpClient(req -> {
+            throw new IOException("BAOS unreachable");
+        });
+        try (BaosRestClient client = new BaosRestClient("http://baos.test", secret, failingHttp)) {
+            TimerService liveSvc = TimerService.live(client, Map.of(), () -> {});
 
-        assertThrows(IOException.class, () -> liveSvc.createWeeklyTimer("Live", 5, 22.0, List.of("mon"), 7, 0));
-        assertThrows(IOException.class, () -> liveSvc.updateWeeklyTimer(1, "Live", 5, 22.0, List.of("mon"), 7, 0));
-        assertThrows(IOException.class, () -> liveSvc.setTimerEnabled(1, true));
-        assertThrows(IOException.class, () -> liveSvc.deleteTimer(1));
+            assertThrows(IOException.class, () -> liveSvc.createWeeklyTimer("Live", 5, 22.0, List.of("mon"), 7, 0));
+            assertThrows(IOException.class, () -> liveSvc.updateWeeklyTimer(1, "Live", 5, 22.0, List.of("mon"), 7, 0));
+            assertThrows(IOException.class, () -> liveSvc.setTimerEnabled(1, true));
+            assertThrows(IOException.class, () -> liveSvc.deleteTimer(1));
+        }
     }
 
     @Test
     void setTimersIfUnchangedPreventsStalePollFromOverwritingNewerMutation() throws Exception {
-        TimerService svc = new TimerService(true, Map.of(), () -> {});
+        TimerService svc = TimerService.demo(Map.of(), () -> {});
         long beforeVer = svc.mutationVersion();
 
         // A user creates a timer while a BAOS poll was in flight with version `beforeVer`

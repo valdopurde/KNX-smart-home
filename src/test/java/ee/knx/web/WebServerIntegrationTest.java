@@ -61,7 +61,7 @@ class WebServerIntegrationTest {
     private static final class DemoServer implements AutoCloseable {
         final SseHub sse;
         final ApartmentController controller;
-        final WebServer server;
+        final WebRouter server;
 
         DemoServer() throws Exception {
             AppConfig cfg = new AppConfig(
@@ -69,17 +69,17 @@ class WebServerIntegrationTest {
                     "127.0.0.1", 0, 30, true
             );
             this.sse = new SseHub();
+            StaticAssetHandler staticAssets = new StaticAssetHandler();
             this.controller = ApartmentController.builder(cfg, sse)
                     .serverEndpointReader(() -> "192.168.0.72")
+                    .uiHash(staticAssets.uiHash())
                     .build();
-            this.server = WebServer.createInMemory(controller, sse);
+            this.server = new WebRouter(controller, sse, staticAssets);
             this.controller.start();
-            this.server.start();
         }
 
         @Override
         public void close() {
-            server.close();
             controller.close();
             sse.close();
         }
@@ -88,7 +88,7 @@ class WebServerIntegrationTest {
     @Test
     void servesStaticUiAssetsEtagHeadAndRejectsDirectoriesAndTraversal() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // Static HTML, CSS, and ES modules
             TestResponse htmlResp = get(server, "/");
@@ -220,7 +220,7 @@ class WebServerIntegrationTest {
         assertTrue(renderedJs.contains("not from ./plain.txt"));
 
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
             String uiHash = server.uiHash();
 
             // index.html always uses no-cache, even if ?v=<uiHash> is supplied
@@ -296,7 +296,7 @@ class WebServerIntegrationTest {
         assertFalse(HttpIO.acceptsGzip(null));
 
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // Uncompressed request still includes Vary: Accept-Encoding and raw ETag
             TestResponse rawResp = get(server, "/js/main.js");
@@ -367,7 +367,7 @@ class WebServerIntegrationTest {
     @Test
     void gzipsLargeJsonRestResponsesAboveThresholdAndLeavesSmallPayloadsRaw() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // Large JSON payload (/api/state?slim=1) without Accept-Encoding stays raw with Vary
             TestResponse rawState = get(server, "/api/state?slim=1");
@@ -415,7 +415,7 @@ class WebServerIntegrationTest {
     @Test
     void sseReconnectUsesBootIdAndTempRevCursorToAvoidResendingFullRoomTempLog() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // 1. Cold SSE connect receives full 7-day roomTempLog + bootId + roomTempLogRev
             String coldLine;
@@ -507,7 +507,7 @@ class WebServerIntegrationTest {
     @Test
     void sseStreamsCompactSectionPatchesInsteadOfFullStateAfterInitialSnapshot() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             try (SseStream sse1 = openSse(server, "/api/events?cid=patch-1")) {
                 assertEquals(200, sse1.statusCode);
@@ -579,7 +579,7 @@ class WebServerIntegrationTest {
     @Test
     void controlsRoomsVentilationModesCoolingBoostAndFireplaceInDemoMode() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // Initial state includes all 3 rooms, bathroom dual sensors, and all 18 GAs
             Map<String, Object> state = getJson(server, "/api/state");
@@ -747,7 +747,7 @@ class WebServerIntegrationTest {
     @Test
     void managesTimersAndValloxSettingsAndTimers() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // Timer CRUD via REST API
             TestResponse createTimer = postJson(server, "/api/timers",
@@ -866,7 +866,7 @@ class WebServerIntegrationTest {
     @Test
     void streamsSlimStateIncrementalLogsAndSseLifecycle() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
             String uiHash = server.uiHash();
 
             // Slim state & on-demand incremental /api/logs endpoint
@@ -964,7 +964,7 @@ class WebServerIntegrationTest {
     @Test
     void controlsAutomaticCo2AndFireplaceAutoModeToggles() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             // Automatic CO2 mode control toggle API
             TestResponse badAutoResp = postJson(server, "/api/apartment/co2-auto", "{}");
@@ -1066,14 +1066,14 @@ class WebServerIntegrationTest {
         ee.knx.vallox.DemoValloxClient vallox = new ee.knx.vallox.DemoValloxClient("127.0.0.1", 80);
         vallox.setOutdoorAirTempC(-1.5);
 
+        StaticAssetHandler staticAssets = new StaticAssetHandler();
         try (SseHub sse = new SseHub();
              ApartmentController controller = ApartmentController.builder(cfg, sse)
                      .valloxClient(vallox)
-                     .build();
-             WebServer server = WebServer.createInMemory(controller, sse)) {
-
+                     .uiHash(staticAssets.uiHash())
+                     .build()) {
+            WebRouter server = new WebRouter(controller, sse, staticAssets);
             controller.start();
-            server.start();
 
             // Automatic Fireplace mode is ON, outdoor temp = -1.5 °C -> GET /api/fireplace/on ignored
             Map<String, Object> coldGetOn = getJson(server, "/api/fireplace/on");
@@ -1118,7 +1118,7 @@ class WebServerIntegrationTest {
     @Test
     void vacationModeEndpointValidatesSavesDisablesAndAppearsInStateSnapshot() throws Exception {
         try (DemoServer env = new DemoServer()) {
-            WebServer server = env.server;
+            WebRouter server = env.server;
 
             Map<String, Object> initial = getJson(server, "/api/state?slim=1");
             Map<String, Object> initialApt = Json.asObject(initial.get("apartment"));
@@ -1161,8 +1161,11 @@ class WebServerIntegrationTest {
                 "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
                 "127.0.0.1", 0, 60, true);
         SseHub sse = new SseHub();
-        try (ApartmentController controller = new ApartmentController(cfg, sse);
-             WebServer server = WebServer.createInMemory(controller, sse)) {
+        StaticAssetHandler staticAssets = new StaticAssetHandler();
+        try (ApartmentController controller = ApartmentController.builder(cfg, sse)
+                .uiHash(staticAssets.uiHash())
+                .build()) {
+            WebRouter server = new WebRouter(controller, sse, staticAssets);
             controller.start();
 
             Map<String, Object> initial = getJson(server, "/api/state?slim=1");
@@ -1203,40 +1206,40 @@ class WebServerIntegrationTest {
     }
 
     private static TestResponse send(
-            WebServer server, String method, String path, Map<String, String> headers, String body) {
+            WebRouter server, String method, String path, Map<String, String> headers, String body) {
         InMemoryHttpExchange ex = InMemoryHttpExchange.buffered(method, path, headers, body);
         server.dispatch(ex);
         return new TestResponse(
                 ex.getResponseCode(), ex.getResponseHeaders(), ex.responseBodyString(), ex.responseBodyBytes());
     }
 
-    private static TestResponse get(WebServer server, String path) {
+    private static TestResponse get(WebRouter server, String path) {
         return send(server, "GET", path, Map.of(), null);
     }
 
-    private static int getStatus(WebServer server, String path) {
+    private static int getStatus(WebRouter server, String path) {
         return get(server, path).statusCode();
     }
 
-    private static Map<String, Object> getJson(WebServer server, String path) {
+    private static Map<String, Object> getJson(WebRouter server, String path) {
         TestResponse resp = get(server, path);
         assertEquals(200, resp.statusCode());
         return Json.parseObject(resp.body());
     }
 
-    private static TestResponse postJson(WebServer server, String path, String json) {
+    private static TestResponse postJson(WebRouter server, String path, String json) {
         return send(server, "POST", path, Map.of("Content-Type", "application/json"), json);
     }
 
-    private static TestResponse putJson(WebServer server, String path, String json) {
+    private static TestResponse putJson(WebRouter server, String path, String json) {
         return send(server, "PUT", path, Map.of("Content-Type", "application/json"), json);
     }
 
-    private static TestResponse delete(WebServer server, String path) {
+    private static TestResponse delete(WebRouter server, String path) {
         return send(server, "DELETE", path, Map.of(), null);
     }
 
-    private static SseStream openSse(WebServer server, String path) throws Exception {
+    private static SseStream openSse(WebRouter server, String path) throws Exception {
         PipedOutputStream out = new PipedOutputStream();
         PipedInputStream in = new PipedInputStream(out, 64 * 1024);
         InMemoryHttpExchange ex = InMemoryHttpExchange.streaming("GET", path, out);

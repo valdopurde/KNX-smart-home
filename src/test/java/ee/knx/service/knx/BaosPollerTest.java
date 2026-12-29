@@ -117,33 +117,32 @@ class BaosPollerTest {
             }
             Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
             Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
-            TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
             RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
 
             try (ValloxService cooling = new ValloxService(vallox, states, discoveredRoomNames, () -> {});
-                 BaosRestClient client = new BaosRestClient("http://127.0.0.1", secret, stubHttp);
-                 BaosPoller poller = new BaosPoller(states, discoveredWriteDp, discoveredRoomNames,
-                         timerService, tempLog, cooling, () -> {})) {
-                poller.attachClient(client);
-                timerService.attachBaosClient(client);
+                 BaosRestClient client = new BaosRestClient("http://127.0.0.1", secret, stubHttp)) {
+                TimerService timerService = TimerService.live(client, discoveredWriteDp, () -> {});
+                try (BaosPoller poller = new BaosPoller(client, states, discoveredWriteDp, discoveredRoomNames,
+                        timerService, tempLog, cooling, () -> {})) {
 
-                // Poll 1: structured view fails, device info fails, but datapoints + timers STILL succeed
-                poller.poll();
-                assertEquals(1, timerCalls.get());
-                assertEquals(1, timerService.timers().size());
-                assertEquals("Bath Warm", timerService.timers().get(0).description());
-                assertEquals("KNX Apartment", poller.apartmentTitle());
-                assertTrue(discoveredRoomNames.isEmpty());
-                assertEquals(23.5, GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_SETPOINT), 0.01);
+                    // Poll 1: structured view fails, device info fails, but datapoints + timers STILL succeed
+                    poller.poll();
+                    assertEquals(1, timerCalls.get());
+                    assertEquals(1, timerService.timers().size());
+                    assertEquals("Bath Warm", timerService.timers().get(0).description());
+                    assertEquals("KNX Apartment", poller.apartmentTitle());
+                    assertTrue(discoveredRoomNames.isEmpty());
+                    assertEquals(23.5, GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_SETPOINT), 0.01);
 
-                // Poll 2: structured view and device info are retried and succeed
-                poller.poll();
-                assertEquals(2, roomsCalls.get());
-                assertEquals("Apartment 7", poller.apartmentTitle());
-                assertEquals("Sauna Bath", discoveredRoomNames.get("vannituba"));
-                assertNotNull(poller.deviceInfo());
-                assertEquals("BAOS 777", poller.deviceInfo().name());
+                    // Poll 2: structured view and device info are retried and succeed
+                    poller.poll();
+                    assertEquals(2, roomsCalls.get());
+                    assertEquals("Apartment 7", poller.apartmentTitle());
+                    assertEquals("Sauna Bath", discoveredRoomNames.get("vannituba"));
+                    assertNotNull(poller.deviceInfo());
+                    assertEquals("BAOS 777", poller.deviceInfo().name());
+                }
             }
         } finally {
             Files.deleteIfExists(secret);
@@ -207,16 +206,13 @@ class BaosPollerTest {
 
             Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
             Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
-            TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
             RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
             DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
 
             try (ValloxService cooling = new ValloxService(vallox, states, discoveredRoomNames, () -> {});
                  BaosRestClient client = new BaosRestClient("http://127.0.0.1", secret, stubHttp);
-                 BaosPoller poller = new BaosPoller(states, discoveredWriteDp, discoveredRoomNames,
-                         timerService, tempLog, cooling, () -> {})) {
-                poller.attachClient(client);
-                timerService.attachBaosClient(client);
+                 BaosPoller poller = new BaosPoller(client, states, discoveredWriteDp, discoveredRoomNames,
+                         TimerService.live(client, discoveredWriteDp, () -> {}), tempLog, cooling, () -> {})) {
 
                 AtomicReference<Throwable> pollErr = new AtomicReference<>();
                 Thread pollThread = new Thread(() -> {

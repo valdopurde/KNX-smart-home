@@ -4,6 +4,7 @@ import ee.knx.config.AppConfig;
 import ee.knx.logging.AppLog;
 import ee.knx.service.ApartmentController;
 import ee.knx.web.SseHub;
+import ee.knx.web.StaticAssetHandler;
 import ee.knx.web.WebServer;
 
 import java.io.PrintWriter;
@@ -35,10 +36,13 @@ public final class Main {
                 + ", http=" + config.httpBind() + ":" + config.httpPort() + ")");
 
         SseHub sseHub = new SseHub();
-        ApartmentController controller = new ApartmentController(config, sseHub);
+        StaticAssetHandler staticAssets = new StaticAssetHandler();
+        ApartmentController controller = ApartmentController.builder(config, sseHub)
+                .uiHash(staticAssets.uiHash())
+                .build();
         WebServer webServer;
         try {
-            webServer = new WebServer(config.httpBind(), config.httpPort(), controller, sseHub);
+            webServer = new WebServer(config.httpBind(), config.httpPort(), controller, sseHub, staticAssets);
         } catch (Throwable ex) {
             closeQuietly(log, "sseHub", sseHub);
             closeQuietly(log, "controller", controller);
@@ -48,10 +52,6 @@ public final class Main {
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             log.info("Shutting down KNX Apartment Control...");
-            try {
-                AppLog.global().setListener(null);
-            } catch (Throwable ignored) {
-            }
             // Close SSE clients first so active HTTP SSE handlers unblock before server.stop(1).
             closeQuietly(log, "sseHub", sseHub);
             closeQuietly(log, "webServer", webServer);

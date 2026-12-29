@@ -23,19 +23,29 @@ public final class KnxSnapshotBuilder {
 
     private KnxSnapshotBuilder() {}
 
-    public static JsonMap buildBaosConnection(AppConfig config, BaosPoller baosPoller) {
-        BaosRestClient baosClient = baosPoller.client();
-        BaosRestClient.DeviceInfo info = baosPoller.deviceInfo();
-
+    public static JsonMap buildBaosConnection(
+            AppConfig config,
+            @Nullable BaosPoller baosPoller,
+            BaosRestClient.@Nullable DeviceInfo demoDeviceInfo
+    ) {
+        BaosRestClient.DeviceInfo info;
         JsonMap baos = new JsonMap();
         if (config.demoMode()) {
             baos.put("connected", true);
             baos.put("host", config.baosBaseUrl() + " (simulated)");
             baos.put("error", null);
-        } else {
-            baos.put("connected", baosClient != null && baosClient.isConnected());
+            info = demoDeviceInfo;
+        } else if (baosPoller != null) {
+            BaosRestClient baosClient = baosPoller.client();
+            baos.put("connected", baosClient.isConnected());
             baos.put("host", config.baosBaseUrl());
-            baos.put("error", baosClient != null ? baosClient.lastError() : null);
+            baos.put("error", baosClient.lastError());
+            info = baosPoller.deviceInfo();
+        } else {
+            baos.put("connected", false);
+            baos.put("host", config.baosBaseUrl());
+            baos.put("error", null);
+            info = null;
         }
         if (info != null) {
             baos.put("deviceName", info.name());

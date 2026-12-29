@@ -58,7 +58,7 @@ class Scd30SensorClientTest {
                 print(json.dumps({"co2Ppm": co2, "tempC": 21.5, "rhPct": 43.0}))
                 """;
         try (Scd30SensorClient client = new Scd30SensorClient(
-                1, 60, null, List.of("python3", "-"),
+                1, 60, Path.of("/dev/i2c-1"), p -> true, List.of("python3", "-"),
                 stubScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
             Co2SensorClient.Co2Reading first = client.readMeasurement();
             assertEquals(671.0, first.co2Ppm(), 0.01, "First call must include --init");
@@ -74,7 +74,7 @@ class Scd30SensorClientTest {
 
         // Fails cleanly when configured /dev/i2c device is absent
         try (Scd30SensorClient missingDev = new Scd30SensorClient(
-                99, 20, Path.of("/nonexistent/i2c-99"), List.of("python3", "-"),
+                99, 20, Path.of("/nonexistent/i2c-99"), p -> false, List.of("python3", "-"),
                 stubScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
             IOException ex = assertThrows(IOException.class, missingDev::readMeasurement);
             assertTrue(ex.getMessage().contains("I2C device not found"));
@@ -83,7 +83,7 @@ class Scd30SensorClientTest {
         // Propagates stderr from failing reader process
         String failingScript = "import sys; print('clock stretch timeout', file=sys.stderr); sys.exit(1)\n";
         try (Scd30SensorClient failing = new Scd30SensorClient(
-                1, 20, null, List.of("python3", "-"),
+                1, 20, Path.of("/dev/i2c-1"), p -> true, List.of("python3", "-"),
                 failingScript.getBytes(StandardCharsets.UTF_8), 5L, 5L)) {
             IOException ex = assertThrows(IOException.class, failing::readMeasurement);
             assertTrue(ex.getMessage().contains("clock stretch timeout"));
@@ -311,7 +311,7 @@ class Scd30SensorClientTest {
                 """.formatted(pythonStringLiteral(pidFile));
 
         Scd30SensorClient client = new Scd30SensorClient(
-                1, 60, null, List.of("python3", "-"),
+                1, 60, Path.of("/dev/i2c-1"), p -> true, List.of("python3", "-"),
                 sleepScript.getBytes(StandardCharsets.UTF_8), 30L, 30L);
         CompletableFuture<Throwable> readFailure = new CompletableFuture<>();
         Thread reader = Thread.ofVirtual().name("test-scd30-close").start(() -> {
@@ -349,7 +349,7 @@ class Scd30SensorClientTest {
                 """.formatted(pythonStringLiteral(timeoutPidFile));
 
         try (Scd30SensorClient timeoutClient = new Scd30SensorClient(
-                1, 60, null, List.of("python3", "-"),
+                1, 60, Path.of("/dev/i2c-1"), p -> true, List.of("python3", "-"),
                 timeoutScript.getBytes(StandardCharsets.UTF_8), 1L, 1L)) {
             IOException ex = assertThrows(IOException.class, timeoutClient::readMeasurement);
             assertTrue(ex.getMessage().contains("timed out"), "Unexpected error: " + ex.getMessage());
@@ -367,7 +367,7 @@ class Scd30SensorClientTest {
         AtomicReference<Throwable> thrownRef = new AtomicReference<>();
         AtomicReference<Boolean> interruptedFlagRef = new AtomicReference<>(false);
         try (Scd30SensorClient interruptClient = new Scd30SensorClient(
-                1, 60, null, List.of("python3", "-"),
+                1, 60, Path.of("/dev/i2c-1"), p -> true, List.of("python3", "-"),
                 interruptScript.getBytes(StandardCharsets.UTF_8), 30L, 30L)) {
             Thread worker = new Thread(() -> {
                 try {

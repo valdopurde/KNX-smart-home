@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Consumer;
 
 /**
  * Lightweight non-blocking Server-Sent Events (SSE) broadcaster.
@@ -64,15 +65,23 @@ public final class SseHub implements AutoCloseable {
         private final AtomicBoolean streamClosed = new AtomicBoolean(false);
         private final CountDownLatch closedLatch = new CountDownLatch(1);
         private final CountDownLatch writerDoneLatch = new CountDownLatch(1);
-        private volatile @Nullable Thread writerThread;
+        private final Thread writerThread;
         private volatile long writeStartedNs = 0L;
         private volatile long lastActivityNs;
 
-        private Client(@Nullable String clientId, OutputStream out, int queueCapacity) {
+        private Client(
+                @Nullable String clientId,
+                OutputStream out,
+                int queueCapacity,
+                Consumer<Client> writerLoop
+        ) {
             this.clientId = clientId;
             this.out = out;
             this.queue = new ArrayBlockingQueue<>(queueCapacity + 1);
             this.lastActivityNs = System.nanoTime();
+            this.writerThread = Thread.ofVirtual()
+                    .name("sse-writer")
+                    .unstarted(() -> writerLoop.accept(this));
         }
 
         public @Nullable String clientId() {
@@ -139,9 +148,8 @@ public final class SseHub implements AutoCloseable {
             coalescedScheduled.set(false);
             queue.clear();
             queue.offer(CLOSE_SENTINEL);
-            Thread t = this.writerThread;
-            if (t != null && t != Thread.currentThread()) {
-                t.interrupt();
+            if (writerThread != Thread.currentThread()) {
+                writerThread.interrupt();
             }
             closedLatch.countDown();
         }
@@ -200,9 +208,7 @@ public final class SseHub implements AutoCloseable {
                 client = createClientLocked(clientId, out, initialEvent, initialJsonData);
                 writer = client.writerThread;
             }
-            if (writer != null) {
-                writer.start();
-            }
+            writer.start();
             notifyClientsChanged(true);
             return client;
         }
@@ -225,7 +231,7 @@ public final class SseHub implements AutoCloseable {
     private int reservedSlots = 0;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Set<Client> clients = new CopyOnWriteArraySet<>();
-    private volatile @Nullable ClientCountListener onClientsChanged;
+    private volatile ClientCountListener onClientsChanged = (joined, activeClients) -> {};
 
     public SseHub() {
         this(DEFAULT_CLIENT_QUEUE_CAPACITY, DEFAULT_MAX_CLIENTS, DEFAULT_MAX_WRITE_STALL_MS);
@@ -271,7 +277,7 @@ public final class SseHub implements AutoCloseable {
         return clients.size();
     }
 
-    public void setOnClientsChanged(@Nullable ClientCountListener onClientsChanged) {
+    public void setOnClientsChanged(ClientCountListener onClientsChanged) {
         this.onClientsChanged = onClientsChanged;
     }
 
@@ -279,10 +285,7 @@ public final class SseHub implements AutoCloseable {
         if (closed.get()) {
             return;
         }
-        ClientCountListener cb = this.onClientsChanged;
-        if (cb != null) {
-            cb.onChange(joined, clients.size());
-        }
+        onClientsChanged.onChange(joined, clients.size());
     }
 
     public boolean canAcceptClient() {
@@ -334,9 +337,7 @@ public final class SseHub implements AutoCloseable {
             client = createClientLocked(clientId, out, initialEvent, initialJsonData);
             writer = client.writerThread;
         }
-        if (writer != null) {
-            writer.start();
-        }
+        writer.start();
         notifyClientsChanged(true);
         return client;
     }
@@ -347,17 +348,13 @@ public final class SseHub implements AutoCloseable {
             @Nullable String initialEvent,
             @Nullable String initialJsonData
     ) {
-        Client client = new Client(clientId, out, clientQueueCapacity);
+        Client client = new Client(clientId, out, clientQueueCapacity, this::runWriterLoop);
         if (initialEvent != null && initialJsonData != null) {
             // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
             // cannot overwrite the full initial state (which includes logs and roomTempLog).
             byte[] initialPayload = formatEvent(initialEvent, initialJsonData);
             client.enqueue(initialPayload);
         }
-        Thread writer = Thread.ofVirtual()
-                .name("sse-writer")
-                .unstarted(() -> runWriterLoop(client));
-        client.writerThread = writer;
         clients.add(client);
         return client;
     }

@@ -88,6 +88,7 @@ public final class ApartmentController implements AutoCloseable {
         private Clock clock = Clock.systemUTC();
         private @Nullable Supplier<SystemMetricsReader.SystemMetrics> metricsReader;
         private @Nullable Supplier<@Nullable String> serverEndpointReader;
+        private String uiHash = "";
 
         private Builder(AppConfig config, SseHub sseHub) {
             this.config = config;
@@ -129,6 +130,11 @@ public final class ApartmentController implements AutoCloseable {
             return this;
         }
 
+        public Builder uiHash(String uiHash) {
+            this.uiHash = uiHash;
+            return this;
+        }
+
         public ApartmentController build() {
             return new ApartmentController(this);
         }
@@ -136,7 +142,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private final AppConfig config;
     private final SseHub sseHub;
-    private final @Nullable HttpClient sharedHttpClient;
+    private final @Nullable HttpClient liveHttpClient;
     private final Map<String, GaValueState> states = new ConcurrentHashMap<>();
     private final Map<String, Integer> discoveredWriteDp = new ConcurrentHashMap<>();
     private final Map<String, String> discoveredRoomNames = new ConcurrentHashMap<>();
@@ -158,7 +164,8 @@ public final class ApartmentController implements AutoCloseable {
     private final RoomTemperatureLogService roomTempLogService;
     private final Co2SensorService co2SensorService;
     private final Co2AutoControlService co2AutoControlService;
-    private final BaosPoller baosPoller;
+    private final @Nullable BaosPoller baosPoller;
+    private final @Nullable KnxTunnelClient knxTunnel;
     private final KnxWriteRouter writeRouter;
     private final VacationModeService vacationModeService;
     private final KnxBusHandler busHandler;
@@ -191,8 +198,7 @@ public final class ApartmentController implements AutoCloseable {
     private final AtomicBoolean vacationCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean finetuneControlCheckInFlight = new AtomicBoolean(false);
     private final AtomicBoolean safetyStopPending = new AtomicBoolean(false);
-    private volatile @Nullable KnxTunnelClient knxTunnel;
-    private volatile @Nullable String uiHash;
+    private volatile BaosRestClient.@Nullable DeviceInfo demoDeviceInfo;
 
     public ApartmentController(AppConfig config, SseHub sseHub) {
         this(builder(config, sseHub));
@@ -202,64 +208,93 @@ public final class ApartmentController implements AutoCloseable {
         this.config = b.config;
         this.sseHub = b.sseHub;
         boolean persist = !config.demoMode();
-        this.sharedHttpClient = persist ? HttpClients.createBoundedClient(Duration.ofSeconds(5)) : null;
         for (GroupAddressSpec spec : GroupAddressRegistry.all()) {
             states.put(spec.ga(), new GaValueState());
         }
 
-        ValloxClient resolvedVallox = b.valloxClient != null
-                ? b.valloxClient
-                : (config.demoMode()
-                        ? new DemoValloxClient(config.valloxHost(), config.valloxPort())
-                        : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort()));
-        SmartPlugClient smartPlugClient = b.smartPlugClient != null
-                ? b.smartPlugClient
-                : (config.demoMode()
-                        ? new DemoSmartPlugClient(config.shellyPlugUrl())
-                        : new ShellyPlugClient(config.shellyPlugUrl(), sharedHttpClient));
-        Co2SensorClient co2Client = b.co2SensorClient != null
-                ? b.co2SensorClient
-                : (config.demoMode()
-                        ? new DemoCo2SensorClient()
-                        : new Scd30SensorClient(config.co2I2cBus(), config.co2PollSeconds()));
-        WeatherClient resolvedWeather = b.weatherClient != null
-                ? b.weatherClient
-                : (config.demoMode()
-                        ? new DemoWeatherClient()
-                        : new OpenMeteoClient(sharedHttpClient));
-
-        this.busStateStore = new KnxBusStateStore(config.busStateFile(), persist);
+        this.busStateStore = new KnxBusStateStore(config.busStateFile(), persist, states);
         this.settingsStore = new SettingsStore(config.settingsFile(), persist);
         this.heatingStatsStore = new HeatingStatsStore(config.heatingStatsFile(), persist);
         this.heatingFinetuneStore = new HeatingFinetuneStore(
                 config.heatingFinetuneStateFile(), config.heatingFinetuneHistoryFile(), persist);
-        this.weatherClient = resolvedWeather;
-        this.timerService = new TimerService(config.demoMode(), discoveredWriteDp, this::broadcastStateImmediate);
         this.demoSimulator = new DemoSimulator(states, telegramLog, this::markStateDirty);
-        this.valloxClient = resolvedVallox;
         this.roomTempLogService = new RoomTemperatureLogService(config.tempLogFile(), persist);
+
+        ValloxClient resolvedVallox;
+        SmartPlugClient smartPlugClient;
+        Co2SensorClient co2Client;
+        WeatherClient resolvedWeather;
+        BaosRestClient liveBaosClient;
+        if (config.demoMode()) {
+            this.liveHttpClient = null;
+            resolvedVallox = b.valloxClient != null
+                    ? b.valloxClient
+                    : new DemoValloxClient(config.valloxHost(), config.valloxPort());
+            smartPlugClient = b.smartPlugClient != null
+                    ? b.smartPlugClient
+                    : new DemoSmartPlugClient(config.shellyPlugUrl());
+            co2Client = b.co2SensorClient != null
+                    ? b.co2SensorClient
+                    : new DemoCo2SensorClient();
+            resolvedWeather = b.weatherClient != null
+                    ? b.weatherClient
+                    : new DemoWeatherClient();
+            liveBaosClient = null;
+            this.timerService = TimerService.demo(discoveredWriteDp, this::broadcastStateImmediate);
+        } else {
+            HttpClient http = HttpClients.createBoundedClient(Duration.ofSeconds(5));
+            this.liveHttpClient = http;
+            resolvedVallox = b.valloxClient != null
+                    ? b.valloxClient
+                    : new ValloxWebSocketClient(config.valloxHost(), config.valloxPort());
+            smartPlugClient = b.smartPlugClient != null
+                    ? b.smartPlugClient
+                    : new ShellyPlugClient(config.shellyPlugUrl(), http);
+            co2Client = b.co2SensorClient != null
+                    ? b.co2SensorClient
+                    : new Scd30SensorClient(config.co2I2cBus(), config.co2PollSeconds());
+            resolvedWeather = b.weatherClient != null
+                    ? b.weatherClient
+                    : new OpenMeteoClient(http);
+            liveBaosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile(), http);
+            this.timerService = TimerService.live(liveBaosClient, discoveredWriteDp, this::broadcastStateImmediate);
+        }
+
+        this.weatherClient = resolvedWeather;
+        this.valloxClient = resolvedVallox;
         this.co2SensorService = new Co2SensorService(co2Client, co2EventLog, this::onCo2Reading, this::markStateDirty);
         this.valloxService = new ValloxService(valloxClient, smartPlugClient, states, discoveredRoomNames,
-                valloxEventLog, this::onValloxStateChanged);
+                valloxEventLog, settingsStore, this::onValloxStateChanged);
         this.co2AutoControlService = new Co2AutoControlService(
                 settingsStore, valloxService, this::broadcastStateImmediate, b.clock);
         this.valloxService.configureAutomationHooks(
-                settingsStore, co2AutoControlService::pauseForManualOverride, this::broadcastStateImmediate);
+                co2AutoControlService::pauseForManualOverride, this::broadcastStateImmediate);
         this.valloxTempTimerService = new ValloxTempTimerService(
                 LocalTimerStore.valloxTempTimers(config.valloxTempTimersFile(), persist),
                 valloxService, this::broadcastStateImmediate);
-        this.baosPoller = new BaosPoller(
-                states, discoveredWriteDp, discoveredRoomNames,
-                timerService, roomTempLogService, valloxService, this::markStateDirty);
         this.busHandler = new KnxBusHandler(
                 states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
                 this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
                 sideEffects::submit, this::scheduleSafetyStopCheck,
                 this::markStateDirty, this::broadcastStateImmediate);
+        if (liveBaosClient != null) {
+            this.baosPoller = new BaosPoller(
+                    liveBaosClient, states, discoveredWriteDp, discoveredRoomNames,
+                    timerService, roomTempLogService, valloxService, this::markStateDirty);
+            this.knxTunnel = new KnxTunnelClient(
+                    config.knxHost(),
+                    config.knxPort(),
+                    frame -> busHandler.handleFrame(frame, true),
+                    status -> markStateDirty()
+            );
+        } else {
+            this.baosPoller = null;
+            this.knxTunnel = null;
+        }
         this.writeRouter = new KnxWriteRouter(
                 config, states, discoveredWriteDp, telegramLog, busStateStore,
                 demoSimulator, valloxClient, valloxService, baosPoller, busHandler,
-                () -> this.knxTunnel, rec -> {},
+                knxTunnel, rec -> {},
                 home -> co2AutoControlService.pauseForManualOverride(home ? "Home" : "Away"),
                 this::broadcastStateImmediate);
         this.heatingFinetuneService = new HeatingFinetuneService(
@@ -293,11 +328,11 @@ public final class ApartmentController implements AutoCloseable {
                 this::currentFanPct, heatingFinetuneService, this::markStateDirty);
         this.snapshotBuilder = new SnapshotBuilder(new SnapshotBuilder.Sources(
                 config, states, discoveredWriteDp, discoveredRoomNames,
-                baosPoller, () -> this.knxTunnel, valloxService, co2SensorService, co2AutoControlService,
+                baosPoller, () -> this.demoDeviceInfo, knxTunnel, valloxService, co2SensorService, co2AutoControlService,
                 valloxService::isFireplaceAutoEnabled, vacationModeService, heatingFinetuneService, timerService,
                 valloxTempTimerService, roomTempLogService,
                 heatingStatsStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount,
-                () -> this.uiHash, minuteSampler::cachedServerEndpoint, minuteSampler::cachedSystemMetrics));
+                b.uiHash, minuteSampler::cachedServerEndpoint, minuteSampler::cachedSystemMetrics));
         this.broadcaster = new StateBroadcaster(sseHub, snapshotBuilder, roomTempLogService, sideEffects);
         this.sseHub.setOnClientsChanged(broadcaster::onSseClientsChanged);
     }
@@ -311,10 +346,6 @@ public final class ApartmentController implements AutoCloseable {
     public VacationModeService vacationModeService() { return vacationModeService; }
     public HeatingFinetuneService heatingFinetuneService() { return heatingFinetuneService; }
 
-    public void setUiHash(@Nullable String uiHash) {
-        this.uiHash = uiHash;
-    }
-
     public void start() {
         minuteSampler.refreshSystemMetricsNow();
         if (config.demoMode()) {
@@ -325,7 +356,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public void loadPersistedState() {
-        busStateStore.loadInto(states);
+        busStateStore.loadInto();
         heatingStatsStore.loadFromDisk();
         roomTempLogService.loadFromDisk();
         valloxTempTimerService.loadFromStore();
@@ -344,8 +375,11 @@ public final class ApartmentController implements AutoCloseable {
             broadcastStateImmediate();
             return;
         }
+        BaosPoller poller = this.baosPoller;
         submitAsyncTask("manual refresh", refreshInFlight, () -> {
-            baosPoller.pollQuietly();
+            if (poller != null) {
+                poller.pollQuietly();
+            }
             valloxService.pollQuietly();
             valloxService.pingSmartPlugQuietly();
             broadcastStateImmediate();
@@ -439,19 +473,20 @@ public final class ApartmentController implements AutoCloseable {
         // 2. Stop inbound network/hardware producers before draining async tasks and side effects.
         runQuietly("valloxService", valloxService::close);
         runQuietly("co2SensorService", co2SensorService::close);
-        KnxTunnelClient tunnel = this.knxTunnel;
-        if (tunnel != null) {
-            runQuietly("knxTunnel", tunnel::close);
+        if (knxTunnel != null) {
+            runQuietly("knxTunnel", knxTunnel::close);
         }
-        runQuietly("baosPoller", baosPoller::close);
+        if (baosPoller != null) {
+            runQuietly("baosPoller", baosPoller::close);
+        }
         runQuietly("weatherClient", weatherClient::close);
         // 3. Join/interrupt background virtual tasks so no store mutations occur after flush.
         shutdownExecutor("asyncTasks", asyncTasks);
         runQuietly("heatingFinetuneService", heatingFinetuneService::close);
         // 4. Drain queued side effects, then close shared HTTP client.
         runQuietly("sideEffects", sideEffects::close);
-        if (sharedHttpClient != null) {
-            runQuietly("sharedHttpClient", () -> HttpClients.close(sharedHttpClient));
+        if (liveHttpClient != null) {
+            runQuietly("liveHttpClient", () -> HttpClients.close(liveHttpClient));
         }
         // 5. Flush all remaining dirty stores synchronously (waiting for any in-flight flush).
         runQuietly("diskFlusher", diskFlusher::close);
@@ -459,7 +494,7 @@ public final class ApartmentController implements AutoCloseable {
 
     private void startDemoMode() {
         LOG.info("Starting in DEMO mode (simulated KNX bus, BAOS 777 & Vallox 096 MV L)");
-        baosPoller.setDemoDeviceInfo(demoSimulator.initState(timerService));
+        this.demoDeviceInfo = demoSimulator.initState(timerService);
         roomTempLogService.initDemoHistory(Instant.now());
         demoSimulator.initDemoHeatingStats(heatingStatsStore);
         valloxTempTimerService.initDemoTimers();
@@ -494,18 +529,13 @@ public final class ApartmentController implements AutoCloseable {
         loadPersistedState();
         broadcaster.syncTempLogRevision();
 
-        BaosRestClient baosClient = new BaosRestClient(config.baosBaseUrl(), config.secretFile(), sharedHttpClient);
-        baosPoller.attachClient(baosClient);
-        timerService.attachBaosClient(baosClient);
-        this.knxTunnel = new KnxTunnelClient(
-                config.knxHost(),
-                config.knxPort(),
-                frame -> busHandler.handleFrame(frame, true),
-                status -> markStateDirty()
-        );
-        this.knxTunnel.start();
-
-        pollScheduler.scheduleWithFixedDelay(baosPoller::pollQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
+        if (knxTunnel != null) {
+            knxTunnel.start();
+        }
+        if (baosPoller != null) {
+            pollScheduler.scheduleWithFixedDelay(
+                    baosPoller::pollQuietly, 0, config.pollIntervalSeconds(), TimeUnit.SECONDS);
+        }
         pollScheduler.scheduleWithFixedDelay(valloxService::pollQuietly, 0, config.valloxPollSeconds(), TimeUnit.SECONDS);
         pollScheduler.scheduleWithFixedDelay(co2SensorService::pollQuietly, 0, config.co2PollSeconds(), TimeUnit.SECONDS);
         valloxService.startSmartPlugPingSchedule(0, ValloxService.SMART_PLUG_PING_INTERVAL_HOURS, TimeUnit.HOURS);

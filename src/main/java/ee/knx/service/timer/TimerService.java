@@ -37,27 +37,43 @@ public final class TimerService {
             int minute
     ) {}
 
-    private final boolean demoMode;
+    private sealed interface Backend permits DemoBackend, LiveBackend {}
+
+    private static final class DemoBackend implements Backend {}
+
+    private record LiveBackend(BaosRestClient baosClient) implements Backend {}
+
+    private final Backend backend;
     private final Map<String, Integer> discoveredWriteDp;
     private final Runnable onStateChanged;
     private final ReentrantLock timerLock = new ReentrantLock();
     private final AtomicLong mutationVersion = new AtomicLong(0L);
 
-    private volatile @Nullable BaosRestClient baosClient;
     private volatile List<BaosRestClient.BaosTimer> timers = List.of();
 
-    public TimerService(
-            boolean demoMode,
+    public static TimerService demo(
             Map<String, Integer> discoveredWriteDp,
             Runnable onStateChanged
     ) {
-        this.demoMode = demoMode;
-        this.discoveredWriteDp = discoveredWriteDp;
-        this.onStateChanged = onStateChanged;
+        return new TimerService(new DemoBackend(), discoveredWriteDp, onStateChanged);
     }
 
-    public void attachBaosClient(BaosRestClient baosClient) {
-        this.baosClient = baosClient;
+    public static TimerService live(
+            BaosRestClient baosClient,
+            Map<String, Integer> discoveredWriteDp,
+            Runnable onStateChanged
+    ) {
+        return new TimerService(new LiveBackend(baosClient), discoveredWriteDp, onStateChanged);
+    }
+
+    private TimerService(
+            Backend backend,
+            Map<String, Integer> discoveredWriteDp,
+            Runnable onStateChanged
+    ) {
+        this.backend = backend;
+        this.discoveredWriteDp = discoveredWriteDp;
+        this.onStateChanged = onStateChanged;
     }
 
     public List<BaosRestClient.BaosTimer> timers() {
@@ -159,34 +175,32 @@ public final class TimerService {
         int resultId;
         timerLock.lock();
         try {
-            List<BaosRestClient.BaosTimer> currentTimers = (!demoMode && baosClient != null)
-                    ? safeFetchTimers()
-                    : this.timers;
-            int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), null, currentTimers);
-
-            if (demoMode) {
-                int nextId = timers.stream().mapToInt(BaosRestClient.BaosTimer::id).max().orElse(-1) + 1;
-                JsonMap payload = BaosTimerCodec.buildWeeklyTimerPayload(
-                        v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
-                        v.hour(), v.minute(), second, LocalDateTime.now());
-                JsonMap createdMap = JsonMap.copyOf(firstTimerMap(payload));
-                createdMap.put("id", nextId);
-                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers);
-                updated.add(BaosTimerCodec.parseTimer(createdMap));
-                this.timers = List.copyOf(updated);
-                mutationVersion.incrementAndGet();
-                resultId = nextId;
-            } else {
-                if (baosClient == null) {
-                    throw new IOException("BAOS REST client is not initialized");
+            resultId = switch (backend) {
+                case DemoBackend ignored -> {
+                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), null, this.timers);
+                    int nextId = timers.stream().mapToInt(BaosRestClient.BaosTimer::id).max().orElse(-1) + 1;
+                    JsonMap payload = BaosTimerCodec.buildWeeklyTimerPayload(
+                            v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                            v.hour(), v.minute(), second, LocalDateTime.now());
+                    JsonMap createdMap = JsonMap.copyOf(firstTimerMap(payload));
+                    createdMap.put("id", nextId);
+                    List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers);
+                    updated.add(BaosTimerCodec.parseTimer(createdMap));
+                    this.timers = List.copyOf(updated);
+                    mutationVersion.incrementAndGet();
+                    yield nextId;
                 }
-                Integer createdId = baosClient.createWeeklyTimer(
-                        v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
-                        v.hour(), v.minute(), second);
-                mutationVersion.incrementAndGet();
-                safeFetchTimers();
-                resultId = createdId != null ? createdId : -1;
-            }
+                case LiveBackend(BaosRestClient client) -> {
+                    List<BaosRestClient.BaosTimer> currentTimers = safeFetchTimers(client);
+                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), null, currentTimers);
+                    Integer createdId = client.createWeeklyTimer(
+                            v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                            v.hour(), v.minute(), second);
+                    mutationVersion.incrementAndGet();
+                    safeFetchTimers(client);
+                    yield createdId != null ? createdId : -1;
+                }
+            };
         } finally {
             timerLock.unlock();
         }
@@ -201,39 +215,37 @@ public final class TimerService {
 
         timerLock.lock();
         try {
-            List<BaosRestClient.BaosTimer> currentTimers = (!demoMode && baosClient != null)
-                    ? safeFetchTimers()
-                    : this.timers;
-            int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), timerId, currentTimers);
-
-            if (demoMode) {
-                boolean found = false;
-                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
-                for (BaosRestClient.BaosTimer t : timers) {
-                    if (t.id() == timerId) {
-                        found = true;
-                        JsonMap payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
-                                timerId, t.enabled(), v.name(), v.effectiveDpId(), v.normalizedValue(),
-                                v.normalizedDays(), v.hour(), v.minute(), second, t.startDate());
-                        updated.add(BaosTimerCodec.parseTimer(firstTimerMap(payload)));
-                    } else {
-                        updated.add(t);
+            switch (backend) {
+                case DemoBackend ignored -> {
+                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), timerId, this.timers);
+                    boolean found = false;
+                    List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
+                    for (BaosRestClient.BaosTimer t : timers) {
+                        if (t.id() == timerId) {
+                            found = true;
+                            JsonMap payload = BaosTimerCodec.buildUpdateWeeklyTimerPayload(
+                                    timerId, t.enabled(), v.name(), v.effectiveDpId(), v.normalizedValue(),
+                                    v.normalizedDays(), v.hour(), v.minute(), second, t.startDate());
+                            updated.add(BaosTimerCodec.parseTimer(firstTimerMap(payload)));
+                        } else {
+                            updated.add(t);
+                        }
                     }
+                    if (!found) {
+                        throw new IllegalArgumentException("Timer not found: " + timerId);
+                    }
+                    this.timers = List.copyOf(updated);
+                    mutationVersion.incrementAndGet();
                 }
-                if (!found) {
-                    throw new IllegalArgumentException("Timer not found: " + timerId);
+                case LiveBackend(BaosRestClient client) -> {
+                    List<BaosRestClient.BaosTimer> currentTimers = safeFetchTimers(client);
+                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), timerId, currentTimers);
+                    client.updateWeeklyTimer(
+                            timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
+                            v.hour(), v.minute(), second);
+                    mutationVersion.incrementAndGet();
+                    safeFetchTimers(client);
                 }
-                this.timers = List.copyOf(updated);
-                mutationVersion.incrementAndGet();
-            } else {
-                if (baosClient == null) {
-                    throw new IOException("BAOS REST client is not initialized");
-                }
-                baosClient.updateWeeklyTimer(
-                        timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
-                        v.hour(), v.minute(), second);
-                mutationVersion.incrementAndGet();
-                safeFetchTimers();
             }
         } finally {
             timerLock.unlock();
@@ -244,33 +256,33 @@ public final class TimerService {
     public void setTimerEnabled(int timerId, boolean enabled) throws IOException {
         timerLock.lock();
         try {
-            if (demoMode) {
-                boolean found = false;
-                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
-                for (BaosRestClient.BaosTimer t : timers) {
-                    if (t.id() == timerId) {
-                        found = true;
-                        updated.add(new BaosRestClient.BaosTimer(
-                                t.id(), t.description(), enabled, t.triggerType(), t.schedule(),
-                                t.daysOfWeek(), t.hour(), t.minute(), t.second(), t.startDate(),
-                                t.targetDpId(), t.targetValue(), t.rawConfiguration()
-                        ));
-                    } else {
-                        updated.add(t);
+            switch (backend) {
+                case DemoBackend ignored -> {
+                    boolean found = false;
+                    List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
+                    for (BaosRestClient.BaosTimer t : timers) {
+                        if (t.id() == timerId) {
+                            found = true;
+                            updated.add(new BaosRestClient.BaosTimer(
+                                    t.id(), t.description(), enabled, t.triggerType(), t.schedule(),
+                                    t.daysOfWeek(), t.hour(), t.minute(), t.second(), t.startDate(),
+                                    t.targetDpId(), t.targetValue(), t.rawConfiguration()
+                            ));
+                        } else {
+                            updated.add(t);
+                        }
                     }
+                    if (!found) {
+                        throw new IllegalArgumentException("Timer not found: " + timerId);
+                    }
+                    this.timers = List.copyOf(updated);
+                    mutationVersion.incrementAndGet();
                 }
-                if (!found) {
-                    throw new IllegalArgumentException("Timer not found: " + timerId);
+                case LiveBackend(BaosRestClient client) -> {
+                    client.setTimerEnabled(timerId, enabled);
+                    mutationVersion.incrementAndGet();
+                    safeFetchTimers(client);
                 }
-                this.timers = List.copyOf(updated);
-                mutationVersion.incrementAndGet();
-            } else {
-                if (baosClient == null) {
-                    throw new IOException("BAOS REST client is not initialized");
-                }
-                baosClient.setTimerEnabled(timerId, enabled);
-                mutationVersion.incrementAndGet();
-                safeFetchTimers();
             }
         } finally {
             timerLock.unlock();
@@ -281,28 +293,28 @@ public final class TimerService {
     public void deleteTimer(int timerId) throws IOException {
         timerLock.lock();
         try {
-            if (demoMode) {
-                List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
-                boolean found = false;
-                for (BaosRestClient.BaosTimer t : timers) {
-                    if (t.id() == timerId) {
-                        found = true;
-                    } else {
-                        updated.add(t);
+            switch (backend) {
+                case DemoBackend ignored -> {
+                    List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
+                    boolean found = false;
+                    for (BaosRestClient.BaosTimer t : timers) {
+                        if (t.id() == timerId) {
+                            found = true;
+                        } else {
+                            updated.add(t);
+                        }
                     }
+                    if (!found) {
+                        throw new IllegalArgumentException("Timer not found: " + timerId);
+                    }
+                    this.timers = List.copyOf(updated);
+                    mutationVersion.incrementAndGet();
                 }
-                if (!found) {
-                    throw new IllegalArgumentException("Timer not found: " + timerId);
+                case LiveBackend(BaosRestClient client) -> {
+                    client.deleteTimer(timerId);
+                    mutationVersion.incrementAndGet();
+                    safeFetchTimers(client);
                 }
-                this.timers = List.copyOf(updated);
-                mutationVersion.incrementAndGet();
-            } else {
-                if (baosClient == null) {
-                    throw new IOException("BAOS REST client is not initialized");
-                }
-                baosClient.deleteTimer(timerId);
-                mutationVersion.incrementAndGet();
-                safeFetchTimers();
             }
         } finally {
             timerLock.unlock();
@@ -338,11 +350,7 @@ public final class TimerService {
                 common.name(), spec, effectiveDpId, normalizedVal, common.days(), common.hour(), common.minute());
     }
 
-    private List<BaosRestClient.BaosTimer> safeFetchTimers() {
-        BaosRestClient client = this.baosClient;
-        if (client == null) {
-            return this.timers;
-        }
+    private List<BaosRestClient.BaosTimer> safeFetchTimers(BaosRestClient client) {
         try {
             List<BaosRestClient.BaosTimer> fresh = List.copyOf(client.getTimers());
             this.timers = fresh;

@@ -83,7 +83,6 @@ public final class BaosRestClient implements AutoCloseable {
     private final String baseUrl;
     private final Path secretFile;
     private final HttpClient http;
-    private final boolean ownsHttpClient;
     private final Object authLock = new Object();
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicReference<@Nullable String> token = new AtomicReference<>();
@@ -92,17 +91,10 @@ public final class BaosRestClient implements AutoCloseable {
     private volatile @Nullable String lastError;
     private volatile boolean connected;
 
-    public BaosRestClient(String baseUrl, Path secretFile) {
-        this(baseUrl, secretFile, null);
-    }
-
-    public BaosRestClient(String baseUrl, Path secretFile, @Nullable HttpClient sharedHttp) {
+    public BaosRestClient(String baseUrl, Path secretFile, HttpClient http) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, null);
         this.secretFile = secretFile;
-        this.ownsHttpClient = (sharedHttp == null);
-        this.http = sharedHttp != null
-                ? sharedHttp
-                : HttpClients.createBoundedClient(Duration.ofSeconds(5));
+        this.http = http;
     }
 
     public boolean isConnected() {
@@ -606,12 +598,6 @@ public final class BaosRestClient implements AutoCloseable {
         if (pending != null) {
             pending.completeExceptionally(new IOException("BAOS REST client closed"));
         }
-        try {
-            logoutQuietly(currentToken);
-        } finally {
-            if (ownsHttpClient) {
-                HttpClients.close(http);
-            }
-        }
+        logoutQuietly(currentToken);
     }
 }

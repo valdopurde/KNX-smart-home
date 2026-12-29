@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 
 /**
  * Reads Sensirion SCD30 CO₂ measurements over Linux I²C ({@code /dev/i2c-<bus>}) by invoking
@@ -40,9 +41,10 @@ public final class Scd30SensorClient implements Co2SensorClient {
 
     private final int i2cBus;
     private final int measurementIntervalSeconds;
-    private final @Nullable Path i2cDevicePath;
+    private final Path i2cDevicePath;
+    private final Predicate<Path> deviceExists;
     private final List<String> baseCommand;
-    private final byte @Nullable [] stdinScriptBytes;
+    private final byte[] stdinScriptBytes;
     private final long initTimeoutSeconds;
     private final long steadyTimeoutSeconds;
     private final AtomicBoolean initialized = new AtomicBoolean(false);
@@ -55,6 +57,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
                 i2cBus,
                 measurementIntervalSeconds,
                 Path.of("/dev/i2c-" + i2cBus),
+                Files::exists,
                 List.of("python3", "-"),
                 loadBundledScript(),
                 defaultInitTimeoutSeconds(measurementIntervalSeconds),
@@ -77,9 +80,10 @@ public final class Scd30SensorClient implements Co2SensorClient {
     Scd30SensorClient(
             int i2cBus,
             int measurementIntervalSeconds,
-            @Nullable Path i2cDevicePath,
+            Path i2cDevicePath,
+            Predicate<Path> deviceExists,
             List<String> baseCommand,
-            byte @Nullable [] stdinScriptBytes,
+            byte[] stdinScriptBytes,
             long initTimeoutSeconds,
             long steadyTimeoutSeconds
     ) {
@@ -89,6 +93,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
         this.i2cBus = i2cBus;
         this.measurementIntervalSeconds = Math.max(2, Math.min(1800, measurementIntervalSeconds));
         this.i2cDevicePath = i2cDevicePath;
+        this.deviceExists = deviceExists;
         this.baseCommand = List.copyOf(baseCommand);
         this.stdinScriptBytes = stdinScriptBytes;
         this.initTimeoutSeconds = Math.max(1L, initTimeoutSeconds);
@@ -100,7 +105,7 @@ public final class Scd30SensorClient implements Co2SensorClient {
         if (closed.get()) {
             throw new IOException("SCD30 sensor client is closed");
         }
-        if (i2cDevicePath != null && !Files.exists(i2cDevicePath)) {
+        if (!deviceExists.test(i2cDevicePath)) {
             throw new IOException("I2C device not found: " + i2cDevicePath);
         }
 
@@ -142,15 +147,11 @@ public final class Scd30SensorClient implements Co2SensorClient {
             errReader = Thread.ofVirtual().name("scd30-stderr").start(() ->
                     stderrRef.set(readBoundedQuietly(process.getErrorStream())));
 
-            if (stdinScriptBytes != null) {
-                try (OutputStream os = process.getOutputStream()) {
-                    os.write(stdinScriptBytes);
-                    os.flush();
-                } catch (IOException ignored) {
-                    // Process may exit early before consuming stdin; exit code and stderr report the reason.
-                }
-            } else {
-                closeQuietly(process.getOutputStream());
+            try (OutputStream os = process.getOutputStream()) {
+                os.write(stdinScriptBytes);
+                os.flush();
+            } catch (IOException ignored) {
+                // Process may exit early before consuming stdin; exit code and stderr report the reason.
             }
 
             long timeoutSec = needInit ? initTimeoutSeconds : steadyTimeoutSeconds;

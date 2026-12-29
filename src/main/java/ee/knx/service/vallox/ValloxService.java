@@ -120,9 +120,9 @@ public final class ValloxService implements AutoCloseable {
     private final BoostControlService boostControl;
     private final FireplaceMonitorService fireplaceMonitor;
     private final Map<String, GaValueState> states;
+    private final SettingsStore settingsStore;
     private final Runnable onStateChanged;
     private final ReentrantLock fireplaceAutoLock = new ReentrantLock();
-    private volatile @Nullable SettingsStore settingsStore;
     private volatile Consumer<String> onManualBoostOverride = reason -> {};
     private volatile Runnable onImmediateBroadcast = () -> {};
     private volatile boolean fireplaceAutoEnabled = true;
@@ -134,7 +134,8 @@ public final class ValloxService implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
     ) {
-        this(valloxClient, null, states, discoveredRoomNames, new ValloxEventLog(), onStateChanged);
+        this(valloxClient, null, states, discoveredRoomNames, new ValloxEventLog(),
+                SettingsStore.disabled(), onStateChanged);
     }
 
     public ValloxService(
@@ -144,7 +145,8 @@ public final class ValloxService implements AutoCloseable {
             Map<String, String> discoveredRoomNames,
             Runnable onStateChanged
     ) {
-        this(valloxClient, smartPlugClient, states, discoveredRoomNames, new ValloxEventLog(), onStateChanged);
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, new ValloxEventLog(),
+                SettingsStore.disabled(), onStateChanged);
     }
 
     public ValloxService(
@@ -155,7 +157,21 @@ public final class ValloxService implements AutoCloseable {
             ValloxEventLog eventLog,
             Runnable onStateChanged
     ) {
-        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog, onStateChanged, Clock.systemUTC());
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog,
+                SettingsStore.disabled(), onStateChanged, Clock.systemUTC());
+    }
+
+    public ValloxService(
+            ValloxClient valloxClient,
+            @Nullable SmartPlugClient smartPlugClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            ValloxEventLog eventLog,
+            SettingsStore settingsStore,
+            Runnable onStateChanged
+    ) {
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog,
+                settingsStore, onStateChanged, Clock.systemUTC());
     }
 
     ValloxService(
@@ -167,7 +183,22 @@ public final class ValloxService implements AutoCloseable {
             Runnable onStateChanged,
             Clock clock
     ) {
+        this(valloxClient, smartPlugClient, states, discoveredRoomNames, eventLog,
+                SettingsStore.disabled(), onStateChanged, clock);
+    }
+
+    ValloxService(
+            ValloxClient valloxClient,
+            @Nullable SmartPlugClient smartPlugClient,
+            Map<String, GaValueState> states,
+            Map<String, String> discoveredRoomNames,
+            ValloxEventLog eventLog,
+            SettingsStore settingsStore,
+            Runnable onStateChanged,
+            Clock clock
+    ) {
         this.states = states;
+        this.settingsStore = settingsStore;
         this.onStateChanged = onStateChanged;
         this.gateway = new ValloxGatewayService(valloxClient, states, eventLog, clock);
         this.fireplaceMonitor = new FireplaceMonitorService(gateway, smartPlugClient, onStateChanged);
@@ -257,24 +288,18 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public void configureAutomationHooks(
-            SettingsStore settingsStore,
             Consumer<String> onManualBoostOverride,
             Runnable onImmediateBroadcast
     ) {
-        this.settingsStore = settingsStore;
         this.onManualBoostOverride = onManualBoostOverride;
         this.onImmediateBroadcast = onImmediateBroadcast;
     }
 
     public void loadFireplaceAutoSetting() {
-        SettingsStore store = this.settingsStore;
-        if (store == null) {
-            return;
-        }
         boolean restored;
         fireplaceAutoLock.lock();
         try {
-            restored = store.loadFireplaceAutoEnabled();
+            restored = settingsStore.loadFireplaceAutoEnabled();
             this.fireplaceAutoEnabled = restored;
         } finally {
             fireplaceAutoLock.unlock();
@@ -292,10 +317,7 @@ public final class ValloxService implements AutoCloseable {
         boolean changed;
         fireplaceAutoLock.lock();
         try {
-            SettingsStore store = this.settingsStore;
-            if (store != null) {
-                store.saveFireplaceAutoEnabled(nextEnabled);
-            }
+            settingsStore.saveFireplaceAutoEnabled(nextEnabled);
             changed = this.fireplaceAutoEnabled != nextEnabled;
             this.fireplaceAutoEnabled = nextEnabled;
         } finally {

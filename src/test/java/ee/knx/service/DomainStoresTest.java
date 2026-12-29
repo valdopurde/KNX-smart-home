@@ -35,23 +35,23 @@ class DomainStoresTest {
     @Test
     void busStateStoreSavesRestoresOnlyBusOnlyStatesAndSkipsIdenticalRewrites(@TempDir Path dir) throws Exception {
         Path busFile = dir.resolve("nested/knx-bus-state.json");
-        KnxBusStateStore store = new KnxBusStateStore(busFile, true);
+        Map<String, GaValueState> initial = emptyStates();
+        KnxBusStateStore store = new KnxBusStateStore(busFile, true, initial);
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("knx-bus-state", store);
-            Map<String, GaValueState> initial = emptyStates();
             initial.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
             initial.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
             // BAOS-exposed GA must NOT be written into busOnlyStates
             initial.get("5/0/2").update(true, "BAOS", "BAOS_REST");
 
-            store.markDirty(initial);
+            store.markDirty();
             flusher.flushAllDirty();
             assertTrue(Files.exists(busFile));
             assertFalse(store.isDirty());
             String firstContent = Files.readString(busFile);
 
             Thread.sleep(15);
-            store.markDirty(initial);
+            store.markDirty();
             flusher.flushAllDirty();
             assertFalse(store.isDirty());
             assertEquals(firstContent, Files.readString(busFile),
@@ -59,7 +59,7 @@ class DomainStoresTest {
 
             Map<String, GaValueState> restored = emptyStates();
             restored.get("5/2/3").update(true, "live", "KNX_BUS");
-            store.loadInto(restored);
+            new KnxBusStateStore(busFile, true, restored).loadInto();
 
             assertEquals(Boolean.TRUE, restored.get("5/1/5").value());
             assertEquals("CACHE", restored.get("5/1/5").channel());
@@ -74,37 +74,37 @@ class DomainStoresTest {
         Path corruptFile = dir.resolve("corrupt.json");
         Files.writeString(corruptFile, "{not valid json");
         Map<String, GaValueState> states = emptyStates();
-        KnxBusStateStore corruptStore = new KnxBusStateStore(corruptFile, true);
-        assertDoesNotThrow(() -> corruptStore.loadInto(states));
+        KnxBusStateStore corruptStore = new KnxBusStateStore(corruptFile, true, states);
+        assertDoesNotThrow(corruptStore::loadInto);
         assertTrue(Files.exists(dir.resolve("corrupt.json.corrupt")), "Corrupt file must be backed up");
 
         Path disabledFile = dir.resolve("disabled.json");
-        KnxBusStateStore disabledStore = new KnxBusStateStore(disabledFile, false);
+        KnxBusStateStore disabledStore = new KnxBusStateStore(disabledFile, false, states);
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("disabled", disabledStore);
             states.get("5/1/5").restore(true, Instant.now(), "1.1.11", "KNX_BUS");
-            disabledStore.markDirty(states);
+            disabledStore.markDirty();
             flusher.flushAllDirty();
             assertFalse(Files.exists(disabledFile), "Disabled store must not write to disk");
         }
 
         Path pendingFile = dir.resolve("pending-bus.json");
         Map<String, GaValueState> pendingStates = emptyStates();
-        KnxBusStateStore store = new KnxBusStateStore(pendingFile, true);
+        KnxBusStateStore store = new KnxBusStateStore(pendingFile, true, pendingStates);
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("pending-bus", store);
             pendingStates.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
-            store.markDirty(pendingStates);
+            store.markDirty();
             pendingStates.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
-            store.markDirty(pendingStates);
+            store.markDirty();
             assertTrue(store.isDirty());
             assertFalse(Files.exists(pendingFile), "markDirty() must not write until flusher runs or closes");
         }
         assertTrue(Files.exists(pendingFile), "PeriodicDiskFlusher.close() must flush dirty bus state synchronously");
 
         Map<String, GaValueState> restored = emptyStates();
-        KnxBusStateStore reader = new KnxBusStateStore(pendingFile, true);
-        reader.loadInto(restored);
+        KnxBusStateStore reader = new KnxBusStateStore(pendingFile, true, restored);
+        reader.loadInto();
         assertEquals(Boolean.TRUE, restored.get("5/1/5").value());
         assertEquals(Boolean.FALSE, restored.get("5/2/3").value());
     }
@@ -208,10 +208,10 @@ class DomainStoresTest {
         // Seed a valid existing bus state file on disk containing GA 5/2/3 = false
         Map<String, GaValueState> seeded = emptyStates();
         seeded.get("5/2/3").update(false, "1.1.12", "KNX_BUS");
-        KnxBusStateStore seeder = new KnxBusStateStore(busFile, true);
+        KnxBusStateStore seeder = new KnxBusStateStore(busFile, true, seeded);
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("seeder", seeder);
-            seeder.markDirty(seeded);
+            seeder.markDirty();
             flusher.flushAllDirty();
         }
         byte[] savedBytes = Files.readAllBytes(busFile);
@@ -220,13 +220,13 @@ class DomainStoresTest {
         Files.delete(busFile);
         Files.createDirectory(busFile);
 
-        KnxBusStateStore store = new KnxBusStateStore(busFile, true);
         Map<String, GaValueState> live = emptyStates();
-        store.loadInto(live);
+        KnxBusStateStore store = new KnxBusStateStore(busFile, true, live);
+        store.loadInto();
         assertNull(live.get("5/2/3").value());
 
         live.get("5/1/5").update(true, "1.1.11", "KNX_BUS");
-        store.markDirty(live);
+        store.markDirty();
 
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("knx-bus-state", store);
@@ -248,7 +248,7 @@ class DomainStoresTest {
         assertEquals(Boolean.TRUE, live.get("5/1/5").value(), "Live GA must be preserved");
 
         Map<String, GaValueState> reloaded = emptyStates();
-        new KnxBusStateStore(busFile, true).loadInto(reloaded);
+        new KnxBusStateStore(busFile, true, reloaded).loadInto();
         assertEquals(Boolean.FALSE, reloaded.get("5/2/3").value(), "Merged flush must preserve existing disk GA");
         assertEquals(Boolean.TRUE, reloaded.get("5/1/5").value(), "Merged flush must persist new live GA");
     }

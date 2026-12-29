@@ -25,7 +25,7 @@ import java.util.zip.GZIPInputStream;
 /**
  * Loads, caches, ETag-hashes, and serves allowlisted static web UI assets from the classpath.
  */
-final class StaticAssetHandler {
+public final class StaticAssetHandler {
 
     private static final Logger LOG = Logger.getLogger(StaticAssetHandler.class.getName());
     private static final String CACHE_CONTROL_NO_CACHE = "no-cache";
@@ -91,7 +91,7 @@ final class StaticAssetHandler {
     private final Map<String, CachedAsset> staticAssets;
     private final String uiHash;
 
-    StaticAssetHandler() throws IOException {
+    public StaticAssetHandler() throws IOException {
         Map<String, byte[]> rawByPath = new LinkedHashMap<>();
         MessageDigest assetDigest;
         MessageDigest bundleDigest;
@@ -137,7 +137,7 @@ final class StaticAssetHandler {
         this.staticAssets = Map.copyOf(map);
     }
 
-    String uiHash() {
+    public String uiHash() {
         return uiHash;
     }
 

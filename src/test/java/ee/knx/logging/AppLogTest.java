@@ -4,7 +4,6 @@ import ee.knx.json.JsonMap;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -17,9 +16,6 @@ class AppLogTest {
     @Test
     void capturesJulRecordsNewestFirstWithExceptionDetailAndBoundsSize() {
         AppLog log = new AppLog();
-        List<AppLog.AppLogRecord> streamed = new ArrayList<>();
-        log.setListener(streamed::add);
-
         Handler handler = log.createHandler();
 
         LogRecord fine = new LogRecord(Level.FINE, "ignored debug");
@@ -39,7 +35,6 @@ class AppLogTest {
 
         List<JsonMap> recent = log.recentMaps();
         assertEquals(2, recent.size());
-        assertEquals(2, streamed.size());
 
         // Newest first
         assertEquals("WARNING", recent.get(0).get("level"));
@@ -58,20 +53,5 @@ class AppLogTest {
         assertEquals(200, capped.size());
         assertEquals("msg-209", capped.get(0).get("message"));
         assertEquals("msg-10", capped.get(199).get("message"));
-    }
-
-    @Test
-    void preventsInfiniteRecursionWhenListenerLogs() {
-        AppLog log = new AppLog();
-        List<String> seen = new ArrayList<>();
-        log.setListener(rec -> {
-            seen.add(rec.message());
-            // Re-entrant record call inside listener must not re-invoke listener
-            log.record("WARNING", "SseHub", "nested");
-        });
-
-        log.record("INFO", "Main", "outer");
-        assertEquals(List.of("outer"), seen);
-        assertEquals(2, log.recentMaps().size());
     }
 }

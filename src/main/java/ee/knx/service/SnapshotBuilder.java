@@ -1,5 +1,6 @@
 package ee.knx.service;
 
+import ee.knx.baos.BaosRestClient;
 import ee.knx.config.AppConfig;
 import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
@@ -46,8 +47,9 @@ public final class SnapshotBuilder {
             Map<String, GaValueState> states,
             Map<String, Integer> discoveredWriteDp,
             Map<String, String> discoveredRoomNames,
-            BaosPoller baosPoller,
-            Supplier<@Nullable KnxTunnelClient> tunnelSupplier,
+            @Nullable BaosPoller baosPoller,
+            Supplier<BaosRestClient.@Nullable DeviceInfo> demoDeviceInfoSupplier,
+            @Nullable KnxTunnelClient knxTunnel,
             ValloxService valloxService,
             Co2SensorService co2SensorService,
             Co2AutoControlService co2AutoControlService,
@@ -62,7 +64,7 @@ public final class SnapshotBuilder {
             Co2EventLog co2EventLog,
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
-            Supplier<@Nullable String> uiHashSupplier,
+            String uiHash,
             Supplier<@Nullable String> serverEndpointSupplier,
             Supplier<SystemMetricsReader.@Nullable SystemMetrics> systemMetricsSupplier
     ) {}
@@ -256,9 +258,10 @@ public final class SnapshotBuilder {
         Map<String, Integer> valloxHeatingByMonth = s.heatingStatsStore().valloxHeatingWattMinutesByMonth();
 
         Map<String, Object> connections = new LinkedHashMap<>();
-        connections.put("baosRest", KnxSnapshotBuilder.buildBaosConnection(s.config(), s.baosPoller()));
+        connections.put("baosRest", KnxSnapshotBuilder.buildBaosConnection(
+                s.config(), s.baosPoller(), s.demoDeviceInfoSupplier().get()));
         connections.put("knxTunnel", KnxSnapshotBuilder.buildTunnelConnection(
-                s.config(), s.tunnelSupplier().get(), currentMonth, heatingByMonth));
+                s.config(), s.knxTunnel(), currentMonth, heatingByMonth));
         connections.put("vallox", ValloxService.toConnectionSnapshot(
                 s.valloxService(),
                 s.config().demoMode(),
@@ -279,8 +282,8 @@ public final class SnapshotBuilder {
         String endpoint = s.serverEndpointSupplier().get();
         server.put("endpoint", endpoint != null && !endpoint.isBlank() ? endpoint : null);
         server.put("clients", Math.max(0, activeClients));
-        String hash = s.uiHashSupplier().get();
-        if (hash != null && !hash.isBlank()) {
+        String hash = s.uiHash();
+        if (!hash.isBlank()) {
             server.put("uiHash", hash);
         }
         SystemMetricsReader.SystemMetrics metrics = s.systemMetricsSupplier().get();
@@ -306,7 +309,9 @@ public final class SnapshotBuilder {
         int totalRooms = roomList.size();
 
         JsonMap m = new JsonMap();
-        m.put("title", s.baosPoller().apartmentTitle());
+        m.put("title", s.baosPoller() != null
+                ? s.baosPoller().apartmentTitle()
+                : BaosPoller.DEFAULT_APARTMENT_TITLE);
         m.put("comfortMode", GaValueState.boolVal(s.states(), GroupAddressRegistry.GA_COMFORT_MODE));
         m.put("ventilationHome", resolveVentilationHome());
         m.put("statusFlag", GaValueState.boolVal(s.states(), GroupAddressRegistry.GA_APARTMENT_STATUS));

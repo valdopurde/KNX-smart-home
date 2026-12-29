@@ -77,14 +77,13 @@ class KnxBusHandlerTest {
         RoomTemperatureLogService tempLog = RoomTemperatureLogService.inMemory();
         DemoSimulator demoSim = new DemoSimulator(states, telegramLog, () -> {});
         DemoValloxClient vallox = new DemoValloxClient("127.0.0.1", 80);
-        TimerService timerService = new TimerService(false, discoveredWriteDp, () -> {});
         List<Runnable> queuedSideEffects = new ArrayList<>();
 
         try (ValloxService valloxService = new ValloxService(vallox, states, discoveredRoomNames, () -> {});
              BaosRestClient baosClient = new BaosRestClient("http://baos.test", secret, http);
              BaosPoller baosPoller = new BaosPoller(
-                     states, discoveredWriteDp, discoveredRoomNames, timerService, tempLog, valloxService, () -> {})) {
-            baosPoller.attachClient(baosClient);
+                     baosClient, states, discoveredWriteDp, discoveredRoomNames,
+                     TimerService.live(baosClient, discoveredWriteDp, () -> {}), tempLog, valloxService, () -> {})) {
             valloxService.pollQuietly();
 
             SettingsStore settingsStore = SettingsStore.disabled();
@@ -98,7 +97,7 @@ class KnxBusHandlerTest {
             KnxWriteRouter writeRouter = new KnxWriteRouter(
                     liveCfg, states, discoveredWriteDp, telegramLog, busStateStore,
                     demoSim, vallox, valloxService, baosPoller, busHandler,
-                    () -> null, rec -> {}, home -> {}, () -> {});
+                    null, rec -> {}, home -> {}, () -> {});
 
             PhysicalAddress baosAddr = PhysicalAddress.fromBytes((byte) 0x11, (byte) 0x02);
             GroupAddress ventGa = GroupAddress.parse(GroupAddressRegistry.GA_VENTILATION);

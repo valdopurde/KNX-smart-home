@@ -28,6 +28,9 @@ public final class BaosPoller implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(BaosPoller.class.getName());
 
+    public static final String DEFAULT_APARTMENT_TITLE = "KNX Apartment";
+
+    private final BaosRestClient baosClient;
     private final Map<String, GaValueState> states;
     private final Map<String, Integer> discoveredWriteDp;
     private final Map<String, String> discoveredRoomNames;
@@ -37,15 +40,15 @@ public final class BaosPoller implements AutoCloseable {
     private final Runnable onStateChanged;
     private final ReentrantLock pollLock = new ReentrantLock();
 
-    private volatile @Nullable BaosRestClient baosClient;
     private volatile BaosRestClient.@Nullable DeviceInfo deviceInfo;
-    private volatile String apartmentTitle = "KNX Apartment";
+    private volatile String apartmentTitle = DEFAULT_APARTMENT_TITLE;
     private volatile boolean baosDiscovered = false;
     private volatile boolean structuredViewDiscovered = false;
     private volatile @Nullable Boolean lastBaosConnected;
     private volatile @Nullable String lastBaosError;
 
     public BaosPoller(
+            BaosRestClient baosClient,
             Map<String, GaValueState> states,
             Map<String, Integer> discoveredWriteDp,
             Map<String, String> discoveredRoomNames,
@@ -54,6 +57,7 @@ public final class BaosPoller implements AutoCloseable {
             ValloxService valloxService,
             Runnable onStateChanged
     ) {
+        this.baosClient = baosClient;
         this.states = states;
         this.discoveredWriteDp = discoveredWriteDp;
         this.discoveredRoomNames = discoveredRoomNames;
@@ -63,15 +67,7 @@ public final class BaosPoller implements AutoCloseable {
         this.onStateChanged = onStateChanged;
     }
 
-    public void attachClient(BaosRestClient client) {
-        this.baosClient = client;
-    }
-
-    public void setDemoDeviceInfo(BaosRestClient.DeviceInfo info) {
-        this.deviceInfo = info;
-    }
-
-    public @Nullable BaosRestClient client() {
+    public BaosRestClient client() {
         return baosClient;
     }
 
@@ -106,24 +102,20 @@ public final class BaosPoller implements AutoCloseable {
     }
 
     public void poll() throws IOException {
-        BaosRestClient client = this.baosClient;
-        if (client == null) {
-            throw new IOException("BAOS REST client is not initialized");
-        }
         boolean stateChanged = false;
         boolean connChanged;
         boolean tempLogged;
         pollLock.lock();
         try {
             if (!baosDiscovered) {
-                Map<Integer, BaosRestClient.BaosDatapoint> dps = client.discoverDatapoints();
+                Map<Integer, BaosRestClient.BaosDatapoint> dps = baosClient.discoverDatapoints();
                 updateDiscoveredWriteDps(dps);
                 baosDiscovered = true;
                 stateChanged = true;
             }
             if (!structuredViewDiscovered) {
                 try {
-                    BaosRestClient.StructuredView view = client.discoverStructuredView();
+                    BaosRestClient.StructuredView view = baosClient.discoverStructuredView();
                     if (view.apartmentName() != null && !view.apartmentName().isBlank()) {
                         this.apartmentTitle = view.apartmentName();
                     }
@@ -136,11 +128,11 @@ public final class BaosPoller implements AutoCloseable {
             }
             Map<String, GaValueState.Snapshot> prePollSnapshots = snapshotBaosStates();
             Instant pollStartedAt = Instant.now();
-            Map<Integer, @Nullable Object> values = client.readAllValues();
+            Map<Integer, @Nullable Object> values = baosClient.readAllValues();
             stateChanged |= applyDatapointValuesLocked(values, prePollSnapshots, pollStartedAt);
             try {
                 BaosRestClient.DeviceInfo prevInfo = this.deviceInfo;
-                BaosRestClient.DeviceInfo nextInfo = client.getDeviceInfo();
+                BaosRestClient.DeviceInfo nextInfo = baosClient.getDeviceInfo();
                 this.deviceInfo = nextInfo;
                 if (!Objects.equals(prevInfo, nextInfo)) {
                     stateChanged = true;
@@ -150,7 +142,7 @@ public final class BaosPoller implements AutoCloseable {
             }
             try {
                 long timerVer = timerService.mutationVersion();
-                if (timerService.setTimersIfUnchanged(client.getTimers(), timerVer)) {
+                if (timerService.setTimersIfUnchanged(baosClient.getTimers(), timerVer)) {
                     stateChanged = true;
                 }
             } catch (IOException ex) {
@@ -162,7 +154,7 @@ public final class BaosPoller implements AutoCloseable {
             Boolean cellBypass = null;
             Boolean valloxHeating = null;
             Integer fanPct = null;
-            if (valloxService != null && valloxService.client().isConnected()) {
+            if (valloxService.client().isConnected()) {
                 var vd = valloxService.latestData();
                 if (vd != null) {
                     cellBypass = vd.isBypass();
@@ -272,9 +264,6 @@ public final class BaosPoller implements AutoCloseable {
 
     @Override
     public void close() {
-        BaosRestClient client = this.baosClient;
-        if (client != null) {
-            client.close();
-        }
+        baosClient.close();
     }
 }

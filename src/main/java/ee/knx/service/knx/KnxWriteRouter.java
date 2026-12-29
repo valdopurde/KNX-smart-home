@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -45,9 +44,9 @@ public final class KnxWriteRouter {
     private final DemoSimulator demoSimulator;
     private final ValloxClient valloxClient;
     private final ValloxService valloxService;
-    private final BaosPoller baosPoller;
+    private final @Nullable BaosPoller baosPoller;
     private final @Nullable KnxBusHandler busHandler;
-    private final Supplier<@Nullable KnxTunnelClient> tunnelSupplier;
+    private final @Nullable KnxTunnelClient knxTunnel;
     private final Consumer<TelegramLog.TelegramRecord> onTelegram;
     private final Consumer<Boolean> onManualVentilationSelected;
     private final Runnable onStateChanged;
@@ -61,9 +60,9 @@ public final class KnxWriteRouter {
             DemoSimulator demoSimulator,
             ValloxClient valloxClient,
             ValloxService valloxService,
-            BaosPoller baosPoller,
+            @Nullable BaosPoller baosPoller,
             @Nullable KnxBusHandler busHandler,
-            Supplier<@Nullable KnxTunnelClient> tunnelSupplier,
+            @Nullable KnxTunnelClient knxTunnel,
             Consumer<TelegramLog.TelegramRecord> onTelegram,
             Consumer<Boolean> onManualVentilationSelected,
             Runnable onStateChanged
@@ -78,7 +77,7 @@ public final class KnxWriteRouter {
         this.valloxService = valloxService;
         this.baosPoller = baosPoller;
         this.busHandler = busHandler;
-        this.tunnelSupplier = tunnelSupplier;
+        this.knxTunnel = knxTunnel;
         this.onTelegram = onTelegram;
         this.onManualVentilationSelected = onManualVentilationSelected;
         this.onStateChanged = onStateChanged;
@@ -117,6 +116,9 @@ public final class KnxWriteRouter {
             return;
         }
         if (spec.isBaosExposed()) {
+            if (baosPoller == null) {
+                throw new IOException("BAOS REST poller is not initialized");
+            }
             baosPoller.poll();
             return;
         }
@@ -124,7 +126,7 @@ public final class KnxWriteRouter {
             throw new IllegalArgumentException(
                     "Bus read disabled for " + ga + " (passive-only to prevent Bathroom controller reset)");
         }
-        KnxTunnelClient tunnel = tunnelSupplier.get();
+        KnxTunnelClient tunnel = this.knxTunnel;
         if (tunnel != null && tunnel.isConnected()) {
             tunnel.sendGroupRead(spec.parsedGa());
             TelegramLog.TelegramRecord rec = telegramLog.record(
@@ -234,7 +236,7 @@ public final class KnxWriteRouter {
         try {
             boolean writtenViaBaos = false;
             IOException baosErr = null;
-            BaosRestClient baosClient = baosPoller.client();
+            BaosRestClient baosClient = baosPoller != null ? baosPoller.client() : null;
             if (spec.isBaosExposed() && baosClient != null) {
                 Integer dpId = discoveredWriteDp.getOrDefault(ga, spec.defaultWriteDp());
                 if (dpId != null) {
@@ -257,7 +259,7 @@ public final class KnxWriteRouter {
             }
 
             if (!writtenViaBaos) {
-                KnxTunnelClient tunnel = tunnelSupplier.get();
+                KnxTunnelClient tunnel = this.knxTunnel;
                 if (tunnel == null || !tunnel.isConnected()) {
                     String msg = baosErr != null
                             ? "BAOS REST failed (" + baosErr.getMessage() + ") and KNX tunnel is disconnected"
@@ -277,7 +279,7 @@ public final class KnxWriteRouter {
                     st.update(normalized, src, "KNX_BUS");
                 }
                 if (!spec.isBaosExposed()) {
-                    busStateStore.markDirty(states);
+                    busStateStore.markDirty();
                 }
                 TelegramLog.TelegramRecord rec = telegramLog.record("TX", src, ga,
                         "GroupValueWrite", KnxValueCodec.formatValue(spec.dpt(), normalized), spec.label());

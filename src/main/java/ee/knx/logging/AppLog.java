@@ -8,7 +8,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -33,15 +32,9 @@ public final class AppLog {
 
     private final RingLog<AppLogRecord> ring = new RingLog<>(MAX_ENTRIES);
     private final SimpleFormatter messageFormatter = new SimpleFormatter();
-    private final ThreadLocal<Boolean> dispatching = new ThreadLocal<>();
-    private volatile @Nullable Consumer<AppLogRecord> listener;
 
     public static AppLog global() {
         return GLOBAL;
-    }
-
-    public void setListener(@Nullable Consumer<AppLogRecord> listener) {
-        this.listener = listener;
     }
 
     public AppLogRecord record(@Nullable String level, @Nullable String loggerName, @Nullable String message) {
@@ -59,17 +52,6 @@ public final class AppLog {
                 message != null ? message : ""
         );
         ring.append(rec);
-        Consumer<AppLogRecord> l = this.listener;
-        if (l != null && !Boolean.TRUE.equals(dispatching.get())) {
-            dispatching.set(Boolean.TRUE);
-            try {
-                l.accept(rec);
-            } catch (Exception ignored) {
-                // Never break JUL logging if SSE broadcast throws
-            } finally {
-                dispatching.remove();
-            }
-        }
         return rec;
     }
 

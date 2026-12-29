@@ -35,21 +35,17 @@ public final class OpenMeteoClient implements WeatherClient {
     private final double latitude;
     private final double longitude;
     private final HttpClient http;
-    private final boolean ownsHttpClient;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    public OpenMeteoClient(@Nullable HttpClient sharedHttp) {
-        this(DEFAULT_BASE_URL, TALLINN_LATITUDE, TALLINN_LONGITUDE, sharedHttp);
+    public OpenMeteoClient(HttpClient http) {
+        this(DEFAULT_BASE_URL, TALLINN_LATITUDE, TALLINN_LONGITUDE, http);
     }
 
-    public OpenMeteoClient(@Nullable String baseUrl, double latitude, double longitude, @Nullable HttpClient sharedHttp) {
+    public OpenMeteoClient(String baseUrl, double latitude, double longitude, HttpClient http) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, DEFAULT_BASE_URL);
         this.latitude = latitude;
         this.longitude = longitude;
-        this.ownsHttpClient = (sharedHttp == null);
-        this.http = sharedHttp != null
-                ? sharedHttp
-                : HttpClients.createBoundedClient(Duration.ofSeconds(6));
+        this.http = http;
     }
 
     @Override
@@ -224,8 +220,6 @@ public final class OpenMeteoClient implements WeatherClient {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true) && ownsHttpClient) {
-            HttpClients.close(http);
-        }
+        closed.set(true);
     }
 }

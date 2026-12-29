@@ -3,7 +3,6 @@ package ee.knx.shelly;
 import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.URI;
@@ -24,20 +23,12 @@ public final class ShellyPlugClient implements SmartPlugClient {
     private final String baseUrl;
     private final URI statusUri;
     private final HttpClient http;
-    private final boolean ownsHttpClient;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    public ShellyPlugClient(@Nullable String baseUrl) {
-        this(baseUrl, null);
-    }
-
-    public ShellyPlugClient(@Nullable String baseUrl, @Nullable HttpClient sharedHttp) {
+    public ShellyPlugClient(String baseUrl, HttpClient http) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, DEFAULT_BASE_URL);
         this.statusUri = URI.create(this.baseUrl + SWITCH_STATUS_PATH);
-        this.ownsHttpClient = (sharedHttp == null);
-        this.http = sharedHttp != null
-                ? sharedHttp
-                : HttpClients.createBoundedClient(Duration.ofSeconds(4));
+        this.http = http;
     }
 
     @Override
@@ -78,8 +69,6 @@ public final class ShellyPlugClient implements SmartPlugClient {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true) && ownsHttpClient) {
-            HttpClients.close(http);
-        }
+        closed.set(true);
     }
 }
