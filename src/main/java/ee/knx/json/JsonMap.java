@@ -15,7 +15,7 @@ import java.util.Set;
  */
 public final class JsonMap implements Map<String, @Nullable Object> {
 
-    public static final JsonMap EMPTY = new JsonMap(Map.of());
+    public static final JsonMap EMPTY = new JsonMap(Collections.emptyMap());
 
     private final Map<String, @Nullable Object> delegate;
 

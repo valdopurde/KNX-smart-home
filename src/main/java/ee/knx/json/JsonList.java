@@ -4,6 +4,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.RandomAccess;
 
@@ -14,7 +15,7 @@ import java.util.RandomAccess;
  */
 public final class JsonList extends AbstractList<@Nullable Object> implements RandomAccess {
 
-    public static final JsonList EMPTY = new JsonList(List.of());
+    public static final JsonList EMPTY = new JsonList(Collections.emptyList());
 
     private final List<@Nullable Object> delegate;
 

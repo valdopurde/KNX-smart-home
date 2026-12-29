@@ -274,7 +274,13 @@ class JsonTest {
 
         // EMPTY, of, copyOf, unmodifiableView
         assertTrue(JsonMap.EMPTY.isEmpty());
+        assertFalse(JsonMap.EMPTY.containsValue(null));
+        assertFalse(JsonMap.EMPTY.containsKey("missing"));
+        assertThrows(UnsupportedOperationException.class, () -> JsonMap.EMPTY.put("k", "v"));
         assertTrue(JsonList.EMPTY.isEmpty());
+        assertFalse(JsonList.EMPTY.contains(null));
+        assertEquals(-1, JsonList.EMPTY.indexOf(null));
+        assertThrows(UnsupportedOperationException.class, () -> JsonList.EMPTY.add("x"));
         assertEquals(Map.of("value", 42), JsonMap.of("value", 42));
         JsonMap copy = JsonMap.copyOf(nested);
         copy.put("extra", null);
