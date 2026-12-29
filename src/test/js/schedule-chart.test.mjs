@@ -1020,11 +1020,13 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
       assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>STOP 09:20<\/text>/);
       assert.doesNotMatch(svg.innerHTML, /✓/);
 
-      // Hover/tap legend after triggered cutoff displays "Away" without checkmark
+      // Hover/tap legend after triggered cutoff displays "Away" without checkmark or "-Xm vs HH:MM"
       wrap.dispatch("pointerdown", { pointerType: "mouse", clientX: 500 });
       assert.match(tooltipEl.innerHTML, /Finetune Control/);
       assert.match(tooltipEl.innerHTML, /<span class="st-val">Away<\/span>/);
+      assert.match(tooltipEl.innerHTML, /<div class="st-src">Elutuba → Away at 09:20<\/div>/);
       assert.doesNotMatch(tooltipEl.innerHTML, /✓/);
+      assert.doesNotMatch(tooltipEl.innerHTML, /m vs /);
 
       // Toggling Elutuba legend pill off hides the Ghost Curve and cutoff marker
       const elChip = legendEl.children.find((el) => el.dataset.legendId === "elutuba");

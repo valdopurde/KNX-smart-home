@@ -226,9 +226,6 @@ export function createScheduleHoverController({
         if (cutoff.triggered && cutoff.timeLabel !== cutoff.scheduledTimeLabel) {
           desc += ` (sched ${cutoff.scheduledTimeLabel})`;
         }
-        if (cutoff.savedMinutes !== null && cutoff.scheduledEndMin !== null) {
-          desc += ` · −${cutoff.savedMinutes}m vs ${fmtMinutes(cutoff.scheduledEndMin)}`;
-        }
       }
       return `
         <div class="st-row">
