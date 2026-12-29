@@ -631,6 +631,9 @@ function createChartFakeEl(tagName = "div") {
     click() {
       for (const fn of listeners.get("click") || []) fn({ target: el });
     },
+    dispatch(type, event) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    },
     appendChild(child) {
       children.push(child);
       return child;
@@ -649,6 +652,7 @@ describe("schedule-chart left temperature axis visibility", () => {
     const prevResizeObserver = globalThis.ResizeObserver;
 
     const svg = createChartFakeEl("svg");
+    svg.getBoundingClientRect = () => ({ left: 0, width: 820, top: 0, height: 260 });
     const wrap = createChartFakeEl("div");
     const legendEl = createChartFakeEl("div");
     const tooltipEl = createChartFakeEl("div");
@@ -761,6 +765,7 @@ describe("schedule-chart left temperature axis visibility", () => {
     const prevResizeObserver = globalThis.ResizeObserver;
 
     const svg = createChartFakeEl("svg");
+    svg.getBoundingClientRect = () => ({ left: 0, width: 820, top: 0, height: 260 });
     const wrap = createChartFakeEl("div");
     wrap.clientWidth = 346;
     wrap.clientHeight = 220;
@@ -929,6 +934,7 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
     const prevResizeObserver = globalThis.ResizeObserver;
 
     const svg = createChartFakeEl("svg");
+    svg.getBoundingClientRect = () => ({ left: 0, width: 820, top: 0, height: 260 });
     const wrap = createChartFakeEl("div");
     wrap.clientWidth = 820;
     wrap.clientHeight = 260;
@@ -994,7 +1000,7 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
       assert.match(svg.innerHTML, /class="chart-finetune-dot"[^>]*fill="var\(--bg-elev\)"/);
       assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>STOP 09:20<\/text>/);
 
-      // Triggered Control cutoff: dot fills with --finetune and pill displays checkmark
+      // Triggered Control cutoff: dot fills with --finetune and pill displays STOP HH:MM without checkmark
       state = {
         ...state,
         rooms: [
@@ -1011,7 +1017,14 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
       };
       renderScheduleChartFromState(state);
       assert.match(svg.innerHTML, /class="chart-finetune-dot is-triggered"[^>]*fill="var\(--finetune\)"/);
-      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>STOP 09:20 ✓<\/text>/);
+      assert.match(svg.innerHTML, /<text class="chart-finetune-tag"[^>]*>STOP 09:20<\/text>/);
+      assert.doesNotMatch(svg.innerHTML, /✓/);
+
+      // Hover/tap legend after triggered cutoff displays "Away" without checkmark
+      wrap.dispatch("pointerdown", { pointerType: "mouse", clientX: 500 });
+      assert.match(tooltipEl.innerHTML, /Finetune Control/);
+      assert.match(tooltipEl.innerHTML, /<span class="st-val">Away<\/span>/);
+      assert.doesNotMatch(tooltipEl.innerHTML, /✓/);
 
       // Toggling Elutuba legend pill off hides the Ghost Curve and cutoff marker
       const elChip = legendEl.children.find((el) => el.dataset.legendId === "elutuba");

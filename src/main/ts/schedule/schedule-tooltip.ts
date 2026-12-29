@@ -215,7 +215,7 @@ export function createScheduleHoverController({
     const finetuneHtml = visible.map((s) => {
       const cutoff = s.finetuneCutoff;
       if (!cutoff || min < cutoff.min) return "";
-      const statusVal = cutoff.triggered ? "Away ✓" : "Scheduled";
+      const statusVal = cutoff.triggered ? "Away" : "Scheduled";
       let desc: string;
       if (cutoff.isSkip) {
         desc = cutoff.triggered
