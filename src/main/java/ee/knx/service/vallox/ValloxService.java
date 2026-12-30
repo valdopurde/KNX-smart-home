@@ -64,6 +64,18 @@ public final class ValloxService implements AutoCloseable {
     public static final String STATE_ENABLED = "ENABLED";
     public static final String STATE_RUNNING = "RUNNING";
 
+    private sealed interface PollOutcome permits PollOutcome.Success, PollOutcome.Failure {
+        record Success(
+                ValloxProtocol.@Nullable ValloxData prev,
+                ValloxProtocol.ValloxData next,
+                boolean startedMonitoringExternally,
+                boolean hadPollError,
+                boolean heatingLogChanged
+        ) implements PollOutcome {}
+
+        record Failure(String error, boolean errorChanged) implements PollOutcome {}
+    }
+
     private final ValloxGatewayService gateway;
     private final CoolingControlService coolingControl;
     private final BoostControlService boostControl;
@@ -75,7 +87,8 @@ public final class ValloxService implements AutoCloseable {
     private volatile Consumer<String> onManualBoostOverride = reason -> {};
     private volatile Runnable onImmediateBroadcast = () -> {};
     private volatile boolean fireplaceAutoEnabled = true;
-    private volatile @Nullable String lastPollError = null;
+    // Guarded by gateway.lock
+    private @Nullable String lastPollError = null;
 
     public ValloxService(
             ValloxClient valloxClient,
@@ -185,56 +198,62 @@ public final class ValloxService implements AutoCloseable {
 
     public void pollQuietly() {
         try {
-            record PollSnapshot(
-                    ValloxProtocol.@Nullable ValloxData prev,
-                    ValloxProtocol.ValloxData next,
-                    boolean startedMonitoringExternally,
-                    boolean hadPollError,
-                    boolean heatingLogChanged
-            ) {}
-            PollSnapshot snap = gateway.inLock(() -> {
-                ValloxProtocol.ValloxData prev = gateway.latestData();
-                ValloxModels.HeatingLogState prevHeatingForLog = gateway.valloxHeatingForLog();
-                ValloxProtocol.ValloxData next;
+            PollOutcome outcome = gateway.inLockUnchecked(() -> {
                 try {
-                    next = gateway.readTablesLocked();
-                } catch (IOException ex) {
-                    fireplaceMonitor.stopPlugPollingAndResetFailures();
-                    throw ex;
+                    ValloxProtocol.ValloxData prev = gateway.latestData();
+                    ValloxModels.HeatingLogState prevHeatingForLog = gateway.valloxHeatingForLog();
+                    ValloxProtocol.ValloxData next;
+                    try {
+                        next = gateway.readTablesLocked();
+                    } catch (IOException ex) {
+                        fireplaceMonitor.stopPlugPollingAndResetFailures();
+                        throw ex;
+                    }
+                    ValloxModels.HeatingLogState nextHeatingForLog = gateway.valloxHeatingForLog();
+                    gateway.updatePreviousProfileIfIdleLocked(next);
+                    boolean startedMonitoring = fireplaceMonitor.syncAfterPollLocked(prev, next);
+                    boolean hadErr = this.lastPollError != null;
+                    this.lastPollError = null;
+                    boolean heatingChanged = prevHeatingForLog != nextHeatingForLog;
+                    return new PollOutcome.Success(prev, next, startedMonitoring, hadErr, heatingChanged);
+                } catch (Exception ex) {
+                    String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                    boolean errChanged = !Objects.equals(err, this.lastPollError);
+                    this.lastPollError = err;
+                    return new PollOutcome.Failure(err, errChanged);
                 }
-                ValloxModels.HeatingLogState nextHeatingForLog = gateway.valloxHeatingForLog();
-                gateway.updatePreviousProfileIfIdleLocked(next);
-                boolean startedMonitoring = fireplaceMonitor.syncAfterPollLocked(prev, next);
-                boolean hadErr = this.lastPollError != null;
-                this.lastPollError = null;
-                boolean heatingChanged = prevHeatingForLog != nextHeatingForLog;
-                return new PollSnapshot(prev, next, startedMonitoring, hadErr, heatingChanged);
             });
-            gateway.recordReadEvent(snap.next());
-            SmartPlugClient plug = fireplaceMonitor.smartPlugClient();
-            if (snap.startedMonitoringExternally() && plug != null) {
-                LOG.info("Detected active Vallox Fireplace mode externally; starting 1-minute Shelly plug polling");
-                gateway.recordEvent("RX", "PLUG_POLL", "Fireplace active -> 1m plug poll",
-                        "url=" + plug.baseUrl());
-            }
-            if (snap.next().extraTimerMinutes() > 0 && anyRoomHeating(states)) {
-                if (coolingControl.stopCoolingAndRestorePreviousProfile("room entered heating mode")) {
-                    return;
+
+            switch (outcome) {
+                case PollOutcome.Success snap -> {
+                    gateway.recordReadEvent(snap.next());
+                    SmartPlugClient plug = fireplaceMonitor.smartPlugClient();
+                    if (snap.startedMonitoringExternally() && plug != null) {
+                        LOG.info("Detected active Vallox Fireplace mode externally; starting 1-minute Shelly plug polling");
+                        gateway.recordEvent("RX", "PLUG_POLL", "Fireplace active -> 1m plug poll",
+                                "url=" + plug.baseUrl());
+                    }
+                    if (snap.next().extraTimerMinutes() > 0 && anyRoomHeating(states)) {
+                        if (coolingControl.stopCoolingAndRestorePreviousProfile("room entered heating mode")) {
+                            return;
+                        }
+                    }
+                    if (snap.hadPollError() || snap.startedMonitoringExternally() || snap.heatingLogChanged()
+                            || ValloxEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {
+                        onStateChanged.run();
+                    }
                 }
-            }
-            if (snap.hadPollError() || snap.startedMonitoringExternally() || snap.heatingLogChanged()
-                    || ValloxEvaluator.hasMeaningfulChange(snap.prev(), snap.next())) {
-                onStateChanged.run();
+                case PollOutcome.Failure fail -> {
+                    LOG.log(Level.WARNING, "Vallox poll failed: " + fail.error());
+                    gateway.recordEvent("ERR", "READ_TABLES", "Poll failed", fail.error());
+                    if (fail.errorChanged()) {
+                        onStateChanged.run();
+                    }
+                }
             }
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            LOG.log(Level.WARNING, "Vallox poll failed: " + err);
-            gateway.recordEvent("ERR", "READ_TABLES", "Poll failed", err);
-            boolean errChanged = !Objects.equals(err, this.lastPollError);
-            this.lastPollError = err;
-            if (errChanged) {
-                onStateChanged.run();
-            }
+            LOG.log(Level.WARNING, "Unexpected error during Vallox poll handling: " + err);
         }
     }
 

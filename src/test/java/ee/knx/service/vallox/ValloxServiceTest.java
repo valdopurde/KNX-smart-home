@@ -491,4 +491,105 @@ class ValloxServiceTest {
             assertEquals(1, broadcasts.get(), "Failed disk write must not broadcast state change");
         }
     }
+
+    @Test
+    void pollQuietlyTracksLastPollErrorUnderGatewayLockAcrossConcurrentPolls() throws Exception {
+        Map<String, GaValueState> states = ValloxTestSupport.newStates();
+        DemoValloxClient delegate = new DemoValloxClient("192.168.0.193", 80);
+        AtomicInteger readCalls = new AtomicInteger(0);
+        java.util.concurrent.CountDownLatch firstFailEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseFirstFail = new java.util.concurrent.CountDownLatch(1);
+
+        ValloxClient scriptedClient = new ValloxClient() {
+            private volatile boolean connected = true;
+
+            @Override
+            public String host() {
+                return delegate.host();
+            }
+
+            @Override
+            public int port() {
+                return delegate.port();
+            }
+
+            @Override
+            public boolean isConnected() {
+                return connected;
+            }
+
+            @Override
+            public String lastError() {
+                return connected ? null : "Connection timed out";
+            }
+
+            @Override
+            public ValloxProtocol.ValloxData readTables() throws IOException {
+                int call = readCalls.incrementAndGet();
+                if (call == 1) {
+                    connected = true;
+                    return delegate.readTables();
+                }
+                if (call == 2) {
+                    connected = false;
+                    firstFailEntered.countDown();
+                    try {
+                        assertTrue(releaseFirstFail.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new IOException("Connection timed out");
+                }
+                if (call == 3) {
+                    connected = true;
+                    return delegate.readTables();
+                }
+                // Call 4 & 5: repeated identical disconnect errors after recovery
+                connected = false;
+                throw new IOException("Connection timed out");
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                delegate.writeRegisters(registerValues);
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+
+        AtomicInteger broadcasts = new AtomicInteger(0);
+        try (ValloxService svc = new ValloxService(scriptedClient, states, Map.of(), broadcasts::incrementAndGet)) {
+            // Initial healthy poll
+            svc.pollQuietly();
+            assertEquals(1, broadcasts.get());
+
+            // Thread A enters failing poll (call 2); Thread B queues right behind on gateway.lock (call 3)
+            Thread failThread = new Thread(svc::pollQuietly, "poll-fail");
+            failThread.start();
+            assertTrue(firstFailEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            Thread recoverThread = new Thread(svc::pollQuietly, "poll-recover");
+            recoverThread.start();
+            Thread.sleep(30);
+
+            releaseFirstFail.countDown();
+            failThread.join(5000);
+            recoverThread.join(5000);
+
+            // Both the disconnect (call 2) and recovery (call 3) must have been observed cleanly
+            assertEquals(3, broadcasts.get());
+
+            // Subsequent real disconnect with the exact same error string MUST broadcast (call 4)
+            svc.pollQuietly();
+            assertEquals(4, broadcasts.get(),
+                    "Disconnect after recovery must broadcast even with identical error message");
+
+            // Consecutive identical failure without recovery stays deduplicated (call 5)
+            svc.pollQuietly();
+            assertEquals(4, broadcasts.get());
+        }
+    }
 }
