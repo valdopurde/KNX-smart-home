@@ -1231,6 +1231,148 @@ class HeatingFinetuneServiceTest {
                 "Vallox EWMA offset sample count must not be double-applied for an already-finalized day");
     }
 
+    @Test
+    void applySettingsSerializesConcurrentUpdatesArmsAgainstNewTargetAndLeavesStoreCleanOnDiskError(@TempDir Path dir)
+            throws Exception {
+        Path settingsFile = dir.resolve("settings.json");
+        SettingsStore settingsStore = new SettingsStore(settingsFile, true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 22.0, 5, 30),
+                timer(2, 8, 20.0, 15, 0)
+        );
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        AtomicReference<Instant> clockNow = new AtomicReference<>(
+                ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant());
+        Clock mutableClock = new Clock() {
+            @Override public ZoneId getZone() { return TALLINN; }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return clockNow.get(); }
+        };
+        WeatherClient.WeatherBundle weather = new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), 2.0, 75.0, 0.5),
+                new WeatherClient.DayWeatherSummary(d1, 2.0, 75.0, 0.5));
+
+        java.util.concurrent.CountDownLatch knxWriteEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseKnxWrite = new java.util.concurrent.CountDownLatch(1);
+        AtomicBoolean blockNextWrite = new AtomicBoolean(false);
+
+        try (HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, (today, z) -> weather,
+                states, () -> valloxData(2.0, 40), () -> timers,
+                (room, home) -> {
+                    if (blockNextWrite.compareAndSet(true, false)) {
+                        knxWriteEntered.countDown();
+                        try {
+                            assertTrue(releaseKnxWrite.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    setGa(states, GroupAddressRegistry.roomHomeGa(room), home);
+                },
+                () -> {}, mutableClock, TALLINN)) {
+            service.loadFromStore();
+            service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(false));
+            service.onMinuteSample(clockNow.get(), false);
+            try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+                flusher.register("finetune", finetuneStore);
+                flusher.flushAllDirty();
+            }
+
+            Integer oldCutoffMin = service.status().predictedEndMin();
+            assertNotNull(oldCutoffMin);
+            assertTrue(oldCutoffMin > 5 * 60 + 30 && oldCutoffMin < 14 * 60);
+
+            // 1. Combined { controlMode: true, targetTempC: 22.0 } after oldCutoffMin has passed
+            //    must arm against the NEW (later) target rather than immediately triggering Away.
+            int afterOldCutoff = oldCutoffMin + 15;
+            clockNow.set(ZonedDateTime.of(
+                    d1, LocalTime.of(afterOldCutoff / 60, afterOldCutoff % 60), TALLINN).toInstant());
+            service.applySettings(new HeatingFinetuneService.SettingsPatch(null, true, 22.0, null));
+            assertTrue(service.isControlMode());
+            assertEquals(22.0, service.targetTempC(), 1e-4);
+            assertNotNull(service.status().controlCutoffMin());
+            assertTrue(service.status().controlCutoffMin() > afterOldCutoff,
+                    "Raised target should produce a future cutoff: " + service.status().controlCutoffMin());
+            assertFalse(service.status().controlCutoffTriggered(),
+                    "Combined patch must arm against the new future cutoff without triggering Away");
+            assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+
+            // 2. Settings persistence failure during Control -> Observe must leave store & controlMode clean
+            try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+                flusher.register("finetune", finetuneStore);
+                flusher.flushAllDirty();
+            }
+            assertFalse(finetuneStore.isDirty());
+            Integer armedCutoff = finetuneStore.activeDay().control().cutoffMin();
+            assertNotNull(armedCutoff);
+
+            // Replace settingsFile with a non-empty directory so saveHeatingFinetune throws UncheckedIOException
+            byte[] savedSettings = Files.readAllBytes(settingsFile);
+            Files.delete(settingsFile);
+            Files.createDirectory(settingsFile);
+            Files.writeString(settingsFile.resolve("blocker"), "x");
+
+            assertThrows(java.io.UncheckedIOException.class,
+                    () -> service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(false)));
+            assertTrue(service.isControlMode(), "controlMode must stay unchanged after settings write failure");
+            assertEquals(armedCutoff, finetuneStore.activeDay().control().cutoffMin(),
+                    "Store control state must not be mutated when settings persistence fails");
+            assertFalse(finetuneStore.isDirty(), "Store must not be dirtied when settings persistence fails");
+
+            Files.delete(settingsFile.resolve("blocker"));
+            Files.delete(settingsFile);
+            Files.write(settingsFile, savedSettings);
+
+            // 3. Serialize concurrent applySettings(controlMode=false) and setEnabled(false) (Vacation Mode):
+            //    block applySettings inside its KNX write while setEnabled(false) runs concurrently;
+            //    setEnabled(false) must wait and apply cleanly afterwards so Finetune stays disabled.
+            setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, false);
+            blockNextWrite.set(true);
+            AtomicReference<Throwable> disarmErr = new AtomicReference<>();
+            Thread disarmThread = new Thread(() -> {
+                try {
+                    service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(false));
+                } catch (Throwable t) {
+                    disarmErr.set(t);
+                }
+            });
+            disarmThread.start();
+            assertTrue(knxWriteEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            AtomicBoolean vacationDone = new AtomicBoolean(false);
+            Thread vacationThread = new Thread(() -> {
+                service.setEnabled(false);
+                vacationDone.set(true);
+            });
+            vacationThread.start();
+            Thread.sleep(40);
+            assertFalse(vacationDone.get(), "setEnabled(false) must serialize behind in-flight applySettings()");
+
+            releaseKnxWrite.countDown();
+            disarmThread.join(5000);
+            vacationThread.join(5000);
+            assertNull(disarmErr.get());
+            assertTrue(vacationDone.get());
+            assertFalse(service.isEnabled(), "Finetune must remain disabled after serialized Vacation Mode disable");
+            assertFalse(service.isControlMode(), "Disarm update must not be lost");
+            SettingsStore.HeatingFinetuneData persisted = new SettingsStore(settingsFile, true).loadHeatingFinetune();
+            assertFalse(persisted.enabled(), "Persisted settings must keep enabled=false");
+            assertFalse(persisted.controlMode(), "Persisted settings must keep controlMode=false");
+        }
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");
