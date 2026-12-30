@@ -1064,6 +1064,70 @@ class HeatingFinetuneServiceTest {
         assertTrue(reloaded.isExcludeCurrentDay());
     }
 
+    @Test
+    void finetuneStoreHealsTornHistoryFileOnLoadFromDiskAndLazyHydration(@TempDir Path dir) throws Exception {
+        // 1. Reboot path: loadFromDisk() sees a torn trailing line without '\n'
+        Path stateFile = dir.resolve("knx-finetune-state.json");
+        Path historyFile = dir.resolve("knx-finetune-history.jsonl");
+        HeatingFinetuneModels.DailyRecord day1 = new HeatingFinetuneModels.DailyRecord(
+                "2026-12-25", 20.2, 20.9, 20.8, 645, 5.0, 9.0,
+                1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
+        HeatingFinetuneModels.DailyRecord day2 = new HeatingFinetuneModels.DailyRecord(
+                "2026-12-27", 20.3, 21.0, 20.8, 630, 4.8, 8.5,
+                1.2, 0.8, 1.2, 0.4, 76.0, 40.0, 0.5, 625, 20.8, false);
+
+        String tornHistory = ee.knx.json.Json.stringify(day1) + "\n{\"date\":\"2026-12-26\",\"tStart";
+        java.nio.file.Files.writeString(historyFile, tornHistory, java.nio.charset.StandardCharsets.UTF_8);
+
+        HeatingFinetuneStore store = new HeatingFinetuneStore(stateFile, historyFile, true);
+        store.loadFromDisk();
+        assertEquals(1, store.historySnapshot().size());
+        assertEquals("2026-12-25", store.historySnapshot().get(0).date());
+
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("finetune", store);
+            // An intervening state-only flush must not clear the pending leading-newline healing flag
+            store.setExcludeCurrentDay(true);
+            flusher.flushAllDirty();
+            assertFalse(store.isDirty());
+
+            // Next history append must prepend '\n' so day2 lands on its own valid JSON line
+            store.commitDailyCycle(day2, 0.4, 2, "2026-12-28", null, null);
+            flusher.flushAllDirty();
+            assertFalse(store.isDirty());
+        }
+
+        HeatingFinetuneStore reloaded = new HeatingFinetuneStore(stateFile, historyFile, true);
+        reloaded.loadFromDisk();
+        assertEquals(2, reloaded.historySnapshot().size());
+        assertEquals("2026-12-25", reloaded.historySnapshot().get(0).date());
+        assertEquals("2026-12-27", reloaded.historySnapshot().get(1).date());
+
+        // 2. Lazy hydration path: startup loadFromDisk() fails with IO_ERROR, then recovers with a torn history file
+        Path lazyStateFile = dir.resolve("lazy-state.json");
+        Path lazyHistoryFile = dir.resolve("lazy-history.jsonl");
+        java.nio.file.Files.createDirectory(lazyHistoryFile);
+
+        HeatingFinetuneStore lazyStore = new HeatingFinetuneStore(lazyStateFile, lazyHistoryFile, true);
+        lazyStore.loadFromDisk();
+        lazyStore.commitDailyCycle(day2, 0.4, 2, "2026-12-28", null, null);
+
+        java.nio.file.Files.delete(lazyHistoryFile);
+        java.nio.file.Files.writeString(lazyHistoryFile, tornHistory, java.nio.charset.StandardCharsets.UTF_8);
+
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("lazy-finetune", lazyStore);
+            flusher.flushAllDirty();
+            assertFalse(lazyStore.isDirty());
+        }
+
+        HeatingFinetuneStore lazyReloaded = new HeatingFinetuneStore(lazyStateFile, lazyHistoryFile, true);
+        lazyReloaded.loadFromDisk();
+        assertEquals(2, lazyReloaded.historySnapshot().size());
+        assertEquals("2026-12-25", lazyReloaded.historySnapshot().get(0).date());
+        assertEquals("2026-12-27", lazyReloaded.historySnapshot().get(1).date());
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

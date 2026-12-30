@@ -92,6 +92,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
             history.clear();
             history.addAll(loadedHistory);
             pendingHistoryAppends.clear();
+            historyNeedsLeadingNewline = histRes.missingTrailingNewline();
+            pendingHistoryNewlineHealed = false;
             if (stateRes instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
                 Double off = root.getDouble("valloxOffsetC");
                 this.valloxOffsetC = (off != null && Double.isFinite(off)) ? off : 0.0;
@@ -129,6 +131,9 @@ public final class HeatingFinetuneStore implements FlushableStore {
         }
 
         synchronized (lock) {
+            if (histRes.missingTrailingNewline()) {
+                this.historyNeedsLeadingNewline = true;
+            }
             if (!loadedHistory.isEmpty()) {
                 Set<String> inMemoryDates = new HashSet<>();
                 for (DailyRecord rec : history) {
