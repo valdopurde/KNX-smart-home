@@ -147,8 +147,8 @@ final class WebRouter {
             ex.close();
             return;
         }
-        controller.reconcileJoinedSseClient(client, joining);
         try {
+            controller.reconcileJoinedSseClient(client, joining);
             client.awaitClose();
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();

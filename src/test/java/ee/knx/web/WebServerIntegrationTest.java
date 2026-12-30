@@ -1205,6 +1205,73 @@ class WebServerIntegrationTest {
         }
     }
 
+    @Test
+    void sseHandlerUnregistersClientIfReconcileThrowsAfterActivation() throws Exception {
+        AppConfig cfg = new AppConfig(
+                "127.0.0.1", 3671, "http://127.0.0.1", Path.of("secret.json"),
+                "127.0.0.1", 0, 30, true
+        );
+        SseHub sse = new SseHub();
+        StaticAssetHandler staticAssets = new StaticAssetHandler();
+        java.util.concurrent.atomic.AtomicBoolean threw = new java.util.concurrent.atomic.AtomicBoolean(false);
+        ee.knx.vallox.DemoValloxClient delegate = new ee.knx.vallox.DemoValloxClient("192.168.0.193", 80);
+        ee.knx.vallox.ValloxClient throwingOnReconcile = new ee.knx.vallox.ValloxClient() {
+            @Override
+            public String host() {
+                return delegate.host();
+            }
+
+            @Override
+            public int port() {
+                return delegate.port();
+            }
+
+            @Override
+            public boolean isConnected() {
+                if (sse.clientCount() > 0) {
+                    threw.set(true);
+                    throw new IllegalStateException("Simulated reconcile failure");
+                }
+                return delegate.isConnected();
+            }
+
+            @Override
+            public String lastError() {
+                return delegate.lastError();
+            }
+
+            @Override
+            public ee.knx.vallox.ValloxProtocol.ValloxData readTables() throws IOException {
+                return delegate.readTables();
+            }
+
+            @Override
+            public void writeRegisters(Map<Integer, Integer> registerValues) throws IOException {
+                delegate.writeRegisters(registerValues);
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+
+        try (sse;
+             ApartmentController controller = ApartmentController.builder(cfg, sse)
+                     .valloxClient(throwingOnReconcile)
+                     .uiHash(staticAssets.uiHash())
+                     .build()) {
+            controller.start();
+            WebRouter router = new WebRouter(controller, sse, staticAssets);
+            InMemoryHttpExchange ex = InMemoryHttpExchange.buffered("GET", "/api/events?cid=reconcile-err", Map.of(), null);
+            router.dispatch(ex);
+
+            assertTrue(threw.get(), "Expected reconcileJoinedSseClient to throw after SSE activation");
+            assertEquals(200, ex.getResponseCode());
+            assertEquals(0, sse.clientCount(), "Client must be unregistered in finally if reconcile throws");
+        }
+    }
+
     private static TestResponse send(
             WebRouter server, String method, String path, Map<String, String> headers, String body) {
         InMemoryHttpExchange ex = InMemoryHttpExchange.buffered(method, path, headers, body);
