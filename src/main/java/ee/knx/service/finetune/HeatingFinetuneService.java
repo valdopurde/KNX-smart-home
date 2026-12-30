@@ -812,23 +812,26 @@ public final class HeatingFinetuneService implements AutoCloseable {
                 todayWeather.solarSouthKwhM2()
         ));
 
-        boolean isControl = this.controlMode;
         int curMin = now.atZone(zoneId).getHour() * 60 + now.atZone(zoneId).getMinute();
-        boolean controlStartHomeApplied = false;
-        Integer controlCutoffMin = isControl ? predictedEndMin : null;
-        Integer controlCutoffExecutedMin = null;
-        String controlWriteError = null;
+        boolean isControl;
+        PredictionState nextPred;
 
-        if (isControl) {
-            controlLock.lock();
-            try {
-                if (!this.enabled) {
-                    return;
-                }
-                isControl = this.controlMode;
-                if (!isControl) {
-                    controlCutoffMin = null;
-                } else if (predictedEndMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN
+        // Hold controlLock across the Control-mode KNX write and the modelLock commit so a
+        // concurrent Control <-> Observe switch cannot interleave between them and leave a
+        // mismatched ControlDayState on the newly committed active day.
+        controlLock.lock();
+        try {
+            if (!this.enabled) {
+                return;
+            }
+            isControl = this.controlMode;
+            boolean controlStartHomeApplied = false;
+            Integer controlCutoffMin = isControl ? predictedEndMin : null;
+            Integer controlCutoffExecutedMin = null;
+            String controlWriteError = null;
+
+            if (isControl) {
+                if (predictedEndMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN
                         || curMin >= predictedEndMin) {
                     // Predicted end is 05:30 (skip heating) or already passed during retry -> ensure Away
                     try {
@@ -855,59 +858,59 @@ public final class HeatingFinetuneService implements AutoCloseable {
                         LOG.log(Level.WARNING, controlWriteError);
                     }
                 }
-            } finally {
-                controlLock.unlock();
             }
-        }
 
-        ActiveDayState nextActive = new ActiveDayState(
-                todayStr,
-                morning,
-                existingVx,
-                new ForecastSnapshot(
-                        todayWeather.avgTempC(),
-                        todayWeather.avgRelativeHumidityPct(),
-                        todayWeather.solarSouthKwhM2()
-                ),
-                new DayPlan(
-                        predictedEndMin,
-                        predictedEndTemp,
-                        elSched.currentEndMin(),
-                        scheduledArea,
-                        otherArea
-                ),
-                null,
-                new ControlDayState(controlStartHomeApplied, controlCutoffMin, controlCutoffExecutedMin)
-        );
-        PredictionState nextPred = new PredictionState(
-                todayStr,
-                predictedEndMin,
-                ScheduleAreaCalculator.formatMinuteOfDay(predictedEndMin),
-                elSched.currentEndMin(),
-                ScheduleAreaCalculator.formatMinuteOfDay(elSched.currentEndMin()),
-                predictedEndMin - elSched.currentEndMin(),
-                tStartEl,
-                todayWeather.avgTempC(),
-                calibratedOutTemp,
-                nextOffset,
-                todayWeather.avgRelativeHumidityPct(),
-                resolvedInRh,
-                todayWeather.solarSouthKwhM2(),
-                this.targetTempC,
-                now.toString()
-        );
+            ActiveDayState nextActive = new ActiveDayState(
+                    todayStr,
+                    morning,
+                    existingVx,
+                    new ForecastSnapshot(
+                            todayWeather.avgTempC(),
+                            todayWeather.avgRelativeHumidityPct(),
+                            todayWeather.solarSouthKwhM2()
+                    ),
+                    new DayPlan(
+                            predictedEndMin,
+                            predictedEndTemp,
+                            elSched.currentEndMin(),
+                            scheduledArea,
+                            otherArea
+                    ),
+                    null,
+                    new ControlDayState(controlStartHomeApplied, controlCutoffMin, controlCutoffExecutedMin)
+            );
+            nextPred = new PredictionState(
+                    todayStr,
+                    predictedEndMin,
+                    ScheduleAreaCalculator.formatMinuteOfDay(predictedEndMin),
+                    elSched.currentEndMin(),
+                    ScheduleAreaCalculator.formatMinuteOfDay(elSched.currentEndMin()),
+                    predictedEndMin - elSched.currentEndMin(),
+                    tStartEl,
+                    todayWeather.avgTempC(),
+                    calibratedOutTemp,
+                    nextOffset,
+                    todayWeather.avgRelativeHumidityPct(),
+                    resolvedInRh,
+                    todayWeather.solarSouthKwhM2(),
+                    this.targetTempC,
+                    now.toString()
+            );
 
-        synchronized (modelLock) {
-            if (!this.enabled) {
-                return;
+            synchronized (modelLock) {
+                if (!this.enabled) {
+                    return;
+                }
+                store.commitDailyCycle(
+                        finalizedYesterday, nextOffset, nextOffsetSamples, todayStr, nextActive, nextPred);
+                this.fittedModel = nextModel;
+                this.excludedDaysCount = countExcluded(store.historySnapshot());
+                this.lastError = controlWriteError;
+                this.nextRetryAfter = null;
+                this.pendingStartReadings = null;
             }
-            store.commitDailyCycle(
-                    finalizedYesterday, nextOffset, nextOffsetSamples, todayStr, nextActive, nextPred);
-            this.fittedModel = nextModel;
-            this.excludedDaysCount = countExcluded(store.historySnapshot());
-            this.lastError = controlWriteError;
-            this.nextRetryAfter = null;
-            this.pendingStartReadings = null;
+        } finally {
+            controlLock.unlock();
         }
 
         LOG.info(String.format(

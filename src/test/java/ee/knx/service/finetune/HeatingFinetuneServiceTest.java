@@ -1490,6 +1490,87 @@ class HeatingFinetuneServiceTest {
         assertEquals("2026-12-26", unexcludeStore.activeDay().date());
     }
 
+    @Test
+    void controlToObserveSwitchDuringDailyCycleDoesNotLeaveStaleCutoffOnCommittedActiveDay(@TempDir Path dir)
+            throws Exception {
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("settings.json"), true);
+        HeatingFinetuneStore finetuneStore = new HeatingFinetuneStore(
+                dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
+
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.4);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 20.5);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, false);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_HOME, true);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_HOME, false);
+
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 22.0, 5, 30),
+                timer(2, 8, 20.0, 15, 0)
+        );
+        LocalDate d1 = LocalDate.of(2026, 12, 26);
+        Instant cycleInstant = ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant();
+        WeatherClient.WeatherBundle weather = new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(d1.minusDays(1), 2.0, 75.0, 0.5),
+                new WeatherClient.DayWeatherSummary(d1, 2.0, 75.0, 0.5));
+
+        java.util.concurrent.CountDownLatch knxWriteEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseKnxWrite = new java.util.concurrent.CountDownLatch(1);
+        AtomicBoolean blockFirstCycleWrite = new AtomicBoolean(true);
+
+        try (HeatingFinetuneService service = new HeatingFinetuneService(
+                settingsStore, finetuneStore, (today, z) -> weather,
+                states, () -> valloxData(2.0, 40), () -> timers,
+                (room, home) -> {
+                    if (blockFirstCycleWrite.compareAndSet(true, false)) {
+                        knxWriteEntered.countDown();
+                        try {
+                            assertTrue(releaseKnxWrite.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    setGa(states, GroupAddressRegistry.roomHomeGa(room), home);
+                },
+                () -> {}, Clock.fixed(cycleInstant, ZoneOffset.UTC), TALLINN)) {
+            service.loadFromStore();
+            service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
+
+            // Kick off async 05:29 cycle; it pauses inside Control mode's morning Home write
+            service.onMinuteSample(cycleInstant, true);
+            assertTrue(knxWriteEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            // Concurrently switch Control -> Observe while runDailyCycle holds controlLock;
+            // disarm must wait until runDailyCycle finishes committing nextActive, then clear cutoffMin.
+            AtomicReference<Throwable> disarmErr = new AtomicReference<>();
+            AtomicBoolean disarmDone = new AtomicBoolean(false);
+            Thread disarmThread = new Thread(() -> {
+                try {
+                    service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(false));
+                    disarmDone.set(true);
+                } catch (Throwable t) {
+                    disarmErr.set(t);
+                }
+            });
+            disarmThread.start();
+            Thread.sleep(40);
+            assertFalse(disarmDone.get(), "Disarm must wait for runDailyCycle to finish committing under controlLock");
+
+            releaseKnxWrite.countDown();
+            disarmThread.join(5000);
+            assertNull(disarmErr.get());
+            assertTrue(disarmDone.get());
+
+            assertFalse(service.isControlMode());
+            assertNotNull(finetuneStore.activeDay());
+            assertEquals("2026-12-26", finetuneStore.activeDay().date());
+            assertNull(finetuneStore.activeDay().control().cutoffMin(),
+                    "Active day committed before Observe switch must have pending cutoffMin cleared");
+            assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
+        }
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");
