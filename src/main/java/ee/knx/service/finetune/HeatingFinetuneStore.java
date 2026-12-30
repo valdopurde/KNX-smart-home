@@ -21,7 +21,9 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -78,15 +80,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
             return;
         }
 
-        List<DailyRecord> loadedHistory = new ArrayList<>();
-        if (histRes.status() == AtomicJsonFile.ReadStatus.OK) {
-            for (JsonMap obj : histRes.objects()) {
-                DailyRecord rec = parseDailyRecord(obj);
-                if (rec != null) {
-                    loadedHistory.add(rec);
-                }
-            }
-        }
+        List<DailyRecord> loadedHistory = parseHistoryLines(histRes);
 
         synchronized (lock) {
             history.clear();
@@ -120,15 +114,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
             return false;
         }
 
-        List<DailyRecord> loadedHistory = new ArrayList<>();
-        if (histRes.status() == AtomicJsonFile.ReadStatus.OK) {
-            for (JsonMap obj : histRes.objects()) {
-                DailyRecord rec = parseDailyRecord(obj);
-                if (rec != null) {
-                    loadedHistory.add(rec);
-                }
-            }
-        }
+        List<DailyRecord> loadedHistory = parseHistoryLines(histRes);
 
         synchronized (lock) {
             if (histRes.missingTrailingNewline()) {
@@ -139,8 +125,10 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 for (DailyRecord rec : history) {
                     inMemoryDates.add(rec.date());
                 }
+                Set<String> diskDates = new HashSet<>();
                 List<DailyRecord> merged = new ArrayList<>(loadedHistory.size() + history.size());
                 for (DailyRecord rec : loadedHistory) {
+                    diskDates.add(rec.date());
                     if (!inMemoryDates.contains(rec.date())) {
                         merged.add(rec);
                     }
@@ -148,6 +136,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 merged.addAll(history);
                 history.clear();
                 history.addAll(merged);
+                pendingHistoryAppends.removeIf(item -> diskDates.contains(item.record().date()));
             }
             if (stateRes instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
                 if (this.valloxOffsetSamples == 0) {
@@ -274,7 +263,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
     ) {
         synchronized (lock) {
             markDirtyLocked();
-            if (finalizedYesterday != null) {
+            if (finalizedYesterday != null && !hasHistoryRecordLocked(finalizedYesterday.date())) {
                 history.add(finalizedYesterday);
                 if (enabled) {
                     pendingHistoryAppends.add(new PendingHistoryAppend(revision, finalizedYesterday));
@@ -492,6 +481,19 @@ public final class HeatingFinetuneStore implements FlushableStore {
     }
 
     @Override
+    public void markAppendSucceeded(Path file, long token) {
+        if (historyFile.equals(file)) {
+            synchronized (lock) {
+                pendingHistoryAppends.removeIf(item -> item.revision() <= token);
+                if (pendingHistoryNewlineHealed) {
+                    historyNeedsLeadingNewline = false;
+                    pendingHistoryNewlineHealed = false;
+                }
+            }
+        }
+    }
+
+    @Override
     public void markAppendFailed(Path file) {
         if (historyFile.equals(file)) {
             synchronized (lock) {
@@ -512,6 +514,29 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 stateDirty = false;
             }
         }
+    }
+
+    private boolean hasHistoryRecordLocked(String date) {
+        for (DailyRecord rec : history) {
+            if (date.equals(rec.date())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<DailyRecord> parseHistoryLines(AtomicJsonFile.ReadLinesResult histRes) {
+        if (histRes.status() != AtomicJsonFile.ReadStatus.OK) {
+            return List.of();
+        }
+        Map<String, DailyRecord> byDate = new LinkedHashMap<>();
+        for (JsonMap obj : histRes.objects()) {
+            DailyRecord rec = parseDailyRecord(obj);
+            if (rec != null) {
+                byDate.put(rec.date(), rec);
+            }
+        }
+        return List.copyOf(byDate.values());
     }
 
     private static double round4(double v) {

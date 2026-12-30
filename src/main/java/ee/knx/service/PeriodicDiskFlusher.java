@@ -187,6 +187,7 @@ public final class PeriodicDiskFlusher implements AutoCloseable {
                         store.markAppendFailed(op.file());
                         throw ex;
                     }
+                    store.markAppendSucceeded(op.file(), prepared.token());
                 } else {
                     AtomicJsonFile.write(op.file(), op.content());
                 }

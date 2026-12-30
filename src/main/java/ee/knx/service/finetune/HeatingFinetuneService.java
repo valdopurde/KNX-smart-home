@@ -608,13 +608,16 @@ public final class HeatingFinetuneService implements AutoCloseable {
         }
 
         // Step 1: Finalize yesterday if we have an active day from a previous date with a 23:00 temp
+        // and no history record for that date yet (guards against crash between history append and state replace).
+        List<DailyRecord> existingHistory = store.historySnapshot();
         ActiveDayState prevDay = store.activeDay();
         DailyRecord finalizedYesterday = null;
         double nextOffset = store.valloxOffsetC();
         int nextOffsetSamples = store.valloxOffsetSamples();
         boolean excluded = store.isExcludeCurrentDay();
 
-        if (prevDay != null && !todayStr.equals(prevDay.date()) && prevDay.evening() != null) {
+        boolean alreadyFinalized = prevDay != null && hasRecordForDate(existingHistory, prevDay.date());
+        if (prevDay != null && !todayStr.equals(prevDay.date()) && prevDay.evening() != null && !alreadyFinalized) {
             EveningSnapshot prevEvening = prevDay.evening();
             WeatherClient.DayWeatherSummary rawYesterday = weather.yesterday();
             WeatherClient.DayWeatherSummary yWeather =
@@ -665,7 +668,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         }
 
         // Step 2: Refit model including finalizedYesterday (if not excluded)
-        HeatingFinetuneModel.FittedModel nextModel = fitModel(store.historySnapshot(), finalizedYesterday);
+        HeatingFinetuneModel.FittedModel nextModel = fitModel(existingHistory, finalizedYesterday);
 
         // Step 3: Capture today's 05:30 readings (or reuse already-captured 05:30 readings if retrying)
         PendingStartReadings pendingStart;
@@ -1027,6 +1030,15 @@ public final class HeatingFinetuneService implements AutoCloseable {
                 ),
                 rec.tEndElutuba()
         );
+    }
+
+    private static boolean hasRecordForDate(List<DailyRecord> records, String date) {
+        for (DailyRecord rec : records) {
+            if (date.equals(rec.date())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int countExcluded(List<DailyRecord> records) {

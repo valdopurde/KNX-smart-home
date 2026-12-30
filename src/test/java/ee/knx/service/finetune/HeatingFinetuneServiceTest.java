@@ -1128,6 +1128,109 @@ class HeatingFinetuneServiceTest {
         assertEquals("2026-12-27", lazyReloaded.historySnapshot().get(1).date());
     }
 
+    @Test
+    void finetuneStorePreventsDuplicateHistoryOnPartialFlushRebootAndDuplicateLines(@TempDir Path dir)
+            throws Exception {
+        // 1. Partial flush failure: history APPEND succeeds, state ATOMIC_REPLACE fails -> retry must not duplicate
+        Path stateFile = dir.resolve("partial-state.json");
+        Path historyFile = dir.resolve("partial-history.jsonl");
+        HeatingFinetuneStore store = new HeatingFinetuneStore(stateFile, historyFile, true);
+        store.loadFromDisk();
+
+        HeatingFinetuneModels.DailyRecord day1 = new HeatingFinetuneModels.DailyRecord(
+                "2026-12-25", 20.2, 20.9, 20.8, 645, 5.0, 9.0,
+                1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
+        store.commitDailyCycle(day1, 0.5, 1, "2026-12-26", null, null);
+
+        // Make stateFile a non-empty directory so AtomicJsonFile.write(stateFile, ...) fails after history appends
+        Files.createDirectory(stateFile);
+        Files.writeString(stateFile.resolve("blocker"), "x");
+
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("partial", store);
+            flusher.flushAllDirty();
+            assertTrue(store.isDirty(), "Store must remain dirty because stateFile write failed");
+            assertEquals(1, Files.readAllLines(historyFile).size(), "History record should be appended once");
+
+            // Remove directory blocker so next flush succeeds
+            Files.delete(stateFile.resolve("blocker"));
+            Files.delete(stateFile);
+            flusher.flushAllDirty();
+            assertFalse(store.isDirty());
+        }
+        assertEquals(1, Files.readAllLines(historyFile).size(),
+                "Retrying failed stateFile write must not append a duplicate history line");
+
+        // 2. Duplicate lines already on disk must be deduplicated by date (latest wins) on loadFromDisk()
+        HeatingFinetuneModels.DailyRecord day1Updated = new HeatingFinetuneModels.DailyRecord(
+                "2026-12-25", 20.2, 21.3, 20.8, 645, 5.0, 9.0,
+                1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
+        Files.writeString(historyFile,
+                ee.knx.json.Json.stringify(day1) + "\n" + ee.knx.json.Json.stringify(day1Updated) + "\n");
+        HeatingFinetuneStore dedupStore = new HeatingFinetuneStore(stateFile, historyFile, true);
+        dedupStore.loadFromDisk();
+        assertEquals(1, dedupStore.historySnapshot().size(), "Duplicate dates on disk must deduplicate");
+        assertEquals(21.3, dedupStore.historySnapshot().get(0).tEndElutuba(), 1e-4,
+                "Latest duplicate line for the same date should win");
+
+        // 3. Crash between history append and state replace: reboot at 05:30 must not re-finalize yesterday
+        Path crashSettings = dir.resolve("crash-settings.json");
+        Path crashState = dir.resolve("crash-state.json");
+        Path crashHistory = dir.resolve("crash-history.jsonl");
+        SettingsStore settingsStore = new SettingsStore(crashSettings, true);
+        settingsStore.saveHeatingFinetune(new SettingsStore.HeatingFinetuneData(true, false, 20.8));
+
+        // Seed stateFile still holding finished activeDay=2026-12-25 (and lastCycleDate=2026-12-25),
+        // while historyFile already contains 2026-12-25 from before the crash.
+        HeatingFinetuneStore crashSeeder = new HeatingFinetuneStore(crashState, crashHistory, true);
+        HeatingFinetuneModels.ActiveDayState finishedYesterday = new HeatingFinetuneModels.ActiveDayState(
+                "2026-12-25",
+                new HeatingFinetuneModels.MorningReadings(20.2, 22.0, 19.5, 40.0),
+                new HeatingFinetuneModels.ValloxOutdoorAccumulator(150.0, 100), // avg 1.5°C vs 0.5°C -> +1.0°C diff
+                new HeatingFinetuneModels.ForecastSnapshot(0.5, 78.0, 0.4),
+                new HeatingFinetuneModels.DayPlan(640, 20.8, 645, 5.0, 9.0),
+                new HeatingFinetuneModels.EveningSnapshot(20.9, 645, 5.0, 9.0));
+        crashSeeder.commitDailyCycle(null, 0.5, 3, "2026-12-25", finishedYesterday, null);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("crashSeeder", crashSeeder);
+            flusher.flushAllDirty();
+        }
+        Files.writeString(crashHistory, ee.knx.json.Json.stringify(day1) + "\n");
+
+        Map<String, GaValueState> states = new HashMap<>();
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.4);
+        setGa(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT, 21.0);
+        setGa(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP, 22.0);
+        setGa(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP, 19.5);
+        List<BaosRestClient.BaosTimer> timers = List.of(
+                timer(1, 8, 21.0, 5, 30),
+                timer(2, 8, 20.0, 10, 45)
+        );
+        WeatherClient weather = (date, tz) -> new WeatherClient.WeatherBundle(
+                new WeatherClient.DayWeatherSummary(date, 0.5, 75.0, 0.6),
+                new WeatherClient.DayWeatherSummary(date.minusDays(1), 0.5, 78.0, 0.4)
+        );
+        Instant rebootMorning = ZonedDateTime.of(
+                LocalDate.of(2026, 12, 26), LocalTime.of(5, 30), TALLINN).toInstant();
+        HeatingFinetuneStore crashStore = new HeatingFinetuneStore(crashState, crashHistory, true);
+        HeatingFinetuneService svc = new HeatingFinetuneService(
+                settingsStore, crashStore, weather, states,
+                () -> valloxData(1.0, 40), () -> timers, () -> {},
+                Clock.fixed(rebootMorning, ZoneOffset.UTC), TALLINN);
+        svc.loadFromStore();
+        svc.onMinuteSample(rebootMorning, false);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("crashStore", crashStore);
+            flusher.flushAllDirty();
+        }
+
+        assertEquals(1, Files.readAllLines(crashHistory).size(),
+                "Reboot after crash between append and state replace must not append duplicate history line");
+        assertEquals(1, svc.status().trainedDays(), "Model must train on yesterday exactly once");
+        assertEquals(3, svc.status().valloxOffsetSamples(),
+                "Vallox EWMA offset sample count must not be double-applied for an already-finalized day");
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

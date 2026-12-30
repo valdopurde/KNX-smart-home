@@ -53,6 +53,13 @@ public interface FlushableStore {
     void markFlushed(long token);
 
     /**
+     * Optional hook invoked by {@code PeriodicDiskFlusher} right after a {@link WriteMode#APPEND}
+     * operation succeeds and fsyncs, so multi-file stores do not re-append already persisted lines
+     * if a subsequent operation in the same flush fails.
+     */
+    default void markAppendSucceeded(Path file, long token) {}
+
+    /**
      * Optional hook invoked by {@code PeriodicDiskFlusher} when a {@link WriteMode#APPEND}
      * operation fails with an {@link java.io.IOException}, so append-only NDJSON stores can
      * prepend a leading newline on the next retry in case the failed write left a torn line.
