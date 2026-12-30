@@ -198,16 +198,43 @@ public final class VacationModeService {
         };
     }
 
-    public VacationStatus update(
-            boolean nextEnabled, @Nullable String rawStartAt, @Nullable String rawEndAt) throws IOException {
+    public VacationStatus disable() throws IOException {
         boolean changed;
         transitionLock.lock();
         try {
-            if (!nextEnabled) {
-                changed = disableLocked();
-            } else {
-                changed = enableOrUpdateLocked(rawStartAt, rawEndAt);
+            changed = disableLocked();
+        } finally {
+            transitionLock.unlock();
+        }
+        if (changed) {
+            onStateChanged.run();
+        }
+        return status();
+    }
+
+    public VacationStatus schedule(String rawStartAt, String rawEndAt) throws IOException {
+        boolean changed;
+        transitionLock.lock();
+        try {
+            changed = scheduleLocked(rawStartAt, rawEndAt);
+        } finally {
+            transitionLock.unlock();
+        }
+        if (changed) {
+            onStateChanged.run();
+        }
+        return status();
+    }
+
+    public VacationStatus extendActiveEnd(String rawEndAt) {
+        boolean changed;
+        transitionLock.lock();
+        try {
+            if (!(this.state instanceof ModeState.Active active)) {
+                throw new IllegalArgumentException("Start date/time is required");
             }
+            LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), zoneId);
+            changed = updateActiveEndLocked(active, rawEndAt, now);
         } finally {
             transitionLock.unlock();
         }
@@ -287,10 +314,17 @@ public final class VacationModeService {
         };
     }
 
-    private boolean enableOrUpdateLocked(@Nullable String rawStartAt, @Nullable String rawEndAt) throws IOException {
+    private boolean scheduleLocked(String rawStartAt, String rawEndAt) throws IOException {
         LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), zoneId);
         return switch (this.state) {
-            case ModeState.Active active -> updateActiveEndLocked(active, rawStartAt, rawEndAt, now);
+            case ModeState.Active active -> {
+                LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
+                if (!Objects.equals(parsedStart, active.window().startAt())) {
+                    throw new IllegalArgumentException(
+                            "Cannot change start date/time while Vacation Mode is active");
+                }
+                yield updateActiveEndLocked(active, rawEndAt, now);
+            }
             case ModeState.Starting starting -> {
                 LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
                 LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
@@ -329,18 +363,10 @@ public final class VacationModeService {
 
     private boolean updateActiveEndLocked(
             ModeState.Active active,
-            @Nullable String rawStartAt,
-            @Nullable String rawEndAt,
+            String rawEndAt,
             LocalDateTime now
     ) {
         LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
-        if (rawStartAt != null && !rawStartAt.isBlank()) {
-            LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
-            if (!Objects.equals(parsedStart, active.window().startAt())) {
-                throw new IllegalArgumentException(
-                        "Cannot change start date/time while Vacation Mode is active");
-            }
-        }
         if (!parsedEnd.isAfter(now)) {
             throw new IllegalArgumentException("End date/time must be in the future");
         }

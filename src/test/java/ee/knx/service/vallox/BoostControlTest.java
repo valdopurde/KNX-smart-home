@@ -30,12 +30,16 @@ class BoostControlTest {
             assertEquals("Boost 25min", ready.buttonLabel());
 
             // Update Boost settings (fan % and target temp)
-            ValloxProtocol.ValloxData afterSettings = svc.updateModeSettings("boost", 80, null, null, 16.5);
+            ValloxProtocol.ValloxData afterSettings = svc.updateModeSettings(
+                    new ValloxModels.ModeSettingsUpdate.Boost(80, 16.5));
             assertEquals(80, afterSettings.boostSpeedPct());
             assertEquals(16.5, afterSettings.boostTargetTempC(), 0.05);
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("boost", 9, null, null, null));
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("boost", 101, null, null, null));
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("boost", null, null, null, 19.0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Boost(9, null)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Boost(101, null)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Boost(null, 19.0)));
 
             // Start Boost -> 25 min countdown, offers +15 extend
             ValloxModels.BoostStatus started = svc.startBoost();

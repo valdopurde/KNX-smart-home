@@ -334,14 +334,9 @@ public final class ValloxService implements AutoCloseable {
     }
 
     public ValloxProtocol.ValloxData updateModeSettings(
-            @Nullable String mode,
-            @Nullable Integer fanSpeedPct,
-            @Nullable Integer extractFanPct,
-            @Nullable Integer supplyFanPct,
-            @Nullable Double targetTempC
+            ValloxModels.ModeSettingsUpdate update
     ) throws IOException {
-        ValloxGatewayService.SettingsUpdateResult res = gateway.updateModeSettings(
-                mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+        ValloxGatewayService.SettingsUpdateResult res = gateway.updateModeSettings(update);
         if (res.changed()) {
             onStateChanged.run();
         }

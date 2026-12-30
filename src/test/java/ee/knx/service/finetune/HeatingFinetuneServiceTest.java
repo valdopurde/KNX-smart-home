@@ -74,7 +74,8 @@ class HeatingFinetuneServiceTest {
         assertFalse(service.status().waitingForCycle());
 
         // Turn ON for the first time -> Waiting for 05:30 cycle
-        HeatingFinetuneModels.FinetuneStatus enabledStatus = service.updateSettings(true, null, null);
+        HeatingFinetuneModels.FinetuneStatus enabledStatus =
+                service.applySettings(HeatingFinetuneService.SettingsPatch.enabled(true));
         assertTrue(enabledStatus.enabled());
         assertTrue(enabledStatus.waitingForCycle());
         assertNull(enabledStatus.predictedEndTime());
@@ -134,13 +135,15 @@ class HeatingFinetuneServiceTest {
 
             // Changing targetTempC immediately updates today's prediction
             int beforeEndMin = d2Status.predictedEndMin();
-            HeatingFinetuneModels.FinetuneStatus warmerTarget = service.updateSettings(null, 22.0, null);
+            HeatingFinetuneModels.FinetuneStatus warmerTarget =
+                    service.applySettings(HeatingFinetuneService.SettingsPatch.targetTempC(22.0));
             assertEquals(22.0, warmerTarget.targetTempC(), 0.001);
             assertTrue(warmerTarget.predictedEndMin() >= beforeEndMin,
                     "Higher target temp should not shorten predicted heating end time");
 
             // Press Exclude today on Day 2
-            HeatingFinetuneModels.FinetuneStatus excludedStatus = service.updateSettings(null, null, true);
+            HeatingFinetuneModels.FinetuneStatus excludedStatus =
+                    service.applySettings(HeatingFinetuneService.SettingsPatch.excludeCurrentDay(true));
             assertTrue(excludedStatus.excludeCurrentDay());
             for (int m = 1; m <= 70; m++) {
                 valloxRef.set(valloxData(9.0, 40)); // bogus high Vallox temp on excluded day
@@ -490,7 +493,8 @@ class HeatingFinetuneServiceTest {
         service.loadFromStore();
 
         // Enable Finetune + Control mode before 05:30 cycle
-        HeatingFinetuneModels.FinetuneStatus enabledCtrl = service.updateSettings(true, true, null, null);
+        HeatingFinetuneModels.FinetuneStatus enabledCtrl =
+                service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
         assertTrue(enabledCtrl.enabled());
         assertTrue(enabledCtrl.controlMode());
         assertTrue(enabledCtrl.waitingForCycle());
@@ -542,7 +546,8 @@ class HeatingFinetuneServiceTest {
                 "Control mode truncated area must be strictly less than full 15:00 BAOS schedule area");
 
         // Switching Control -> Observe restores Elutuba HOME
-        HeatingFinetuneModels.FinetuneStatus observeStatus = service.updateSettings(null, false, null, null);
+        HeatingFinetuneModels.FinetuneStatus observeStatus =
+                service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(false));
         assertFalse(observeStatus.controlMode());
         assertEquals(List.of("elutuba:HOME", "elutuba:AWAY", "elutuba:HOME"), modeWrites);
         assertTrue(Boolean.TRUE.equals(GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME)));
@@ -561,7 +566,8 @@ class HeatingFinetuneServiceTest {
 
         // Flip to Control mode at 07:00 -> arms today's predicted cutoff immediately
         clockNow.set(ZonedDateTime.of(d2, LocalTime.of(7, 0), TALLINN).toInstant());
-        HeatingFinetuneModels.FinetuneStatus armed = service.updateSettings(null, true, null, null);
+        HeatingFinetuneModels.FinetuneStatus armed =
+                service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(true));
         assertTrue(armed.controlMode());
         assertEquals(armed.predictedEndMin(), armed.controlCutoffMin());
         assertFalse(armed.controlCutoffTriggered());
@@ -607,7 +613,7 @@ class HeatingFinetuneServiceTest {
                 (room, home) -> setGa(states, GroupAddressRegistry.roomHomeGa(room), home),
                 () -> {}, Clock.systemUTC(), TALLINN);
         service.loadFromStore();
-        service.updateSettings(true, true, null, null);
+        service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
         service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant(), false);
 
         HeatingFinetuneModels.FinetuneStatus beforeEdit = service.status();
@@ -679,7 +685,7 @@ class HeatingFinetuneServiceTest {
                 },
                 () -> {}, Clock.systemUTC(), TALLINN);
         service.loadFromStore();
-        service.updateSettings(true, true, null, null);
+        service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
 
         // Kick off async 05:29 cycle (blocks in weather fetch)
         service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant(), true);
@@ -743,7 +749,7 @@ class HeatingFinetuneServiceTest {
                 },
                 () -> {}, Clock.systemUTC(), TALLINN);
         service.loadFromStore();
-        service.updateSettings(true, true, null, null);
+        service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
 
         service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 29), TALLINN).toInstant(), true);
         assertTrue(fetchEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
@@ -795,7 +801,7 @@ class HeatingFinetuneServiceTest {
                 (room, home) -> setGa(states, GroupAddressRegistry.roomHomeGa(room), home),
                 () -> {}, mutableClock, TALLINN)) {
             service.loadFromStore();
-            service.updateSettings(true, false, null, null);
+            service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(false));
 
             // Before first cycle (activeDay == null): Auto Boost does not exclude
             assertFalse(service.excludeCurrentDayForReason("Auto CO2 Boost"));
@@ -874,7 +880,7 @@ class HeatingFinetuneServiceTest {
                 },
                 () -> {}, mutableClock, TALLINN)) {
             service.loadFromStore();
-            service.updateSettings(true, true, null, null);
+            service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
             service.onMinuteSample(clockNow.get(), false);
 
             Integer cutoffMin = service.status().controlCutoffMin();
@@ -889,14 +895,15 @@ class HeatingFinetuneServiceTest {
 
             // 1. Failing KNX write during Control -> Observe disarm must leave store cutoff intact
             failNextWrite.set(true);
-            assertThrows(java.io.IOException.class, () -> service.updateSettings(null, false, null, null));
+            assertThrows(java.io.IOException.class,
+                    () -> service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(false)));
             assertTrue(service.isControlMode());
             assertEquals(cutoffMin, finetuneStore.activeDay().control().cutoffMin());
             assertTrue(finetuneStore.activeDay().control().cutoffTriggered());
 
             // 2. Successful Control -> Observe disarm restores Home, clears pending cutoff,
             //    and retains executed cutoff so 22:59 snapshot logs actual heated end time
-            service.updateSettings(null, false, null, null);
+            service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(false));
             assertFalse(service.isControlMode());
             assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
             assertNull(finetuneStore.activeDay().control().cutoffMin());
@@ -910,17 +917,17 @@ class HeatingFinetuneServiceTest {
                     "Evening snapshot must record actual executed cutoff rather than full 15:00 BAOS schedule");
 
             // 3. Re-arm Control mode (now past cutoff -> Away), then test manual UI disable vs setEnabled(false)
-            service.updateSettings(null, true, null, null);
+            service.applySettings(HeatingFinetuneService.SettingsPatch.controlMode(true));
             assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
             service.setEnabled(false); // Vacation Mode path: must NOT restore Home
             assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
 
-            // Re-enable, run Day 2 cycle + cutoff, then direct UI updateSettings(false, ...) MUST restore Home
+            // Re-enable, run Day 2 cycle + cutoff, then direct UI applySettings(enabled=false) MUST restore Home
             LocalDate d2 = d1.plusDays(1);
             setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 20.5);
             setGa(states, GroupAddressRegistry.GA_ELUTUBA_HOME, true);
             clockNow.set(ZonedDateTime.of(d2, LocalTime.of(5, 30), TALLINN).toInstant());
-            service.updateSettings(true, true, null, null);
+            service.applySettings(HeatingFinetuneService.SettingsPatch.enableWithControlMode(true));
             service.onMinuteSample(clockNow.get(), false);
             Integer d2Cutoff = service.status().controlCutoffMin();
             assertNotNull(d2Cutoff);
@@ -928,7 +935,7 @@ class HeatingFinetuneServiceTest {
             assertTrue(service.checkAndRunControlActions());
             assertEquals(Boolean.FALSE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
 
-            service.updateSettings(false, null, null, null);
+            service.applySettings(HeatingFinetuneService.SettingsPatch.enabled(false));
             assertFalse(service.isEnabled());
             assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME),
                     "Direct UI disable after Control Mode cutoff must restore Elutuba Home");

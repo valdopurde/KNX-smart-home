@@ -52,15 +52,11 @@ final class ValloxEvaluator {
 
     static Map<Integer, Integer> buildModeSettingsWrites(
             ValloxProtocol.ValloxData data,
-            String normalizedMode,
-            @Nullable Integer fanSpeedPct,
-            @Nullable Integer extractFanPct,
-            @Nullable Integer supplyFanPct,
-            @Nullable Double targetTempC
+            ValloxModels.ModeSettingsUpdate update
     ) {
         Map<Integer, Integer> writes = new LinkedHashMap<>();
-        switch (normalizedMode) {
-            case "home" -> {
+        switch (update) {
+            case ValloxModels.ModeSettingsUpdate.Home(Integer fanSpeedPct, Double targetTempC) -> {
                 if (fanSpeedPct != null) {
                     int pct = validateFanPct("Home fan speed", fanSpeedPct, 10, 100);
                     if (data.homeSpeedPct() != pct) {
@@ -74,7 +70,7 @@ final class ValloxEvaluator {
                     }
                 }
             }
-            case "away" -> {
+            case ValloxModels.ModeSettingsUpdate.Away(Integer fanSpeedPct, Double targetTempC) -> {
                 if (fanSpeedPct != null) {
                     int pct = validateFanPct("Away fan speed", fanSpeedPct, 10, 100);
                     if (data.awaySpeedPct() != pct) {
@@ -88,7 +84,7 @@ final class ValloxEvaluator {
                     }
                 }
             }
-            case "boost" -> {
+            case ValloxModels.ModeSettingsUpdate.Boost(Integer fanSpeedPct, Double targetTempC) -> {
                 if (fanSpeedPct != null) {
                     int pct = validateFanPct("Boost fan speed", fanSpeedPct, 10, 100);
                     if (data.boostSpeedPct() != pct) {
@@ -102,27 +98,19 @@ final class ValloxEvaluator {
                     }
                 }
             }
-            case "cooling" -> {
-                if (fanSpeedPct != null) {
-                    int pct = validateFanPct("Cooling fan speed", fanSpeedPct, 10, 100);
+            case ValloxModels.ModeSettingsUpdate.Cooling(
+                    Integer extractFanPct, Integer supplyFanPct, Double targetTempC
+            ) -> {
+                if (extractFanPct != null) {
+                    int pct = validateFanPct("Cooling extract fan", extractFanPct, 10, 100);
                     if (data.extraExtractFanPct() != pct) {
                         writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, pct);
                     }
+                }
+                if (supplyFanPct != null) {
+                    int pct = validateFanPct("Cooling supply fan", supplyFanPct, 10, 100);
                     if (data.extraSupplyFanPct() != pct) {
                         writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, pct);
-                    }
-                } else {
-                    if (extractFanPct != null) {
-                        int pct = validateFanPct("Cooling extract fan", extractFanPct, 10, 100);
-                        if (data.extraExtractFanPct() != pct) {
-                            writes.put(ValloxProtocol.A_CYC_EXTRA_EXTR_FAN, pct);
-                        }
-                    }
-                    if (supplyFanPct != null) {
-                        int pct = validateFanPct("Cooling supply fan", supplyFanPct, 10, 100);
-                        if (data.extraSupplyFanPct() != pct) {
-                            writes.put(ValloxProtocol.A_CYC_EXTRA_SUPP_FAN, pct);
-                        }
                     }
                 }
                 if (targetTempC != null) {
@@ -132,7 +120,7 @@ final class ValloxEvaluator {
                     }
                 }
             }
-            case "fireplace" -> {
+            case ValloxModels.ModeSettingsUpdate.Fireplace(Integer extractFanPct, Integer supplyFanPct) -> {
                 if (extractFanPct != null || supplyFanPct != null) {
                     int nextExtract = extractFanPct != null
                             ? validateFanPct("Fireplace extract fan", extractFanPct, 0, 100)
@@ -153,8 +141,6 @@ final class ValloxEvaluator {
                     }
                 }
             }
-            default -> throw new IllegalArgumentException(
-                    "Unknown Vallox mode: " + normalizedMode + " (expected home, away, boost, cooling, or fireplace)");
         }
         return writes;
     }

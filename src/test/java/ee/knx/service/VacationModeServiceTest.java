@@ -145,25 +145,25 @@ class VacationModeServiceTest {
         Fixture fx = new Fixture(dir, base, 0L);
 
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, null, "2026-12-21T10:00"));
+                () -> fx.service.extendActiveEnd("2026-12-21T10:00"));
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T10:00", "2026-12-21T10:00"),
+                () -> fx.service.schedule("2026-12-20T10:00", "2026-12-21T10:00"),
                 "Start equal to now must be rejected");
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T09:59", "2026-12-21T10:00"),
+                () -> fx.service.schedule("2026-12-20T09:59", "2026-12-21T10:00"),
                 "Past start must be rejected");
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T12:00", "2026-12-20T12:00"),
+                () -> fx.service.schedule("2026-12-20T12:00", "2026-12-20T12:00"),
                 "End equal to start must be rejected");
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T12:00", "2026-12-20T11:00"),
+                () -> fx.service.schedule("2026-12-20T12:00", "2026-12-20T11:00"),
                 "End before start must be rejected");
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T12:00:30", "2026-12-21T12:00"),
+                () -> fx.service.schedule("2026-12-20T12:00:30", "2026-12-21T12:00"),
                 "Non-zero seconds must be rejected");
 
         VacationModeService.VacationStatus scheduled =
-                fx.service.update(true, "2026-12-20T11:00", "2026-12-22T18:00");
+                fx.service.schedule("2026-12-20T11:00", "2026-12-22T18:00");
         assertTrue(scheduled.enabled());
         assertEquals(VacationModeService.Phase.SCHEDULED, scheduled.phase());
         assertEquals("2026-12-20T11:00", scheduled.startAt());
@@ -177,15 +177,19 @@ class VacationModeServiceTest {
 
         // While active: changing startAt is rejected, past endAt is rejected, future endAt succeeds
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T12:00", "2026-12-23T18:00"));
+                () -> fx.service.schedule("2026-12-20T12:00", "2026-12-23T18:00"));
         assertThrows(IllegalArgumentException.class,
-                () -> fx.service.update(true, "2026-12-20T11:00", "2026-12-20T11:00"));
+                () -> fx.service.extendActiveEnd("2026-12-20T11:00"));
 
         VacationModeService.VacationStatus extended =
-                fx.service.update(true, "2026-12-20T11:00", "2026-12-25T16:30");
+                fx.service.schedule("2026-12-20T11:00", "2026-12-25T16:30");
         assertEquals(VacationModeService.Phase.ACTIVE, extended.phase());
         assertEquals("2026-12-20T11:00", extended.startAt());
         assertEquals("2026-12-25T16:30", extended.endAt());
+
+        VacationModeService.VacationStatus extendedDirect =
+                fx.service.extendActiveEnd("2026-12-26T16:30");
+        assertEquals("2026-12-26T16:30", extendedDirect.endAt());
     }
 
     @Test
@@ -196,11 +200,12 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.VANNITUBA, true);
         fx.setRoomState(RoomId.ELUTUBA, false); // Away before vacation — will still be set Home at end
         fx.setRoomState(RoomId.MAGAMISTUBA, true); // Home before vacation — stays Away at end
-        fx.heatingFinetune.updateSettings(true, 21.2, null);
+        fx.heatingFinetune.applySettings(
+                new HeatingFinetuneService.SettingsPatch(true, null, 21.2, null));
         assertFalse(fx.co2Auto.isEnabled());
         assertTrue(fx.heatingFinetune.isEnabled());
 
-        fx.service.update(true, "2026-12-20T10:30", "2026-12-22T18:00");
+        fx.service.schedule("2026-12-20T10:30", "2026-12-22T18:00");
 
         // Before start: nothing happens
         fx.clock.advance(Duration.ofMinutes(29));
@@ -268,7 +273,7 @@ class VacationModeServiceTest {
         assertNull(fx.roomState(RoomId.ELUTUBA));
         assertNull(fx.roomState(RoomId.MAGAMISTUBA));
 
-        fx.service.update(true, "2026-12-20T10:10", "2026-12-20T11:10");
+        fx.service.schedule("2026-12-20T10:10", "2026-12-20T11:10");
         fx.clock.advance(Duration.ofMinutes(10));
         assertTrue(fx.service.checkAndRun());
 
@@ -290,7 +295,7 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, false);
         fx.setRoomState(RoomId.MAGAMISTUBA, true);
 
-        fx.service.update(true, "2026-12-20T10:15", "2026-12-21T10:15");
+        fx.service.schedule("2026-12-20T10:15", "2026-12-21T10:15");
         fx.clock.advance(Duration.ofMinutes(15));
         assertTrue(fx.service.checkAndRun());
         assertEquals(VacationModeService.Phase.ACTIVE, fx.service.status().phase());
@@ -302,7 +307,7 @@ class VacationModeServiceTest {
 
         // Manually disable while active -> sets Vannituba & Elutuba Home, keeps Magamistuba Away,
         // keeps Auto CO2 ON, keeps Heating Finetune OFF (was OFF before vacation)
-        VacationModeService.VacationStatus off = fx.service.update(false, null, null);
+        VacationModeService.VacationStatus off = fx.service.disable();
         assertFalse(off.enabled());
         assertEquals(VacationModeService.Phase.OFF, off.phase());
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
@@ -322,12 +327,12 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, false);
 
-        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.service.schedule("2026-12-20T10:10", "2026-12-21T10:10");
         fx.clock.advance(Duration.ofMinutes(10));
         assertTrue(fx.service.checkAndRun());
         assertFalse(fx.heatingFinetune.isEnabled());
 
-        fx.service.update(false, null, null);
+        fx.service.disable();
         assertTrue(fx.heatingFinetune.isEnabled(),
                 "Manual disable while active must restore Heating Finetune ON");
     }
@@ -342,7 +347,7 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, false);
 
-        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.service.schedule("2026-12-20T10:10", "2026-12-21T10:10");
         fx.clock.advance(Duration.ofMinutes(10));
 
         // Fail second room on first attempt
@@ -399,7 +404,7 @@ class VacationModeServiceTest {
         Instant base = Instant.parse("2026-12-20T08:00:00Z"); // 10:00 Tallinn
         Fixture fx = new Fixture(dir, base, 0L);
         fx.setRoomState(RoomId.VANNITUBA, true);
-        fx.service.update(true, "2026-12-20T11:00", "2026-12-20T12:00");
+        fx.service.schedule("2026-12-20T11:00", "2026-12-20T12:00");
 
         // Jump straight past endAt without ever running during the window
         fx.clock.set(Instant.parse("2026-12-20T11:00:00Z")); // 13:00 Tallinn
@@ -418,7 +423,7 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, true);
 
-        fx.service.update(true, "2026-12-20T10:05", "2026-12-20T11:05");
+        fx.service.schedule("2026-12-20T10:05", "2026-12-20T11:05");
         fx.clock.advance(Duration.ofMinutes(5));
         assertTrue(fx.service.checkAndRun());
         assertEquals(3, fx.writes.size());
@@ -454,7 +459,7 @@ class VacationModeServiceTest {
                 0L
         );
 
-        observed.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        observed.schedule("2026-12-20T10:10", "2026-12-21T10:10");
         fx.clock.advance(Duration.ofMinutes(10));
         assertTrue(observed.checkAndRun());
 
@@ -472,7 +477,7 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, false);
 
-        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.service.schedule("2026-12-20T10:10", "2026-12-21T10:10");
         fx.clock.advance(Duration.ofMinutes(10));
 
         // Fail second room -> enters Starting state with Heating Finetune disabled and Vannituba Away
@@ -486,7 +491,7 @@ class VacationModeServiceTest {
         // Rescheduling while in Starting must restore Vannituba Home and Heating Finetune ON
         // before applying the new future schedule
         VacationModeService.VacationStatus rescheduled =
-                fx.service.update(true, "2026-12-22T10:00", "2026-12-24T10:00");
+                fx.service.schedule("2026-12-22T10:00", "2026-12-24T10:00");
         assertEquals(VacationModeService.Phase.SCHEDULED, rescheduled.phase());
         assertEquals("2026-12-22T10:00", rescheduled.startAt());
         assertEquals("2026-12-24T10:00", rescheduled.endAt());
@@ -513,7 +518,7 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, false);
 
-        fx.service.update(true, "2026-12-20T10:10", "2026-12-21T10:10");
+        fx.service.schedule("2026-12-20T10:10", "2026-12-21T10:10");
         fx.clock.advance(Duration.ofMinutes(10));
 
         // Partial start: Vannituba switched Away, Elutuba fails
@@ -525,12 +530,12 @@ class VacationModeServiceTest {
         // Reschedule cleanup fails to restore Vannituba -> throws IOException and keeps Starting state intact
         fx.failNextRoom = RoomId.VANNITUBA;
         assertThrows(IOException.class,
-                () -> fx.service.update(true, "2026-12-22T10:00", "2026-12-24T10:00"));
+                () -> fx.service.schedule("2026-12-22T10:00", "2026-12-24T10:00"));
         assertEquals("2026-12-20T10:10", fx.service.status().startAt());
         assertEquals("2026-12-21T10:10", fx.service.status().endAt());
 
         // Subsequent manual disable still has saved automation state and restores Heating Finetune + rooms
-        VacationModeService.VacationStatus disabled = fx.service.update(false, null, null);
+        VacationModeService.VacationStatus disabled = fx.service.disable();
         assertEquals(VacationModeService.Phase.OFF, disabled.phase());
         assertEquals(Boolean.TRUE, fx.roomState(RoomId.VANNITUBA));
         assertTrue(fx.heatingFinetune.isEnabled(),
@@ -547,7 +552,7 @@ class VacationModeServiceTest {
         fx.setRoomState(RoomId.ELUTUBA, true);
         fx.setRoomState(RoomId.MAGAMISTUBA, false);
 
-        fx.service.update(true, "2026-12-20T10:10", "2026-12-20T11:10");
+        fx.service.schedule("2026-12-20T10:10", "2026-12-20T11:10");
         fx.clock.advance(Duration.ofMinutes(10));
 
         // Partial start fails on Elutuba

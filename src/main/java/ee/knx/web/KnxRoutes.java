@@ -105,26 +105,36 @@ final class KnxRoutes {
                     HttpIO.sendError(ex, 400, "Missing boolean field 'enabled'");
                     return true;
                 }
+                if (!enabled) {
+                    HttpIO.sendOk(ex, 200, vacationModeService.disable());
+                    return true;
+                }
                 String startAt = body.getString("startAt");
                 String endAt = body.getString("endAt");
-                HttpIO.sendOk(ex, 200, vacationModeService.update(enabled, startAt, endAt));
+                if (endAt == null || endAt.isBlank()) {
+                    HttpIO.sendError(ex, 400, "End date/time is required");
+                    return true;
+                }
+                VacationModeService.VacationStatus status = (startAt == null || startAt.isBlank())
+                        ? vacationModeService.extendActiveEnd(endAt)
+                        : vacationModeService.schedule(startAt, endAt);
+                HttpIO.sendOk(ex, 200, status);
                 return true;
             }
             case "/api/apartment/heating-finetune" -> {
                 JsonMap body = HttpIO.readJsonBody(ex);
-                Boolean enabled = body.containsKey("enabled") ? body.getBoolean("enabled") : null;
-                Boolean controlMode = body.containsKey("controlMode") ? body.getBoolean("controlMode") : null;
-                Double targetTempC = body.containsKey("targetTempC") ? body.getDouble("targetTempC") : null;
-                Boolean excludeCurrentDay = body.containsKey("excludeCurrentDay")
-                        ? body.getBoolean("excludeCurrentDay")
-                        : null;
-                if (enabled == null && controlMode == null && targetTempC == null && excludeCurrentDay == null) {
+                HeatingFinetuneService.SettingsPatch patch = new HeatingFinetuneService.SettingsPatch(
+                        body.containsKey("enabled") ? body.getBoolean("enabled") : null,
+                        body.containsKey("controlMode") ? body.getBoolean("controlMode") : null,
+                        body.containsKey("targetTempC") ? body.getDouble("targetTempC") : null,
+                        body.containsKey("excludeCurrentDay") ? body.getBoolean("excludeCurrentDay") : null
+                );
+                if (patch.isEmpty()) {
                     HttpIO.sendError(ex, 400,
                             "At least one of 'enabled', 'controlMode', 'targetTempC', or 'excludeCurrentDay' is required");
                     return true;
                 }
-                HttpIO.sendOk(ex, 200,
-                        heatingFinetuneService.updateSettings(enabled, controlMode, targetTempC, excludeCurrentDay));
+                HttpIO.sendOk(ex, 200, heatingFinetuneService.applySettings(patch));
                 return true;
             }
             default -> {

@@ -8,6 +8,7 @@ import ee.knx.service.vallox.ValloxModels;
 import ee.knx.service.vallox.ValloxService;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -165,15 +166,10 @@ final class ValloxRoutes {
         }
         if ("/api/vallox/mode-settings".equals(path)) {
             JsonMap body = HttpIO.readJsonBody(ex);
-            String mode = body.getString("mode");
-            Integer fanSpeedPct = body.containsKey("fanSpeedPct") ? body.getInt("fanSpeedPct") : null;
-            Integer extractFanPct = body.containsKey("extractFanPct") ? body.getInt("extractFanPct") : null;
-            Integer supplyFanPct = body.containsKey("supplyFanPct") ? body.getInt("supplyFanPct") : null;
-            Double targetTempC = body.containsKey("targetTempC") ? body.getDouble("targetTempC") : null;
-            var updated = valloxService.updateModeSettings(
-                    mode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+            ValloxModels.ModeSettingsUpdate update = parseModeSettingsUpdate(body);
+            var updated = valloxService.updateModeSettings(update);
             JsonMap resp = new JsonMap();
-            resp.put("mode", mode);
+            resp.put("mode", update.modeName());
             resp.put("homeSpeedPct", updated.homeSpeedPct());
             resp.put("homeTargetTempC", updated.homeTargetTempC());
             resp.put("awaySpeedPct", updated.awaySpeedPct());
@@ -189,5 +185,28 @@ final class ValloxRoutes {
             return true;
         }
         return false;
+    }
+
+    static ValloxModels.ModeSettingsUpdate parseModeSettingsUpdate(JsonMap body) {
+        String rawMode = body.getString("mode");
+        if (rawMode == null || rawMode.isBlank()) {
+            throw new IllegalArgumentException("Field 'mode' is required (home, away, boost, cooling, fireplace)");
+        }
+        String mode = rawMode.trim().toLowerCase(Locale.ROOT);
+        Integer fanSpeedPct = body.containsKey("fanSpeedPct") ? body.getInt("fanSpeedPct") : null;
+        Integer extractFanPct = body.containsKey("extractFanPct") ? body.getInt("extractFanPct") : null;
+        Integer supplyFanPct = body.containsKey("supplyFanPct") ? body.getInt("supplyFanPct") : null;
+        Double targetTempC = body.containsKey("targetTempC") ? body.getDouble("targetTempC") : null;
+        return switch (mode) {
+            case "home" -> new ValloxModels.ModeSettingsUpdate.Home(fanSpeedPct, targetTempC);
+            case "away" -> new ValloxModels.ModeSettingsUpdate.Away(fanSpeedPct, targetTempC);
+            case "boost" -> new ValloxModels.ModeSettingsUpdate.Boost(fanSpeedPct, targetTempC);
+            case "cooling" -> fanSpeedPct != null
+                    ? ValloxModels.ModeSettingsUpdate.Cooling.uniformFan(fanSpeedPct, targetTempC)
+                    : new ValloxModels.ModeSettingsUpdate.Cooling(extractFanPct, supplyFanPct, targetTempC);
+            case "fireplace" -> new ValloxModels.ModeSettingsUpdate.Fireplace(extractFanPct, supplyFanPct);
+            default -> throw new IllegalArgumentException(
+                    "Unknown Vallox mode: " + mode + " (expected home, away, boost, cooling, or fireplace)");
+        };
     }
 }

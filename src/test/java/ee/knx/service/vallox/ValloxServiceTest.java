@@ -41,16 +41,19 @@ class ValloxServiceTest {
             ValloxTestSupport.setAllRoomsEligibleForCooling(states);
 
             // Home & Away modes
-            ValloxProtocol.ValloxData afterHome = svc.updateModeSettings("home", 55, null, null, 17.0);
+            ValloxProtocol.ValloxData afterHome = svc.updateModeSettings(
+                    new ValloxModels.ModeSettingsUpdate.Home(55, 17.0));
             assertEquals(55, afterHome.homeSpeedPct());
             assertEquals(17.0, afterHome.homeTargetTempC(), 0.05);
 
-            ValloxProtocol.ValloxData afterAway = svc.updateModeSettings("away", 20, null, null, 16.0);
+            ValloxProtocol.ValloxData afterAway = svc.updateModeSettings(
+                    new ValloxModels.ModeSettingsUpdate.Away(20, 16.0));
             assertEquals(20, afterAway.awaySpeedPct());
             assertEquals(16.0, afterAway.awayTargetTempC(), 0.05);
 
             // Cooling profile (merged fan speed updates both extract 20494 and supply 20495)
-            ValloxProtocol.ValloxData afterCool = svc.updateModeSettings("cooling", 60, null, null, 8.0);
+            ValloxProtocol.ValloxData afterCool = svc.updateModeSettings(
+                    ValloxModels.ModeSettingsUpdate.Cooling.uniformFan(60, 8.0));
             assertEquals(60, afterCool.extraExtractFanPct());
             assertEquals(60, afterCool.extraSupplyFanPct());
             assertEquals(8.0, afterCool.extraTargetTempC(), 0.05);
@@ -64,28 +67,32 @@ class ValloxServiceTest {
             assertEquals(8.0, running.extraTargetTempC(), 0.05);
 
             // Fireplace mode (requires supply > 0% and supply >= extract to avoid negative pressure)
-            ValloxProtocol.ValloxData afterFp = svc.updateModeSettings("fireplace", null, 0, 80, null);
+            ValloxProtocol.ValloxData afterFp = svc.updateModeSettings(
+                    new ValloxModels.ModeSettingsUpdate.Fireplace(0, 80));
             assertEquals(0, afterFp.fireplaceExtractFanPct());
             assertEquals(80, afterFp.fireplaceSupplyFanPct());
 
             // Negative-pressure and zero-supply Fireplace configs must be rejected (both full and partial updates)
             assertThrows(IllegalArgumentException.class,
-                    () -> svc.updateModeSettings("fireplace", null, 80, 30, null));
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Fireplace(80, 30)));
             assertThrows(IllegalArgumentException.class,
-                    () -> svc.updateModeSettings("fireplace", null, 0, 0, null));
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Fireplace(0, 0)));
             assertThrows(IllegalArgumentException.class,
-                    () -> svc.updateModeSettings("fireplace", null, 90, null, null));
-            ValloxProtocol.ValloxData afterFpBalanced = svc.updateModeSettings("fireplace", null, 50, 50, null);
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Fireplace(90, null)));
+            ValloxProtocol.ValloxData afterFpBalanced = svc.updateModeSettings(
+                    new ValloxModels.ModeSettingsUpdate.Fireplace(50, 50));
             assertEquals(50, afterFpBalanced.fireplaceExtractFanPct());
             assertEquals(50, afterFpBalanced.fireplaceSupplyFanPct());
             assertThrows(IllegalArgumentException.class,
-                    () -> svc.updateModeSettings("fireplace", null, null, 40, null));
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Fireplace(null, 40)));
 
             // Validation errors
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("bogus", 50, null, null, null));
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("home", 5, null, null, null));
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("cooling", 101, null, null, null));
-            assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("away", null, null, null, 19.0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Home(5, null)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings(ValloxModels.ModeSettingsUpdate.Cooling.uniformFan(101, null)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Away(null, 19.0)));
         }
     }
 
@@ -386,7 +393,7 @@ class ValloxServiceTest {
             assertThrows(IOException.class,
                     () -> svc.setHomeAwayTargetTemp(18.0, "Timer 'Vallox_Day'", false));
             assertThrows(IOException.class,
-                    () -> svc.updateModeSettings("home", 49, null, null, 18.0));
+                    () -> svc.updateModeSettings(new ValloxModels.ModeSettingsUpdate.Home(49, 18.0)));
             assertTrue(offlineReadCalls.get() >= 2,
                     "ensureDataLocked must attempt live refresh when disconnected instead of trusting stale cache");
 

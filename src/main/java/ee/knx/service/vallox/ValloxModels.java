@@ -98,5 +98,61 @@ public final class ValloxModels {
         }
     }
 
+    public sealed interface ModeSettingsUpdate permits
+            ModeSettingsUpdate.Home,
+            ModeSettingsUpdate.Away,
+            ModeSettingsUpdate.Boost,
+            ModeSettingsUpdate.Cooling,
+            ModeSettingsUpdate.Fireplace {
+
+        String modeName();
+
+        record Home(@Nullable Integer fanSpeedPct, @Nullable Double targetTempC) implements ModeSettingsUpdate {
+            @Override
+            public String modeName() {
+                return "home";
+            }
+        }
+
+        record Away(@Nullable Integer fanSpeedPct, @Nullable Double targetTempC) implements ModeSettingsUpdate {
+            @Override
+            public String modeName() {
+                return "away";
+            }
+        }
+
+        record Boost(@Nullable Integer fanSpeedPct, @Nullable Double targetTempC) implements ModeSettingsUpdate {
+            @Override
+            public String modeName() {
+                return "boost";
+            }
+        }
+
+        record Cooling(
+                @Nullable Integer extractFanPct,
+                @Nullable Integer supplyFanPct,
+                @Nullable Double targetTempC
+        ) implements ModeSettingsUpdate {
+            public static Cooling uniformFan(int fanSpeedPct, @Nullable Double targetTempC) {
+                return new Cooling(fanSpeedPct, fanSpeedPct, targetTempC);
+            }
+
+            @Override
+            public String modeName() {
+                return "cooling";
+            }
+        }
+
+        record Fireplace(
+                @Nullable Integer extractFanPct,
+                @Nullable Integer supplyFanPct
+        ) implements ModeSettingsUpdate {
+            @Override
+            public String modeName() {
+                return "fireplace";
+            }
+        }
+    }
+
     public record ValloxLogTelemetry(boolean cellBypass, HeatingLogState heating, int fanPct) {}
 }

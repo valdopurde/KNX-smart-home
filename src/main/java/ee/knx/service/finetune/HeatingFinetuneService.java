@@ -160,12 +160,122 @@ public final class HeatingFinetuneService implements AutoCloseable {
         return controlMode;
     }
 
+    public record SettingsPatch(
+            @Nullable Boolean enabled,
+            @Nullable Boolean controlMode,
+            @Nullable Double targetTempC,
+            @Nullable Boolean excludeCurrentDay
+    ) {
+        public boolean isEmpty() {
+            return enabled == null && controlMode == null && targetTempC == null && excludeCurrentDay == null;
+        }
+
+        public static SettingsPatch enabled(boolean enabled) {
+            return new SettingsPatch(enabled, null, null, null);
+        }
+
+        public static SettingsPatch controlMode(boolean controlMode) {
+            return new SettingsPatch(null, controlMode, null, null);
+        }
+
+        public static SettingsPatch targetTempC(double targetTempC) {
+            return new SettingsPatch(null, null, targetTempC, null);
+        }
+
+        public static SettingsPatch excludeCurrentDay(boolean excludeCurrentDay) {
+            return new SettingsPatch(null, null, null, excludeCurrentDay);
+        }
+
+        public static SettingsPatch enableWithControlMode(boolean controlMode) {
+            return new SettingsPatch(true, controlMode, null, null);
+        }
+    }
+
+    /**
+     * Toggles Heating Finetune programmatically (e.g. Vacation Mode start/end) without restoring
+     * Elutuba Home on disable.
+     */
     public FinetuneStatus setEnabled(boolean nextEnabled) {
+        if (this.enabled != nextEnabled) {
+            settingsStore.saveHeatingFinetune(
+                    new SettingsStore.HeatingFinetuneData(nextEnabled, this.controlMode, this.targetTempC));
+            this.enabled = nextEnabled;
+            if (!nextEnabled) {
+                clearDisabledState();
+            }
+        }
+        onStateChanged.run();
+        return status();
+    }
+
+    /**
+     * Atomically validates and applies a partial UI settings update (one KNX action if needed,
+     * one settings disk write, and one state broadcast).
+     */
+    public FinetuneStatus applySettings(SettingsPatch patch) throws IOException {
+        boolean prevEnabled = this.enabled;
+        boolean prevControlMode = this.controlMode;
+        boolean resolvedEnabled = patch.enabled() != null ? patch.enabled() : prevEnabled;
+        boolean resolvedControlMode = patch.controlMode() != null ? patch.controlMode() : prevControlMode;
+        double resolvedTarget = patch.targetTempC() != null
+                ? validateTargetTemp(patch.targetTempC())
+                : this.targetTempC;
+
+        // Perform explicit Control <-> Observe (or manual UI disable after cutoff) KNX room mode
+        // actions before persisting config so a KNX write failure leaves persisted state clean.
+        if (resolvedEnabled && prevEnabled && prevControlMode != resolvedControlMode) {
+            if (resolvedControlMode) {
+                armControlModeForTodayIfReady();
+            } else {
+                disarmControlModeAndRestoreHome();
+            }
+        } else if (prevEnabled && !resolvedEnabled && prevControlMode) {
+            restoreElutubaHomeOnManualDisable();
+        }
+
+        boolean cfgChanged = (resolvedEnabled != prevEnabled)
+                || (resolvedControlMode != prevControlMode)
+                || Math.abs(resolvedTarget - this.targetTempC) > 1e-6;
+        if (cfgChanged) {
+            settingsStore.saveHeatingFinetune(
+                    new SettingsStore.HeatingFinetuneData(resolvedEnabled, resolvedControlMode, resolvedTarget));
+            this.enabled = resolvedEnabled;
+            this.controlMode = resolvedControlMode;
+            this.targetTempC = resolvedTarget;
+            if (!resolvedEnabled) {
+                clearDisabledState();
+            }
+        }
+
+        if (patch.excludeCurrentDay() != null) {
+            store.setExcludeCurrentDay(patch.excludeCurrentDay());
+        }
+
+        if (this.enabled && patch.targetTempC() != null) {
+            recomputeCurrentPredictionForTarget(resolvedTarget);
+            if (this.controlMode) {
+                // If lowering target temp moved the cutoff into the past, apply immediately
+                checkAndRunControlActions();
+            }
+        }
+
+        onStateChanged.run();
+        return status();
+    }
+
+    private void clearDisabledState() {
+        // Ensure any in-flight Control mode KNX write completes before returning
+        controlLock.lock();
         try {
-            return updateSettingsInternal(nextEnabled, null, null, null, false);
-        } catch (IOException ex) {
-            // setEnabled only toggles master enabled (never writes KNX room modes)
-            throw new IllegalStateException("Unexpected I/O error toggling Heating Finetune", ex);
+            this.nextControlRetryAfter = null;
+        } finally {
+            controlLock.unlock();
+        }
+        synchronized (modelLock) {
+            this.lastError = null;
+            this.nextRetryAfter = null;
+            this.pendingStartReadings = null;
+            store.onDisabled();
         }
     }
 
@@ -212,92 +322,6 @@ public final class HeatingFinetuneService implements AutoCloseable {
                 pred, resolveLiveScheduledEndMin(pred), activeControl,
                 store.valloxOffsetC(), store.valloxOffsetSamples(),
                 model.trainedDays(), this.excludedDaysCount, model.maeC(), this.lastError);
-    }
-
-    public FinetuneStatus updateSettings(
-            @Nullable Boolean nextEnabled,
-            @Nullable Double nextTargetTempC,
-            @Nullable Boolean nextExcludeCurrentDay
-    ) throws IOException {
-        return updateSettings(nextEnabled, null, nextTargetTempC, nextExcludeCurrentDay);
-    }
-
-    public FinetuneStatus updateSettings(
-            @Nullable Boolean nextEnabled,
-            @Nullable Boolean nextControlMode,
-            @Nullable Double nextTargetTempC,
-            @Nullable Boolean nextExcludeCurrentDay
-    ) throws IOException {
-        return updateSettingsInternal(nextEnabled, nextControlMode, nextTargetTempC, nextExcludeCurrentDay, true);
-    }
-
-    private FinetuneStatus updateSettingsInternal(
-            @Nullable Boolean nextEnabled,
-            @Nullable Boolean nextControlMode,
-            @Nullable Double nextTargetTempC,
-            @Nullable Boolean nextExcludeCurrentDay,
-            boolean restoreHomeOnDisable
-    ) throws IOException {
-        boolean prevEnabled = this.enabled;
-        boolean prevControlMode = this.controlMode;
-        boolean resolvedEnabled = nextEnabled != null ? nextEnabled : prevEnabled;
-        boolean resolvedControlMode = nextControlMode != null ? nextControlMode : prevControlMode;
-        double resolvedTarget = nextTargetTempC != null
-                ? validateTargetTemp(nextTargetTempC)
-                : this.targetTempC;
-
-        // Perform explicit Control <-> Observe (or manual UI disable after cutoff) KNX room mode
-        // actions before persisting config so a KNX write failure leaves persisted state clean.
-        if (resolvedEnabled && prevEnabled && prevControlMode != resolvedControlMode) {
-            if (resolvedControlMode) {
-                armControlModeForTodayIfReady();
-            } else {
-                disarmControlModeAndRestoreHome();
-            }
-        } else if (restoreHomeOnDisable && prevEnabled && !resolvedEnabled && prevControlMode) {
-            restoreElutubaHomeOnManualDisable();
-        }
-
-        boolean cfgChanged = (resolvedEnabled != prevEnabled)
-                || (resolvedControlMode != prevControlMode)
-                || Math.abs(resolvedTarget - this.targetTempC) > 1e-6;
-        if (cfgChanged) {
-            settingsStore.saveHeatingFinetune(
-                    new SettingsStore.HeatingFinetuneData(resolvedEnabled, resolvedControlMode, resolvedTarget));
-            this.enabled = resolvedEnabled;
-            this.controlMode = resolvedControlMode;
-            this.targetTempC = resolvedTarget;
-            if (!resolvedEnabled) {
-                // Ensure any in-flight Control mode KNX write completes before returning
-                controlLock.lock();
-                try {
-                    this.nextControlRetryAfter = null;
-                } finally {
-                    controlLock.unlock();
-                }
-                synchronized (modelLock) {
-                    this.lastError = null;
-                    this.nextRetryAfter = null;
-                    this.pendingStartReadings = null;
-                    store.onDisabled();
-                }
-            }
-        }
-
-        if (nextExcludeCurrentDay != null) {
-            store.setExcludeCurrentDay(nextExcludeCurrentDay);
-        }
-
-        if (this.enabled && nextTargetTempC != null) {
-            recomputeCurrentPredictionForTarget(resolvedTarget);
-            if (this.controlMode) {
-                // If lowering target temp moved the cutoff into the past, apply immediately
-                checkAndRunControlActions();
-            }
-        }
-
-        onStateChanged.run();
-        return status();
     }
 
     /**

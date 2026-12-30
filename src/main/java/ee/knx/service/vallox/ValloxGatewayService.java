@@ -265,28 +265,18 @@ final class ValloxGatewayService {
 
     record SettingsUpdateResult(ValloxProtocol.ValloxData data, boolean changed) {}
 
-    SettingsUpdateResult updateModeSettings(
-            @Nullable String mode,
-            @Nullable Integer fanSpeedPct,
-            @Nullable Integer extractFanPct,
-            @Nullable Integer supplyFanPct,
-            @Nullable Double targetTempC
-    ) throws IOException {
-        if (mode == null || mode.isBlank()) {
-            throw new IllegalArgumentException("Field 'mode' is required (home, away, boost, cooling, fireplace)");
-        }
-        String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
+    SettingsUpdateResult updateModeSettings(ValloxModels.ModeSettingsUpdate update) throws IOException {
+        String modeName = update.modeName();
         return inLock(() -> {
             ValloxProtocol.ValloxData data = ensureDataLocked();
-            Map<Integer, Integer> writes = ValloxEvaluator.buildModeSettingsWrites(
-                    data, normalizedMode, fanSpeedPct, extractFanPct, supplyFanPct, targetTempC);
+            Map<Integer, Integer> writes = ValloxEvaluator.buildModeSettingsWrites(data, update);
             if (writes.isEmpty()) {
-                recordEvent("RX", "NO_OP", "Mode=" + normalizedMode,
-                        "Settings UI: " + normalizedMode + " settings unchanged");
+                recordEvent("RX", "NO_OP", "Mode=" + modeName,
+                        "Settings UI: " + modeName + " settings unchanged");
                 return new SettingsUpdateResult(data, false);
             }
             ValloxProtocol.ValloxData updated = writeAndRefreshLocked(
-                    writes, "Settings UI: Updated Vallox " + normalizedMode + " profile");
+                    writes, "Settings UI: Updated Vallox " + modeName + " profile");
             return new SettingsUpdateResult(updated, true);
         });
     }
