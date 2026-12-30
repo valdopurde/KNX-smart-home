@@ -94,26 +94,22 @@ public final class SnapshotBuilder {
         this.s = sources;
     }
 
-    public Map<String, Object> build(boolean includeLogsAndGroupAddresses) {
-        return build(includeLogsAndGroupAddresses, includeLogsAndGroupAddresses, null);
+    public Map<String, Object> buildFullSnapshot() {
+        return buildSnapshot(true, true, s.activeClientCountSupplier().getAsInt(), null, 0L);
     }
 
-    public Map<String, Object> build(boolean includeLogsAndGroupAddresses, boolean includeRoomTempLog) {
-        return build(includeLogsAndGroupAddresses, includeRoomTempLog, null);
-    }
-
-    public Map<String, Object> build(
-            boolean includeLogsAndGroupAddresses,
-            boolean includeRoomTempLog,
-            @Nullable Integer activeClientCountOverride
+    public Map<String, Object> buildSseInitialSnapshot(
+            int activeClients,
+            @Nullable String clientBootId,
+            long sinceTempLogRev
     ) {
-        return build(includeLogsAndGroupAddresses, includeRoomTempLog, activeClientCountOverride, null, 0L);
+        return buildSnapshot(false, true, activeClients, clientBootId, sinceTempLogRev);
     }
 
-    public Map<String, Object> build(
+    private Map<String, Object> buildSnapshot(
             boolean includeLogsAndGroupAddresses,
             boolean includeRoomTempLog,
-            @Nullable Integer activeClientCountOverride,
+            int activeClients,
             @Nullable String clientBootId,
             long sinceTempLogRev
     ) {
@@ -121,9 +117,6 @@ public final class SnapshotBuilder {
         root.put("mode", s.config().demoMode() ? "demo" : "live");
         root.put("timestamp", Instant.now().toString());
         root.put("connections", buildConnections());
-        int activeClients = activeClientCountOverride != null
-                ? activeClientCountOverride
-                : s.activeClientCountSupplier().getAsInt();
         root.put("server", buildServer(activeClients));
         root.put("apartment", buildApartment());
         root.put("rooms", KnxSnapshotBuilder.buildRooms(s.states(), s.discoveredRoomNames()));

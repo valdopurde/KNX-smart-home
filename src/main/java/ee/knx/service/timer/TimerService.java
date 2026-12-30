@@ -10,7 +10,6 @@ import ee.knx.model.DptType;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.service.knx.KnxWriteRouter;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -18,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -130,18 +130,37 @@ public final class TimerService {
             GroupAddress ga,
             int hour,
             int minute,
-            @Nullable Integer excludeTimerId,
-            @Nullable List<BaosRestClient.BaosTimer> existingTimers
+            List<BaosRestClient.BaosTimer> existingTimers
+    ) {
+        return chooseTimerSecondInternal(ga, hour, minute, OptionalInt.empty(), existingTimers);
+    }
+
+    public static int chooseTimerSecondExcluding(
+            GroupAddress ga,
+            int hour,
+            int minute,
+            int excludeTimerId,
+            List<BaosRestClient.BaosTimer> existingTimers
+    ) {
+        return chooseTimerSecondInternal(ga, hour, minute, OptionalInt.of(excludeTimerId), existingTimers);
+    }
+
+    private static int chooseTimerSecondInternal(
+            GroupAddress ga,
+            int hour,
+            int minute,
+            OptionalInt excludeTimerId,
+            List<BaosRestClient.BaosTimer> existingTimers
     ) {
         int base = baseSecondForGroupAddress(ga);
         List<Integer> occupied = new ArrayList<>();
-        if (existingTimers != null) {
-            for (BaosRestClient.BaosTimer t : existingTimers) {
-                if (excludeTimerId != null && t.id() == excludeTimerId) continue;
-                BaosRestClient.CronTime ct = t.cronTime();
-                if (ct != null && ct.hour() == hour && ct.minute() == minute) {
-                    occupied.add(Math.floorMod(ct.second(), 60));
-                }
+        for (BaosRestClient.BaosTimer t : existingTimers) {
+            if (excludeTimerId.isPresent() && t.id() == excludeTimerId.getAsInt()) {
+                continue;
+            }
+            BaosRestClient.CronTime ct = t.cronTime();
+            if (ct != null && ct.hour() == hour && ct.minute() == minute) {
+                occupied.add(Math.floorMod(ct.second(), 60));
             }
         }
         if (occupied.isEmpty()) {
@@ -178,7 +197,7 @@ public final class TimerService {
         try {
             resultId = switch (backend) {
                 case DemoBackend ignored -> {
-                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), null, this.timers);
+                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), this.timers);
                     int nextId = timers.stream().mapToInt(BaosRestClient.BaosTimer::id).max().orElse(-1) + 1;
                     JsonMap payload = BaosTimerCodec.buildWeeklyTimerPayload(
                             v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
@@ -193,13 +212,13 @@ public final class TimerService {
                 }
                 case LiveBackend(BaosRestClient client) -> {
                     List<BaosRestClient.BaosTimer> currentTimers = safeFetchTimers(client);
-                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), null, currentTimers);
-                    Integer createdId = client.createWeeklyTimer(
+                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), currentTimers);
+                    int createdId = client.createWeeklyTimer(
                             v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                             v.hour(), v.minute(), second);
                     mutationVersion.incrementAndGet();
                     safeFetchTimers(client);
-                    yield createdId != null ? createdId : -1;
+                    yield createdId;
                 }
             };
         } finally {
@@ -218,7 +237,8 @@ public final class TimerService {
         try {
             switch (backend) {
                 case DemoBackend ignored -> {
-                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), timerId, this.timers);
+                    int second = chooseTimerSecondExcluding(
+                            v.spec().parsedGa(), v.hour(), v.minute(), timerId, this.timers);
                     boolean found = false;
                     List<BaosRestClient.BaosTimer> updated = new ArrayList<>(timers.size());
                     for (BaosRestClient.BaosTimer t : timers) {
@@ -240,7 +260,8 @@ public final class TimerService {
                 }
                 case LiveBackend(BaosRestClient client) -> {
                     List<BaosRestClient.BaosTimer> currentTimers = safeFetchTimers(client);
-                    int second = chooseTimerSecond(v.spec().parsedGa(), v.hour(), v.minute(), timerId, currentTimers);
+                    int second = chooseTimerSecondExcluding(
+                            v.spec().parsedGa(), v.hour(), v.minute(), timerId, currentTimers);
                     client.updateWeeklyTimer(
                             timerId, v.name(), v.effectiveDpId(), v.normalizedValue(), v.normalizedDays(),
                             v.hour(), v.minute(), second);

@@ -214,7 +214,8 @@ class ValloxServiceTest {
                     stateChanges.incrementAndGet();
                     ValloxService s = svcRef.get();
                     if (s != null && s.latestData() != null) {
-                        tempLog.recordFromStates(states, s.latestData().isBypass(), s.valloxHeatingForLog(), null, nowRef.get());
+                        tempLog.recordFromStates(states, s.latestData().isBypass(),
+                                s.valloxHeatingForLog().toLogBoolean(), null, nowRef.get());
                     }
                 }, mutableClock)) {
             svcRef.set(svc);
@@ -222,7 +223,7 @@ class ValloxServiceTest {
             // 1. Normal Home mode: heating is logged immediately when not coming out of Cooling
             vallox.setIoHeater(100);
             svc.pollQuietly();
-            assertEquals(Boolean.TRUE, svc.valloxHeatingForLog());
+            assertEquals(ValloxModels.HeatingLogState.ON, svc.valloxHeatingForLog());
             assertEquals(Boolean.TRUE, tempLog.recentMaps(nowRef.get()).get(0).get("valloxHeating"));
 
             // Advance into a clean 10-minute bucket (14:10:00Z) with heater off and start Cooling
@@ -231,7 +232,7 @@ class ValloxServiceTest {
             svc.pollQuietly();
             svc.startCooling();
             assertTrue(svc.isCoolingActive());
-            assertEquals(Boolean.FALSE, svc.valloxHeatingForLog());
+            assertEquals(ValloxModels.HeatingLogState.OFF, svc.valloxHeatingForLog());
 
             // 2. Cooling timer expires naturally at 14:11:00Z AND electric heater spikes immediately
             nowRef.set(Instant.parse("2026-12-04T14:11:00Z"));
@@ -242,22 +243,25 @@ class ValloxServiceTest {
             svc.pollQuietly();
             assertFalse(svc.isCoolingActive(), "Cooling should have exited");
             assertTrue(svc.latestData().isHeaterOn(), "Live telemetry must still report real heater=ON");
-            assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed right on cooling exit (t=0s)");
+            assertEquals(ValloxModels.HeatingLogState.SUPPRESSED, svc.valloxHeatingForLog(),
+                    "Heating log must be suppressed right on cooling exit (t=0s)");
             assertEquals(0, svc.valloxHeaterWattsForLog(),
                     "Heater watts for monthly accumulation must be 0 during post-cooling suppression");
 
             // At t=+10s and t=+44s with heater still ON -> still suppressed
             nowRef.set(Instant.parse("2026-12-04T14:11:10Z"));
             svc.pollQuietly();
-            assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed at t=+10s");
+            assertEquals(ValloxModels.HeatingLogState.SUPPRESSED, svc.valloxHeatingForLog(),
+                    "Heating log must be suppressed at t=+10s");
 
             nowRef.set(Instant.parse("2026-12-04T14:11:44Z"));
             svc.pollQuietly();
-            assertNull(svc.valloxHeatingForLog(), "Heating log must be suppressed at t=+44s");
+            assertEquals(ValloxModels.HeatingLogState.SUPPRESSED, svc.valloxHeatingForLog(),
+                    "Heating log must be suppressed at t=+44s");
 
             // At t=+46s BEFORE a fresh Vallox poll runs: cached reading from t=+44s must STILL be suppressed
             nowRef.set(Instant.parse("2026-12-04T14:11:46Z"));
-            assertNull(svc.valloxHeatingForLog(),
+            assertEquals(ValloxModels.HeatingLogState.SUPPRESSED, svc.valloxHeatingForLog(),
                     "Stale heater=ON reading captured during the 45s window must not leak after 45s without a fresh poll");
 
             // Simulate the 10-minute bucket check: still FALSE (never flipped to TRUE by the brief spike)
@@ -271,7 +275,7 @@ class ValloxServiceTest {
             // 3. Fresh poll at t=+46s while heater is STILL ON (sustained real heating, identical registers) -> logs TRUE!
             int changesBefore = stateChanges.get();
             svc.pollQuietly();
-            assertEquals(Boolean.TRUE, svc.valloxHeatingForLog(),
+            assertEquals(ValloxModels.HeatingLogState.ON, svc.valloxHeatingForLog(),
                     "Fresh poll at/after 45s with heater still ON must record heating");
             assertTrue(svc.valloxHeaterWattsForLog() > 0,
                     "Fresh poll at/after 45s with heater still ON must report positive estimated watts");
@@ -295,12 +299,13 @@ class ValloxServiceTest {
             nowRef.set(Instant.parse("2026-12-04T14:21:10Z"));
             vallox.setIoHeater(100);
             svc.pollQuietly();
-            assertNull(svc.valloxHeatingForLog(), "Heating spike 10s after manual stop must be suppressed");
+            assertEquals(ValloxModels.HeatingLogState.SUPPRESSED, svc.valloxHeatingForLog(),
+                    "Heating spike 10s after manual stop must be suppressed");
 
             nowRef.set(Instant.parse("2026-12-04T14:21:45Z"));
             vallox.setIoHeater(0);
             svc.pollQuietly();
-            assertEquals(Boolean.FALSE, svc.valloxHeatingForLog());
+            assertEquals(ValloxModels.HeatingLogState.OFF, svc.valloxHeatingForLog());
             Map<String, Object> bucket1420 = tempLog.recentMaps(nowRef.get()).stream()
                     .filter(m -> ((Number) m.get("ts")).longValue()
                             == Instant.parse("2026-12-04T14:20:00Z").getEpochSecond())

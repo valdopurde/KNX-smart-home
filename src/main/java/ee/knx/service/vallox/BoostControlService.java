@@ -49,7 +49,7 @@ final class BoostControlService {
             gateway.capturePreviousProfileIfIdleLocked(data);
             Map<Integer, Integer> writes = ValloxEvaluator.buildStartBoostWrites(
                     data, ValloxService.BOOST_DURATION_MINUTES);
-            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshUnloggedLocked(writes);
             fireplaceMonitor.stopPlugPollingAndResetFailures();
             onManualOverride.accept("Boost");
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
@@ -82,7 +82,7 @@ final class BoostControlService {
             int targetMinutes = Math.min(ValloxService.BOOST_MAX_MINUTES, prevMinutes + addedMinutes);
             ValloxProtocol.ValloxData data = gateway.latestData();
             Map<Integer, Integer> writes = ValloxEvaluator.buildStartBoostWrites(data, targetMinutes);
-            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshUnloggedLocked(writes);
             onManualOverride.accept("Boost extend");
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,

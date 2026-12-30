@@ -118,7 +118,7 @@ final class MinuteSampler {
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                 states,
                 telemetry != null ? telemetry.cellBypass() : null,
-                telemetry != null ? telemetry.heating() : null,
+                telemetry != null ? telemetry.heating().toLogBoolean() : null,
                 telemetry != null ? telemetry.fanPct() : null,
                 now);
 

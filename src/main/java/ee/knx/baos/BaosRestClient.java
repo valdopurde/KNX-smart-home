@@ -257,7 +257,7 @@ public final class BaosRestClient implements AutoCloseable {
         return timers;
     }
 
-    public @Nullable Integer createWeeklyTimer(
+    public int createWeeklyTimer(
             String description, int dpId, Object targetValue, List<String> daysOfWeek,
             int hour, int minute, int second
     ) throws IOException {
@@ -269,10 +269,13 @@ public final class BaosRestClient implements AutoCloseable {
         if (created != null && !created.isEmpty()) {
             JsonMap first = created.getObject(0);
             if (first != null) {
-                return BaosTimerCodec.safeInt(first.get("id"));
+                Integer id = BaosTimerCodec.safeInt(first.get("id"));
+                if (id != null) {
+                    return id;
+                }
             }
         }
-        return null;
+        throw new IOException("BAOS POST /rest/timers response did not include created timer id");
     }
 
     public void updateWeeklyTimer(

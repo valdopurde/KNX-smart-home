@@ -160,7 +160,7 @@ public final class ValloxService implements AutoCloseable {
     public ValloxClient client() { return gateway.client(); }
     public ValloxProtocol.@Nullable ValloxData latestData() { return gateway.latestData(); }
     public @Nullable ValloxLogTelemetry currentLogTelemetry() { return gateway.currentLogTelemetry(); }
-    public @Nullable Boolean valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
+    public ValloxModels.HeatingLogState valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
     public int valloxHeaterWattsForLog() { return gateway.valloxHeaterWattsForLog(); }
     FireplaceMonitorService.PlugSnapshot plugSnapshot() { return fireplaceMonitor.plugSnapshot(); }
     public boolean isPlugConnected() { return fireplaceMonitor.isPlugConnected(); }
@@ -194,7 +194,7 @@ public final class ValloxService implements AutoCloseable {
             ) {}
             PollSnapshot snap = gateway.inLock(() -> {
                 ValloxProtocol.ValloxData prev = gateway.latestData();
-                Boolean prevHeatingForLog = gateway.valloxHeatingForLog();
+                ValloxModels.HeatingLogState prevHeatingForLog = gateway.valloxHeatingForLog();
                 ValloxProtocol.ValloxData next;
                 try {
                     next = gateway.readTablesLocked();
@@ -202,12 +202,12 @@ public final class ValloxService implements AutoCloseable {
                     fireplaceMonitor.stopPlugPollingAndResetFailures();
                     throw ex;
                 }
-                Boolean nextHeatingForLog = gateway.valloxHeatingForLog();
+                ValloxModels.HeatingLogState nextHeatingForLog = gateway.valloxHeatingForLog();
                 gateway.updatePreviousProfileIfIdleLocked(next);
                 boolean startedMonitoring = fireplaceMonitor.syncAfterPollLocked(prev, next);
                 boolean hadErr = this.lastPollError != null;
                 this.lastPollError = null;
-                boolean heatingChanged = !Objects.equals(prevHeatingForLog, nextHeatingForLog);
+                boolean heatingChanged = prevHeatingForLog != nextHeatingForLog;
                 return new PollSnapshot(prev, next, startedMonitoring, hadErr, heatingChanged);
             });
             gateway.recordReadEvent(snap.next());

@@ -81,11 +81,17 @@ final class HttpIO {
         }
     }
 
+    private enum GzipPreference {
+        UNSET,
+        ALLOWED,
+        REJECTED
+    }
+
     static boolean acceptsGzip(@Nullable List<String> headerValues) {
         if (headerValues == null || headerValues.isEmpty()) {
             return false;
         }
-        @Nullable Boolean explicitGzip = null;
+        GzipPreference explicitGzip = GzipPreference.UNSET;
         boolean wildcardAllowed = false;
         for (String header : headerValues) {
             if (header == null || header.isBlank()) {
@@ -102,13 +108,17 @@ final class HttpIO {
                         .toLowerCase(Locale.ROOT);
                 boolean allowed = semi < 0 || parseQualityPositive(trimmed.substring(semi + 1));
                 if ("gzip".equals(coding) || "x-gzip".equals(coding)) {
-                    explicitGzip = allowed;
+                    explicitGzip = allowed ? GzipPreference.ALLOWED : GzipPreference.REJECTED;
                 } else if ("*".equals(coding)) {
                     wildcardAllowed = allowed;
                 }
             }
         }
-        return explicitGzip != null ? explicitGzip : wildcardAllowed;
+        return switch (explicitGzip) {
+            case ALLOWED -> true;
+            case REJECTED -> false;
+            case UNSET -> wildcardAllowed;
+        };
     }
 
     static byte[] gzipCompress(byte[] raw) throws IOException {

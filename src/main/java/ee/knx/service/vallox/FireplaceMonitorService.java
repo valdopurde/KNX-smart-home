@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -268,19 +269,20 @@ final class FireplaceMonitorService {
     }
 
     ValloxModels.FireplaceApiOutcome startFireplaceFromApiWithOutdoorGuard() throws IOException {
-        String blockReason = gateway.<@Nullable String>inLock(() -> {
+        Optional<String> blockReason = gateway.inLock(() -> {
             ValloxProtocol.ValloxData data = gateway.ensureDataLocked();
             String reason = ValloxEvaluator.checkFireplaceApiOutdoorTemp(data);
             if (reason != null) {
-                return reason;
+                return Optional.of(reason);
             }
             executeStartFireplaceFromApiLocked(data);
-            return null;
+            return Optional.empty();
         });
-        if (blockReason != null) {
-            LOG.info("Ignored API Fireplace ON command: " + blockReason);
-            gateway.recordEvent("RX", "API_IGNORED", "Fireplace ON", blockReason);
-            return new ValloxModels.FireplaceApiOutcome.Ignored(evaluate(), blockReason);
+        if (blockReason.isPresent()) {
+            String reason = blockReason.get();
+            LOG.info("Ignored API Fireplace ON command: " + reason);
+            gateway.recordEvent("RX", "API_IGNORED", "Fireplace ON", reason);
+            return new ValloxModels.FireplaceApiOutcome.Ignored(evaluate(), reason);
         }
         onStateChanged.run();
         return new ValloxModels.FireplaceApiOutcome.Accepted(evaluate());
@@ -310,43 +312,36 @@ final class FireplaceMonitorService {
     }
 
     ValloxModels.FireplaceStatus stopFireplaceFromApi() throws IOException {
-        return exitFireplaceAndRestorePreviousProfile("API OFF", null);
+        return exitFireplaceAndRestorePreviousProfile("API OFF");
     }
 
     void pollSmartPlugForFireplace() {
         SmartPlugClient plugClient = this.smartPlugClient;
-        Long monitorGen;
+        long monitorGen;
         synchronized (plugLock) {
             if (closed || !gateway.isFireplaceActive() || plugClient == null) {
                 stopPlugPollingAndResetFailuresLocked();
-                monitorGen = null;
-            } else {
-                monitorGen = this.fireplaceMonitorGeneration;
+                return;
             }
-        }
-        if (monitorGen == null || plugClient == null) {
-            return;
+            monitorGen = this.fireplaceMonitorGeneration;
         }
 
         SmartPlugClient.PlugStatus plug;
         try {
             plug = plugClient.readStatus();
         } catch (Exception ex) {
-            Integer failures;
+            int failures;
             synchronized (plugLock) {
                 if (closed || this.fireplaceMonitorGeneration != monitorGen) {
-                    failures = null;
-                } else if (!gateway.isFireplaceActive()) {
-                    stopPlugPollingAndResetFailuresLocked();
-                    failures = null;
-                } else {
-                    PlugSnapshot cur = this.plugSnapshot;
-                    this.plugSnapshot = new PlugSnapshot(false, cur.lastReading(), ex.getMessage());
-                    failures = ++this.consecutivePlugFailures;
+                    return;
                 }
-            }
-            if (failures == null) {
-                return;
+                if (!gateway.isFireplaceActive()) {
+                    stopPlugPollingAndResetFailuresLocked();
+                    return;
+                }
+                PlugSnapshot cur = this.plugSnapshot;
+                this.plugSnapshot = new PlugSnapshot(false, cur.lastReading(), ex.getMessage());
+                failures = ++this.consecutivePlugFailures;
             }
             LOG.log(Level.WARNING, "Shelly smart plug poll failed (" + failures + "/"
                     + ValloxService.SMART_PLUG_MAX_CONSECUTIVE_FAILURES + "): " + ex.getMessage());
@@ -355,7 +350,7 @@ final class FireplaceMonitorService {
                     ex.getMessage());
             if (failures >= ValloxService.SMART_PLUG_MAX_CONSECUTIVE_FAILURES) {
                 try {
-                    exitFireplaceAndRestorePreviousProfile(
+                    exitFireplaceIfMonitorActive(
                             "Shelly unreachable (" + failures + " consecutive failures)", monitorGen);
                 } catch (IOException stopEx) {
                     LOG.log(Level.WARNING, "Failed stopping Vallox Fireplace after Shelly failures: " + stopEx.getMessage());
@@ -395,7 +390,7 @@ final class FireplaceMonitorService {
 
         if (!overThreshold) {
             try {
-                exitFireplaceAndRestorePreviousProfile(
+                exitFireplaceIfMonitorActive(
                         String.format(Locale.ROOT, "Shelly %.1f W <= 100W", plug.activePowerWatts()), monitorGen);
             } catch (IOException ex) {
                 LOG.log(Level.WARNING, "Failed stopping Vallox Fireplace on low smart-plug wattage: " + ex.getMessage());
@@ -456,50 +451,55 @@ final class FireplaceMonitorService {
         stopPlugPollingLocked();
     }
 
-    private ValloxModels.FireplaceStatus exitFireplaceAndRestorePreviousProfile(
-            String reason, @Nullable Long expectedMonitorGen
-    ) throws IOException {
+    private ValloxModels.FireplaceStatus exitFireplaceAndRestorePreviousProfile(String reason) throws IOException {
+        gateway.inLockVoid(() -> exitFireplaceLocked(reason));
+        onStateChanged.run();
+        return evaluate();
+    }
+
+    private void exitFireplaceIfMonitorActive(String reason, long expectedMonitorGen) throws IOException {
         boolean exited = gateway.inLock(() -> {
-            if (expectedMonitorGen != null) {
-                synchronized (plugLock) {
-                    if (this.fireplaceMonitorGeneration != expectedMonitorGen || !gateway.isFireplaceActive()) {
-                        return false;
-                    }
+            synchronized (plugLock) {
+                if (this.fireplaceMonitorGeneration != expectedMonitorGen || !gateway.isFireplaceActive()) {
+                    return false;
                 }
             }
-            ValloxProtocol.ValloxData data = gateway.latestData();
-            if (data == null) {
-                try {
-                    data = gateway.readTablesLocked();
-                } catch (IOException ignored) {
-                    // Proceed below if unavailable
-                }
-            }
-            if (data != null && data.isFireplaceActive()) {
-                boolean restoreHome = gateway.resolvePreviousProfileHome(data);
-                int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
-                String profileName = restoreHome ? "Home" : "Away";
-                Map<Integer, Integer> writes = new LinkedHashMap<>();
-                writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
-                writes.put(ValloxProtocol.A_CYC_STATE, targetState);
-                LOG.info("Stopping Vallox Fireplace (" + reason + "), restoring profile=" + profileName);
-                try {
-                    gateway.writeAndRefreshLocked(writes, "Stop Fireplace (" + reason + ") -> " + profileName);
-                } catch (IOException ex) {
-                    if (!gateway.client().isConnected()) {
-                        stopPlugPollingAndResetFailures();
-                    }
-                    throw ex;
-                }
-            }
-            // Cancel plug polling after the Vallox write succeeded (or Fireplace is confirmed inactive).
-            stopPlugPollingAndResetFailures();
+            exitFireplaceLocked(reason);
             return true;
         });
         if (exited) {
             onStateChanged.run();
         }
-        return evaluate();
+    }
+
+    private void exitFireplaceLocked(String reason) throws IOException {
+        ValloxProtocol.ValloxData data = gateway.latestData();
+        if (data == null) {
+            try {
+                data = gateway.readTablesLocked();
+            } catch (IOException ignored) {
+                // Proceed below if unavailable
+            }
+        }
+        if (data != null && data.isFireplaceActive()) {
+            boolean restoreHome = gateway.resolvePreviousProfileHome(data);
+            int targetState = restoreHome ? ValloxProtocol.STATE_HOME : ValloxProtocol.STATE_AWAY;
+            String profileName = restoreHome ? "Home" : "Away";
+            Map<Integer, Integer> writes = new LinkedHashMap<>();
+            writes.put(ValloxProtocol.A_CYC_FIREPLACE_TIMER, 0);
+            writes.put(ValloxProtocol.A_CYC_STATE, targetState);
+            LOG.info("Stopping Vallox Fireplace (" + reason + "), restoring profile=" + profileName);
+            try {
+                gateway.writeAndRefreshLocked(writes, "Stop Fireplace (" + reason + ") -> " + profileName);
+            } catch (IOException ex) {
+                if (!gateway.client().isConnected()) {
+                    stopPlugPollingAndResetFailures();
+                }
+                throw ex;
+            }
+        }
+        // Cancel plug polling after the Vallox write succeeded (or Fireplace is confirmed inactive).
+        stopPlugPollingAndResetFailures();
     }
 
     private void pollSmartPlugForFireplaceQuietly() {

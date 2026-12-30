@@ -162,7 +162,7 @@ class BaosRestClientHttpTest {
             List<BaosRestClient.BaosTimer> timers = client.getTimers();
             assertEquals(List.of(2, 5), timers.stream().map(BaosRestClient.BaosTimer::id).toList());
 
-            Integer createdId = client.createWeeklyTimer("Morning", 5, 24.0, List.of("mon"), 7, 0, 35);
+            int createdId = client.createWeeklyTimer("Morning", 5, 24.0, List.of("mon"), 7, 0, 35);
             assertEquals(9, createdId);
 
             client.setTimerEnabled(9, true);

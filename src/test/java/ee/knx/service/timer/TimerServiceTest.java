@@ -110,7 +110,7 @@ class TimerServiceTest {
         }
 
         // With all 12 five-second slots occupied, fallback picks a second maximizing distance (distance >= 2)
-        int picked = TimerService.chooseTimerSecond(ga, 7, 0, null, crowded);
+        int picked = TimerService.chooseTimerSecond(ga, 7, 0, crowded);
         assertTrue(picked >= 0 && picked < 60);
         int minDistance = crowded.stream()
                 .mapToInt(t -> Math.abs(picked - t.cronTime().second()))
@@ -120,7 +120,7 @@ class TimerServiceTest {
 
         // When editing an existing timer occupying `base`, excluding its own ID lets it keep `base`
         int selfId = base / 5;
-        assertEquals(base, TimerService.chooseTimerSecond(ga, 7, 0, selfId, crowded));
+        assertEquals(base, TimerService.chooseTimerSecondExcluding(ga, 7, 0, selfId, crowded));
     }
 
     @Test

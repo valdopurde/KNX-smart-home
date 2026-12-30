@@ -22,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock;
 final class ValloxGatewayService {
 
     @FunctionalInterface
-    interface LockedCall<T extends @Nullable Object> {
+    interface LockedCall<T> {
         T run() throws IOException;
     }
 
@@ -76,7 +76,7 @@ final class ValloxGatewayService {
         this.clock = clock;
     }
 
-    <T extends @Nullable Object> T inLock(LockedCall<T> action) throws IOException {
+    <T> T inLock(LockedCall<T> action) throws IOException {
         lock.lock();
         try {
             return action.run();
@@ -162,21 +162,23 @@ final class ValloxGatewayService {
             return null;
         }
         ValloxProtocol.ValloxData data = obs.data();
-        Boolean heating = !data.isHeaterOn()
-                ? Boolean.FALSE
-                : (isHeatingSuppressed(obs) ? null : Boolean.TRUE);
+        ValloxModels.HeatingLogState heating = !data.isHeaterOn()
+                ? ValloxModels.HeatingLogState.OFF
+                : (isHeatingSuppressed(obs)
+                        ? ValloxModels.HeatingLogState.SUPPRESSED
+                        : ValloxModels.HeatingLogState.ON);
         return new ValloxModels.ValloxLogTelemetry(data.isBypass(), heating, data.averageFanPct());
     }
 
     /**
      * Returns the Vallox post-heater state suitable for recording into the 10-minute log.
      * For {@link ValloxService#COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS} after exiting Cooling mode,
-     * heating events (including cached readings captured during that window) are suppressed
-     * (returns {@code null}) so brief mode-switch heater spikes are not recorded.
+     * heating events (including cached readings captured during that window) return
+     * {@link ValloxModels.HeatingLogState#SUPPRESSED} so brief mode-switch heater spikes are not recorded.
      */
-    @Nullable Boolean valloxHeatingForLog() {
+    ValloxModels.HeatingLogState valloxHeatingForLog() {
         ValloxModels.ValloxLogTelemetry telemetry = currentLogTelemetry();
-        return telemetry != null ? telemetry.heating() : null;
+        return telemetry != null ? telemetry.heating() : ValloxModels.HeatingLogState.UNAVAILABLE;
     }
 
     /**
@@ -233,19 +235,28 @@ final class ValloxGatewayService {
     }
 
     ValloxProtocol.ValloxData writeAndRefreshLocked(
-            Map<Integer, Integer> writes, @Nullable String txDetails
+            Map<Integer, Integer> writes, String txDetails
     ) throws IOException {
         String writeSummary = formatWriteSummary(writes);
         try {
             valloxClient.writeRegisters(writes);
-            if (txDetails != null) {
-                recordEvent("TX", "WRITE_DATA", writeSummary, txDetails);
-            }
+            recordEvent("TX", "WRITE_DATA", writeSummary, txDetails);
             ValloxProtocol.ValloxData updated = readTablesLocked();
-            if (txDetails != null) {
-                recordReadEvent(updated);
-            }
+            recordReadEvent(updated);
             return updated;
+        } catch (IOException ex) {
+            recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
+            throw ex;
+        }
+    }
+
+    ValloxProtocol.ValloxData writeAndRefreshUnloggedLocked(
+            Map<Integer, Integer> writes
+    ) throws IOException {
+        String writeSummary = formatWriteSummary(writes);
+        try {
+            valloxClient.writeRegisters(writes);
+            return readTablesLocked();
         } catch (IOException ex) {
             recordEvent("ERR", "WRITE_DATA", writeSummary, ex.getMessage());
             throw ex;

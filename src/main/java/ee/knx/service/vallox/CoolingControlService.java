@@ -84,7 +84,7 @@ final class CoolingControlService {
             int targetMinutes = Math.min(ValloxService.COOLING_MAX_MINUTES, prevMinutes + addedMinutes);
             ValloxProtocol.ValloxData data = gateway.latestData();
             Map<Integer, Integer> writes = ValloxEvaluator.buildStartCoolingWrites(data, targetMinutes);
-            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+            ValloxProtocol.ValloxData updated = gateway.writeAndRefreshUnloggedLocked(writes);
             gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                     String.format(Locale.ROOT,
                             "%s: Extend Cooling +%dmin (%dmin -> %dmin)",
@@ -143,7 +143,7 @@ final class CoolingControlService {
         gateway.capturePreviousProfileIfIdleLocked(data);
 
         Map<Integer, Integer> writes = ValloxEvaluator.buildStartCoolingWrites(data, durationMinutes);
-        ValloxProtocol.ValloxData updated = gateway.writeAndRefreshLocked(writes, null);
+        ValloxProtocol.ValloxData updated = gateway.writeAndRefreshUnloggedLocked(writes);
         fireplaceMonitor.stopPlugPollingAndResetFailures();
         gateway.recordEvent("TX", "WRITE_DATA", ValloxGatewayService.formatWriteSummary(writes),
                 String.format(Locale.ROOT,

@@ -83,5 +83,20 @@ public final class ValloxModels {
 
     public record VentilationProfileResult(boolean valloxUpdated, boolean hookTriggered) {}
 
-    public record ValloxLogTelemetry(boolean cellBypass, @Nullable Boolean heating, int fanPct) {}
+    public enum HeatingLogState {
+        UNAVAILABLE,
+        OFF,
+        ON,
+        SUPPRESSED;
+
+        public @Nullable Boolean toLogBoolean() {
+            return switch (this) {
+                case OFF -> Boolean.FALSE;
+                case ON -> Boolean.TRUE;
+                case SUPPRESSED, UNAVAILABLE -> null;
+            };
+        }
+    }
+
+    public record ValloxLogTelemetry(boolean cellBypass, HeatingLogState heating, int fanPct) {}
 }

@@ -116,9 +116,15 @@ public final class DemoValloxClient implements ValloxClient {
         );
     }
 
+    private enum FireplaceTransition {
+        NONE,
+        STARTED,
+        STOPPED
+    }
+
     @Override
     public void writeRegisters(Map<Integer, Integer> registerValues) {
-        Boolean fireplaceTransition = null;
+        FireplaceTransition fireplaceTransition = FireplaceTransition.NONE;
         synchronized (this) {
             boolean wasFireplaceActive = this.fireplaceTimerMinutes > 0;
             boolean explicitAdjustWrite = false;
@@ -185,7 +191,9 @@ public final class DemoValloxClient implements ValloxClient {
                 this.fireplaceDemoAdjustActive = false;
             }
             if (wasFireplaceActive != isFireplaceActive) {
-                fireplaceTransition = isFireplaceActive;
+                fireplaceTransition = isFireplaceActive
+                        ? FireplaceTransition.STARTED
+                        : FireplaceTransition.STOPPED;
             }
         }
         notifyFireplaceTransition(fireplaceTransition);
@@ -193,7 +201,7 @@ public final class DemoValloxClient implements ValloxClient {
 
     public boolean tickMinute() {
         boolean changed = false;
-        Boolean fireplaceTransition = null;
+        FireplaceTransition fireplaceTransition = FireplaceTransition.NONE;
         synchronized (this) {
             boolean wasFireplaceActive = this.fireplaceTimerMinutes > 0;
             if (extraTimerMinutes > 0 && extraTimerMinutes != ValloxProtocol.TIMER_INDEFINITE) {
@@ -221,7 +229,9 @@ public final class DemoValloxClient implements ValloxClient {
                 this.fireplaceDemoAdjustActive = false;
             }
             if (wasFireplaceActive != isFireplaceActive) {
-                fireplaceTransition = isFireplaceActive;
+                fireplaceTransition = isFireplaceActive
+                        ? FireplaceTransition.STARTED
+                        : FireplaceTransition.STOPPED;
             }
         }
         notifyFireplaceTransition(fireplaceTransition);
@@ -242,11 +252,12 @@ public final class DemoValloxClient implements ValloxClient {
         return changed;
     }
 
-    private void notifyFireplaceTransition(@Nullable Boolean active) {
-        if (active == null) {
-            return;
+    private void notifyFireplaceTransition(FireplaceTransition transition) {
+        switch (transition) {
+            case STARTED -> this.onFireplaceActiveChanged.accept(true);
+            case STOPPED -> this.onFireplaceActiveChanged.accept(false);
+            case NONE -> {}
         }
-        this.onFireplaceActiveChanged.accept(active);
     }
 
     public synchronized void setBaseProfileHome(boolean home) {

@@ -394,7 +394,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     public Map<String, Object> snapshot() {
-        return snapshotBuilder.build(true);
+        return snapshotBuilder.buildFullSnapshot();
     }
 
     public Map<String, Object> sseInitialSnapshot() {
@@ -403,7 +403,7 @@ public final class ApartmentController implements AutoCloseable {
 
     public Map<String, Object> sseInitialSnapshot(@Nullable String clientBootId, long sinceTempLogRev) {
         minuteSampler.refreshSystemMetricsIfStale();
-        return snapshotBuilder.build(false, true, null, clientBootId, sinceTempLogRev);
+        return snapshotBuilder.buildSseInitialSnapshot(sseHub.clientCount(), clientBootId, sinceTempLogRev);
     }
 
     public record JoiningSseSnapshot(
@@ -424,8 +424,8 @@ public final class ApartmentController implements AutoCloseable {
     public JoiningSseSnapshot prepareJoiningSseSnapshot(
             @Nullable String clientBootId, long sinceTempLogRev) {
         minuteSampler.refreshSystemMetricsIfStale();
-        Map<String, Object> snapshot = snapshotBuilder.build(
-                false, true, sseHub.clientCount() + 1, clientBootId, sinceTempLogRev);
+        Map<String, Object> snapshot = snapshotBuilder.buildSseInitialSnapshot(
+                sseHub.clientCount() + 1, clientBootId, sinceTempLogRev);
         SnapshotBuilder.SectionPayloads sections = SnapshotBuilder.extractSectionPayloads(snapshot);
         Object rawRev = snapshot.get("roomTempLogRev");
         long tempLogRev = rawRev instanceof Number n ? n.longValue() : roomTempLogService.revision();
@@ -509,7 +509,7 @@ public final class ApartmentController implements AutoCloseable {
         roomTempLogService.recordFromStates(
                 states,
                 telemetry != null ? telemetry.cellBypass() : null,
-                telemetry != null ? telemetry.heating() : null,
+                telemetry != null ? telemetry.heating().toLogBoolean() : null,
                 telemetry != null ? telemetry.fanPct() : null,
                 Instant.now());
         broadcaster.syncTempLogRevision();
@@ -593,7 +593,7 @@ public final class ApartmentController implements AutoCloseable {
         ValloxModels.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
         if (telemetry != null) {
             roomTempLogService.recordFromStates(
-                    states, telemetry.cellBypass(), telemetry.heating(), telemetry.fanPct(), Instant.now());
+                    states, telemetry.cellBypass(), telemetry.heating().toLogBoolean(), telemetry.fanPct(), Instant.now());
         }
         markStateDirty();
     }
