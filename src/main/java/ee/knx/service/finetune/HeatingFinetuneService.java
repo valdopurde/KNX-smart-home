@@ -156,6 +156,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         this.onStateChanged = onStateChanged;
         this.clock = clock;
         this.zoneId = zoneId;
+        this.store.setOnHistoryHydrated(this::refitModelFromStore);
     }
 
     public void loadFromStore() {

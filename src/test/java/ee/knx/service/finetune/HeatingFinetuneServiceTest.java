@@ -1373,6 +1373,123 @@ class HeatingFinetuneServiceTest {
         }
     }
 
+    @Test
+    void lazyHydrationDoesNotResurrectClearedStateAndRefitsModelWhenHistoryLoads(@TempDir Path dir)
+            throws Exception {
+        HeatingFinetuneModels.DailyRecord histRec = new HeatingFinetuneModels.DailyRecord(
+                "2026-12-25", 20.2, 20.9, 20.8, 645, 5.0, 9.0,
+                1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
+        HeatingFinetuneModels.ActiveDayState diskActive = new HeatingFinetuneModels.ActiveDayState(
+                "2026-12-26",
+                new HeatingFinetuneModels.MorningReadings(20.4, 22.0, 19.5, 40.0),
+                new HeatingFinetuneModels.ValloxOutdoorAccumulator(8.0, 4),
+                new HeatingFinetuneModels.ForecastSnapshot(2.0, 75.0, 0.5),
+                new HeatingFinetuneModels.DayPlan(615, 20.8, 645, 5.0, 10.0),
+                null);
+        HeatingFinetuneModels.PredictionState diskPred = new HeatingFinetuneModels.PredictionState(
+                "2026-12-26", 615, "10:15", 645, "10:45", -30,
+                20.4, 2.0, 3.25, 1.25, 75.0, 40.0, 0.5, 20.8, "2026-12-26T03:30:00Z");
+
+        // Helper seed bytes with history + unfinished activeDay + prediction + excludeCurrentDay=true
+        Path seedState = dir.resolve("seed-state.json");
+        Path seedHist = dir.resolve("seed-history.jsonl");
+        HeatingFinetuneStore seeder = new HeatingFinetuneStore(seedState, seedHist, true);
+        seeder.commitDailyCycle(histRec, 1.25, 7, "2026-12-26", diskActive, diskPred);
+        seeder.setExcludeCurrentDay(true);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("seeder", seeder);
+            flusher.flushAllDirty();
+        }
+        byte[] savedStateBytes = Files.readAllBytes(seedState);
+        byte[] savedHistBytes = Files.readAllBytes(seedHist);
+
+        // 1. Disable while unhydrated -> disk recovers -> unfinished activeDay, prediction & exclude must stay cleared,
+        //    while history & offset are preserved and HeatingFinetuneService refits its model.
+        Path disableState = dir.resolve("disable-state.json");
+        Path disableHist = dir.resolve("disable-history.jsonl");
+        Files.createDirectory(disableState);
+        Files.write(disableHist, savedHistBytes);
+
+        SettingsStore settingsStore = new SettingsStore(dir.resolve("disable-settings.json"), true);
+        settingsStore.saveHeatingFinetune(new SettingsStore.HeatingFinetuneData(true, false, 20.8));
+        HeatingFinetuneStore disableStore = new HeatingFinetuneStore(disableState, disableHist, true);
+        try (HeatingFinetuneService svc = new HeatingFinetuneService(
+                settingsStore, disableStore, (d, z) -> null, Map.of(),
+                () -> null, List::of, () -> {}, Clock.systemUTC(), TALLINN)) {
+            svc.loadFromStore();
+            assertEquals(0, svc.status().trainedDays(), "Initial startup failed with IO_ERROR");
+
+            svc.setEnabled(false);
+
+            Files.delete(disableState);
+            Files.write(disableState, savedStateBytes);
+            try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+                flusher.register("disable", disableStore);
+                flusher.flushAllDirty();
+            }
+
+            assertNull(disableStore.activeDay(), "Unfinished disk activeDay must not be resurrected after disable");
+            assertNull(disableStore.prediction(), "Stale disk prediction must not be resurrected after disable");
+            assertFalse(disableStore.isExcludeCurrentDay(), "Stale disk excludeCurrentDay must not be resurrected");
+            assertEquals(1.25, disableStore.valloxOffsetC(), 1e-4);
+            assertEquals(7, disableStore.valloxOffsetSamples());
+            assertEquals(1, svc.status().trainedDays(),
+                    "Lazy hydration of history must refit HeatingFinetuneService model immediately");
+        }
+
+        // 2. New daily cycle committed while unhydrated -> old disk excludeCurrentDay=true must not contaminate new day
+        Path cycleState = dir.resolve("cycle-state.json");
+        Path cycleHist = dir.resolve("cycle-history.jsonl");
+        Files.createDirectory(cycleState);
+        Files.write(cycleHist, savedHistBytes);
+
+        HeatingFinetuneStore cycleStore = new HeatingFinetuneStore(cycleState, cycleHist, true);
+        cycleStore.loadFromDisk();
+        HeatingFinetuneModels.ActiveDayState newDayActive = new HeatingFinetuneModels.ActiveDayState(
+                "2026-12-27",
+                new HeatingFinetuneModels.MorningReadings(20.1, 22.0, 19.5, 40.0),
+                HeatingFinetuneModels.ValloxOutdoorAccumulator.EMPTY,
+                new HeatingFinetuneModels.ForecastSnapshot(1.0, 80.0, 0.3),
+                new HeatingFinetuneModels.DayPlan(630, 20.8, 645, 5.0, 10.0),
+                null);
+        cycleStore.commitDailyCycle(null, null, null, "2026-12-27", newDayActive, null);
+
+        Files.delete(cycleState);
+        Files.write(cycleState, savedStateBytes);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("cycle", cycleStore);
+            flusher.flushAllDirty();
+        }
+        assertFalse(cycleStore.isExcludeCurrentDay(),
+                "Disk excludeCurrentDay=true from earlier day must not override fresh cycle commit");
+        assertEquals("2026-12-27", cycleStore.lastCycleDate());
+        assertNotNull(cycleStore.activeDay());
+        assertEquals("2026-12-27", cycleStore.activeDay().date());
+        assertNull(cycleStore.prediction());
+        assertEquals(1, cycleStore.historySnapshot().size());
+
+        // 3. Explicit un-exclude while unhydrated -> disk excludeCurrentDay=true must not be resurrected
+        Path unexcludeState = dir.resolve("unexclude-state.json");
+        Path unexcludeHist = dir.resolve("unexclude-history.jsonl");
+        Files.createDirectory(unexcludeState);
+        Files.write(unexcludeHist, savedHistBytes);
+
+        HeatingFinetuneStore unexcludeStore = new HeatingFinetuneStore(unexcludeState, unexcludeHist, true);
+        unexcludeStore.loadFromDisk();
+        unexcludeStore.setExcludeCurrentDay(false);
+
+        Files.delete(unexcludeState);
+        Files.write(unexcludeState, savedStateBytes);
+        try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
+            flusher.register("unexclude", unexcludeStore);
+            flusher.flushAllDirty();
+        }
+        assertFalse(unexcludeStore.isExcludeCurrentDay(),
+                "Explicit setExcludeCurrentDay(false) before hydration must not be overwritten by disk true");
+        assertNotNull(unexcludeStore.activeDay());
+        assertEquals("2026-12-26", unexcludeStore.activeDay().date());
+    }
+
     private static void setGa(Map<String, GaValueState> states, String ga, Object val) {
         GaValueState st = states.computeIfAbsent(ga, k -> new GaValueState());
         st.update(val, "test", "test");

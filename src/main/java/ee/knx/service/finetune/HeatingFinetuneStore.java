@@ -61,13 +61,21 @@ public final class HeatingFinetuneStore implements FlushableStore {
     private boolean stateDirty = false;
     private boolean historyNeedsLeadingNewline = false;
     private boolean pendingHistoryNewlineHealed = false;
+    private boolean disabledBeforeHydration = false;
+    private boolean cycleCommittedBeforeHydration = false;
+    private boolean excludeCurrentDayTouched = false;
     private long revision = 0L;
     private volatile boolean hydrated = false;
+    private volatile Runnable onHistoryHydrated = () -> {};
 
     public HeatingFinetuneStore(Path stateFile, Path historyFile, boolean enabled) {
         this.stateFile = stateFile;
         this.historyFile = historyFile;
         this.enabled = enabled;
+    }
+
+    void setOnHistoryHydrated(Runnable onHistoryHydrated) {
+        this.onHistoryHydrated = onHistoryHydrated;
     }
 
     public void loadFromDisk() {
@@ -88,6 +96,9 @@ public final class HeatingFinetuneStore implements FlushableStore {
             pendingHistoryAppends.clear();
             historyNeedsLeadingNewline = histRes.missingTrailingNewline();
             pendingHistoryNewlineHealed = false;
+            disabledBeforeHydration = false;
+            cycleCommittedBeforeHydration = false;
+            excludeCurrentDayTouched = false;
             if (stateRes instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
                 Double off = root.getDouble("valloxOffsetC");
                 this.valloxOffsetC = (off != null && Double.isFinite(off)) ? off : 0.0;
@@ -116,6 +127,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
         List<DailyRecord> loadedHistory = parseHistoryLines(histRes);
 
+        boolean historyAdded = false;
         synchronized (lock) {
             if (histRes.missingTrailingNewline()) {
                 this.historyNeedsLeadingNewline = true;
@@ -131,6 +143,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
                     diskDates.add(rec.date());
                     if (!inMemoryDates.contains(rec.date())) {
                         merged.add(rec);
+                        historyAdded = true;
                     }
                 }
                 merged.addAll(history);
@@ -139,35 +152,54 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 pendingHistoryAppends.removeIf(item -> diskDates.contains(item.record().date()));
             }
             if (stateRes instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
-                if (this.valloxOffsetSamples == 0) {
-                    Double off = root.getDouble("valloxOffsetC");
-                    Integer offN = root.getInt("valloxOffsetSamples");
-                    if (off != null && Double.isFinite(off)) {
-                        this.valloxOffsetC = off;
-                    }
-                    if (offN != null && offN >= 0) {
-                        this.valloxOffsetSamples = offN;
-                    }
-                }
-                if (this.lastCycleDate == null) {
-                    this.lastCycleDate = cleanOptionalDate(root.getString("lastCycleDate"));
-                }
-                if (this.lastEveningDate == null) {
-                    this.lastEveningDate = cleanOptionalDate(root.getString("lastEveningDate"));
-                }
-                if (this.activeDay == null) {
-                    this.activeDay = parseActiveDay(root.getObject("activeDay"));
-                }
-                if (this.prediction == null) {
-                    this.prediction = parsePrediction(root.getObject("prediction"));
-                }
-                if (!this.excludeCurrentDay && Boolean.TRUE.equals(root.getBoolean("excludeCurrentDay"))) {
-                    this.excludeCurrentDay = true;
-                }
+                mergeDiskStateBeforeHydrationLocked(root);
             }
+            disabledBeforeHydration = false;
+            cycleCommittedBeforeHydration = false;
+            excludeCurrentDayTouched = false;
         }
         hydrated = true;
+        if (historyAdded) {
+            onHistoryHydrated.run();
+        }
         return true;
+    }
+
+    private void mergeDiskStateBeforeHydrationLocked(JsonMap root) {
+        if (this.valloxOffsetSamples == 0) {
+            Double off = root.getDouble("valloxOffsetC");
+            Integer offN = root.getInt("valloxOffsetSamples");
+            if (off != null && Double.isFinite(off)) {
+                this.valloxOffsetC = off;
+            }
+            if (offN != null && offN >= 0) {
+                this.valloxOffsetSamples = offN;
+            }
+        }
+        if (this.lastEveningDate == null) {
+            this.lastEveningDate = cleanOptionalDate(root.getString("lastEveningDate"));
+        }
+        if (cycleCommittedBeforeHydration) {
+            return;
+        }
+        if (this.lastCycleDate == null) {
+            this.lastCycleDate = cleanOptionalDate(root.getString("lastCycleDate"));
+        }
+        boolean preservedFinishedActiveDay = false;
+        if (this.activeDay == null) {
+            ActiveDayState diskActive = parseActiveDay(root.getObject("activeDay"));
+            if (diskActive != null && (!disabledBeforeHydration || diskActive.isFinished())) {
+                this.activeDay = diskActive;
+                preservedFinishedActiveDay = diskActive.isFinished();
+            }
+        }
+        if (this.prediction == null && !disabledBeforeHydration) {
+            this.prediction = parsePrediction(root.getObject("prediction"));
+        }
+        if (!excludeCurrentDayTouched && (!disabledBeforeHydration || preservedFinishedActiveDay)
+                && !this.excludeCurrentDay && Boolean.TRUE.equals(root.getBoolean("excludeCurrentDay"))) {
+            this.excludeCurrentDay = true;
+        }
     }
 
     List<DailyRecord> historySnapshot() {
@@ -279,6 +311,11 @@ public final class HeatingFinetuneStore implements FlushableStore {
             this.lastCycleDate = todayDate;
             this.activeDay = nextActiveDay;
             this.prediction = nextPrediction;
+            if (!hydrated) {
+                this.cycleCommittedBeforeHydration = true;
+                this.disabledBeforeHydration = false;
+                this.excludeCurrentDayTouched = true;
+            }
         }
     }
 
@@ -336,10 +373,13 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
     void setExcludeCurrentDay(boolean excluded) {
         synchronized (lock) {
-            if (this.excludeCurrentDay == excluded) {
+            if (this.excludeCurrentDay == excluded && hydrated) {
                 return;
             }
             this.excludeCurrentDay = excluded;
+            if (!hydrated) {
+                this.excludeCurrentDayTouched = true;
+            }
             markDirtyLocked();
         }
     }
@@ -358,6 +398,9 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 return false;
             }
             this.excludeCurrentDay = true;
+            if (!hydrated) {
+                this.excludeCurrentDayTouched = true;
+            }
             markDirtyLocked();
             return true;
         }
@@ -382,6 +425,10 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 if (this.excludeCurrentDay) {
                     this.excludeCurrentDay = false;
                 }
+            }
+            if (enabled && !hydrated) {
+                this.disabledBeforeHydration = true;
+                changed = true;
             }
             if (changed) {
                 markDirtyLocked();
