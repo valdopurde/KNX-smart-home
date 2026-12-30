@@ -29,13 +29,13 @@ final class BoostControlService {
         this.onStateChanged = onStateChanged;
     }
 
-    ValloxService.BoostStatus evaluate() {
+    ValloxModels.BoostStatus evaluate() {
         return ValloxEvaluator.evaluateBoost(gateway.latestData(), gateway.client().isConnected());
     }
 
-    ValloxService.BoostStatus startBoost(Consumer<String> onManualOverride) throws IOException {
+    ValloxModels.BoostStatus startBoost(Consumer<String> onManualOverride) throws IOException {
         boolean started = gateway.inLock(() -> {
-            ValloxService.BoostStatus current = evaluate();
+            ValloxModels.BoostStatus current = evaluate();
             if (ValloxService.STATE_RUNNING.equals(current.state())) {
                 onManualOverride.accept("Boost");
                 return false;
@@ -67,9 +67,9 @@ final class BoostControlService {
         return evaluate();
     }
 
-    ValloxService.BoostStatus extendBoost(Consumer<String> onManualOverride) throws IOException {
+    ValloxModels.BoostStatus extendBoost(Consumer<String> onManualOverride) throws IOException {
         boolean extended = gateway.inLock(() -> {
-            ValloxService.BoostStatus current = evaluate();
+            ValloxModels.BoostStatus current = evaluate();
             if (!ValloxService.STATE_RUNNING.equals(current.state())) {
                 throw new IllegalArgumentException("Boost is not currently running");
             }
@@ -97,21 +97,21 @@ final class BoostControlService {
         return evaluate();
     }
 
-    ValloxService.AutoCo2Outcome applyAutoCo2Decision(
+    ValloxModels.AutoCo2Outcome applyAutoCo2Decision(
             double co2Ppm, BooleanSupplier shouldProceed) throws IOException {
-        ValloxService.AutoCo2Outcome outcome = gateway.inLock(() -> {
+        ValloxModels.AutoCo2Outcome outcome = gateway.inLock(() -> {
             if (!shouldProceed.getAsBoolean()) {
-                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+                return ValloxModels.AutoCo2Outcome.NO_CHANGE;
             }
             if (!gateway.client().isConnected()) {
-                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+                return ValloxModels.AutoCo2Outcome.NO_CHANGE;
             }
             ValloxProtocol.ValloxData data = gateway.latestData();
             if (data == null) {
-                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+                return ValloxModels.AutoCo2Outcome.NO_CHANGE;
             }
             if (data.isFireplaceActive() || data.extraTimerMinutes() > 0) {
-                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+                return ValloxModels.AutoCo2Outcome.NO_CHANGE;
             }
 
             if (data.isBoostActive()) {
@@ -123,7 +123,7 @@ final class BoostControlService {
                     gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
                             "Auto CO2: Boost -> Away (CO2 %.0f ppm < %.0f)",
                             co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
-                    return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                    return new ValloxModels.AutoCo2Outcome(true, String.format(Locale.ROOT,
                             "Auto CO2: Switched Boost -> Away (CO2 %.1f ppm < %.0f ppm)",
                             co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
                 }
@@ -135,7 +135,7 @@ final class BoostControlService {
                     gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
                             "Auto CO2: Boost -> Home (CO2 %.0f ppm < %.0f)",
                             co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
-                    return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                    return new ValloxModels.AutoCo2Outcome(true, String.format(Locale.ROOT,
                             "Auto CO2: Switched Boost -> Home (CO2 %.1f ppm < %.0f ppm)",
                             co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
                 }
@@ -154,12 +154,12 @@ final class BoostControlService {
                             "Auto CO2: Extend Boost +%dmin (%dmin -> %dmin, CO2 %.0f ppm >= %.0f)",
                             Co2AutoControlService.EXTEND_ADD_MINUTES, prevMin, targetMin,
                             co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
-                    return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                    return new ValloxModels.AutoCo2Outcome(true, String.format(Locale.ROOT,
                             "Auto CO2: Extended Boost +%d min (%d -> %d min, CO2 %.1f ppm >= %.0f ppm)",
                             Co2AutoControlService.EXTEND_ADD_MINUTES, prevMin, targetMin,
                             co2Ppm, Co2AutoControlService.EXIT_CO2_PPM));
                 }
-                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+                return ValloxModels.AutoCo2Outcome.NO_CHANGE;
             }
 
             if (co2Ppm > Co2AutoControlService.ENTRY_CO2_PPM) {
@@ -174,7 +174,7 @@ final class BoostControlService {
                         "Auto CO2: %s -> Boost %dmin (CO2 %.0f ppm > %.0f)",
                         fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
                         co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));
-                return new ValloxService.AutoCo2Outcome(true, true, String.format(Locale.ROOT,
+                return new ValloxModels.AutoCo2Outcome(true, true, String.format(Locale.ROOT,
                         "Auto CO2: Switched %s -> Boost (%d min, CO2 %.1f ppm > %.0f ppm)",
                         fromProfile, Co2AutoControlService.INITIAL_BOOST_MINUTES,
                         co2Ppm, Co2AutoControlService.ENTRY_CO2_PPM));
@@ -188,11 +188,11 @@ final class BoostControlService {
                     gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
                             "Auto CO2: Away -> Home (CO2 %.0f ppm >= %.0f)",
                             co2Ppm, Co2AutoControlService.AWAY_EXIT_CO2_PPM));
-                    return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                    return new ValloxModels.AutoCo2Outcome(true, String.format(Locale.ROOT,
                             "Auto CO2: Switched Away -> Home (CO2 %.1f ppm >= %.0f ppm)",
                             co2Ppm, Co2AutoControlService.AWAY_EXIT_CO2_PPM));
                 }
-                return ValloxService.AutoCo2Outcome.NO_CHANGE;
+                return ValloxModels.AutoCo2Outcome.NO_CHANGE;
             }
 
             if (co2Ppm < Co2AutoControlService.AWAY_ENTRY_CO2_PPM) {
@@ -202,11 +202,11 @@ final class BoostControlService {
                 gateway.writeAndRefreshLocked(writes, String.format(Locale.ROOT,
                         "Auto CO2: Home -> Away (CO2 %.0f ppm < %.0f)",
                         co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
-                return new ValloxService.AutoCo2Outcome(true, String.format(Locale.ROOT,
+                return new ValloxModels.AutoCo2Outcome(true, String.format(Locale.ROOT,
                         "Auto CO2: Switched Home -> Away (CO2 %.1f ppm < %.0f ppm)",
                         co2Ppm, Co2AutoControlService.AWAY_ENTRY_CO2_PPM));
             }
-            return ValloxService.AutoCo2Outcome.NO_CHANGE;
+            return ValloxModels.AutoCo2Outcome.NO_CHANGE;
         });
         if (outcome.changed()) {
             onStateChanged.run();

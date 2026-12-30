@@ -12,7 +12,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.service.knx.KnxWriteRouter;
 import ee.knx.service.timer.TimerService;
-import ee.knx.service.vallox.ValloxService;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.web.SseHub;
@@ -834,29 +834,29 @@ class ApartmentControllerTest {
                 assertFalse(ctrl.valloxService().isFireplaceAutoEnabled());
 
                 // API ON command is ignored while disabled
-                ValloxService.FireplaceApiOutcome ignoredOn = ctrl.valloxService().handleFireplaceApiCommand(true);
+                ValloxModels.FireplaceApiOutcome ignoredOn = ctrl.valloxService().handleFireplaceApiCommand(true);
                 assertFalse(ignoredOn.accepted());
                 assertFalse(ignoredOn.status().isActive());
                 assertFalse(ctrl.valloxService().isFireplaceActive());
 
                 // Manual UI Fireplace start still works
-                ValloxService.FireplaceStatus manualStarted = ctrl.valloxService().startFireplace();
+                ValloxModels.FireplaceStatus manualStarted = ctrl.valloxService().startFireplace();
                 assertTrue(manualStarted.isActive());
                 assertTrue(ctrl.valloxService().isFireplaceActive());
 
                 // API OFF command is ignored while disabled, leaving manual Fireplace running
-                ValloxService.FireplaceApiOutcome ignoredOff = ctrl.valloxService().handleFireplaceApiCommand(false);
+                ValloxModels.FireplaceApiOutcome ignoredOff = ctrl.valloxService().handleFireplaceApiCommand(false);
                 assertFalse(ignoredOff.accepted());
                 assertTrue(ignoredOff.status().isActive());
                 assertTrue(ctrl.valloxService().isFireplaceActive());
 
                 // Re-enabling allows API OFF and API ON commands again
                 assertTrue(ctrl.valloxService().setFireplaceAutoEnabled(true));
-                ValloxService.FireplaceApiOutcome acceptedOff = ctrl.valloxService().handleFireplaceApiCommand(false);
+                ValloxModels.FireplaceApiOutcome acceptedOff = ctrl.valloxService().handleFireplaceApiCommand(false);
                 assertTrue(acceptedOff.accepted());
                 assertFalse(acceptedOff.status().isActive());
 
-                ValloxService.FireplaceApiOutcome acceptedOn = ctrl.valloxService().handleFireplaceApiCommand(true);
+                ValloxModels.FireplaceApiOutcome acceptedOn = ctrl.valloxService().handleFireplaceApiCommand(true);
                 assertTrue(acceptedOn.accepted());
                 assertTrue(acceptedOn.status().isActive());
                 assertEquals(59, acceptedOn.status().remainingMinutes());

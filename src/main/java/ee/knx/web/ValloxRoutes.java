@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
 import ee.knx.service.co2.Co2AutoControlService;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.service.vallox.ValloxService;
 
 import java.io.IOException;
@@ -88,12 +89,12 @@ final class ValloxRoutes {
 
     private boolean handleFireplaceRoute(HttpExchange ex, String method, String path) throws IOException {
         if ("/api/fireplace/on".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(true);
+            ValloxModels.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(true);
             sendFireplaceApiOutcome(ex, outcome, true);
             return true;
         }
         if ("/api/fireplace/off".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
-            ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(false);
+            ValloxModels.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(false);
             sendFireplaceApiOutcome(ex, outcome, false);
             return true;
         }
@@ -113,7 +114,7 @@ final class ValloxRoutes {
                         "Missing boolean field 'enabled' (or use /api/fireplace/on and /api/fireplace/off)");
                 return true;
             }
-            ValloxService.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(enabled);
+            ValloxModels.FireplaceApiOutcome outcome = valloxService.handleFireplaceApiCommand(enabled);
             sendFireplaceApiOutcome(ex, outcome, enabled);
             return true;
         }
@@ -121,7 +122,7 @@ final class ValloxRoutes {
     }
 
     private static void sendFireplaceApiOutcome(
-            HttpExchange ex, ValloxService.FireplaceApiOutcome outcome, boolean isOnCommand
+            HttpExchange ex, ValloxModels.FireplaceApiOutcome outcome, boolean isOnCommand
     ) throws IOException {
         JsonMap resp = Json.toMap(outcome.status());
         if (isOnCommand && outcome.accepted()) {

@@ -1,6 +1,7 @@
 package ee.knx.service.vallox;
 
 import ee.knx.json.JsonMap;
+import ee.knx.model.ConnectionState;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
 import org.jspecify.annotations.Nullable;
@@ -27,7 +28,7 @@ final class ValloxSnapshot {
         JsonMap vallox = new JsonMap();
         if (valloxService != null) {
             ValloxClient vc = valloxService.client();
-            ValloxClient.ConnectionState conn = vc.connectionState();
+            ConnectionState conn = vc.connectionState();
             ValloxProtocol.ValloxData vd = valloxService.latestData();
             FireplaceMonitorService.PlugSnapshot plugSnap = valloxService.plugSnapshot();
             vallox.put("connected", conn.connected());

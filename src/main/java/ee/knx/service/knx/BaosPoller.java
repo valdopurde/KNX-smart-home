@@ -7,6 +7,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.timer.TimerService;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.service.vallox.ValloxService;
 import org.jspecify.annotations.Nullable;
 
@@ -157,7 +158,7 @@ public final class BaosPoller implements AutoCloseable {
             }
             connChanged = pollHealth != PollHealth.Connected.INSTANCE;
             this.pollHealth = PollHealth.Connected.INSTANCE;
-            ValloxService.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
+            ValloxModels.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                     states,
                     telemetry != null ? telemetry.cellBypass() : null,

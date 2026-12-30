@@ -5,7 +5,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
-import ee.knx.service.vallox.ValloxService;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
 import org.jspecify.annotations.Nullable;
@@ -42,7 +42,7 @@ final class MinuteSampler {
     private final Clock clock;
     private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
     private final Supplier<@Nullable String> serverEndpointReader;
-    private final Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier;
+    private final Supplier<ValloxModels.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier;
     private final IntSupplier currentValloxHeaterWatts;
     private final HeatingFinetuneService heatingFinetuneService;
     private final Runnable markStateDirty;
@@ -58,7 +58,7 @@ final class MinuteSampler {
             Clock clock,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader,
             Supplier<@Nullable String> serverEndpointReader,
-            Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier,
+            Supplier<ValloxModels.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier,
             IntSupplier currentValloxHeaterWatts,
             HeatingFinetuneService heatingFinetuneService,
             Runnable markStateDirty
@@ -114,7 +114,7 @@ final class MinuteSampler {
             heatingUpdated = true;
         }
 
-        ValloxService.ValloxLogTelemetry telemetry = valloxTelemetrySupplier.get();
+        ValloxModels.ValloxLogTelemetry telemetry = valloxTelemetrySupplier.get();
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                 states,
                 telemetry != null ? telemetry.cellBypass() : null,

@@ -170,7 +170,7 @@ final class FireplaceMonitorService {
         return plugPollFuture != null && !plugPollFuture.isCancelled() && !plugPollFuture.isDone();
     }
 
-    ValloxService.FireplaceStatus evaluate() {
+    ValloxModels.FireplaceStatus evaluate() {
         return ValloxEvaluator.evaluateFireplace(
                 gateway.latestData(),
                 gateway.client().isConnected(),
@@ -212,9 +212,9 @@ final class FireplaceMonitorService {
         return false;
     }
 
-    ValloxService.FireplaceStatus startFireplace() throws IOException {
+    ValloxModels.FireplaceStatus startFireplace() throws IOException {
         boolean started = gateway.inLock(() -> {
-            ValloxService.FireplaceStatus current = evaluate();
+            ValloxModels.FireplaceStatus current = evaluate();
             if (ValloxService.STATE_RUNNING.equals(current.state())) {
                 return false;
             }
@@ -258,7 +258,7 @@ final class FireplaceMonitorService {
         return evaluate();
     }
 
-    ValloxService.FireplaceStatus startFireplaceFromApi() throws IOException {
+    ValloxModels.FireplaceStatus startFireplaceFromApi() throws IOException {
         gateway.inLockVoid(() -> {
             ValloxProtocol.ValloxData data = gateway.ensureDataLocked();
             executeStartFireplaceFromApiLocked(data);
@@ -267,7 +267,7 @@ final class FireplaceMonitorService {
         return evaluate();
     }
 
-    ValloxService.FireplaceApiOutcome startFireplaceFromApiWithOutdoorGuard() throws IOException {
+    ValloxModels.FireplaceApiOutcome startFireplaceFromApiWithOutdoorGuard() throws IOException {
         String blockReason = gateway.<@Nullable String>inLock(() -> {
             ValloxProtocol.ValloxData data = gateway.ensureDataLocked();
             String reason = ValloxEvaluator.checkFireplaceApiOutdoorTemp(data);
@@ -280,10 +280,10 @@ final class FireplaceMonitorService {
         if (blockReason != null) {
             LOG.info("Ignored API Fireplace ON command: " + blockReason);
             gateway.recordEvent("RX", "API_IGNORED", "Fireplace ON", blockReason);
-            return new ValloxService.FireplaceApiOutcome(evaluate(), false, blockReason);
+            return new ValloxModels.FireplaceApiOutcome(evaluate(), false, blockReason);
         }
         onStateChanged.run();
-        return new ValloxService.FireplaceApiOutcome(evaluate(), true, null);
+        return new ValloxModels.FireplaceApiOutcome(evaluate(), true, null);
     }
 
     private void executeStartFireplaceFromApiLocked(ValloxProtocol.ValloxData data) throws IOException {
@@ -309,7 +309,7 @@ final class FireplaceMonitorService {
         }
     }
 
-    ValloxService.FireplaceStatus stopFireplaceFromApi() throws IOException {
+    ValloxModels.FireplaceStatus stopFireplaceFromApi() throws IOException {
         return exitFireplaceAndRestorePreviousProfile("API OFF", null);
     }
 
@@ -456,7 +456,7 @@ final class FireplaceMonitorService {
         stopPlugPollingLocked();
     }
 
-    private ValloxService.FireplaceStatus exitFireplaceAndRestorePreviousProfile(
+    private ValloxModels.FireplaceStatus exitFireplaceAndRestorePreviousProfile(
             String reason, @Nullable Long expectedMonitorGen
     ) throws IOException {
         boolean exited = gateway.inLock(() -> {

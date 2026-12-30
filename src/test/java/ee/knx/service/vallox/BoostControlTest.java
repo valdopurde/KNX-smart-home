@@ -25,7 +25,7 @@ class BoostControlTest {
             assertEquals("Boost 25min", svc.evaluateBoost().buttonLabel());
 
             svc.pollQuietly();
-            ValloxService.BoostStatus ready = svc.evaluateBoost();
+            ValloxModels.BoostStatus ready = svc.evaluateBoost();
             assertEquals(ValloxService.STATE_ENABLED, ready.state());
             assertEquals("Boost 25min", ready.buttonLabel());
 
@@ -38,7 +38,7 @@ class BoostControlTest {
             assertThrows(IllegalArgumentException.class, () -> svc.updateModeSettings("boost", null, null, null, 19.0));
 
             // Start Boost -> 25 min countdown, offers +15 extend
-            ValloxService.BoostStatus started = svc.startBoost();
+            ValloxModels.BoostStatus started = svc.startBoost();
             assertEquals(ValloxService.STATE_RUNNING, started.state());
             assertEquals(25, started.remainingMinutes());
             assertTrue(started.canExtend());
@@ -56,16 +56,16 @@ class BoostControlTest {
             assertEquals(24, vallox.readTables().boostTimerMinutes());
 
             // Extend +15 -> 39, +15 -> 54 (+5 offered), +5 -> 59 (max, cannot extend further)
-            ValloxService.BoostStatus ext39 = svc.extendBoost();
+            ValloxModels.BoostStatus ext39 = svc.extendBoost();
             assertEquals(39, ext39.remainingMinutes());
             assertEquals("Boost 39min | +15", ext39.buttonLabel());
 
-            ValloxService.BoostStatus ext54 = svc.extendBoost();
+            ValloxModels.BoostStatus ext54 = svc.extendBoost();
             assertEquals(54, ext54.remainingMinutes());
             assertEquals(5, ext54.extendMinutes());
             assertEquals("Boost 54min | +5", ext54.buttonLabel());
 
-            ValloxService.BoostStatus ext59 = svc.extendBoost();
+            ValloxModels.BoostStatus ext59 = svc.extendBoost();
             assertEquals(59, ext59.remainingMinutes());
             assertFalse(ext59.canExtend());
             assertEquals(0, ext59.extendMinutes());

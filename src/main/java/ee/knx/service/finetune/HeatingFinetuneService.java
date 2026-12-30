@@ -1,11 +1,14 @@
 package ee.knx.service.finetune;
 
 import ee.knx.baos.BaosRestClient;
-import ee.knx.json.JsonObject;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.service.SettingsStore;
+import ee.knx.service.finetune.HeatingFinetuneModels.ActiveDayState;
+import ee.knx.service.finetune.HeatingFinetuneModels.DailyRecord;
+import ee.knx.service.finetune.HeatingFinetuneModels.FinetuneStatus;
+import ee.knx.service.finetune.HeatingFinetuneModels.PredictionState;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.weather.WeatherClient;
 import org.jspecify.annotations.Nullable;
@@ -60,37 +63,6 @@ public final class HeatingFinetuneService implements AutoCloseable {
     public interface RoomModeWriter {
         void setRoomMode(RoomId room, boolean home) throws IOException;
     }
-
-    @JsonObject(omitNulls = true)
-    public record FinetuneStatus(
-            boolean enabled,
-            boolean controlMode,
-            double targetTempC,
-            boolean waitingForCycle,
-            boolean excludeCurrentDay,
-            @Nullable String predictionDate,
-            @Nullable Integer predictedEndMin,
-            @Nullable String predictedEndTime,
-            @Nullable Integer currentScheduledEndMin,
-            @Nullable String currentScheduledEndTime,
-            @Nullable Integer deltaMinutes,
-            @Nullable Integer controlCutoffMin,
-            @Nullable String controlCutoffTime,
-            boolean controlCutoffTriggered,
-            @Nullable String controlCutoffExecutedTime,
-            @Nullable Double startTempElutubaC,
-            @Nullable Double forecastOutTempC,
-            @Nullable Double calibratedOutTempC,
-            double valloxOffsetC,
-            int valloxOffsetSamples,
-            @Nullable Double forecastOutRhPct,
-            @Nullable Double startInRhPct,
-            @Nullable Double forecastSolarSouthKwh,
-            int trainedDays,
-            int excludedDays,
-            @Nullable Double maeC,
-            @Nullable String lastError
-    ) {}
 
     private final SettingsStore settingsStore;
     private final HeatingFinetuneStore store;
@@ -218,8 +190,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
     }
 
     public FinetuneStatus status() {
-        HeatingFinetuneStore.PredictionState pred = store.prediction();
-        HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+        PredictionState pred = store.prediction();
+        ActiveDayState active = store.activeDay();
         HeatingFinetuneModel.FittedModel model = this.fittedModel;
         boolean isEnabled = this.enabled;
         boolean isControl = this.controlMode;
@@ -383,7 +355,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
             String todayStr = localNow.toLocalDate().toString();
             int curMin = localNow.getHour() * 60 + localNow.getMinute();
 
-            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            ActiveDayState active = store.activeDay();
             if (active == null || !todayStr.equals(active.date()) || active.controlCutoffMin() == null) {
                 return false;
             }
@@ -548,7 +520,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
 
     private void captureEveningSnapshot(LocalDate today) {
         String todayStr = today.toString();
-        HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+        ActiveDayState active = store.activeDay();
         if (active == null || !todayStr.equals(active.date())) {
             return;
         }
@@ -627,8 +599,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
         }
 
         // Step 1: Finalize yesterday if we have an active day from a previous date with a 23:00 temp
-        HeatingFinetuneStore.ActiveDayState prevDay = store.activeDay();
-        HeatingFinetuneStore.DailyRecord finalizedYesterday = null;
+        ActiveDayState prevDay = store.activeDay();
+        DailyRecord finalizedYesterday = null;
         double nextOffset = store.valloxOffsetC();
         int nextOffsetSamples = store.valloxOffsetSamples();
         boolean excluded = store.isExcludeCurrentDay();
@@ -667,7 +639,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
                     : (prevDay.forecastSolarSouthKwh() != null ? prevDay.forecastSolarSouthKwh() : 0.0);
             double inRh = prevDay.inRh530Pct() != null ? prevDay.inRh530Pct() : DEFAULT_INDOOR_RH_PCT;
 
-            finalizedYesterday = new HeatingFinetuneStore.DailyRecord(
+            finalizedYesterday = new DailyRecord(
                     prevDay.date(),
                     prevDay.tStartElutuba(),
                     prevDay.tEndElutuba2300(),
@@ -825,7 +797,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
             }
         }
 
-        HeatingFinetuneStore.ActiveDayState nextActive = new HeatingFinetuneStore.ActiveDayState(
+        ActiveDayState nextActive = new ActiveDayState(
                 todayStr,
                 tStartEl,
                 tStartVan,
@@ -848,7 +820,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
                 controlCutoffTriggered,
                 controlCutoffExecutedMin
         );
-        HeatingFinetuneStore.PredictionState nextPred = new HeatingFinetuneStore.PredictionState(
+        PredictionState nextPred = new PredictionState(
                 todayStr,
                 predictedEndMin,
                 ScheduleAreaCalculator.formatMinuteOfDay(predictedEndMin),
@@ -896,8 +868,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
             ZonedDateTime localNow = clock.instant().atZone(zoneId);
             String todayStr = localNow.toLocalDate().toString();
             int curMin = localNow.getHour() * 60 + localNow.getMinute();
-            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
-            HeatingFinetuneStore.PredictionState pred = store.prediction();
+            ActiveDayState active = store.activeDay();
+            PredictionState pred = store.prediction();
             if (active == null || pred == null
                     || !todayStr.equals(active.date()) || !todayStr.equals(pred.date())) {
                 return;
@@ -928,7 +900,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         try {
             writeElutubaModeIfNeeded(true);
             this.nextControlRetryAfter = null;
-            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            ActiveDayState active = store.activeDay();
             if (active != null && active.controlCutoffMin() != null) {
                 // Clear pending cutoff trigger while retaining executed cutoff metadata so the
                 // 22:59 evening snapshot still computes the true heated area.
@@ -948,7 +920,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
     private void restoreElutubaHomeOnManualDisable() throws IOException {
         controlLock.lock();
         try {
-            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
+            ActiveDayState active = store.activeDay();
             if (active != null && active.controlCutoffTriggered()) {
                 writeElutubaModeIfNeeded(true);
                 LOG.info("Heating finetune disabled after Control mode cutoff: restored Elutuba Home");
@@ -989,8 +961,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
             if (!this.enabled) {
                 return;
             }
-            HeatingFinetuneStore.ActiveDayState active = store.activeDay();
-            HeatingFinetuneStore.PredictionState curPred = store.prediction();
+            ActiveDayState active = store.activeDay();
+            PredictionState curPred = store.prediction();
             if (active == null || curPred == null || active.tStartElutuba() == null
                     || active.forecastOutTempC() == null || active.forecastOutRhPct() == null
                     || active.forecastSolarSouthKwh() == null) {
@@ -1016,7 +988,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
                     active.forecastOutRhPct(), inRh, active.forecastSolarSouthKwh()));
             int predEndMin = elSched.solveEndMinute(reqArea, active.tStartElutuba());
 
-            HeatingFinetuneStore.PredictionState updatedPred = new HeatingFinetuneStore.PredictionState(
+            PredictionState updatedPred = new PredictionState(
                     active.date(),
                     predEndMin,
                     ScheduleAreaCalculator.formatMinuteOfDay(predEndMin),
@@ -1046,7 +1018,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
     }
 
     private void refitModelFromStore() {
-        List<HeatingFinetuneStore.DailyRecord> hist = store.historySnapshot();
+        List<DailyRecord> hist = store.historySnapshot();
         synchronized (modelLock) {
             this.fittedModel = fitModel(hist, null);
             this.excludedDaysCount = countExcluded(hist);
@@ -1054,11 +1026,11 @@ public final class HeatingFinetuneService implements AutoCloseable {
     }
 
     private static HeatingFinetuneModel.FittedModel fitModel(
-            List<HeatingFinetuneStore.DailyRecord> existing,
-            HeatingFinetuneStore.@Nullable DailyRecord additional
+            List<DailyRecord> existing,
+            @Nullable DailyRecord additional
     ) {
         List<HeatingFinetuneModel.Sample> samples = new ArrayList<>();
-        for (HeatingFinetuneStore.DailyRecord rec : existing) {
+        for (DailyRecord rec : existing) {
             if (!rec.excluded()) {
                 samples.add(toSample(rec));
             }
@@ -1069,7 +1041,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         return HeatingFinetuneModel.fit(samples);
     }
 
-    private static HeatingFinetuneModel.Sample toSample(HeatingFinetuneStore.DailyRecord rec) {
+    private static HeatingFinetuneModel.Sample toSample(DailyRecord rec) {
         return new HeatingFinetuneModel.Sample(
                 new HeatingFinetuneModel.Features(
                         rec.tStartElutuba(),
@@ -1084,9 +1056,9 @@ public final class HeatingFinetuneService implements AutoCloseable {
         );
     }
 
-    private static int countExcluded(List<HeatingFinetuneStore.DailyRecord> records) {
+    private static int countExcluded(List<DailyRecord> records) {
         int count = 0;
-        for (HeatingFinetuneStore.DailyRecord rec : records) {
+        for (DailyRecord rec : records) {
             if (rec.excluded()) {
                 count++;
             }
@@ -1099,7 +1071,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         return list != null ? list : List.of();
     }
 
-    private int resolveLiveScheduledEndMin(HeatingFinetuneStore.PredictionState pred) {
+    private int resolveLiveScheduledEndMin(PredictionState pred) {
         List<BaosRestClient.BaosTimer> timers = safeTimers();
         if (timers.isEmpty()) {
             return pred.currentScheduledEndMin();

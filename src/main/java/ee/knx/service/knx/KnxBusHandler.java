@@ -8,6 +8,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.service.vallox.ValloxService;
 import org.jspecify.annotations.Nullable;
 
@@ -41,7 +42,7 @@ public final class KnxBusHandler {
     private final RoomTemperatureLogService roomTempLogService;
     private final ValloxService valloxService;
     private final Co2AutoControlService co2AutoControlService;
-    private final Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier;
+    private final Supplier<ValloxModels.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier;
     private final BiConsumer<String, Runnable> submitSideEffect;
     private final Runnable scheduleSafetyStopCheck;
     private final Runnable markStateDirty;
@@ -56,7 +57,7 @@ public final class KnxBusHandler {
             RoomTemperatureLogService roomTempLogService,
             ValloxService valloxService,
             Co2AutoControlService co2AutoControlService,
-            Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier,
+            Supplier<ValloxModels.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier,
             BiConsumer<String, Runnable> submitSideEffect,
             Runnable scheduleSafetyStopCheck,
             Runnable markStateDirty,
@@ -122,7 +123,7 @@ public final class KnxBusHandler {
 
         boolean tempLogged = false;
         if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
-            ValloxService.ValloxLogTelemetry telemetry = valloxTelemetrySupplier.get();
+            ValloxModels.ValloxLogTelemetry telemetry = valloxTelemetrySupplier.get();
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
                     states,
                     telemetry != null ? telemetry.cellBypass() : null,
@@ -233,7 +234,7 @@ public final class KnxBusHandler {
         boolean paused = false;
         boolean hookEvaluated = false;
         try {
-            ValloxService.VentilationProfileResult res = valloxService.onVentilationProfileSelected(
+            ValloxModels.VentilationProfileResult res = valloxService.onVentilationProfileSelected(
                     ventHome,
                     valloxUpdated -> (valueChanged || valloxUpdated)
                             && co2AutoControlService.pauseForManualOverride(reason));

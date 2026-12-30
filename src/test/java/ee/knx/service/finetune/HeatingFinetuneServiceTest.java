@@ -75,7 +75,7 @@ class HeatingFinetuneServiceTest {
         assertFalse(service.status().waitingForCycle());
 
         // Turn ON for the first time -> Waiting for 05:30 cycle
-        HeatingFinetuneService.FinetuneStatus enabledStatus = service.updateSettings(true, null, null);
+        HeatingFinetuneModels.FinetuneStatus enabledStatus = service.updateSettings(true, null, null);
         assertTrue(enabledStatus.enabled());
         assertTrue(enabledStatus.waitingForCycle());
         assertNull(enabledStatus.predictedEndTime());
@@ -89,7 +89,7 @@ class HeatingFinetuneServiceTest {
         Instant d1Morning = ZonedDateTime.of(d1, HeatingFinetuneService.CYCLE_TIME, TALLINN).toInstant();
         service.onMinuteSample(d1Morning, false);
 
-        HeatingFinetuneService.FinetuneStatus d1Status = service.status();
+        HeatingFinetuneModels.FinetuneStatus d1Status = service.status();
         assertFalse(d1Status.waitingForCycle());
         assertEquals("2026-12-20", d1Status.predictionDate());
         assertNotNull(d1Status.predictedEndTime());
@@ -126,7 +126,7 @@ class HeatingFinetuneServiceTest {
             service.onMinuteSample(d2Morning, false);
             flusher.flushAllDirty();
 
-            HeatingFinetuneService.FinetuneStatus d2Status = service.status();
+            HeatingFinetuneModels.FinetuneStatus d2Status = service.status();
             assertEquals(1, d2Status.trainedDays());
             assertEquals(0, d2Status.excludedDays());
             assertEquals(1.5, d2Status.valloxOffsetC(), 0.01);
@@ -135,13 +135,13 @@ class HeatingFinetuneServiceTest {
 
             // Changing targetTempC immediately updates today's prediction
             int beforeEndMin = d2Status.predictedEndMin();
-            HeatingFinetuneService.FinetuneStatus warmerTarget = service.updateSettings(null, 22.0, null);
+            HeatingFinetuneModels.FinetuneStatus warmerTarget = service.updateSettings(null, 22.0, null);
             assertEquals(22.0, warmerTarget.targetTempC(), 0.001);
             assertTrue(warmerTarget.predictedEndMin() >= beforeEndMin,
                     "Higher target temp should not shorten predicted heating end time");
 
             // Press Exclude today on Day 2
-            HeatingFinetuneService.FinetuneStatus excludedStatus = service.updateSettings(null, null, true);
+            HeatingFinetuneModels.FinetuneStatus excludedStatus = service.updateSettings(null, null, true);
             assertTrue(excludedStatus.excludeCurrentDay());
             for (int m = 1; m <= 70; m++) {
                 valloxRef.set(valloxData(9.0, 40)); // bogus high Vallox temp on excluded day
@@ -160,7 +160,7 @@ class HeatingFinetuneServiceTest {
                     ZonedDateTime.of(d3, HeatingFinetuneService.CYCLE_TIME, TALLINN).toInstant(), false);
             flusher.flushAllDirty();
 
-            HeatingFinetuneService.FinetuneStatus d3Status = service.status();
+            HeatingFinetuneModels.FinetuneStatus d3Status = service.status();
             assertFalse(d3Status.excludeCurrentDay(), "Exclude flag must reset at next 05:30 cycle");
             assertEquals(1, d3Status.trainedDays(), "Excluded day must not increase trainedDays");
             assertEquals(1, d3Status.excludedDays());
@@ -189,7 +189,7 @@ class HeatingFinetuneServiceTest {
         Path historyFile = dir.resolve("knx-finetune-history.jsonl");
         HeatingFinetuneStore store = new HeatingFinetuneStore(stateFile, historyFile, true);
 
-        HeatingFinetuneStore.DailyRecord rec = new HeatingFinetuneStore.DailyRecord(
+        HeatingFinetuneModels.DailyRecord rec = new HeatingFinetuneModels.DailyRecord(
                 "2026-12-20",
                 20.23456, 21.12994, 20.8,
                 645, 1.4783333333333268, 35.02966666666669,
@@ -197,7 +197,7 @@ class HeatingFinetuneServiceTest {
                 95.71428571428571, 38.444, 0.011399999999999999,
                 620, 22.140191428571427, false
         );
-        HeatingFinetuneStore.ActiveDayState active = new HeatingFinetuneStore.ActiveDayState(
+        HeatingFinetuneModels.ActiveDayState active = new HeatingFinetuneModels.ActiveDayState(
                 "2026-12-21",
                 20.81234, 22.22346, 19.55671, 39.12349,
                 142.333333, 40,
@@ -205,7 +205,7 @@ class HeatingFinetuneServiceTest {
                 21.00612, 645, 1.4783333333333268, 35.02966666666669,
                 620, 22.140191428571427, 645
         );
-        HeatingFinetuneStore.PredictionState pred = new HeatingFinetuneStore.PredictionState(
+        HeatingFinetuneModels.PredictionState pred = new HeatingFinetuneModels.PredictionState(
                 "2026-12-21",
                 620, "10:20", 645, "10:45", -25,
                 20.81234, 3.865714285714285, 4.620317, 0.754603,
@@ -254,7 +254,7 @@ class HeatingFinetuneServiceTest {
         assertEquals(1, flush1.writes().size(), "First flush should only write stateFile");
 
         // 2. While flush1 is in flight, commitDailyCycle appends day1
-        HeatingFinetuneStore.DailyRecord day1 = new HeatingFinetuneStore.DailyRecord(
+        HeatingFinetuneModels.DailyRecord day1 = new HeatingFinetuneModels.DailyRecord(
                 "2026-12-20", 20.5, 21.0, 20.8, 645, 5.0, 12.0,
                 3.0, 3.0, 3.0, 0.0, 80.0, 40.0, 0.5, 620, 20.8, false
         );
@@ -270,7 +270,7 @@ class HeatingFinetuneServiceTest {
         assertEquals(2, flush2.writes().size(), "Second flush must include history append for day1");
         assertTrue(flush2.writes().get(0).content().contains("\"date\":\"2026-12-20\""));
 
-        HeatingFinetuneStore.DailyRecord day2 = new HeatingFinetuneStore.DailyRecord(
+        HeatingFinetuneModels.DailyRecord day2 = new HeatingFinetuneModels.DailyRecord(
                 "2026-12-21", 20.6, 21.1, 20.8, 630, 4.8, 11.5,
                 2.5, 2.5, 2.5, 0.0, 82.0, 41.0, 0.4, 615, 20.8, false
         );
@@ -393,7 +393,7 @@ class HeatingFinetuneServiceTest {
                 new WeatherClient.DayWeatherSummary(dFirstMorning, -4.0, 82.0, 0.6)));
         service.onMinuteSample(ZonedDateTime.of(dFirstMorning, LocalTime.of(5, 30), TALLINN).toInstant(), false);
 
-        HeatingFinetuneService.FinetuneStatus firstMorningStatus = service.status();
+        HeatingFinetuneModels.FinetuneStatus firstMorningStatus = service.status();
         assertFalse(firstMorningStatus.waitingForCycle());
         assertEquals("2026-12-29", firstMorningStatus.predictionDate());
         assertNotNull(firstMorningStatus.predictedEndTime());
@@ -403,7 +403,7 @@ class HeatingFinetuneServiceTest {
         assertEquals(0.0, firstMorningStatus.valloxOffsetC(), 0.001);
 
         // Verify Dec 24 record used Dec 24's own saved weather (1.0°C, 1.2 kWh), NOT Dec 28's (-9.0°C, 0.2 kWh)
-        HeatingFinetuneStore.DailyRecord savedDec24 = finetuneStore.historySnapshot().get(0);
+        HeatingFinetuneModels.DailyRecord savedDec24 = finetuneStore.historySnapshot().get(0);
         assertEquals("2026-12-24", savedDec24.date());
         assertEquals(1.0, savedDec24.openMeteoOutTempC(), 0.01);
         assertEquals(1.2, savedDec24.solarSouthKwh(), 0.01);
@@ -488,7 +488,7 @@ class HeatingFinetuneServiceTest {
         service.loadFromStore();
 
         // Enable Finetune + Control mode before 05:30 cycle
-        HeatingFinetuneService.FinetuneStatus enabledCtrl = service.updateSettings(true, true, null, null);
+        HeatingFinetuneModels.FinetuneStatus enabledCtrl = service.updateSettings(true, true, null, null);
         assertTrue(enabledCtrl.enabled());
         assertTrue(enabledCtrl.controlMode());
         assertTrue(enabledCtrl.waitingForCycle());
@@ -500,7 +500,7 @@ class HeatingFinetuneServiceTest {
                 new WeatherClient.DayWeatherSummary(d1, 1.0, 80.0, 1.2)));
         service.onMinuteSample(clockNow.get(), false);
 
-        HeatingFinetuneService.FinetuneStatus morningStatus = service.status();
+        HeatingFinetuneModels.FinetuneStatus morningStatus = service.status();
         assertEquals(List.of("elutuba:HOME"), modeWrites);
         assertTrue(Boolean.TRUE.equals(GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME)));
         assertNotNull(morningStatus.controlCutoffMin());
@@ -528,7 +528,7 @@ class HeatingFinetuneServiceTest {
         clockNow.set(d1Evening);
         service.onMinuteSample(d1Evening, false);
 
-        HeatingFinetuneStore.ActiveDayState afterEvening = finetuneStore.activeDay();
+        HeatingFinetuneModels.ActiveDayState afterEvening = finetuneStore.activeDay();
         assertNotNull(afterEvening);
         assertEquals(cutoffMin, afterEvening.elutubaEndMin());
         ScheduleAreaCalculator.ElutubaSchedule fullSched =
@@ -539,7 +539,7 @@ class HeatingFinetuneServiceTest {
                 "Control mode truncated area must be strictly less than full 15:00 BAOS schedule area");
 
         // Switching Control -> Observe restores Elutuba HOME
-        HeatingFinetuneService.FinetuneStatus observeStatus = service.updateSettings(null, false, null, null);
+        HeatingFinetuneModels.FinetuneStatus observeStatus = service.updateSettings(null, false, null, null);
         assertFalse(observeStatus.controlMode());
         assertEquals(List.of("elutuba:HOME", "elutuba:AWAY", "elutuba:HOME"), modeWrites);
         assertTrue(Boolean.TRUE.equals(GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME)));
@@ -558,7 +558,7 @@ class HeatingFinetuneServiceTest {
 
         // Flip to Control mode at 07:00 -> arms today's predicted cutoff immediately
         clockNow.set(ZonedDateTime.of(d2, LocalTime.of(7, 0), TALLINN).toInstant());
-        HeatingFinetuneService.FinetuneStatus armed = service.updateSettings(null, true, null, null);
+        HeatingFinetuneModels.FinetuneStatus armed = service.updateSettings(null, true, null, null);
         assertTrue(armed.controlMode());
         assertEquals(armed.predictedEndMin(), armed.controlCutoffMin());
         assertFalse(armed.controlCutoffTriggered());
@@ -607,7 +607,7 @@ class HeatingFinetuneServiceTest {
         service.updateSettings(true, true, null, null);
         service.onMinuteSample(ZonedDateTime.of(d1, LocalTime.of(5, 30), TALLINN).toInstant(), false);
 
-        HeatingFinetuneService.FinetuneStatus beforeEdit = service.status();
+        HeatingFinetuneModels.FinetuneStatus beforeEdit = service.status();
         assertEquals("10:45", beforeEdit.currentScheduledEndTime());
         assertTrue(beforeEdit.predictedEndMin() > beforeEdit.currentScheduledEndMin(),
                 "Cold frost day should predict later than 10:45 timer");
@@ -620,7 +620,7 @@ class HeatingFinetuneServiceTest {
                 timer(4, 8, 21.0, 9, 20),
                 timer(5, 8, 20.0, 15, 0)
         ));
-        HeatingFinetuneService.FinetuneStatus afterEdit = service.status();
+        HeatingFinetuneModels.FinetuneStatus afterEdit = service.status();
         assertEquals("15:00", afterEdit.currentScheduledEndTime());
         assertEquals(15 * 60, afterEdit.currentScheduledEndMin());
         assertTrue(afterEdit.predictedEndMin() <= afterEdit.currentScheduledEndMin());
@@ -935,13 +935,13 @@ class HeatingFinetuneServiceTest {
     void updatePredictionForActiveDayPreservesConcurrentValloxEveningAndControlUpdates(@TempDir Path dir) {
         HeatingFinetuneStore store = new HeatingFinetuneStore(
                 dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
-        HeatingFinetuneStore.ActiveDayState initial = new HeatingFinetuneStore.ActiveDayState(
+        HeatingFinetuneModels.ActiveDayState initial = new HeatingFinetuneModels.ActiveDayState(
                 "2026-12-26", 20.4, 22.0, 19.5, 40.0,
                 10.0, 2, 2.0, 75.0, 0.5,
                 null, 645, 5.0, 10.0, 600, 20.8, 645,
                 true, 600, false, null
         );
-        HeatingFinetuneStore.PredictionState initialPred = new HeatingFinetuneStore.PredictionState(
+        HeatingFinetuneModels.PredictionState initialPred = new HeatingFinetuneModels.PredictionState(
                 "2026-12-26", 600, "10:00", 645, "10:45", -45,
                 20.4, 2.0, 2.0, 0.0, 75.0, 40.0, 0.5, 20.8, "2026-12-26T03:30:00Z"
         );
@@ -952,7 +952,7 @@ class HeatingFinetuneServiceTest {
         store.updateControlState("2026-12-26", true, 600, true, 601);
         store.recordEveningSnapshot("2026-12-26", 21.1, 601, 4.2, 11.0);
 
-        HeatingFinetuneStore.PredictionState recomputedPred = new HeatingFinetuneStore.PredictionState(
+        HeatingFinetuneModels.PredictionState recomputedPred = new HeatingFinetuneModels.PredictionState(
                 "2026-12-26", 630, "10:30", 645, "10:45", -15,
                 20.4, 2.0, 2.0, 0.0, 75.0, 40.0, 0.5, 21.2, "2026-12-26T12:00:00Z"
         );
@@ -962,7 +962,7 @@ class HeatingFinetuneServiceTest {
 
         // Matching date patches prediction fields while preserving all concurrent mutations
         assertTrue(store.updatePredictionForActiveDay("2026-12-26", 630, 645, 11.0, true, recomputedPred));
-        HeatingFinetuneStore.ActiveDayState after = store.activeDay();
+        HeatingFinetuneModels.ActiveDayState after = store.activeDay();
         assertNotNull(after);
         assertEquals(630, after.predictedEndMin());
         assertEquals(13.5, after.valloxOutTempSum(), 1e-6, "Vallox temp sum must be preserved");
@@ -983,10 +983,10 @@ class HeatingFinetuneServiceTest {
 
         // Seed valid state + history on disk
         HeatingFinetuneStore seeder = new HeatingFinetuneStore(stateFile, historyFile, true);
-        HeatingFinetuneStore.DailyRecord existingRec = new HeatingFinetuneStore.DailyRecord(
+        HeatingFinetuneModels.DailyRecord existingRec = new HeatingFinetuneModels.DailyRecord(
                 "2026-12-25", 20.2, 20.9, 20.8, 645, 5.0, 9.0,
                 1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
-        HeatingFinetuneStore.ActiveDayState existingActive = new HeatingFinetuneStore.ActiveDayState(
+        HeatingFinetuneModels.ActiveDayState existingActive = new HeatingFinetuneModels.ActiveDayState(
                 "2026-12-26", 20.4, 22.0, 19.5, 40.0,
                 8.0, 4, 2.0, 75.0, 0.5,
                 null, 645, 5.0, 10.0, 615, 20.8, 645);

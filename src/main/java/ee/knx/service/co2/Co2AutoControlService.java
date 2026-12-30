@@ -3,6 +3,7 @@ package ee.knx.service.co2;
 import ee.knx.co2.Co2SensorClient;
 import ee.knx.json.JsonObject;
 import ee.knx.service.SettingsStore;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.vallox.ValloxProtocol;
 import org.jspecify.annotations.Nullable;
@@ -244,7 +245,7 @@ public final class Co2AutoControlService {
         }
 
         try {
-            ValloxService.AutoCo2Outcome outcome = valloxService.applyAutoCo2Decision(reading.co2Ppm(), this::canRunAutomaticControl);
+            ValloxModels.AutoCo2Outcome outcome = valloxService.applyAutoCo2Decision(reading.co2Ppm(), this::canRunAutomaticControl);
             if (outcome.changed()) {
                 if (outcome.logMessage() != null && !outcome.logMessage().isBlank()) {
                     LOG.info(outcome.logMessage());

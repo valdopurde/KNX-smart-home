@@ -2,7 +2,9 @@ package ee.knx.service.finetune;
 
 import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
-import ee.knx.json.JsonObject;
+import ee.knx.service.finetune.HeatingFinetuneModels.ActiveDayState;
+import ee.knx.service.finetune.HeatingFinetuneModels.DailyRecord;
+import ee.knx.service.finetune.HeatingFinetuneModels.PredictionState;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 import org.jspecify.annotations.Nullable;
@@ -30,115 +32,6 @@ import java.util.Set;
  * actions).
  */
 public final class HeatingFinetuneStore implements FlushableStore {
-
-    @JsonObject(omitNulls = true)
-    public record DailyRecord(
-            String date,
-            double tStartElutuba,
-            double tEndElutuba,
-            double targetTempC,
-            int elutubaEndMin,
-            double elutubaArea,
-            double otherArea,
-            @Nullable Double valloxOutTempC,
-            @Nullable Double openMeteoOutTempC,
-            double usedOutTempC,
-            double valloxOffsetC,
-            double outRhPct,
-            double inRh530Pct,
-            double solarSouthKwh,
-            @Nullable Integer predictedEndMin,
-            @Nullable Double predictedEndTempC,
-            boolean excluded
-    ) {}
-
-    @JsonObject(omitNulls = true)
-    public record ActiveDayState(
-            String date,
-            @Nullable Double tStartElutuba,
-            @Nullable Double tStartVannituba,
-            @Nullable Double tStartMagamistuba,
-            @Nullable Double inRh530Pct,
-            double valloxOutTempSum,
-            int valloxOutTempCount,
-            @Nullable Double forecastOutTempC,
-            @Nullable Double forecastOutRhPct,
-            @Nullable Double forecastSolarSouthKwh,
-            @Nullable Double tEndElutuba2300,
-            @Nullable Integer elutubaEndMin,
-            @Nullable Double elutubaArea,
-            @Nullable Double otherArea,
-            @Nullable Integer predictedEndMin,
-            @Nullable Double predictedEndTempC,
-            @Nullable Integer currentScheduledEndMin,
-            boolean controlStartHomeApplied,
-            @Nullable Integer controlCutoffMin,
-            boolean controlCutoffTriggered,
-            @Nullable Integer controlCutoffExecutedMin
-    ) {
-        public ActiveDayState(
-                String date,
-                @Nullable Double tStartElutuba,
-                @Nullable Double tStartVannituba,
-                @Nullable Double tStartMagamistuba,
-                @Nullable Double inRh530Pct,
-                double valloxOutTempSum,
-                int valloxOutTempCount,
-                @Nullable Double forecastOutTempC,
-                @Nullable Double forecastOutRhPct,
-                @Nullable Double forecastSolarSouthKwh,
-                @Nullable Double tEndElutuba2300,
-                @Nullable Integer elutubaEndMin,
-                @Nullable Double elutubaArea,
-                @Nullable Double otherArea,
-                @Nullable Integer predictedEndMin,
-                @Nullable Double predictedEndTempC,
-                @Nullable Integer currentScheduledEndMin
-        ) {
-            this(date, tStartElutuba, tStartVannituba, tStartMagamistuba, inRh530Pct,
-                    valloxOutTempSum, valloxOutTempCount, forecastOutTempC, forecastOutRhPct,
-                    forecastSolarSouthKwh, tEndElutuba2300, elutubaEndMin, elutubaArea, otherArea,
-                    predictedEndMin, predictedEndTempC, currentScheduledEndMin,
-                    false, null, false, null);
-        }
-
-        public @Nullable Double valloxOutTempAvg() {
-            return valloxOutTempCount > 0 ? valloxOutTempSum / valloxOutTempCount : null;
-        }
-
-        ActiveDayState withControlState(
-                boolean nextStartHomeApplied,
-                @Nullable Integer nextCutoffMin,
-                boolean nextCutoffTriggered,
-                @Nullable Integer nextCutoffExecutedMin
-        ) {
-            return new ActiveDayState(
-                    date, tStartElutuba, tStartVannituba, tStartMagamistuba, inRh530Pct,
-                    valloxOutTempSum, valloxOutTempCount, forecastOutTempC, forecastOutRhPct,
-                    forecastSolarSouthKwh, tEndElutuba2300, elutubaEndMin, elutubaArea, otherArea,
-                    predictedEndMin, predictedEndTempC, currentScheduledEndMin,
-                    nextStartHomeApplied, nextCutoffMin, nextCutoffTriggered, nextCutoffExecutedMin);
-        }
-    }
-
-    @JsonObject(omitNulls = true)
-    public record PredictionState(
-            String date,
-            int predictedEndMin,
-            String predictedEndTime,
-            int currentScheduledEndMin,
-            String currentScheduledEndTime,
-            int deltaMinutes,
-            double startTempElutubaC,
-            double forecastOutTempC,
-            double calibratedOutTempC,
-            double valloxOffsetC,
-            double forecastOutRhPct,
-            double startInRhPct,
-            double forecastSolarSouthKwh,
-            double targetTempC,
-            @Nullable String computedAt
-    ) {}
 
     private record PendingHistoryAppend(long revision, DailyRecord record) {}
 

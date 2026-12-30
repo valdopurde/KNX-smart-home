@@ -35,12 +35,12 @@ class FireplaceMonitorTest {
 
             svc.pollQuietly();
             assertEquals(ValloxService.STATE_DISABLED, svc.evaluateCooling().state());
-            ValloxService.FireplaceStatus ready = svc.evaluateFireplace();
+            ValloxModels.FireplaceStatus ready = svc.evaluateFireplace();
             assertEquals(ValloxService.STATE_ENABLED, ready.state());
             assertEquals("Fireplace", ready.buttonLabel());
 
             // Start Fireplace -> 15 min countdown
-            ValloxService.FireplaceStatus started = svc.startFireplace();
+            ValloxModels.FireplaceStatus started = svc.startFireplace();
             assertEquals(ValloxService.STATE_RUNNING, started.state());
             assertEquals(15, started.remainingMinutes());
             assertEquals("Fireplace 15min", started.buttonLabel());
@@ -84,7 +84,7 @@ class FireplaceMonitorTest {
             svc.pollQuietly();
 
             // 1. Turning ON via API starts Fireplace for 59 minutes and enables 1-minute smart-plug polling
-            ValloxService.FireplaceStatus started = svc.startFireplaceFromApi();
+            ValloxModels.FireplaceStatus started = svc.startFireplaceFromApi();
             assertEquals(ValloxService.STATE_RUNNING, started.state());
             assertEquals(59, started.remainingMinutes());
             assertEquals("Fireplace 59min", started.buttonLabel());
@@ -138,7 +138,7 @@ class FireplaceMonitorTest {
             assertTrue(svc.isFireplaceActive());
             assertTrue(svc.isPlugPollingActive());
 
-            ValloxService.FireplaceStatus stopped = svc.stopFireplaceFromApi();
+            ValloxModels.FireplaceStatus stopped = svc.stopFireplaceFromApi();
             assertEquals(ValloxService.STATE_ENABLED, stopped.state());
             assertFalse(stopped.isActive());
             assertFalse(svc.isFireplaceActive());
@@ -197,7 +197,7 @@ class FireplaceMonitorTest {
 
             // Case 1: Accidental Fireplace click from App Web UI -> starts 1-minute plug polling,
             // and exits Fireplace on the very first poll (<= 100W), restoring Away
-            ValloxService.FireplaceStatus uiStarted = svc.startFireplace();
+            ValloxModels.FireplaceStatus uiStarted = svc.startFireplace();
             assertEquals(ValloxService.STATE_RUNNING, uiStarted.state());
             assertEquals(15, uiStarted.remainingMinutes());
             assertTrue(uiStarted.isActive());
@@ -554,7 +554,7 @@ class FireplaceMonitorTest {
 
             // 1. Even before initial pollQuietly(), API ON refreshes Vallox data and rejects <= 0.0 °C
             vallox.setOutdoorAirTempC(-2.5);
-            ValloxService.FireplaceApiOutcome coldBeforePoll = svc.handleFireplaceApiCommand(true);
+            ValloxModels.FireplaceApiOutcome coldBeforePoll = svc.handleFireplaceApiCommand(true);
             assertFalse(coldBeforePoll.accepted(), "API ON must be ignored at -2.5 °C");
             assertNotNull(coldBeforePoll.reason());
             assertTrue(coldBeforePoll.reason().contains("-2.5 °C"));
@@ -566,7 +566,7 @@ class FireplaceMonitorTest {
             // 2. Exact boundary 0.0 °C (not strictly above 0) -> ignored
             vallox.setOutdoorAirTempC(0.0);
             svc.pollQuietly();
-            ValloxService.FireplaceApiOutcome atZero = svc.handleFireplaceApiCommand(true);
+            ValloxModels.FireplaceApiOutcome atZero = svc.handleFireplaceApiCommand(true);
             assertFalse(atZero.accepted(), "API ON must be ignored at exactly 0.0 °C");
             assertTrue(atZero.reason().contains("0.0 °C"));
             assertFalse(svc.isFireplaceActive());
@@ -575,25 +575,25 @@ class FireplaceMonitorTest {
             // Negative zero edge case -> ignored cleanly without '-0.0 °C'
             vallox.setOutdoorAirTempC(-0.0);
             svc.pollQuietly();
-            ValloxService.FireplaceApiOutcome atNegZero = svc.handleFireplaceApiCommand(true);
+            ValloxModels.FireplaceApiOutcome atNegZero = svc.handleFireplaceApiCommand(true);
             assertFalse(atNegZero.accepted());
             assertFalse(atNegZero.reason().contains("-0.0"));
 
             // 3. Manual UI Fireplace still works at <= 0 °C, and API ON while manual runs must not extend to 59 min
             vallox.setOutdoorAirTempC(-5.0);
             svc.pollQuietly();
-            ValloxService.FireplaceStatus manualStarted = svc.startFireplace();
+            ValloxModels.FireplaceStatus manualStarted = svc.startFireplace();
             assertTrue(manualStarted.isActive());
             assertEquals(15, manualStarted.remainingMinutes());
 
-            ValloxService.FireplaceApiOutcome coldApiOnWhileManual = svc.handleFireplaceApiCommand(true);
+            ValloxModels.FireplaceApiOutcome coldApiOnWhileManual = svc.handleFireplaceApiCommand(true);
             assertFalse(coldApiOnWhileManual.accepted());
             assertTrue(coldApiOnWhileManual.status().isActive());
             assertEquals(15, vallox.readTables().fireplaceTimerMinutes(),
                     "Ignored API ON must not overwrite active manual Fireplace timer");
 
             // 4. API OFF is STILL accepted when outdoor temp <= 0 °C (safety stop always allowed when auto is ON)
-            ValloxService.FireplaceApiOutcome coldApiOff = svc.handleFireplaceApiCommand(false);
+            ValloxModels.FireplaceApiOutcome coldApiOff = svc.handleFireplaceApiCommand(false);
             assertTrue(coldApiOff.accepted(), "API OFF must still be accepted when outdoor temp <= 0 °C");
             assertNull(coldApiOff.reason());
             assertFalse(coldApiOff.status().isActive());
@@ -604,7 +604,7 @@ class FireplaceMonitorTest {
             // 5. Just above 0 °C (0.1 °C) -> accepted!
             vallox.setOutdoorAirTempC(0.1);
             svc.pollQuietly();
-            ValloxService.FireplaceApiOutcome aboveZero = svc.handleFireplaceApiCommand(true);
+            ValloxModels.FireplaceApiOutcome aboveZero = svc.handleFireplaceApiCommand(true);
             assertTrue(aboveZero.accepted(), "API ON must be accepted at 0.1 °C (> 0 °C)");
             assertNull(aboveZero.reason());
             assertTrue(aboveZero.status().isActive());

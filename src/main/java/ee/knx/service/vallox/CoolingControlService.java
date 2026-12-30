@@ -38,15 +38,15 @@ final class CoolingControlService {
         this.onStateChanged = onStateChanged;
     }
 
-    ValloxService.CoolingStatus evaluate() {
+    ValloxModels.CoolingStatus evaluate() {
         return ValloxEvaluator.evaluateCooling(
                 gateway.latestData(), gateway.client().isConnected(), states, discoveredRoomNames);
     }
 
-    ValloxService.CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
+    ValloxModels.CoolingStatus startCooling(int durationMinutes, String sourceLabel) throws IOException {
         validateDuration(durationMinutes);
         boolean started = gateway.inLock(() -> {
-            ValloxService.CoolingStatus current = evaluate();
+            ValloxModels.CoolingStatus current = evaluate();
             if (ValloxService.STATE_RUNNING.equals(current.state())) {
                 return false;
             }
@@ -62,9 +62,9 @@ final class CoolingControlService {
         return evaluate();
     }
 
-    ValloxService.CoolingStatus extendCooling(String sourceLabel) throws IOException {
+    ValloxModels.CoolingStatus extendCooling(String sourceLabel) throws IOException {
         boolean extended = gateway.inLock(() -> {
-            ValloxService.CoolingStatus current = evaluate();
+            ValloxModels.CoolingStatus current = evaluate();
             if (!ValloxService.STATE_RUNNING.equals(current.state())) {
                 throw new IllegalArgumentException("Cooling is not currently running");
             }

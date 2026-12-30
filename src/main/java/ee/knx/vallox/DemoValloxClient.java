@@ -1,5 +1,6 @@
 package ee.knx.vallox;
 
+import ee.knx.model.ConnectionState;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;

@@ -6,6 +6,7 @@ import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.knx.KnxTunnelClient;
 import ee.knx.knx.KnxValueCodec;
+import ee.knx.model.ConnectionState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.GroupAddressSpec;
 import ee.knx.model.RoomId;
@@ -36,7 +37,7 @@ public final class KnxSnapshotBuilder {
             baos.put("error", null);
             info = demoDeviceInfo;
         } else if (baosPoller != null) {
-            BaosRestClient.ConnectionState conn = baosPoller.client().connectionState();
+            ConnectionState conn = baosPoller.client().connectionState();
             baos.put("connected", conn.connected());
             baos.put("host", config.baosBaseUrl());
             baos.put("error", conn.lastError());

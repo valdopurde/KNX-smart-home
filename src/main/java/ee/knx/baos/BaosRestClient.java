@@ -4,6 +4,7 @@ import ee.knx.http.HttpClients;
 import ee.knx.json.Json;
 import ee.knx.json.JsonList;
 import ee.knx.json.JsonMap;
+import ee.knx.model.ConnectionState;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -79,15 +80,6 @@ public final class BaosRestClient implements AutoCloseable {
             List<RoomGroup> groups,
             Map<String, String> roomDisplayNames
     ) {}
-
-    public record ConnectionState(boolean connected, @Nullable String lastError) {
-        public static final ConnectionState INITIAL = new ConnectionState(false, null);
-        public static final ConnectionState CONNECTED = new ConnectionState(true, null);
-
-        static ConnectionState disconnected(String error) {
-            return new ConnectionState(false, error);
-        }
-    }
 
     private final String baseUrl;
     private final Path secretFile;

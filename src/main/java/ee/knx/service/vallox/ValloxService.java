@@ -1,11 +1,16 @@
 package ee.knx.service.vallox;
 
 import ee.knx.json.JsonMap;
-import ee.knx.json.JsonObject;
-import ee.knx.json.JsonProperty;
 import ee.knx.knx.GaValueState;
 import ee.knx.logging.ValloxEventLog;
 import ee.knx.service.SettingsStore;
+import ee.knx.service.vallox.ValloxModels.AutoCo2Outcome;
+import ee.knx.service.vallox.ValloxModels.BoostStatus;
+import ee.knx.service.vallox.ValloxModels.CoolingStatus;
+import ee.knx.service.vallox.ValloxModels.FireplaceApiOutcome;
+import ee.knx.service.vallox.ValloxModels.FireplaceStatus;
+import ee.knx.service.vallox.ValloxModels.ValloxLogTelemetry;
+import ee.knx.service.vallox.ValloxModels.VentilationProfileResult;
 import ee.knx.shelly.SmartPlugClient;
 import ee.knx.vallox.ValloxClient;
 import ee.knx.vallox.ValloxProtocol;
@@ -58,64 +63,6 @@ public final class ValloxService implements AutoCloseable {
     public static final String STATE_DISABLED = "DISABLED";
     public static final String STATE_ENABLED = "ENABLED";
     public static final String STATE_RUNNING = "RUNNING";
-
-    @JsonObject
-    public record CoolingStatus(
-            String state,
-            int remainingMinutes,
-            boolean indefinite,
-            String buttonLabel,
-            List<String> disabledReasons,
-            boolean canExtend,
-            int extendMinutes
-    ) {}
-
-    @JsonObject
-    public record BoostStatus(
-            String state,
-            int remainingMinutes,
-            boolean indefinite,
-            String buttonLabel,
-            @Nullable String disabledReason,
-            boolean canExtend,
-            int extendMinutes
-    ) {}
-
-    @JsonObject
-    public record FireplaceStatus(
-            String state,
-            int remainingMinutes,
-            boolean indefinite,
-            int configuredMinutes,
-            String buttonLabel,
-            @Nullable String disabledReason,
-            @Nullable Double lastPlugWatts,
-            @Nullable String lastPlugPollAt,
-            @Nullable String lastPlugError
-    ) {
-        @JsonProperty("fireplaceActive")
-        public boolean isActive() {
-            return STATE_RUNNING.equals(state);
-        }
-    }
-
-    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted, @Nullable String reason) {
-        public FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {
-            this(status, accepted, null);
-        }
-    }
-
-    public record AutoCo2Outcome(boolean changed, boolean boostStarted, @Nullable String logMessage) {
-        public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, false, null);
-
-        public AutoCo2Outcome(boolean changed, @Nullable String logMessage) {
-            this(changed, false, logMessage);
-        }
-    }
-
-    public record VentilationProfileResult(boolean valloxUpdated, boolean hookTriggered) {}
-
-    public record ValloxLogTelemetry(boolean cellBypass, @Nullable Boolean heating, int fanPct) {}
 
     private final ValloxGatewayService gateway;
     private final CoolingControlService coolingControl;

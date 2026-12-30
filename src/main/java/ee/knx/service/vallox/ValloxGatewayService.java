@@ -153,7 +153,7 @@ final class ValloxGatewayService {
      * Atomically captures Vallox cell bypass, post-heater state (with post-cooling suppression),
      * and effective fan percentage from a single {@link ObservedData} snapshot for 10-minute logging.
      */
-    ValloxService.@Nullable ValloxLogTelemetry currentLogTelemetry() {
+    ValloxModels.@Nullable ValloxLogTelemetry currentLogTelemetry() {
         if (!valloxClient.isConnected()) {
             return null;
         }
@@ -165,7 +165,7 @@ final class ValloxGatewayService {
         Boolean heating = !data.isHeaterOn()
                 ? Boolean.FALSE
                 : (isHeatingSuppressed(obs) ? null : Boolean.TRUE);
-        return new ValloxService.ValloxLogTelemetry(data.isBypass(), heating, data.averageFanPct());
+        return new ValloxModels.ValloxLogTelemetry(data.isBypass(), heating, data.averageFanPct());
     }
 
     /**
@@ -175,7 +175,7 @@ final class ValloxGatewayService {
      * (returns {@code null}) so brief mode-switch heater spikes are not recorded.
      */
     @Nullable Boolean valloxHeatingForLog() {
-        ValloxService.ValloxLogTelemetry telemetry = currentLogTelemetry();
+        ValloxModels.ValloxLogTelemetry telemetry = currentLogTelemetry();
         return telemetry != null ? telemetry.heating() : null;
     }
 

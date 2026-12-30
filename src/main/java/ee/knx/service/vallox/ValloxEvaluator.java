@@ -159,7 +159,7 @@ final class ValloxEvaluator {
         return writes;
     }
 
-    static ValloxService.CoolingStatus evaluateCooling(
+    static ValloxModels.CoolingStatus evaluateCooling(
             ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected,
             Map<String, GaValueState> states,
@@ -187,7 +187,7 @@ final class ValloxEvaluator {
             } else {
                 label = "Cooling " + mins + "min";
             }
-            return new ValloxService.CoolingStatus(
+            return new ValloxModels.CoolingStatus(
                     ValloxService.STATE_RUNNING, mins, indefinite, label, List.of(), canExtend, extendMinutes);
         }
 
@@ -196,10 +196,10 @@ final class ValloxEvaluator {
 
         String defaultLabel = "Cooling " + ValloxService.COOLING_DURATION_MINUTES + "min";
         if (reasons.isEmpty()) {
-            return new ValloxService.CoolingStatus(
+            return new ValloxModels.CoolingStatus(
                     ValloxService.STATE_ENABLED, 0, false, defaultLabel, List.of(), false, 0);
         }
-        return new ValloxService.CoolingStatus(
+        return new ValloxModels.CoolingStatus(
                 ValloxService.STATE_DISABLED, 0, false, defaultLabel, List.copyOf(reasons), false, 0);
     }
 
@@ -230,13 +230,13 @@ final class ValloxEvaluator {
         return reasons;
     }
 
-    static ValloxService.BoostStatus evaluateBoost(
+    static ValloxModels.BoostStatus evaluateBoost(
             ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected
     ) {
         String defaultLabel = "Boost " + ValloxService.BOOST_DURATION_MINUTES + "min";
         if (!valloxConnected || vallox == null) {
-            return new ValloxService.BoostStatus(
+            return new ValloxModels.BoostStatus(
                     ValloxService.STATE_DISABLED, 0, false, defaultLabel,
                     "Vallox ventilation data is missing", false, 0);
         }
@@ -258,14 +258,14 @@ final class ValloxEvaluator {
             } else {
                 label = "Boost " + mins + "min";
             }
-            return new ValloxService.BoostStatus(
+            return new ValloxModels.BoostStatus(
                     ValloxService.STATE_RUNNING, mins, indefinite, label, null, canExtend, extendMinutes);
         }
-        return new ValloxService.BoostStatus(
+        return new ValloxModels.BoostStatus(
                 ValloxService.STATE_ENABLED, 0, false, defaultLabel, null, false, 0);
     }
 
-    static ValloxService.FireplaceStatus evaluateFireplace(
+    static ValloxModels.FireplaceStatus evaluateFireplace(
             ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected,
             FireplaceMonitorService.PlugSnapshot plug
@@ -275,7 +275,7 @@ final class ValloxEvaluator {
         String lastPlugPollAt = plug.pollAtIso();
         String lastPlugError = plug.error();
         if (!valloxConnected || vallox == null) {
-            return new ValloxService.FireplaceStatus(ValloxService.STATE_DISABLED, 0, false, configured,
+            return new ValloxModels.FireplaceStatus(ValloxService.STATE_DISABLED, 0, false, configured,
                     "Fireplace", "Vallox ventilation data is missing",
                     lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
@@ -283,10 +283,10 @@ final class ValloxEvaluator {
             boolean indefinite = vallox.isFireplaceIndefinite();
             int mins = vallox.fireplaceTimerMinutes();
             String label = indefinite ? "Fireplace" : ("Fireplace " + mins + "min");
-            return new ValloxService.FireplaceStatus(ValloxService.STATE_RUNNING, mins, indefinite, configured,
+            return new ValloxModels.FireplaceStatus(ValloxService.STATE_RUNNING, mins, indefinite, configured,
                     label, null, lastPlugWatts, lastPlugPollAt, lastPlugError);
         }
-        return new ValloxService.FireplaceStatus(ValloxService.STATE_ENABLED, 0, false, configured,
+        return new ValloxModels.FireplaceStatus(ValloxService.STATE_ENABLED, 0, false, configured,
                 "Fireplace", null, lastPlugWatts, lastPlugPollAt, lastPlugError);
     }
 

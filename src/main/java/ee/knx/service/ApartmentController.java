@@ -30,6 +30,7 @@ import ee.knx.service.knx.KnxWriteRouter;
 import ee.knx.service.timer.LocalTimerStore;
 import ee.knx.service.timer.TimerService;
 import ee.knx.service.timer.ValloxTempTimerService;
+import ee.knx.service.vallox.ValloxModels;
 import ee.knx.service.vallox.ValloxService;
 import ee.knx.shelly.DemoSmartPlugClient;
 import ee.knx.shelly.ShellyPlugClient;
@@ -504,7 +505,7 @@ public final class ApartmentController implements AutoCloseable {
                 ValloxService.SMART_PLUG_PING_INTERVAL_HOURS,
                 ValloxService.SMART_PLUG_PING_INTERVAL_HOURS,
                 TimeUnit.HOURS);
-        ValloxService.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
+        ValloxModels.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
         roomTempLogService.recordFromStates(
                 states,
                 telemetry != null ? telemetry.cellBypass() : null,
@@ -589,7 +590,7 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private void onValloxStateChanged() {
-        ValloxService.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
+        ValloxModels.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
         if (telemetry != null) {
             roomTempLogService.recordFromStates(
                     states, telemetry.cellBypass(), telemetry.heating(), telemetry.fanPct(), Instant.now());
