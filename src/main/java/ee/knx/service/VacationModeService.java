@@ -92,28 +92,23 @@ public final class VacationModeService {
     private final ZoneId zoneId;
     private final long roomWriteStaggerMs;
 
-    private record SavedAutomationState(boolean co2AutoEnabled, boolean heatingFinetuneEnabled) {}
+    private record DateWindow(LocalDateTime startAt, LocalDateTime endAt) {}
 
     private sealed interface ModeState permits ModeState.Off, ModeState.Scheduled, ModeState.Starting, ModeState.Active {
-        record Off(@Nullable LocalDateTime lastStartAt, @Nullable LocalDateTime lastEndAt) implements ModeState {
-            static final Off EMPTY = new Off(null, null);
+        record Off(@Nullable DateWindow lastWindow) implements ModeState {
+            static final Off EMPTY = new Off(null);
         }
 
-        record Scheduled(
-                LocalDateTime startAt,
-                LocalDateTime endAt
-        ) implements ModeState {}
+        record Scheduled(DateWindow window) implements ModeState {}
 
         record Starting(
-                LocalDateTime startAt,
-                LocalDateTime endAt,
-                SavedAutomationState saved
+                DateWindow window,
+                SettingsStore.SavedAutomationState saved
         ) implements ModeState {}
 
         record Active(
-                LocalDateTime startAt,
-                LocalDateTime endAt,
-                SavedAutomationState saved
+                DateWindow window,
+                SettingsStore.SavedAutomationState saved
         ) implements ModeState {}
     }
 
@@ -148,21 +143,22 @@ public final class VacationModeService {
         SettingsStore.VacationModeData data = settingsStore.loadVacationMode();
         LocalDateTime parsedStart = parseOptionalLenient(data.startAt());
         LocalDateTime parsedEnd = parseOptionalLenient(data.endAt());
+        DateWindow window = (parsedStart != null && parsedEnd != null)
+                ? new DateWindow(parsedStart, parsedEnd)
+                : null;
         ModeState restored;
-        if (data.enabled() && parsedStart != null && parsedEnd != null) {
-            Boolean co2 = data.savedCo2AutoEnabled();
-            Boolean finetune = data.savedHeatingFinetuneEnabled();
+        if (data.enabled() && window != null) {
+            SettingsStore.SavedAutomationState saved = data.savedAutomation();
             if (data.startTriggered()) {
-                restored = new ModeState.Active(parsedStart, parsedEnd,
-                        new SavedAutomationState(Boolean.TRUE.equals(co2), Boolean.TRUE.equals(finetune)));
-            } else if (co2 != null || finetune != null) {
-                restored = new ModeState.Starting(parsedStart, parsedEnd,
-                        new SavedAutomationState(Boolean.TRUE.equals(co2), Boolean.TRUE.equals(finetune)));
+                restored = new ModeState.Active(window,
+                        saved != null ? saved : new SettingsStore.SavedAutomationState(false, false));
+            } else if (saved != null) {
+                restored = new ModeState.Starting(window, saved);
             } else {
-                restored = new ModeState.Scheduled(parsedStart, parsedEnd);
+                restored = new ModeState.Scheduled(window);
             }
         } else {
-            restored = new ModeState.Off(parsedStart, parsedEnd);
+            restored = new ModeState.Off(window);
         }
 
         transitionLock.lock();
@@ -174,25 +170,31 @@ public final class VacationModeService {
         }
         switch (restored) {
             case ModeState.Scheduled s -> LOG.info("Restored Vacation Mode state: " + Phase.SCHEDULED
-                    + " (" + formatMinute(s.startAt()) + " -> " + formatMinute(s.endAt()) + ")");
+                    + " (" + formatMinute(s.window().startAt()) + " -> " + formatMinute(s.window().endAt()) + ")");
             case ModeState.Starting s -> LOG.info("Restored Vacation Mode state: " + Phase.SCHEDULED
-                    + " (resuming partial start: " + formatMinute(s.startAt()) + " -> " + formatMinute(s.endAt()) + ")");
+                    + " (resuming partial start: " + formatMinute(s.window().startAt())
+                    + " -> " + formatMinute(s.window().endAt()) + ")");
             case ModeState.Active a -> LOG.info("Restored Vacation Mode state: " + Phase.ACTIVE
-                    + " (" + formatMinute(a.startAt()) + " -> " + formatMinute(a.endAt()) + ")");
+                    + " (" + formatMinute(a.window().startAt()) + " -> " + formatMinute(a.window().endAt()) + ")");
             case ModeState.Off ignored -> {}
         }
     }
 
     public VacationStatus status() {
         return switch (this.state) {
-            case ModeState.Off off -> new VacationStatus(
-                    false, formatMinute(off.lastStartAt()), formatMinute(off.lastEndAt()), false, Phase.OFF);
+            case ModeState.Off off -> {
+                DateWindow w = off.lastWindow();
+                yield new VacationStatus(false,
+                        w != null ? formatMinute(w.startAt()) : null,
+                        w != null ? formatMinute(w.endAt()) : null,
+                        false, Phase.OFF);
+            }
             case ModeState.Scheduled s -> new VacationStatus(
-                    true, formatMinute(s.startAt()), formatMinute(s.endAt()), false, Phase.SCHEDULED);
+                    true, formatMinute(s.window().startAt()), formatMinute(s.window().endAt()), false, Phase.SCHEDULED);
             case ModeState.Starting s -> new VacationStatus(
-                    true, formatMinute(s.startAt()), formatMinute(s.endAt()), false, Phase.SCHEDULED);
+                    true, formatMinute(s.window().startAt()), formatMinute(s.window().endAt()), false, Phase.SCHEDULED);
             case ModeState.Active a -> new VacationStatus(
-                    true, formatMinute(a.startAt()), formatMinute(a.endAt()), true, Phase.ACTIVE);
+                    true, formatMinute(a.window().startAt()), formatMinute(a.window().endAt()), true, Phase.ACTIVE);
         };
     }
 
@@ -236,21 +238,21 @@ public final class VacationModeService {
             changed = switch (current) {
                 case ModeState.Off ignored -> false;
                 case ModeState.Scheduled s -> {
-                    if (!now.isBefore(s.endAt())) {
+                    if (!now.isBefore(s.window().endAt())) {
                         yield expireUnstartedLocked(s);
                     }
-                    if (!now.isBefore(s.startAt())) {
+                    if (!now.isBefore(s.window().startAt())) {
                         yield triggerStartLocked(s, nowInstant);
                     }
                     yield false;
                 }
                 case ModeState.Starting s -> {
-                    if (!now.isBefore(s.endAt())) {
+                    if (!now.isBefore(s.window().endAt())) {
                         yield expirePartiallyStartedLocked(s);
                     }
                     yield completeStartLocked(s, nowInstant);
                 }
-                case ModeState.Active a -> !now.isBefore(a.endAt()) && triggerEndLocked(a, nowInstant);
+                case ModeState.Active a -> !now.isBefore(a.window().endAt()) && triggerEndLocked(a, nowInstant);
             };
         } finally {
             transitionLock.unlock();
@@ -266,19 +268,19 @@ public final class VacationModeService {
             case ModeState.Off ignored -> false;
             case ModeState.Scheduled s -> {
                 LOG.info("Vacation Mode disabled before start");
-                persistAndApplyLocked(new ModeState.Off(s.startAt(), s.endAt()));
+                persistAndApplyLocked(new ModeState.Off(s.window()));
                 nextRetryAfter = null;
                 yield true;
             }
             case ModeState.Starting s -> {
                 endVacationLocked(s.saved(), "manual disable after partial start");
-                persistAndApplyLocked(new ModeState.Off(s.startAt(), s.endAt()));
+                persistAndApplyLocked(new ModeState.Off(s.window()));
                 nextRetryAfter = null;
                 yield true;
             }
             case ModeState.Active a -> {
                 endVacationLocked(a.saved(), "manual disable");
-                persistAndApplyLocked(new ModeState.Off(a.startAt(), a.endAt()));
+                persistAndApplyLocked(new ModeState.Off(a.window()));
                 nextRetryAfter = null;
                 yield true;
             }
@@ -294,7 +296,7 @@ public final class VacationModeService {
                 LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
                 validateFutureWindow(parsedStart, parsedEnd, now);
                 endVacationLocked(starting.saved(), "rescheduled after partial start");
-                persistAndApplyLocked(new ModeState.Scheduled(parsedStart, parsedEnd));
+                persistAndApplyLocked(new ModeState.Scheduled(new DateWindow(parsedStart, parsedEnd)));
                 nextRetryAfter = null;
                 LOG.info("Rescheduled Vacation Mode after partial start: "
                         + formatMinute(parsedStart) + " -> " + formatMinute(parsedEnd));
@@ -304,11 +306,11 @@ public final class VacationModeService {
                 LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
                 LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
                 validateFutureWindow(parsedStart, parsedEnd, now);
-                if (Objects.equals(scheduled.startAt(), parsedStart)
-                        && Objects.equals(scheduled.endAt(), parsedEnd)) {
+                DateWindow nextWindow = new DateWindow(parsedStart, parsedEnd);
+                if (scheduled.window().equals(nextWindow)) {
                     yield false;
                 }
-                persistAndApplyLocked(new ModeState.Scheduled(parsedStart, parsedEnd));
+                persistAndApplyLocked(new ModeState.Scheduled(nextWindow));
                 nextRetryAfter = null;
                 LOG.info("Scheduled Vacation Mode: " + formatMinute(parsedStart) + " -> " + formatMinute(parsedEnd));
                 yield true;
@@ -317,7 +319,7 @@ public final class VacationModeService {
                 LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
                 LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
                 validateFutureWindow(parsedStart, parsedEnd, now);
-                persistAndApplyLocked(new ModeState.Scheduled(parsedStart, parsedEnd));
+                persistAndApplyLocked(new ModeState.Scheduled(new DateWindow(parsedStart, parsedEnd)));
                 nextRetryAfter = null;
                 LOG.info("Scheduled Vacation Mode: " + formatMinute(parsedStart) + " -> " + formatMinute(parsedEnd));
                 yield true;
@@ -334,7 +336,7 @@ public final class VacationModeService {
         LocalDateTime parsedEnd = parseRequiredMinute(rawEndAt, "End date/time");
         if (rawStartAt != null && !rawStartAt.isBlank()) {
             LocalDateTime parsedStart = parseRequiredMinute(rawStartAt, "Start date/time");
-            if (!Objects.equals(parsedStart, active.startAt())) {
+            if (!Objects.equals(parsedStart, active.window().startAt())) {
                 throw new IllegalArgumentException(
                         "Cannot change start date/time while Vacation Mode is active");
             }
@@ -342,13 +344,14 @@ public final class VacationModeService {
         if (!parsedEnd.isAfter(now)) {
             throw new IllegalArgumentException("End date/time must be in the future");
         }
-        if (!parsedEnd.isAfter(active.startAt())) {
+        if (!parsedEnd.isAfter(active.window().startAt())) {
             throw new IllegalArgumentException("End date/time must be after start date/time");
         }
-        if (Objects.equals(active.endAt(), parsedEnd)) {
+        if (Objects.equals(active.window().endAt(), parsedEnd)) {
             return false;
         }
-        persistAndApplyLocked(new ModeState.Active(active.startAt(), parsedEnd, active.saved()));
+        persistAndApplyLocked(new ModeState.Active(
+                new DateWindow(active.window().startAt(), parsedEnd), active.saved()));
         nextRetryAfter = null;
         LOG.info("Updated active Vacation Mode end date/time to " + formatMinute(parsedEnd));
         return true;
@@ -364,9 +367,9 @@ public final class VacationModeService {
     }
 
     private boolean expireUnstartedLocked(ModeState.Scheduled s) {
-        LOG.info("Vacation Mode window (" + formatMinute(s.startAt()) + " -> " + formatMinute(s.endAt())
+        LOG.info("Vacation Mode window (" + formatMinute(s.window().startAt()) + " -> " + formatMinute(s.window().endAt())
                 + ") already passed before starting; disabling without changing rooms");
-        persistAndApplyLocked(new ModeState.Off(s.startAt(), s.endAt()));
+        persistAndApplyLocked(new ModeState.Off(s.window()));
         nextRetryAfter = null;
         return true;
     }
@@ -380,16 +383,16 @@ public final class VacationModeService {
                     "Vacation Mode cleanup failed after partial start; will retry: " + ex.getMessage());
             return false;
         }
-        persistAndApplyLocked(new ModeState.Off(s.startAt(), s.endAt()));
+        persistAndApplyLocked(new ModeState.Off(s.window()));
         nextRetryAfter = null;
         return true;
     }
 
     private boolean triggerStartLocked(ModeState.Scheduled scheduled, Instant nowInstant) {
-        SavedAutomationState saved = new SavedAutomationState(
+        SettingsStore.SavedAutomationState saved = new SettingsStore.SavedAutomationState(
                 co2AutoControlService.isEnabled(),
                 heatingFinetuneService.isEnabled());
-        ModeState.Starting starting = new ModeState.Starting(scheduled.startAt(), scheduled.endAt(), saved);
+        ModeState.Starting starting = new ModeState.Starting(scheduled.window(), saved);
         persistAndApplyLocked(starting);
         return completeStartLocked(starting, nowInstant);
     }
@@ -417,13 +420,13 @@ public final class VacationModeService {
             enabledCo2 = true;
         }
 
-        persistAndApplyLocked(new ModeState.Active(starting.startAt(), starting.endAt(), starting.saved()));
+        persistAndApplyLocked(new ModeState.Active(starting.window(), starting.saved()));
         nextRetryAfter = null;
         LOG.info("Vacation Mode started (rooms set Away: "
                 + formatRoomIds(writtenAway)
                 + (enabledCo2 ? "; enabled Auto CO2" : "; Auto CO2 already enabled")
                 + (disabledFinetune ? "; disabled Heating Finetune" : "; Heating Finetune already disabled")
-                + "; ends " + formatMinute(starting.endAt()) + ")");
+                + "; ends " + formatMinute(starting.window().endAt()) + ")");
         return true;
     }
 
@@ -437,12 +440,12 @@ public final class VacationModeService {
             return false;
         }
 
-        persistAndApplyLocked(new ModeState.Off(active.startAt(), active.endAt()));
+        persistAndApplyLocked(new ModeState.Off(active.window()));
         nextRetryAfter = null;
         return true;
     }
 
-    private void endVacationLocked(SavedAutomationState saved, String reason) throws IOException {
+    private void endVacationLocked(SettingsStore.SavedAutomationState saved, String reason) throws IOException {
         List<RoomId> writtenHome = writeRoomsStaggered(END_HOME_ROOMS, true);
         boolean restoredCo2Off = false;
         if (!saved.co2AutoEnabled() && co2AutoControlService.isEnabled()) {
@@ -488,16 +491,19 @@ public final class VacationModeService {
 
     private void persistAndApplyLocked(ModeState next) {
         SettingsStore.VacationModeData data = switch (next) {
-            case ModeState.Off off -> new SettingsStore.VacationModeData(
-                    false, formatMinute(off.lastStartAt()), formatMinute(off.lastEndAt()), false, null, null);
+            case ModeState.Off off -> {
+                DateWindow w = off.lastWindow();
+                yield new SettingsStore.VacationModeData(false,
+                        w != null ? formatMinute(w.startAt()) : null,
+                        w != null ? formatMinute(w.endAt()) : null,
+                        false, null);
+            }
             case ModeState.Scheduled s -> new SettingsStore.VacationModeData(
-                    true, formatMinute(s.startAt()), formatMinute(s.endAt()), false, null, null);
+                    true, formatMinute(s.window().startAt()), formatMinute(s.window().endAt()), false, null);
             case ModeState.Starting s -> new SettingsStore.VacationModeData(
-                    true, formatMinute(s.startAt()), formatMinute(s.endAt()), false,
-                    s.saved().co2AutoEnabled(), s.saved().heatingFinetuneEnabled());
+                    true, formatMinute(s.window().startAt()), formatMinute(s.window().endAt()), false, s.saved());
             case ModeState.Active a -> new SettingsStore.VacationModeData(
-                    true, formatMinute(a.startAt()), formatMinute(a.endAt()), true,
-                    a.saved().co2AutoEnabled(), a.saved().heatingFinetuneEnabled());
+                    true, formatMinute(a.window().startAt()), formatMinute(a.window().endAt()), true, a.saved());
         };
         settingsStore.saveVacationMode(data);
         this.state = next;
@@ -541,7 +547,7 @@ public final class VacationModeService {
         }
     }
 
-    private static @Nullable String formatMinute(@Nullable LocalDateTime dt) {
-        return dt != null ? MINUTE_FORMAT.format(dt) : null;
+    private static String formatMinute(LocalDateTime dt) {
+        return MINUTE_FORMAT.format(dt);
     }
 }

@@ -292,14 +292,14 @@ final class ScheduleAreaCalculator {
         }
         List<BaosRestClient.BaosTimer> out = new ArrayList<>();
         for (BaosRestClient.BaosTimer t : timers) {
-            if (t == null || !t.enabled() || t.targetDpId() == null || t.hour() == null || t.minute() == null) {
+            if (t == null || !t.enabled() || t.target() == null || t.cronTime() == null) {
                 continue;
             }
-            GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(t.targetDpId());
+            GroupAddressSpec spec = GroupAddressRegistry.byBaosDp(t.target().dpId());
             if (spec == null || spec.room() != room || spec.dpt() != DptType.DPT_9_001) {
                 continue;
             }
-            if (asDouble(t.targetValue()) == null) {
+            if (asDouble(t.target().value()) == null) {
                 continue;
             }
             out.add(t);
@@ -314,15 +314,13 @@ final class ScheduleAreaCalculator {
             if (!runsOnDay(t, dayKey)) {
                 continue;
             }
-            Double sp = asDouble(t.targetValue());
-            Integer h = t.hour();
-            Integer m = t.minute();
-            if (sp == null || h == null || m == null) {
+            BaosRestClient.TimerTarget target = t.target();
+            BaosRestClient.CronTime ct = t.cronTime();
+            Double sp = target != null ? asDouble(target.value()) : null;
+            if (sp == null || ct == null) {
                 continue;
             }
-            int min = h * 60 + m;
-            int sec = t.second() != null ? t.second() : 0;
-            pts.add(new TimerPoint(min, sec, sp));
+            pts.add(new TimerPoint(ct.hour() * 60 + ct.minute(), ct.second(), sp));
         }
         pts.sort(Comparator.comparingInt(TimerPoint::minuteOfDay).thenComparingInt(TimerPoint::secondOfMinute));
         return pts;

@@ -15,6 +15,15 @@ import java.util.Map;
 public final class GroupAddressRegistry {
 
     /**
+     * Secondary floor/mirror/status group addresses present on rooms with a secondary floor controller.
+     */
+    public record SecondaryControllerGAs(
+            String floorTempGa,
+            String setpointMirrorGa,
+            String statusGa
+    ) {}
+
+    /**
      * Authoritative per-room group address mapping eliminating duplicated room-GA switches across services.
      */
     public record RoomDescriptor(
@@ -22,14 +31,12 @@ public final class GroupAddressRegistry {
             String homeGa,
             String setpointGa,
             String airTempGa,
-            @Nullable String floorTempGa,
             String heatingGa,
-            @Nullable String setpointMirrorGa,
-            @Nullable String statusGa,
+            @Nullable SecondaryControllerGAs secondary,
             String heatingSourcePa
     ) {
         public boolean hasFloorSensor() {
-            return floorTempGa != null;
+            return secondary != null;
         }
     }
 
@@ -63,10 +70,12 @@ public final class GroupAddressRegistry {
                     GA_VANNITUBA_HOME,
                     GA_VANNITUBA_SETPOINT,
                     GA_VANNITUBA_AIR_TEMP,
-                    GA_VANNITUBA_FLOOR_TEMP,
                     GA_VANNITUBA_HEATING,
-                    GA_VANNITUBA_SETPOINT_MIRROR,
-                    GA_VANNITUBA_STATUS,
+                    new SecondaryControllerGAs(
+                            GA_VANNITUBA_FLOOR_TEMP,
+                            GA_VANNITUBA_SETPOINT_MIRROR,
+                            GA_VANNITUBA_STATUS
+                    ),
                     "1.1.1"
             ),
             new RoomDescriptor(
@@ -74,9 +83,7 @@ public final class GroupAddressRegistry {
                     GA_ELUTUBA_HOME,
                     GA_ELUTUBA_SETPOINT,
                     GA_ELUTUBA_AIR_TEMP,
-                    null,
                     GA_ELUTUBA_HEATING,
-                    null,
                     null,
                     "1.1.12"
             ),
@@ -85,9 +92,7 @@ public final class GroupAddressRegistry {
                     GA_MAGAMISTUBA_HOME,
                     GA_MAGAMISTUBA_SETPOINT,
                     GA_MAGAMISTUBA_AIR_TEMP,
-                    null,
                     GA_MAGAMISTUBA_HEATING,
-                    null,
                     null,
                     "1.1.13"
             )
@@ -180,7 +185,8 @@ public final class GroupAddressRegistry {
     public static boolean isRoomTempSensorGa(@Nullable String ga) {
         if (ga == null) return false;
         for (RoomDescriptor rd : ROOMS) {
-            if (ga.equals(rd.airTempGa()) || (rd.floorTempGa() != null && ga.equals(rd.floorTempGa()))) {
+            SecondaryControllerGAs sec = rd.secondary();
+            if (ga.equals(rd.airTempGa()) || (sec != null && ga.equals(sec.floorTempGa()))) {
                 return true;
             }
         }

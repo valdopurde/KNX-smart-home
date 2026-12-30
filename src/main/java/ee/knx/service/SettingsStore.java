@@ -20,24 +20,24 @@ public final class SettingsStore {
 
     private static final Logger LOG = Logger.getLogger(SettingsStore.class.getName());
 
+    public record SavedAutomationState(boolean co2AutoEnabled, boolean heatingFinetuneEnabled) {}
+
     public record VacationModeData(
             boolean enabled,
             @Nullable String startAt,
             @Nullable String endAt,
             boolean startTriggered,
-            @Nullable Boolean savedCo2AutoEnabled,
-            @Nullable Boolean savedHeatingFinetuneEnabled
+            @Nullable SavedAutomationState savedAutomation
     ) {
         public static final VacationModeData OFF =
-                new VacationModeData(false, null, null, false, null, null);
+                new VacationModeData(false, null, null, false, null);
 
         boolean isEmptyDefault() {
             return !enabled
                     && startAt == null
                     && endAt == null
                     && !startTriggered
-                    && savedCo2AutoEnabled == null
-                    && savedHeatingFinetuneEnabled == null;
+                    && savedAutomation == null;
         }
     }
 
@@ -226,8 +226,7 @@ public final class SettingsStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        JsonMap root = result.root();
-        if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+        if (result instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
             this.co2AutoEnabled = Boolean.TRUE.equals(root.getBoolean("co2AutoEnabled"));
             Boolean fp = root.getBoolean("fireplaceAutoEnabled");
             this.fireplaceAutoEnabled = fp != null ? fp : true;
@@ -261,7 +260,10 @@ public final class SettingsStore {
         boolean startTriggered = Boolean.TRUE.equals(raw.getBoolean("startTriggered"));
         Boolean savedCo2 = raw.getBoolean("savedCo2AutoEnabled");
         Boolean savedHeatingFinetune = raw.getBoolean("savedHeatingFinetuneEnabled");
-        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedCo2, savedHeatingFinetune);
+        SavedAutomationState savedAutomation = (savedCo2 != null || savedHeatingFinetune != null)
+                ? new SavedAutomationState(Boolean.TRUE.equals(savedCo2), Boolean.TRUE.equals(savedHeatingFinetune))
+                : null;
+        return new VacationModeData(isEnabled, startAt, endAt, startTriggered, savedAutomation);
     }
 
     private static @Nullable String normalizeOptionalString(@Nullable String s) {
@@ -279,7 +281,7 @@ public final class SettingsStore {
             root.put("co2AutoEnabled", true);
         }
         root.put("fireplaceAutoEnabled", fireplaceAutoEnabled);
-        if (vacationMode != null && !vacationMode.isEmptyDefault()) {
+        if (!vacationMode.isEmptyDefault()) {
             JsonMap vm = new JsonMap();
             vm.put("enabled", vacationMode.enabled());
             if (vacationMode.startAt() != null) {
@@ -291,15 +293,14 @@ public final class SettingsStore {
             if (vacationMode.startTriggered()) {
                 vm.put("startTriggered", true);
             }
-            if (vacationMode.savedCo2AutoEnabled() != null) {
-                vm.put("savedCo2AutoEnabled", vacationMode.savedCo2AutoEnabled());
-            }
-            if (vacationMode.savedHeatingFinetuneEnabled() != null) {
-                vm.put("savedHeatingFinetuneEnabled", vacationMode.savedHeatingFinetuneEnabled());
+            SavedAutomationState saved = vacationMode.savedAutomation();
+            if (saved != null) {
+                vm.put("savedCo2AutoEnabled", saved.co2AutoEnabled());
+                vm.put("savedHeatingFinetuneEnabled", saved.heatingFinetuneEnabled());
             }
             root.put("vacationMode", vm);
         }
-        if (heatingFinetune != null && !heatingFinetune.isEmptyDefault()) {
+        if (!heatingFinetune.isEmptyDefault()) {
             JsonMap hf = new JsonMap();
             hf.put("enabled", heatingFinetune.enabled());
             if (heatingFinetune.controlMode()) {

@@ -52,10 +52,13 @@ public final class BaosRestClient implements AutoCloseable {
 
     public record BaosDatapoint(
             int id,
-            @Nullable String datapointType,
             List<String> addresses,
             boolean writableHint
     ) {}
+
+    public record CronTime(int hour, int minute, int second) {}
+
+    public record TimerTarget(int dpId, @Nullable Object value) {}
 
     public record BaosTimer(
             int id,
@@ -64,13 +67,9 @@ public final class BaosRestClient implements AutoCloseable {
             String triggerType,
             String schedule,
             List<String> daysOfWeek,
-            @Nullable Integer hour,
-            @Nullable Integer minute,
-            @Nullable Integer second,
+            @Nullable CronTime cronTime,
             @Nullable String startDate,
-            @Nullable Integer targetDpId,
-            @Nullable Object targetValue,
-            @Nullable JsonMap rawConfiguration
+            @Nullable TimerTarget target
     ) {}
 
     public record RoomGroup(int id, String name, @Nullable Integer parentId) {}
@@ -145,8 +144,7 @@ public final class BaosRestClient implements AutoCloseable {
                 if (m == null) continue;
                 Integer id = BaosTimerCodec.safeInt(m.get("id"));
                 if (id == null) continue;
-                String dpt = m.getString("datapoint_type");
-                result.put(id, new BaosDatapoint(id, dpt, addrMap.getOrDefault(id, List.of()), inferWritable(m)));
+                result.put(id, new BaosDatapoint(id, addrMap.getOrDefault(id, List.of()), inferWritable(m)));
             }
         }
         return result;

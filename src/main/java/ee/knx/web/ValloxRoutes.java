@@ -125,13 +125,19 @@ final class ValloxRoutes {
             HttpExchange ex, ValloxModels.FireplaceApiOutcome outcome, boolean isOnCommand
     ) throws IOException {
         JsonMap resp = Json.toMap(outcome.status());
-        if (isOnCommand && outcome.accepted()) {
-            resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
-        }
-        resp.put("accepted", outcome.accepted());
-        resp.put("ignored", !outcome.accepted());
-        if (outcome.reason() != null) {
-            resp.put("reason", outcome.reason());
+        switch (outcome) {
+            case ValloxModels.FireplaceApiOutcome.Accepted ignored -> {
+                if (isOnCommand) {
+                    resp.put("durationMinutes", ValloxService.API_FIREPLACE_DURATION_MINUTES);
+                }
+                resp.put("accepted", true);
+                resp.put("ignored", false);
+            }
+            case ValloxModels.FireplaceApiOutcome.Ignored ig -> {
+                resp.put("accepted", false);
+                resp.put("ignored", true);
+                resp.put("reason", ig.reason());
+            }
         }
         HttpIO.sendOk(ex, 200, resp);
     }

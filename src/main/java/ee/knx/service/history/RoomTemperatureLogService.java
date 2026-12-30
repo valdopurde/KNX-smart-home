@@ -463,7 +463,8 @@ public final class RoomTemperatureLogService implements FlushableStore {
         GroupAddressRegistry.RoomDescriptor living = GroupAddressRegistry.room(ee.knx.model.RoomId.ELUTUBA);
         GroupAddressRegistry.RoomDescriptor bed = GroupAddressRegistry.room(ee.knx.model.RoomId.MAGAMISTUBA);
         Double bathAir = GaValueState.doubleVal(states, bath.airTempGa());
-        Double bathFloor = GaValueState.doubleVal(states, bath.floorTempGa());
+        GroupAddressRegistry.SecondaryControllerGAs bathSecondary = bath.secondary();
+        Double bathFloor = bathSecondary != null ? GaValueState.doubleVal(states, bathSecondary.floorTempGa()) : null;
         Double vannituba = higherBathroomTemp(bathAir, bathFloor);
         Double elutuba = cleanTemp(GaValueState.doubleVal(states, living.airTempGa()));
         Double magamistuba = cleanTemp(GaValueState.doubleVal(states, bed.airTempGa()));

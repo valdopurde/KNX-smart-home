@@ -1,7 +1,6 @@
 package ee.knx.service.finetune;
 
 import ee.knx.baos.BaosRestClient;
-import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.timer.WeeklySchedule;
@@ -120,9 +119,9 @@ class ScheduleAreaCalculatorTest {
     void wildcardDayOfWeekTimersMatchEveryDay() {
         List<BaosRestClient.BaosTimer> wildcardTimers = List.of(
                 new BaosRestClient.BaosTimer(1, "Start", true, "cron", "", List.of("*"),
-                        5, 30, 0, null, 8, 21.5, JsonMap.EMPTY),
+                        new BaosRestClient.CronTime(5, 30, 0), null, new BaosRestClient.TimerTarget(8, 21.5)),
                 new BaosRestClient.BaosTimer(2, "End", true, "cron", "", List.of("*"),
-                        10, 45, 0, null, 8, 20.0, JsonMap.EMPTY)
+                        new BaosRestClient.CronTime(10, 45, 0), null, new BaosRestClient.TimerTarget(8, 20.0))
         );
         ScheduleAreaCalculator.ElutubaSchedule sched =
                 ScheduleAreaCalculator.analyzeElutubaSchedule(wildcardTimers, DayOfWeek.WEDNESDAY, 20.0);
@@ -154,6 +153,6 @@ class ScheduleAreaCalculatorTest {
     private static BaosRestClient.BaosTimer timer(int id, int dpId, double temp, int hour, int minute) {
         return new BaosRestClient.BaosTimer(
                 id, "T" + id, true, "cron", "", WeeklySchedule.ORDERED_DAYS,
-                hour, minute, 0, null, dpId, temp, JsonMap.EMPTY);
+                new BaosRestClient.CronTime(hour, minute, 0), null, new BaosRestClient.TimerTarget(dpId, temp));
     }
 }

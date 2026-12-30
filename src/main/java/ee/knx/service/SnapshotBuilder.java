@@ -236,7 +236,7 @@ public final class SnapshotBuilder {
 
         List<TelegramLog.TelegramRecord> tg = s.telegramLog().recentSince(sinceTgSeq);
         List<ValloxEventLog.ValloxEventRecord> vx = s.valloxService().eventLog().recentSince(sinceVxSeq);
-        List<Co2EventLog.Co2EventRecord> co2 = s.co2EventLog().recentSince(sinceCo2Seq);
+        List<Co2EventLog.Co2Event> co2 = s.co2EventLog().recentSince(sinceCo2Seq);
         List<AppLog.AppLogRecord> app = s.appLog().recentSince(sinceAppSeq);
 
         Map<String, Object> out = new LinkedHashMap<>();

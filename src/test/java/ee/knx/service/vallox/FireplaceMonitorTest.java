@@ -554,9 +554,9 @@ class FireplaceMonitorTest {
 
             // 1. Even before initial pollQuietly(), API ON refreshes Vallox data and rejects <= 0.0 °C
             vallox.setOutdoorAirTempC(-2.5);
-            ValloxModels.FireplaceApiOutcome coldBeforePoll = svc.handleFireplaceApiCommand(true);
-            assertFalse(coldBeforePoll.accepted(), "API ON must be ignored at -2.5 °C");
-            assertNotNull(coldBeforePoll.reason());
+            ValloxModels.FireplaceApiOutcome.Ignored coldBeforePoll = assertInstanceOf(
+                    ValloxModels.FireplaceApiOutcome.Ignored.class, svc.handleFireplaceApiCommand(true),
+                    "API ON must be ignored at -2.5 °C");
             assertTrue(coldBeforePoll.reason().contains("-2.5 °C"));
             assertTrue(coldBeforePoll.reason().contains("> 0.0 °C"));
             assertFalse(svc.isFireplaceActive());
@@ -566,8 +566,9 @@ class FireplaceMonitorTest {
             // 2. Exact boundary 0.0 °C (not strictly above 0) -> ignored
             vallox.setOutdoorAirTempC(0.0);
             svc.pollQuietly();
-            ValloxModels.FireplaceApiOutcome atZero = svc.handleFireplaceApiCommand(true);
-            assertFalse(atZero.accepted(), "API ON must be ignored at exactly 0.0 °C");
+            ValloxModels.FireplaceApiOutcome.Ignored atZero = assertInstanceOf(
+                    ValloxModels.FireplaceApiOutcome.Ignored.class, svc.handleFireplaceApiCommand(true),
+                    "API ON must be ignored at exactly 0.0 °C");
             assertTrue(atZero.reason().contains("0.0 °C"));
             assertFalse(svc.isFireplaceActive());
             assertFalse(svc.isPlugPollingActive());
@@ -575,8 +576,8 @@ class FireplaceMonitorTest {
             // Negative zero edge case -> ignored cleanly without '-0.0 °C'
             vallox.setOutdoorAirTempC(-0.0);
             svc.pollQuietly();
-            ValloxModels.FireplaceApiOutcome atNegZero = svc.handleFireplaceApiCommand(true);
-            assertFalse(atNegZero.accepted());
+            ValloxModels.FireplaceApiOutcome.Ignored atNegZero = assertInstanceOf(
+                    ValloxModels.FireplaceApiOutcome.Ignored.class, svc.handleFireplaceApiCommand(true));
             assertFalse(atNegZero.reason().contains("-0.0"));
 
             // 3. Manual UI Fireplace still works at <= 0 °C, and API ON while manual runs must not extend to 59 min
@@ -587,15 +588,15 @@ class FireplaceMonitorTest {
             assertEquals(15, manualStarted.remainingMinutes());
 
             ValloxModels.FireplaceApiOutcome coldApiOnWhileManual = svc.handleFireplaceApiCommand(true);
-            assertFalse(coldApiOnWhileManual.accepted());
+            assertFalse(coldApiOnWhileManual.isAccepted());
             assertTrue(coldApiOnWhileManual.status().isActive());
             assertEquals(15, vallox.readTables().fireplaceTimerMinutes(),
                     "Ignored API ON must not overwrite active manual Fireplace timer");
 
             // 4. API OFF is STILL accepted when outdoor temp <= 0 °C (safety stop always allowed when auto is ON)
-            ValloxModels.FireplaceApiOutcome coldApiOff = svc.handleFireplaceApiCommand(false);
-            assertTrue(coldApiOff.accepted(), "API OFF must still be accepted when outdoor temp <= 0 °C");
-            assertNull(coldApiOff.reason());
+            ValloxModels.FireplaceApiOutcome.Accepted coldApiOff = assertInstanceOf(
+                    ValloxModels.FireplaceApiOutcome.Accepted.class, svc.handleFireplaceApiCommand(false),
+                    "API OFF must still be accepted when outdoor temp <= 0 °C");
             assertFalse(coldApiOff.status().isActive());
             assertFalse(svc.isFireplaceActive());
             assertFalse(svc.isPlugPollingActive());
@@ -604,9 +605,9 @@ class FireplaceMonitorTest {
             // 5. Just above 0 °C (0.1 °C) -> accepted!
             vallox.setOutdoorAirTempC(0.1);
             svc.pollQuietly();
-            ValloxModels.FireplaceApiOutcome aboveZero = svc.handleFireplaceApiCommand(true);
-            assertTrue(aboveZero.accepted(), "API ON must be accepted at 0.1 °C (> 0 °C)");
-            assertNull(aboveZero.reason());
+            ValloxModels.FireplaceApiOutcome.Accepted aboveZero = assertInstanceOf(
+                    ValloxModels.FireplaceApiOutcome.Accepted.class, svc.handleFireplaceApiCommand(true),
+                    "API ON must be accepted at 0.1 °C (> 0 °C)");
             assertTrue(aboveZero.status().isActive());
             assertEquals(59, aboveZero.status().remainingMinutes());
             assertTrue(svc.isFireplaceActive());

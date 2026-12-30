@@ -71,8 +71,7 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
                 return List.of();
             }
             hydrated = true;
-            JsonMap root = result.root();
-            if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
+            if (!(result instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root))) {
                 return List.of();
             }
             List<T> timers = parseWeeklyTimers(root.getList("timers"), itemParser);
@@ -97,8 +96,8 @@ public final class LocalTimerStore<T extends WeeklyTimer<T>> {
                     throw new UncheckedIOException(new IOException(
                             "Cannot persist " + label + " timers because existing file " + file + " could not be read"));
                 }
-                if (check.status() == AtomicJsonFile.ReadStatus.OK && check.root() != null
-                        && !parseWeeklyTimers(check.root().getList("timers"), itemParser).isEmpty()) {
+                if (check instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)
+                        && !parseWeeklyTimers(root.getList("timers"), itemParser).isEmpty()) {
                     throw new UncheckedIOException(new IOException(
                             "Refusing to overwrite unread " + label + " timers file " + file));
                 }

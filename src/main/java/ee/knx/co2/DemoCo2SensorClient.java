@@ -10,25 +10,30 @@ import java.time.ZonedDateTime;
  */
 public final class DemoCo2SensorClient implements Co2SensorClient {
 
-    private record OverrideState(@Nullable Co2Reading reading, @Nullable IOException nextError) {}
+    private sealed interface Behavior permits Behavior.Simulated, Behavior.Fixed, Behavior.Failing {
+        enum Simulated implements Behavior {
+            INSTANCE
+        }
 
-    private volatile @Nullable OverrideState overrideState = null;
+        record Fixed(Co2Reading reading) implements Behavior {}
+
+        record Failing(IOException error) implements Behavior {}
+    }
+
+    private volatile Behavior behavior = Behavior.Simulated.INSTANCE;
 
     @Override
     public Co2Reading readMeasurement() throws IOException {
-        OverrideState ov = this.overrideState;
-        if (ov != null) {
-            if (ov.nextError() != null) {
-                throw ov.nextError();
+        return switch (this.behavior) {
+            case Behavior.Failing f -> throw f.error();
+            case Behavior.Fixed fixed -> fixed.reading();
+            case Behavior.Simulated ignored -> {
+                ZonedDateTime now = ZonedDateTime.now();
+                int minuteOfDay = now.getHour() * 60 + now.getMinute();
+                double co2 = simulatedCo2Ppm(now.getDayOfWeek().getValue(), minuteOfDay);
+                yield new Co2Reading(co2, 21.8, 44.0);
             }
-            if (ov.reading() != null) {
-                return ov.reading();
-            }
-        }
-        ZonedDateTime now = ZonedDateTime.now();
-        int minuteOfDay = now.getHour() * 60 + now.getMinute();
-        double co2 = simulatedCo2Ppm(now.getDayOfWeek().getValue(), minuteOfDay);
-        return new Co2Reading(co2, 21.8, 44.0);
+        };
     }
 
     public static double simulatedCo2Ppm(int dayOfWeek, int minuteOfDay) {
@@ -51,12 +56,11 @@ public final class DemoCo2SensorClient implements Co2SensorClient {
     }
 
     public void setReading(double co2Ppm, @Nullable Double tempC, @Nullable Double rhPct) {
-        this.overrideState = new OverrideState(new Co2Reading(co2Ppm, tempC, rhPct), null);
+        this.behavior = new Behavior.Fixed(new Co2Reading(co2Ppm, tempC, rhPct));
     }
 
-    public void setError(@Nullable IOException error) {
-        OverrideState cur = this.overrideState;
-        this.overrideState = new OverrideState(cur != null ? cur.reading() : null, error);
+    public void setError(IOException error) {
+        this.behavior = new Behavior.Failing(error);
     }
 
     @Override

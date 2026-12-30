@@ -138,8 +138,9 @@ public final class TimerService {
         if (existingTimers != null) {
             for (BaosRestClient.BaosTimer t : existingTimers) {
                 if (excludeTimerId != null && t.id() == excludeTimerId) continue;
-                if (t.hour() != null && t.minute() != null && t.hour() == hour && t.minute() == minute) {
-                    occupied.add(t.second() != null ? Math.floorMod(t.second(), 60) : 0);
+                BaosRestClient.CronTime ct = t.cronTime();
+                if (ct != null && ct.hour() == hour && ct.minute() == minute) {
+                    occupied.add(Math.floorMod(ct.second(), 60));
                 }
             }
         }
@@ -265,8 +266,7 @@ public final class TimerService {
                             found = true;
                             updated.add(new BaosRestClient.BaosTimer(
                                     t.id(), t.description(), enabled, t.triggerType(), t.schedule(),
-                                    t.daysOfWeek(), t.hour(), t.minute(), t.second(), t.startDate(),
-                                    t.targetDpId(), t.targetValue(), t.rawConfiguration()
+                                    t.daysOfWeek(), t.cronTime(), t.startDate(), t.target()
                             ));
                         } else {
                             updated.add(t);

@@ -73,8 +73,7 @@ public final class KnxBusStateStore implements FlushableStore {
     }
 
     private void applyLoadedResult(AtomicJsonFile.ReadResult result) {
-        JsonMap root = result.root();
-        if (result.status() != AtomicJsonFile.ReadStatus.OK || root == null) {
+        if (!(result instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root))) {
             return;
         }
         JsonMap entries = root.getObject("busOnlyStates");
@@ -186,12 +185,11 @@ public final class KnxBusStateStore implements FlushableStore {
             if (spec.isBaosExposed()) continue;
             GaValueState st = states.get(spec.ga());
             if (st == null) continue;
-            GaValueState.Snapshot snap = st.snapshot();
-            if (snap.value() == null) continue;
+            if (!(st.snapshot() instanceof GaValueState.Snapshot.Reading snap)) continue;
             JsonMap item = new JsonMap();
             item.put("value", snap.value());
             item.put("lastSource", snap.lastSource());
-            item.put("updatedAt", snap.updatedAt() != null ? snap.updatedAt().toString() : null);
+            item.put("updatedAt", snap.updatedAt().toString());
             entries.put(spec.ga(), item);
         }
         return entries;

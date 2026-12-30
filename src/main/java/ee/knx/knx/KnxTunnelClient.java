@@ -48,14 +48,24 @@ public final class KnxTunnelClient implements AutoCloseable {
         DISCARD_NO_ACK
     }
 
-    public record TunnelStatus(
-            boolean connected,
-            String host,
-            int port,
-            @Nullable Integer channelId,
-            @Nullable String tunnelAddress,
-            @Nullable String lastError
-    ) {}
+    public sealed interface TunnelStatus permits TunnelStatus.Connected, TunnelStatus.Disconnected {
+        String host();
+
+        int port();
+
+        record Connected(
+                String host,
+                int port,
+                int channelId,
+                @Nullable String tunnelAddress
+        ) implements TunnelStatus {}
+
+        record Disconnected(
+                String host,
+                int port,
+                @Nullable String lastError
+        ) implements TunnelStatus {}
+    }
 
     private final String host;
     private final int port;
@@ -156,18 +166,16 @@ public final class KnxTunnelClient implements AutoCloseable {
 
     public TunnelStatus status() {
         return switch (connectionState) {
-            case ConnectionState.Connected(ActiveSession session) -> new TunnelStatus(
-                    true,
+            case ConnectionState.Connected(ActiveSession session) -> new TunnelStatus.Connected(
                     host,
                     port,
                     session.channelId(),
-                    session.tunnelAddress(),
-                    null
+                    session.tunnelAddress()
             );
-            case ConnectionState.Connecting connecting -> new TunnelStatus(
-                    false, host, port, null, null, connecting.lastError());
-            case ConnectionState.Idle idle -> new TunnelStatus(
-                    false, host, port, null, null, idle.lastError());
+            case ConnectionState.Connecting connecting -> new TunnelStatus.Disconnected(
+                    host, port, connecting.lastError());
+            case ConnectionState.Idle idle -> new TunnelStatus.Disconnected(
+                    host, port, idle.lastError());
         };
     }
 

@@ -3,8 +3,14 @@ package ee.knx.service.finetune;
 import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
 import ee.knx.service.finetune.HeatingFinetuneModels.ActiveDayState;
+import ee.knx.service.finetune.HeatingFinetuneModels.ControlDayState;
 import ee.knx.service.finetune.HeatingFinetuneModels.DailyRecord;
+import ee.knx.service.finetune.HeatingFinetuneModels.DayPlan;
+import ee.knx.service.finetune.HeatingFinetuneModels.EveningSnapshot;
+import ee.knx.service.finetune.HeatingFinetuneModels.ForecastSnapshot;
+import ee.knx.service.finetune.HeatingFinetuneModels.MorningReadings;
 import ee.knx.service.finetune.HeatingFinetuneModels.PredictionState;
+import ee.knx.service.finetune.HeatingFinetuneModels.ValloxOutdoorAccumulator;
 import ee.knx.util.AtomicJsonFile;
 import ee.knx.util.FlushableStore;
 import org.jspecify.annotations.Nullable;
@@ -86,8 +92,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
             history.clear();
             history.addAll(loadedHistory);
             pendingHistoryAppends.clear();
-            JsonMap root = stateRes.root();
-            if (stateRes.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+            if (stateRes instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
                 Double off = root.getDouble("valloxOffsetC");
                 this.valloxOffsetC = (off != null && Double.isFinite(off)) ? off : 0.0;
                 Integer offN = root.getInt("valloxOffsetSamples");
@@ -139,8 +144,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 history.clear();
                 history.addAll(merged);
             }
-            JsonMap root = stateRes.root();
-            if (stateRes.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+            if (stateRes instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
                 if (this.valloxOffsetSamples == 0) {
                     Double off = root.getDouble("valloxOffsetC");
                     Integer offN = root.getInt("valloxOffsetSamples");
@@ -232,29 +236,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
             if (activeDay == null || !expectedDate.equals(activeDay.date())) {
                 return;
             }
-            activeDay = new ActiveDayState(
-                    activeDay.date(),
-                    activeDay.tStartElutuba(),
-                    activeDay.tStartVannituba(),
-                    activeDay.tStartMagamistuba(),
-                    activeDay.inRh530Pct(),
-                    activeDay.valloxOutTempSum() + outdoorTempC,
-                    activeDay.valloxOutTempCount() + 1,
-                    activeDay.forecastOutTempC(),
-                    activeDay.forecastOutRhPct(),
-                    activeDay.forecastSolarSouthKwh(),
-                    activeDay.tEndElutuba2300(),
-                    activeDay.elutubaEndMin(),
-                    activeDay.elutubaArea(),
-                    activeDay.otherArea(),
-                    activeDay.predictedEndMin(),
-                    activeDay.predictedEndTempC(),
-                    activeDay.currentScheduledEndMin(),
-                    activeDay.controlStartHomeApplied(),
-                    activeDay.controlCutoffMin(),
-                    activeDay.controlCutoffTriggered(),
-                    activeDay.controlCutoffExecutedMin()
-            );
+            activeDay = activeDay.withValloxOutdoor(activeDay.valloxOutdoor().add(outdoorTempC));
         }
     }
 
@@ -270,29 +252,8 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 lastEveningDate = date;
                 return;
             }
-            activeDay = new ActiveDayState(
-                    activeDay.date(),
-                    activeDay.tStartElutuba(),
-                    activeDay.tStartVannituba(),
-                    activeDay.tStartMagamistuba(),
-                    activeDay.inRh530Pct(),
-                    activeDay.valloxOutTempSum(),
-                    activeDay.valloxOutTempCount(),
-                    activeDay.forecastOutTempC(),
-                    activeDay.forecastOutRhPct(),
-                    activeDay.forecastSolarSouthKwh(),
-                    tEndElutuba2300,
-                    elutubaEndMin,
-                    elutubaArea,
-                    otherArea,
-                    activeDay.predictedEndMin(),
-                    activeDay.predictedEndTempC(),
-                    activeDay.currentScheduledEndMin(),
-                    activeDay.controlStartHomeApplied(),
-                    activeDay.controlCutoffMin(),
-                    activeDay.controlCutoffTriggered(),
-                    activeDay.controlCutoffExecutedMin()
-            );
+            activeDay = activeDay.withEvening(new EveningSnapshot(
+                    tEndElutuba2300, elutubaEndMin, elutubaArea, otherArea));
             lastEveningDate = date;
             markDirtyLocked();
         }
@@ -344,52 +305,37 @@ public final class HeatingFinetuneStore implements FlushableStore {
             if (activeDay == null || !expectedDate.equals(activeDay.date())) {
                 return false;
             }
-            Integer nextCutoffMin = activeDay.controlCutoffMin();
-            if (updateControlCutoff && !activeDay.controlCutoffTriggered()) {
+            ControlDayState curControl = activeDay.control();
+            Integer nextCutoffMin = curControl.cutoffMin();
+            if (updateControlCutoff && !curControl.cutoffTriggered()) {
                 nextCutoffMin = predictedEndMin;
             }
-            this.activeDay = new ActiveDayState(
-                    activeDay.date(),
-                    activeDay.tStartElutuba(),
-                    activeDay.tStartVannituba(),
-                    activeDay.tStartMagamistuba(),
-                    activeDay.inRh530Pct(),
-                    activeDay.valloxOutTempSum(),
-                    activeDay.valloxOutTempCount(),
-                    activeDay.forecastOutTempC(),
-                    activeDay.forecastOutRhPct(),
-                    activeDay.forecastSolarSouthKwh(),
-                    activeDay.tEndElutuba2300(),
-                    activeDay.elutubaEndMin(),
-                    activeDay.elutubaArea(),
-                    otherArea,
+            DayPlan curPlan = activeDay.plan();
+            DayPlan nextPlan = new DayPlan(
                     predictedEndMin,
-                    activeDay.predictedEndTempC(),
+                    curPlan.predictedEndTempC(),
                     currentScheduledEndMin,
-                    activeDay.controlStartHomeApplied(),
-                    nextCutoffMin,
-                    activeDay.controlCutoffTriggered(),
-                    activeDay.controlCutoffExecutedMin()
+                    curPlan.scheduledElutubaArea(),
+                    otherArea
             );
+            ControlDayState nextControl = new ControlDayState(
+                    curControl.startHomeApplied(),
+                    nextCutoffMin,
+                    curControl.cutoffExecutedMin()
+            );
+            this.activeDay = activeDay.withPlanAndControl(nextPlan, nextControl);
             this.prediction = updatedPrediction;
             markDirtyLocked();
             return true;
         }
     }
 
-    void updateControlState(
-            String date,
-            boolean startHomeApplied,
-            @Nullable Integer cutoffMin,
-            boolean cutoffTriggered,
-            @Nullable Integer cutoffExecutedMin
-    ) {
+    void updateControlState(String date, ControlDayState nextControl) {
         synchronized (lock) {
             if (activeDay == null || !date.equals(activeDay.date())) {
                 return;
             }
-            activeDay = activeDay.withControlState(
-                    startHomeApplied, cutoffMin, cutoffTriggered, cutoffExecutedMin);
+            activeDay = activeDay.withControl(nextControl);
             markDirtyLocked();
         }
     }
@@ -406,14 +352,14 @@ public final class HeatingFinetuneStore implements FlushableStore {
 
     /**
      * Atomically marks {@code expectedDate} excluded only while it is the active, unfinished
-     * thermal day ({@code tEndElutuba2300 == null}). Prevents overnight events (22:59–05:29) from
+     * thermal day ({@code !activeDay.isFinished()}). Prevents overnight events (22:59–05:29) from
      * retroactively excluding an already-completed previous day.
      */
     boolean markActiveDayExcluded(String expectedDate) {
         synchronized (lock) {
             if (excludeCurrentDay
                     || activeDay == null
-                    || activeDay.tEndElutuba2300() != null
+                    || activeDay.isFinished()
                     || !expectedDate.equals(activeDay.date())) {
                 return false;
             }
@@ -436,7 +382,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 this.prediction = null;
                 changed = true;
             }
-            if (this.activeDay != null && this.activeDay.tEndElutuba2300() == null) {
+            if (this.activeDay != null && !this.activeDay.isFinished()) {
                 this.activeDay = null;
                 changed = true;
                 if (this.excludeCurrentDay) {
@@ -518,7 +464,7 @@ public final class HeatingFinetuneStore implements FlushableStore {
                 stateRoot.put("lastEveningDate", lastEveningDate);
             }
             if (activeDay != null) {
-                stateRoot.put("activeDay", roundForDisk(activeDay));
+                stateRoot.put("activeDay", serializeActiveDay(activeDay));
             }
             if (prediction != null) {
                 stateRoot.put("prediction", roundForDisk(prediction));
@@ -596,30 +542,49 @@ public final class HeatingFinetuneStore implements FlushableStore {
         );
     }
 
-    private static ActiveDayState roundForDisk(ActiveDayState a) {
-        return new ActiveDayState(
-                a.date(),
-                round4(a.tStartElutuba()),
-                round4(a.tStartVannituba()),
-                round4(a.tStartMagamistuba()),
-                round4(a.inRh530Pct()),
-                round4(a.valloxOutTempSum()),
-                a.valloxOutTempCount(),
-                round4(a.forecastOutTempC()),
-                round4(a.forecastOutRhPct()),
-                round4(a.forecastSolarSouthKwh()),
-                round4(a.tEndElutuba2300()),
-                a.elutubaEndMin(),
-                round4(a.elutubaArea()),
-                round4(a.otherArea()),
-                a.predictedEndMin(),
-                round4(a.predictedEndTempC()),
-                a.currentScheduledEndMin(),
-                a.controlStartHomeApplied(),
-                a.controlCutoffMin(),
-                a.controlCutoffTriggered(),
-                a.controlCutoffExecutedMin()
-        );
+    private static JsonMap serializeActiveDay(ActiveDayState a) {
+        JsonMap m = new JsonMap();
+        m.put("date", a.date());
+        MorningReadings morning = a.morning();
+        m.put("tStartElutuba", round4(morning.tStartElutuba()));
+        if (morning.tStartVannituba() != null) {
+            m.put("tStartVannituba", round4(morning.tStartVannituba()));
+        }
+        if (morning.tStartMagamistuba() != null) {
+            m.put("tStartMagamistuba", round4(morning.tStartMagamistuba()));
+        }
+        m.put("inRh530Pct", round4(morning.inRh530Pct()));
+        m.put("valloxOutTempSum", round4(a.valloxOutdoor().sum()));
+        m.put("valloxOutTempCount", a.valloxOutdoor().count());
+        ForecastSnapshot forecast = a.forecast();
+        m.put("forecastOutTempC", round4(forecast.outTempC()));
+        m.put("forecastOutRhPct", round4(forecast.outRhPct()));
+        m.put("forecastSolarSouthKwh", round4(forecast.solarSouthKwh()));
+        DayPlan plan = a.plan();
+        EveningSnapshot evening = a.evening();
+        if (evening != null) {
+            m.put("tEndElutuba2300", round4(evening.tEndElutuba2300()));
+            m.put("elutubaEndMin", evening.elutubaEndMin());
+            m.put("elutubaArea", round4(evening.elutubaArea()));
+            m.put("otherArea", round4(evening.otherArea()));
+        } else {
+            m.put("elutubaEndMin", plan.currentScheduledEndMin());
+            m.put("elutubaArea", round4(plan.scheduledElutubaArea()));
+            m.put("otherArea", round4(plan.otherArea()));
+        }
+        m.put("predictedEndMin", plan.predictedEndMin());
+        m.put("predictedEndTempC", round4(plan.predictedEndTempC()));
+        m.put("currentScheduledEndMin", plan.currentScheduledEndMin());
+        ControlDayState control = a.control();
+        m.put("controlStartHomeApplied", control.startHomeApplied());
+        if (control.cutoffMin() != null) {
+            m.put("controlCutoffMin", control.cutoffMin());
+        }
+        m.put("controlCutoffTriggered", control.cutoffTriggered());
+        if (control.cutoffExecutedMin() != null) {
+            m.put("controlCutoffExecutedMin", control.cutoffExecutedMin());
+        }
+        return m;
     }
 
     private static PredictionState roundForDisk(PredictionState p) {
@@ -700,34 +665,55 @@ public final class HeatingFinetuneStore implements FlushableStore {
             return null;
         }
         String date = cleanOptionalDate(obj.getString("date"));
-        if (date == null) {
+        Double tStartEl = finiteOrNull(obj.getDouble("tStartElutuba"));
+        Double fOut = finiteOrNull(obj.getDouble("forecastOutTempC"));
+        Double fRh = finiteOrNull(obj.getDouble("forecastOutRhPct"));
+        Double fSolar = finiteOrNull(obj.getDouble("forecastSolarSouthKwh"));
+        Integer predMin = obj.getInt("predictedEndMin");
+        Double predTemp = finiteOrNull(obj.getDouble("predictedEndTempC"));
+        Integer curSchedMin = obj.getInt("currentScheduledEndMin");
+        if (date == null || tStartEl == null || fOut == null || fRh == null || fSolar == null
+                || predMin == null || predTemp == null || curSchedMin == null) {
             return null;
         }
-        Double sum = obj.getDouble("valloxOutTempSum");
-        Integer cnt = obj.getInt("valloxOutTempCount");
-        return new ActiveDayState(
-                date,
-                obj.getDouble("tStartElutuba"),
-                obj.getDouble("tStartVannituba"),
-                obj.getDouble("tStartMagamistuba"),
-                obj.getDouble("inRh530Pct"),
-                sum != null && Double.isFinite(sum) ? sum : 0.0,
-                cnt != null && cnt > 0 ? cnt : 0,
-                obj.getDouble("forecastOutTempC"),
-                obj.getDouble("forecastOutRhPct"),
-                obj.getDouble("forecastSolarSouthKwh"),
-                obj.getDouble("tEndElutuba2300"),
-                obj.getInt("elutubaEndMin"),
-                obj.getDouble("elutubaArea"),
-                obj.getDouble("otherArea"),
-                obj.getInt("predictedEndMin"),
-                obj.getDouble("predictedEndTempC"),
-                obj.getInt("currentScheduledEndMin"),
-                Boolean.TRUE.equals(obj.getBoolean("controlStartHomeApplied")),
-                obj.getInt("controlCutoffMin"),
-                Boolean.TRUE.equals(obj.getBoolean("controlCutoffTriggered")),
-                obj.getInt("controlCutoffExecutedMin")
+        Double inRh = finiteOrNull(obj.getDouble("inRh530Pct"));
+        MorningReadings morning = new MorningReadings(
+                tStartEl,
+                finiteOrNull(obj.getDouble("tStartVannituba")),
+                finiteOrNull(obj.getDouble("tStartMagamistuba")),
+                inRh != null ? inRh : HeatingFinetuneService.DEFAULT_INDOOR_RH_PCT
         );
+        Double sum = finiteOrNull(obj.getDouble("valloxOutTempSum"));
+        Integer cnt = obj.getInt("valloxOutTempCount");
+        ValloxOutdoorAccumulator valloxOutdoor = (sum != null && cnt != null && cnt > 0)
+                ? new ValloxOutdoorAccumulator(sum, cnt)
+                : ValloxOutdoorAccumulator.EMPTY;
+        ForecastSnapshot forecast = new ForecastSnapshot(fOut, fRh, fSolar);
+        Double elArea = finiteOrNull(obj.getDouble("elutubaArea"));
+        Double otherArea = finiteOrNull(obj.getDouble("otherArea"));
+        DayPlan plan = new DayPlan(
+                predMin,
+                predTemp,
+                curSchedMin,
+                elArea != null ? elArea : 0.0,
+                otherArea != null ? otherArea : 0.0
+        );
+        Double tEnd = finiteOrNull(obj.getDouble("tEndElutuba2300"));
+        Integer endMin = obj.getInt("elutubaEndMin");
+        EveningSnapshot evening = (tEnd != null && endMin != null && elArea != null && otherArea != null)
+                ? new EveningSnapshot(tEnd, endMin, elArea, otherArea)
+                : null;
+        Integer cutoffMin = obj.getInt("controlCutoffMin");
+        Integer cutoffExecMin = obj.getInt("controlCutoffExecutedMin");
+        if (cutoffExecMin == null && Boolean.TRUE.equals(obj.getBoolean("controlCutoffTriggered"))) {
+            cutoffExecMin = cutoffMin;
+        }
+        ControlDayState control = new ControlDayState(
+                Boolean.TRUE.equals(obj.getBoolean("controlStartHomeApplied")),
+                cutoffMin,
+                cutoffExecMin
+        );
+        return new ActiveDayState(date, morning, valloxOutdoor, forecast, plan, evening, control);
     }
 
     private static @Nullable PredictionState parsePrediction(@Nullable JsonMap obj) {

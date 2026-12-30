@@ -88,15 +88,17 @@ class BaosTimerPayloadTest {
         assertEquals(0, parsed.id());
         assertEquals("Vannituba_Day", parsed.description());
         assertTrue(parsed.enabled());
-        assertEquals(7, parsed.hour());
-        assertEquals(0, parsed.minute());
-        assertEquals(1, parsed.second());
+        assertNotNull(parsed.cronTime());
+        assertEquals(7, parsed.cronTime().hour());
+        assertEquals(0, parsed.cronTime().minute());
+        assertEquals(1, parsed.cronTime().second());
         assertEquals(7, parsed.daysOfWeek().size());
-        assertEquals(5, parsed.targetDpId());
-        assertEquals(23.5, Json.asDouble(parsed.targetValue()), 0.001);
+        assertNotNull(parsed.target());
+        assertEquals(5, parsed.target().dpId());
+        assertEquals(23.5, Json.asDouble(parsed.target().value()), 0.001);
 
         Map<String, Object> updatePayload = BaosTimerCodec.buildUpdateTimerEnabledPayload(
-                parsed.id(), false, parsed.rawConfiguration());
+                parsed.id(), false, raw.getObject("configuration"));
         List<Object> timers = Json.asList(updatePayload.get("timers"));
         assertEquals(1, timers.size());
         Map<String, Object> updated = Json.asObject(timers.get(0));
@@ -166,9 +168,10 @@ class BaosTimerPayloadTest {
                   }
                 }
                 """;
-        BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(Json.parseObject(rawJson));
+        JsonMap raw = Json.parseObject(rawJson);
+        BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(raw);
         Map<String, Object> payload = BaosTimerCodec.buildUpdateTimerEnabledPayload(
-                parsed.id(), true, parsed.rawConfiguration());
+                parsed.id(), true, raw.getObject("configuration"));
 
         Map<String, Object> timer = Json.asObject(Json.asList(payload.get("timers")).get(0));
         assertEquals(Boolean.TRUE, timer.get("enabled"));
@@ -262,10 +265,9 @@ class BaosTimerPayloadTest {
         BaosRestClient.BaosTimer parsed = BaosTimerCodec.parseTimer(Json.parseObject(wildcardJson));
         assertEquals(12, parsed.id());
         assertTrue(parsed.enabled());
-        assertNull(parsed.hour());
-        assertNull(parsed.minute());
-        assertNull(parsed.second());
+        assertNull(parsed.cronTime());
         assertEquals("*:*/15:0,30 (mon,tue)", parsed.schedule());
-        assertEquals(5, parsed.targetDpId());
+        assertNotNull(parsed.target());
+        assertEquals(5, parsed.target().dpId());
     }
 }

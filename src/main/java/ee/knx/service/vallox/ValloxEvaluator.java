@@ -395,7 +395,8 @@ final class ValloxEvaluator {
             List<String> reasons
     ) {
         RoomId room = rd.room();
-        boolean hasFloor = rd.hasFloorSensor();
+        GroupAddressRegistry.SecondaryControllerGAs secondary = rd.secondary();
+        boolean hasFloor = secondary != null;
         String name = discoveredRoomNames.getOrDefault(room.id(), room.displayName());
 
         Boolean heating = GaValueState.boolVal(states, rd.heatingGa());
@@ -406,7 +407,7 @@ final class ValloxEvaluator {
         }
 
         Double air = GaValueState.doubleVal(states, rd.airTempGa());
-        Double floor = hasFloor ? GaValueState.doubleVal(states, rd.floorTempGa()) : null;
+        Double floor = secondary != null ? GaValueState.doubleVal(states, secondary.floorTempGa()) : null;
         Double sp = GaValueState.doubleVal(states, rd.setpointGa());
 
         if (air == null) {

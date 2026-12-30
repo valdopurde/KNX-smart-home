@@ -6,9 +6,15 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.model.RoomId;
 import ee.knx.service.SettingsStore;
 import ee.knx.service.finetune.HeatingFinetuneModels.ActiveDayState;
+import ee.knx.service.finetune.HeatingFinetuneModels.ControlDayState;
 import ee.knx.service.finetune.HeatingFinetuneModels.DailyRecord;
+import ee.knx.service.finetune.HeatingFinetuneModels.DayPlan;
+import ee.knx.service.finetune.HeatingFinetuneModels.EveningSnapshot;
 import ee.knx.service.finetune.HeatingFinetuneModels.FinetuneStatus;
+import ee.knx.service.finetune.HeatingFinetuneModels.ForecastSnapshot;
+import ee.knx.service.finetune.HeatingFinetuneModels.MorningReadings;
 import ee.knx.service.finetune.HeatingFinetuneModels.PredictionState;
+import ee.knx.service.finetune.HeatingFinetuneModels.ValloxOutdoorAccumulator;
 import ee.knx.vallox.ValloxProtocol;
 import ee.knx.weather.WeatherClient;
 import org.jspecify.annotations.Nullable;
@@ -57,7 +63,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
     static final long CONTROL_RETRY_BACKOFF_SECONDS = 60L;
     static final double OFFSET_EWMA_ALPHA = 0.15;
     static final int MIN_VALLOX_SAMPLES_FOR_OFFSET = 60;
-    private static final double DEFAULT_INDOOR_RH_PCT = 40.0;
+    static final double DEFAULT_INDOOR_RH_PCT = 40.0;
 
     @FunctionalInterface
     public interface RoomModeWriter {
@@ -83,10 +89,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
 
     private record PendingStartReadings(
             String date,
-            @Nullable Double tStartElutuba,
-            @Nullable Double tStartVannituba,
-            @Nullable Double tStartMagamistuba,
-            @Nullable Double inRh530Pct
+            @Nullable MorningReadings readings
     ) {}
 
     private volatile boolean enabled = false;
@@ -195,53 +198,20 @@ public final class HeatingFinetuneService implements AutoCloseable {
         HeatingFinetuneModel.FittedModel model = this.fittedModel;
         boolean isEnabled = this.enabled;
         boolean isControl = this.controlMode;
-        boolean waiting = isEnabled && pred == null;
-        Integer cutoffMin = null;
-        boolean cutoffTriggered = false;
-        Integer cutoffExecMin = null;
-        if (isEnabled && isControl && active != null && pred != null && pred.date().equals(active.date())) {
-            cutoffMin = active.controlCutoffMin();
-            cutoffTriggered = active.controlCutoffTriggered();
-            if (cutoffTriggered) {
-                cutoffExecMin = active.controlCutoffExecutedMin();
-            }
+        if (pred == null) {
+            return FinetuneStatus.withoutPrediction(
+                    isEnabled, isControl, this.targetTempC, store.isExcludeCurrentDay(),
+                    store.valloxOffsetC(), store.valloxOffsetSamples(),
+                    model.trainedDays(), this.excludedDaysCount, model.maeC(), this.lastError);
         }
-        Integer liveScheduledEndMin = pred != null ? resolveLiveScheduledEndMin(pred) : null;
-        String liveScheduledEndTime = liveScheduledEndMin != null
-                ? ScheduleAreaCalculator.formatMinuteOfDay(liveScheduledEndMin)
+        ControlDayState activeControl = (isEnabled && isControl && active != null && pred.date().equals(active.date()))
+                ? active.control()
                 : null;
-        Integer liveDeltaMinutes = (pred != null && liveScheduledEndMin != null)
-                ? (pred.predictedEndMin() - liveScheduledEndMin)
-                : null;
-        return new FinetuneStatus(
-                isEnabled,
-                isControl,
-                round2(this.targetTempC),
-                waiting,
-                store.isExcludeCurrentDay(),
-                pred != null ? pred.date() : null,
-                pred != null ? pred.predictedEndMin() : null,
-                pred != null ? pred.predictedEndTime() : null,
-                liveScheduledEndMin,
-                liveScheduledEndTime,
-                liveDeltaMinutes,
-                cutoffMin,
-                cutoffMin != null ? ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin) : null,
-                cutoffTriggered,
-                cutoffExecMin != null ? ScheduleAreaCalculator.formatMinuteOfDay(cutoffExecMin) : null,
-                pred != null ? round1(pred.startTempElutubaC()) : null,
-                pred != null ? round1(pred.forecastOutTempC()) : null,
-                pred != null ? round1(pred.calibratedOutTempC()) : null,
-                round2(store.valloxOffsetC()),
-                store.valloxOffsetSamples(),
-                pred != null ? round1(pred.forecastOutRhPct()) : null,
-                pred != null ? round1(pred.startInRhPct()) : null,
-                pred != null ? round2(pred.forecastSolarSouthKwh()) : null,
-                model.trainedDays(),
-                this.excludedDaysCount,
-                model.maeC() != null ? round2(model.maeC()) : null,
-                this.lastError
-        );
+        return FinetuneStatus.withPrediction(
+                isEnabled, isControl, this.targetTempC, store.isExcludeCurrentDay(),
+                pred, resolveLiveScheduledEndMin(pred), activeControl,
+                store.valloxOffsetC(), store.valloxOffsetSamples(),
+                model.trainedDays(), this.excludedDaysCount, model.maeC(), this.lastError);
     }
 
     public FinetuneStatus updateSettings(
@@ -356,16 +326,22 @@ public final class HeatingFinetuneService implements AutoCloseable {
             int curMin = localNow.getHour() * 60 + localNow.getMinute();
 
             ActiveDayState active = store.activeDay();
-            if (active == null || !todayStr.equals(active.date()) || active.controlCutoffMin() == null) {
+            if (active == null || !todayStr.equals(active.date())) {
                 return false;
             }
-            int cutoffMin = active.controlCutoffMin();
+            ControlDayState ctrl = active.control();
+            Integer rawCutoffMin = ctrl.cutoffMin();
+            if (rawCutoffMin == null) {
+                return false;
+            }
+            int cutoffMin = rawCutoffMin;
             boolean skipOrDue = cutoffMin <= ScheduleAreaCalculator.MIN_PREDICTED_END_MIN || curMin >= cutoffMin;
-            if (!active.controlCutoffTriggered() && skipOrDue) {
+            if (!ctrl.cutoffTriggered() && skipOrDue) {
                 try {
                     writeElutubaModeIfNeeded(false);
                     int executedMin = Math.max(curMin, ScheduleAreaCalculator.MIN_PREDICTED_END_MIN);
-                    store.updateControlState(todayStr, active.controlStartHomeApplied(), cutoffMin, true, executedMin);
+                    store.updateControlState(todayStr,
+                            new ControlDayState(ctrl.startHomeApplied(), cutoffMin, executedMin));
                     this.nextControlRetryAfter = null;
                     this.lastError = null;
                     changed = true;
@@ -379,10 +355,10 @@ public final class HeatingFinetuneService implements AutoCloseable {
                             + CONTROL_RETRY_BACKOFF_SECONDS + "s: " + ex.getMessage());
                     changed = true;
                 }
-            } else if (!active.controlStartHomeApplied() && !active.controlCutoffTriggered() && curMin < cutoffMin) {
+            } else if (!ctrl.startHomeApplied() && !ctrl.cutoffTriggered() && curMin < cutoffMin) {
                 try {
                     writeElutubaModeIfNeeded(true);
-                    store.updateControlState(todayStr, true, cutoffMin, false, null);
+                    store.updateControlState(todayStr, new ControlDayState(true, cutoffMin, null));
                     this.nextControlRetryAfter = null;
                     this.lastError = null;
                     changed = true;
@@ -497,25 +473,33 @@ public final class HeatingFinetuneService implements AutoCloseable {
     private void capturePendingStartReadingsIfNeeded(String todayStr) {
         synchronized (modelLock) {
             PendingStartReadings cur = this.pendingStartReadings;
-            if (cur != null && todayStr.equals(cur.date()) && cur.tStartElutuba() != null) {
+            if (cur != null && todayStr.equals(cur.date()) && cur.readings() != null) {
                 return;
             }
         }
+        MorningReadings readings = readCurrentMorningReadings();
+        PendingStartReadings captured = new PendingStartReadings(todayStr, readings);
+        synchronized (modelLock) {
+            PendingStartReadings cur = this.pendingStartReadings;
+            if (cur == null || !todayStr.equals(cur.date()) || cur.readings() == null) {
+                this.pendingStartReadings = captured;
+            }
+        }
+    }
+
+    private @Nullable MorningReadings readCurrentMorningReadings() {
         Double tEl = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP);
+        if (tEl == null || !Double.isFinite(tEl)) {
+            return null;
+        }
         Double tVan = GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP);
         if (tVan == null) {
             tVan = GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
         }
         Double tMag = GaValueState.doubleVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP);
         ValloxProtocol.ValloxData vd = valloxDataSupplier.get();
-        Double inRh = vd != null ? (double) vd.rhPct() : null;
-        PendingStartReadings captured = new PendingStartReadings(todayStr, tEl, tVan, tMag, inRh);
-        synchronized (modelLock) {
-            PendingStartReadings cur = this.pendingStartReadings;
-            if (cur == null || !todayStr.equals(cur.date()) || cur.tStartElutuba() == null) {
-                this.pendingStartReadings = captured;
-            }
-        }
+        double inRh = vd != null ? (double) vd.rhPct() : DEFAULT_INDOOR_RH_PCT;
+        return new MorningReadings(tEl, tVan, tMag, inRh);
     }
 
     private void captureEveningSnapshot(LocalDate today) {
@@ -528,8 +512,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
         if (tEndEl == null || !Double.isFinite(tEndEl)) {
             return;
         }
-        Double tStartEl = active.tStartElutuba();
-        if (tStartEl == null || !Double.isFinite(tStartEl)) {
+        MorningReadings morning = active.morning();
+        if (!Double.isFinite(morning.tStartElutuba())) {
             return;
         }
         List<BaosRestClient.BaosTimer> timers = safeTimers();
@@ -537,12 +521,13 @@ public final class HeatingFinetuneService implements AutoCloseable {
         ScheduleAreaCalculator.ElutubaSchedule elSched =
                 ScheduleAreaCalculator.analyzeElutubaSchedule(timers, today.getDayOfWeek(), elSp);
         int effectiveEndMin = elSched.currentEndMin();
-        if (active.controlCutoffTriggered() && active.controlCutoffExecutedMin() != null) {
-            effectiveEndMin = Math.min(effectiveEndMin, active.controlCutoffExecutedMin());
+        Integer executedCutoffMin = active.control().cutoffExecutedMin();
+        if (executedCutoffMin != null) {
+            effectiveEndMin = Math.min(effectiveEndMin, executedCutoffMin);
         }
-        double elArea = elSched.scheduledAreaUpTo(tStartEl, effectiveEndMin);
+        double elArea = elSched.scheduledAreaUpTo(morning.tStartElutuba(), effectiveEndMin);
         double otherArea = ScheduleAreaCalculator.computeOtherRoomsArea(
-                timers, today.getDayOfWeek(), states, active.tStartVannituba(), active.tStartMagamistuba());
+                timers, today.getDayOfWeek(), states, morning.tStartVannituba(), morning.tStartMagamistuba());
 
         store.recordEveningSnapshot(todayStr, tEndEl, effectiveEndMin, elArea, otherArea);
         LOG.info(String.format(
@@ -605,20 +590,20 @@ public final class HeatingFinetuneService implements AutoCloseable {
         int nextOffsetSamples = store.valloxOffsetSamples();
         boolean excluded = store.isExcludeCurrentDay();
 
-        if (prevDay != null && !todayStr.equals(prevDay.date())
-                && prevDay.tStartElutuba() != null && prevDay.tEndElutuba2300() != null
-                && prevDay.elutubaEndMin() != null && prevDay.elutubaArea() != null && prevDay.otherArea() != null) {
+        if (prevDay != null && !todayStr.equals(prevDay.date()) && prevDay.evening() != null) {
+            EveningSnapshot prevEvening = prevDay.evening();
             WeatherClient.DayWeatherSummary rawYesterday = weather.yesterday();
             WeatherClient.DayWeatherSummary yWeather =
                     (rawYesterday != null && prevDay.date().equals(rawYesterday.date().toString()))
                             ? rawYesterday
                             : null;
-            Double omOutTemp = yWeather != null ? yWeather.avgTempC() : prevDay.forecastOutTempC();
-            Double vxOutTemp = prevDay.valloxOutTempAvg();
+            ForecastSnapshot prevForecast = prevDay.forecast();
+            double omOutTemp = yWeather != null ? yWeather.avgTempC() : prevForecast.outTempC();
+            Double vxOutTemp = prevDay.valloxOutdoor().average();
 
             // Update rolling Vallox <-> Open-Meteo offset only when Open-Meteo yesterday matches prevDay's date
-            if (!excluded && yWeather != null && vxOutTemp != null && omOutTemp != null
-                    && prevDay.valloxOutTempCount() >= MIN_VALLOX_SAMPLES_FOR_OFFSET) {
+            if (!excluded && yWeather != null && vxOutTemp != null
+                    && prevDay.valloxOutdoor().count() >= MIN_VALLOX_SAMPLES_FOR_OFFSET) {
                 double diff = vxOutTemp - omOutTemp;
                 if (nextOffsetSamples == 0) {
                     nextOffset = diff;
@@ -628,34 +613,29 @@ public final class HeatingFinetuneService implements AutoCloseable {
                 nextOffsetSamples++;
             }
 
-            double usedOutTemp = vxOutTemp != null
-                    ? vxOutTemp
-                    : (omOutTemp != null ? omOutTemp + nextOffset : 0.0);
-            double outRh = yWeather != null
-                    ? yWeather.avgRelativeHumidityPct()
-                    : (prevDay.forecastOutRhPct() != null ? prevDay.forecastOutRhPct() : 75.0);
-            double solar = yWeather != null
-                    ? yWeather.solarSouthKwhM2()
-                    : (prevDay.forecastSolarSouthKwh() != null ? prevDay.forecastSolarSouthKwh() : 0.0);
-            double inRh = prevDay.inRh530Pct() != null ? prevDay.inRh530Pct() : DEFAULT_INDOOR_RH_PCT;
+            double usedOutTemp = vxOutTemp != null ? vxOutTemp : omOutTemp + nextOffset;
+            double outRh = yWeather != null ? yWeather.avgRelativeHumidityPct() : prevForecast.outRhPct();
+            double solar = yWeather != null ? yWeather.solarSouthKwhM2() : prevForecast.solarSouthKwh();
+            MorningReadings prevMorning = prevDay.morning();
+            DayPlan prevPlan = prevDay.plan();
 
             finalizedYesterday = new DailyRecord(
                     prevDay.date(),
-                    prevDay.tStartElutuba(),
-                    prevDay.tEndElutuba2300(),
+                    prevMorning.tStartElutuba(),
+                    prevEvening.tEndElutuba2300(),
                     this.targetTempC,
-                    prevDay.elutubaEndMin(),
-                    prevDay.elutubaArea(),
-                    prevDay.otherArea(),
+                    prevEvening.elutubaEndMin(),
+                    prevEvening.elutubaArea(),
+                    prevEvening.otherArea(),
                     vxOutTemp,
                     omOutTemp,
                     usedOutTemp,
                     nextOffset,
                     outRh,
-                    inRh,
+                    prevMorning.inRh530Pct(),
                     solar,
-                    prevDay.predictedEndMin(),
-                    prevDay.predictedEndTempC(),
+                    prevPlan.predictedEndMin(),
+                    prevPlan.predictedEndTempC(),
                     excluded
             );
         }
@@ -668,41 +648,22 @@ public final class HeatingFinetuneService implements AutoCloseable {
         synchronized (modelLock) {
             pendingStart = this.pendingStartReadings;
         }
-        Double tStartEl;
-        Double tStartVan;
-        Double tStartMag;
-        Double inRh530;
-        double existingVxSum = 0.0;
-        int existingVxCnt = 0;
+        MorningReadings morning;
+        ValloxOutdoorAccumulator existingVx = ValloxOutdoorAccumulator.EMPTY;
 
-        if (pendingStart != null && todayStr.equals(pendingStart.date()) && pendingStart.tStartElutuba() != null) {
-            tStartEl = pendingStart.tStartElutuba();
-            tStartVan = pendingStart.tStartVannituba();
-            tStartMag = pendingStart.tStartMagamistuba();
-            inRh530 = pendingStart.inRh530Pct();
+        if (pendingStart != null && todayStr.equals(pendingStart.date()) && pendingStart.readings() != null) {
+            morning = pendingStart.readings();
             if (prevDay != null && todayStr.equals(prevDay.date())) {
-                existingVxSum = prevDay.valloxOutTempSum();
-                existingVxCnt = prevDay.valloxOutTempCount();
+                existingVx = prevDay.valloxOutdoor();
             }
-        } else if (prevDay != null && todayStr.equals(prevDay.date()) && prevDay.tStartElutuba() != null) {
-            tStartEl = prevDay.tStartElutuba();
-            tStartVan = prevDay.tStartVannituba();
-            tStartMag = prevDay.tStartMagamistuba();
-            inRh530 = prevDay.inRh530Pct();
-            existingVxSum = prevDay.valloxOutTempSum();
-            existingVxCnt = prevDay.valloxOutTempCount();
+        } else if (prevDay != null && todayStr.equals(prevDay.date())) {
+            morning = prevDay.morning();
+            existingVx = prevDay.valloxOutdoor();
         } else {
-            tStartEl = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP);
-            tStartVan = GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP);
-            if (tStartVan == null) {
-                tStartVan = GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_FLOOR_TEMP);
-            }
-            tStartMag = GaValueState.doubleVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP);
-            ValloxProtocol.ValloxData vd = valloxDataSupplier.get();
-            inRh530 = vd != null ? (double) vd.rhPct() : null;
+            morning = readCurrentMorningReadings();
         }
 
-        if (tStartEl == null || !Double.isFinite(tStartEl)) {
+        if (morning == null) {
             synchronized (modelLock) {
                 if (!this.enabled) {
                     return;
@@ -714,7 +675,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
             return;
         }
 
-        double resolvedInRh = inRh530 != null ? inRh530 : DEFAULT_INDOOR_RH_PCT;
+        double tStartEl = morning.tStartElutuba();
+        double resolvedInRh = morning.inRh530Pct();
         WeatherClient.DayWeatherSummary todayWeather = weather.today();
         double calibratedOutTemp = todayWeather.avgTempC() + nextOffset;
 
@@ -723,7 +685,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         ScheduleAreaCalculator.ElutubaSchedule elSched =
                 ScheduleAreaCalculator.analyzeElutubaSchedule(timers, today.getDayOfWeek(), elSp);
         double otherArea = ScheduleAreaCalculator.computeOtherRoomsArea(
-                timers, today.getDayOfWeek(), states, tStartVan, tStartMag);
+                timers, today.getDayOfWeek(), states, morning.tStartVannituba(), morning.tStartMagamistuba());
 
         HeatingFinetuneModel.Features featuresForSolve = new HeatingFinetuneModel.Features(
                 tStartEl,
@@ -751,7 +713,6 @@ public final class HeatingFinetuneService implements AutoCloseable {
         int curMin = now.atZone(zoneId).getHour() * 60 + now.atZone(zoneId).getMinute();
         boolean controlStartHomeApplied = false;
         Integer controlCutoffMin = isControl ? predictedEndMin : null;
-        boolean controlCutoffTriggered = false;
         Integer controlCutoffExecutedMin = null;
         String controlWriteError = null;
 
@@ -769,7 +730,6 @@ public final class HeatingFinetuneService implements AutoCloseable {
                     // Predicted end is 05:30 (skip heating) or already passed during retry -> ensure Away
                     try {
                         writeElutubaModeIfNeeded(false);
-                        controlCutoffTriggered = true;
                         controlCutoffExecutedMin = Math.max(curMin, ScheduleAreaCalculator.MIN_PREDICTED_END_MIN);
                         this.nextControlRetryAfter = null;
                         LOG.info("Heating finetune Control mode [" + todayStr
@@ -799,26 +759,22 @@ public final class HeatingFinetuneService implements AutoCloseable {
 
         ActiveDayState nextActive = new ActiveDayState(
                 todayStr,
-                tStartEl,
-                tStartVan,
-                tStartMag,
-                resolvedInRh,
-                existingVxSum,
-                existingVxCnt,
-                todayWeather.avgTempC(),
-                todayWeather.avgRelativeHumidityPct(),
-                todayWeather.solarSouthKwhM2(),
+                morning,
+                existingVx,
+                new ForecastSnapshot(
+                        todayWeather.avgTempC(),
+                        todayWeather.avgRelativeHumidityPct(),
+                        todayWeather.solarSouthKwhM2()
+                ),
+                new DayPlan(
+                        predictedEndMin,
+                        predictedEndTemp,
+                        elSched.currentEndMin(),
+                        scheduledArea,
+                        otherArea
+                ),
                 null,
-                elSched.currentEndMin(),
-                scheduledArea,
-                otherArea,
-                predictedEndMin,
-                predictedEndTemp,
-                elSched.currentEndMin(),
-                controlStartHomeApplied,
-                controlCutoffMin,
-                controlCutoffTriggered,
-                controlCutoffExecutedMin
+                new ControlDayState(controlStartHomeApplied, controlCutoffMin, controlCutoffExecutedMin)
         );
         PredictionState nextPred = new PredictionState(
                 todayStr,
@@ -877,7 +833,8 @@ public final class HeatingFinetuneService implements AutoCloseable {
             int cutoffMin = pred.predictedEndMin();
             if (curMin >= cutoffMin) {
                 writeElutubaModeIfNeeded(false);
-                store.updateControlState(todayStr, active.controlStartHomeApplied(), cutoffMin, true, curMin);
+                store.updateControlState(todayStr,
+                        new ControlDayState(active.control().startHomeApplied(), cutoffMin, curMin));
                 this.nextControlRetryAfter = null;
                 LOG.info("Heating finetune Control mode armed: cutoff "
                         + ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin)
@@ -885,7 +842,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
                         + ScheduleAreaCalculator.formatMinuteOfDay(curMin));
             } else {
                 writeElutubaModeIfNeeded(true);
-                store.updateControlState(todayStr, true, cutoffMin, false, null);
+                store.updateControlState(todayStr, new ControlDayState(true, cutoffMin, null));
                 this.nextControlRetryAfter = null;
                 LOG.info("Heating finetune Control mode armed: Elutuba Home, scheduled Away at "
                         + ScheduleAreaCalculator.formatMinuteOfDay(cutoffMin));
@@ -901,15 +858,12 @@ public final class HeatingFinetuneService implements AutoCloseable {
             writeElutubaModeIfNeeded(true);
             this.nextControlRetryAfter = null;
             ActiveDayState active = store.activeDay();
-            if (active != null && active.controlCutoffMin() != null) {
+            if (active != null && active.control().cutoffMin() != null) {
                 // Clear pending cutoff trigger while retaining executed cutoff metadata so the
                 // 22:59 evening snapshot still computes the true heated area.
-                store.updateControlState(
-                        active.date(),
-                        active.controlStartHomeApplied(),
-                        null,
-                        active.controlCutoffTriggered(),
-                        active.controlCutoffExecutedMin());
+                ControlDayState ctrl = active.control();
+                store.updateControlState(active.date(),
+                        new ControlDayState(ctrl.startHomeApplied(), null, ctrl.cutoffExecutedMin()));
             }
             LOG.info("Heating finetune switched to Observe mode: restored Elutuba Home");
         } finally {
@@ -921,7 +875,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         controlLock.lock();
         try {
             ActiveDayState active = store.activeDay();
-            if (active != null && active.controlCutoffTriggered()) {
+            if (active != null && active.control().cutoffTriggered()) {
                 writeElutubaModeIfNeeded(true);
                 LOG.info("Heating finetune disabled after Control mode cutoff: restored Elutuba Home");
             }
@@ -963,9 +917,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
             }
             ActiveDayState active = store.activeDay();
             PredictionState curPred = store.prediction();
-            if (active == null || curPred == null || active.tStartElutuba() == null
-                    || active.forecastOutTempC() == null || active.forecastOutRhPct() == null
-                    || active.forecastSolarSouthKwh() == null) {
+            if (active == null || curPred == null) {
                 return;
             }
             LocalDate date = LocalDate.parse(active.date());
@@ -973,20 +925,17 @@ public final class HeatingFinetuneService implements AutoCloseable {
             Double elSp = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_SETPOINT);
             ScheduleAreaCalculator.ElutubaSchedule elSched =
                     ScheduleAreaCalculator.analyzeElutubaSchedule(timers, date.getDayOfWeek(), elSp);
-            double otherArea = active.otherArea() != null
-                    ? active.otherArea()
-                    : ScheduleAreaCalculator.computeOtherRoomsArea(
-                            timers, date.getDayOfWeek(), states,
-                            active.tStartVannituba(), active.tStartMagamistuba());
+            double otherArea = active.plan().otherArea();
 
+            MorningReadings morning = active.morning();
+            ForecastSnapshot forecast = active.forecast();
             double offset = store.valloxOffsetC();
-            double calibratedOut = active.forecastOutTempC() + offset;
-            double inRh = active.inRh530Pct() != null ? active.inRh530Pct() : DEFAULT_INDOOR_RH_PCT;
+            double calibratedOut = forecast.outTempC() + offset;
             HeatingFinetuneModel.FittedModel model = this.fittedModel;
             double reqArea = model.solveRequiredElutubaArea(newTargetTempC, new HeatingFinetuneModel.Features(
-                    active.tStartElutuba(), 0.0, otherArea, calibratedOut,
-                    active.forecastOutRhPct(), inRh, active.forecastSolarSouthKwh()));
-            int predEndMin = elSched.solveEndMinute(reqArea, active.tStartElutuba());
+                    morning.tStartElutuba(), 0.0, otherArea, calibratedOut,
+                    forecast.outRhPct(), morning.inRh530Pct(), forecast.solarSouthKwh()));
+            int predEndMin = elSched.solveEndMinute(reqArea, morning.tStartElutuba());
 
             PredictionState updatedPred = new PredictionState(
                     active.date(),
@@ -995,13 +944,13 @@ public final class HeatingFinetuneService implements AutoCloseable {
                     elSched.currentEndMin(),
                     ScheduleAreaCalculator.formatMinuteOfDay(elSched.currentEndMin()),
                     predEndMin - elSched.currentEndMin(),
-                    active.tStartElutuba(),
-                    active.forecastOutTempC(),
+                    morning.tStartElutuba(),
+                    forecast.outTempC(),
                     calibratedOut,
                     offset,
-                    active.forecastOutRhPct(),
-                    inRh,
-                    active.forecastSolarSouthKwh(),
+                    forecast.outRhPct(),
+                    morning.inRh530Pct(),
+                    forecast.solarSouthKwh(),
                     newTargetTempC,
                     clock.instant().toString()
             );
@@ -1092,7 +1041,7 @@ public final class HeatingFinetuneService implements AutoCloseable {
         if (!Double.isFinite(raw)) {
             throw new IllegalArgumentException("targetTempC must be a finite number");
         }
-        double rounded = round2(raw);
+        double rounded = HeatingFinetuneModels.round2(raw);
         if (rounded < MIN_TARGET_TEMP_C || rounded > MAX_TARGET_TEMP_C) {
             throw new IllegalArgumentException(
                     "targetTempC must be between " + MIN_TARGET_TEMP_C + " and " + MAX_TARGET_TEMP_C + " °C");
@@ -1104,14 +1053,6 @@ public final class HeatingFinetuneService implements AutoCloseable {
         if (!Double.isFinite(raw)) {
             return DEFAULT_TARGET_TEMP_C;
         }
-        return Math.max(MIN_TARGET_TEMP_C, Math.min(MAX_TARGET_TEMP_C, round2(raw)));
-    }
-
-    private static double round1(double v) {
-        return Math.round(v * 10.0) / 10.0;
-    }
-
-    private static double round2(double v) {
-        return Math.round(v * 100.0) / 100.0;
+        return Math.max(MIN_TARGET_TEMP_C, Math.min(MAX_TARGET_TEMP_C, HeatingFinetuneModels.round2(raw)));
     }
 }

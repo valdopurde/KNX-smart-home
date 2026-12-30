@@ -311,7 +311,11 @@ public final class KnxWriteRouter {
     }
 
     private static String localSourceLabel(@Nullable KnxTunnelClient tunnel) {
-        String addr = tunnel != null ? tunnel.status().tunnelAddress() : null;
-        return addr != null ? addr : "tunnel";
+        if (tunnel != null
+                && tunnel.status() instanceof KnxTunnelClient.TunnelStatus.Connected c
+                && c.tunnelAddress() != null) {
+            return c.tunnelAddress();
+        }
+        return "tunnel";
     }
 }

@@ -500,8 +500,7 @@ class VacationModeServiceTest {
         SettingsStore.VacationModeData persisted = fx.settingsStore.loadVacationMode();
         assertTrue(persisted.enabled());
         assertFalse(persisted.startTriggered());
-        assertNull(persisted.savedCo2AutoEnabled());
-        assertNull(persisted.savedHeatingFinetuneEnabled());
+        assertNull(persisted.savedAutomation());
     }
 
     @Test

@@ -246,11 +246,11 @@ public final class Co2AutoControlService {
 
         try {
             ValloxModels.AutoCo2Outcome outcome = valloxService.applyAutoCo2Decision(reading.co2Ppm(), this::canRunAutomaticControl);
-            if (outcome.changed()) {
-                if (outcome.logMessage() != null && !outcome.logMessage().isBlank()) {
-                    LOG.info(outcome.logMessage());
+            if (outcome instanceof ValloxModels.AutoCo2Outcome.Changed changed) {
+                if (!changed.logMessage().isBlank()) {
+                    LOG.info(changed.logMessage());
                 }
-                if (outcome.boostStarted()) {
+                if (changed.boostStarted()) {
                     onAutoBoostStarted.run();
                 }
                 onStateChanged.run();

@@ -835,7 +835,7 @@ class ApartmentControllerTest {
 
                 // API ON command is ignored while disabled
                 ValloxModels.FireplaceApiOutcome ignoredOn = ctrl.valloxService().handleFireplaceApiCommand(true);
-                assertFalse(ignoredOn.accepted());
+                assertFalse(ignoredOn.isAccepted());
                 assertFalse(ignoredOn.status().isActive());
                 assertFalse(ctrl.valloxService().isFireplaceActive());
 
@@ -846,18 +846,18 @@ class ApartmentControllerTest {
 
                 // API OFF command is ignored while disabled, leaving manual Fireplace running
                 ValloxModels.FireplaceApiOutcome ignoredOff = ctrl.valloxService().handleFireplaceApiCommand(false);
-                assertFalse(ignoredOff.accepted());
+                assertFalse(ignoredOff.isAccepted());
                 assertTrue(ignoredOff.status().isActive());
                 assertTrue(ctrl.valloxService().isFireplaceActive());
 
                 // Re-enabling allows API OFF and API ON commands again
                 assertTrue(ctrl.valloxService().setFireplaceAutoEnabled(true));
                 ValloxModels.FireplaceApiOutcome acceptedOff = ctrl.valloxService().handleFireplaceApiCommand(false);
-                assertTrue(acceptedOff.accepted());
+                assertTrue(acceptedOff.isAccepted());
                 assertFalse(acceptedOff.status().isActive());
 
                 ValloxModels.FireplaceApiOutcome acceptedOn = ctrl.valloxService().handleFireplaceApiCommand(true);
-                assertTrue(acceptedOn.accepted());
+                assertTrue(acceptedOn.isAccepted());
                 assertTrue(acceptedOn.status().isActive());
                 assertEquals(59, acceptedOn.status().remainingMinutes());
             }
@@ -1055,7 +1055,8 @@ class ApartmentControllerTest {
             SseHub.Client clientA;
             try (SseHub.Reservation rA = sse.tryReserve()) {
                 assertNotNull(rA);
-                clientA = rA.activate("client-a", outA, "state", Json.stringify(joiningA.snapshot()));
+                clientA = rA.activate("client-a", outA,
+                        new SseHub.InitialEvent("state", Json.stringify(joiningA.snapshot())));
             }
             assertNotNull(clientA);
             ctrl.reconcileJoinedSseClient(clientA, joiningA);
@@ -1087,7 +1088,8 @@ class ApartmentControllerTest {
             SseHub.Client clientB;
             try (SseHub.Reservation rB = sse.tryReserve()) {
                 assertNotNull(rB);
-                clientB = rB.activate("client-b", outB, "state", Json.stringify(joiningB.snapshot()));
+                clientB = rB.activate("client-b", outB,
+                        new SseHub.InitialEvent("state", Json.stringify(joiningB.snapshot())));
             }
             assertNotNull(clientB);
             ctrl.reconcileJoinedSseClient(clientB, joiningB);

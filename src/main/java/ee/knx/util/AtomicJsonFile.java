@@ -41,9 +41,19 @@ public final class AtomicJsonFile {
         IO_ERROR
     }
 
-    public record ReadResult(ReadStatus status, @Nullable JsonMap root) {
-        public boolean isSafeToOverwrite() {
-            return status != ReadStatus.IO_ERROR;
+    public sealed interface ReadResult
+            permits ReadResult.Ok, ReadResult.MissingOrEmpty, ReadResult.Corrupt, ReadResult.IoError {
+        record Ok(JsonMap root) implements ReadResult {}
+        record MissingOrEmpty() implements ReadResult {}
+        record Corrupt() implements ReadResult {}
+        record IoError() implements ReadResult {}
+
+        ReadResult MISSING_OR_EMPTY = new MissingOrEmpty();
+        ReadResult CORRUPT = new Corrupt();
+        ReadResult IO_ERROR = new IoError();
+
+        default boolean isSafeToOverwrite() {
+            return !(this instanceof IoError);
         }
     }
 
@@ -78,7 +88,7 @@ public final class AtomicJsonFile {
      */
     public static ReadResult readObject(@Nullable Path file, String label) {
         if (file == null || !Files.exists(file)) {
-            return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
+            return ReadResult.MISSING_OR_EMPTY;
         }
         String content;
         try {
@@ -87,22 +97,22 @@ public final class AtomicJsonFile {
             LOG.log(Level.WARNING, label + " file " + file + " contains invalid UTF-8 ("
                     + ex.getMessage() + "); backing up before rewrite");
             backupCorruptFileQuietly(file);
-            return new ReadResult(ReadStatus.CORRUPT, null);
+            return ReadResult.CORRUPT;
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Could not read " + label + " from " + file + ": " + ex.getMessage());
-            return new ReadResult(ReadStatus.IO_ERROR, null);
+            return ReadResult.IO_ERROR;
         }
         if (content.isEmpty()) {
-            return new ReadResult(ReadStatus.MISSING_OR_EMPTY, null);
+            return ReadResult.MISSING_OR_EMPTY;
         }
         try {
             JsonMap root = Json.parseObject(content);
-            return new ReadResult(ReadStatus.OK, root);
+            return new ReadResult.Ok(root);
         } catch (RuntimeException ex) {
             LOG.log(Level.WARNING, label + " file " + file + " is corrupt ("
                     + ex.getMessage() + "); backing up before rewrite");
             backupCorruptFileQuietly(file);
-            return new ReadResult(ReadStatus.CORRUPT, null);
+            return ReadResult.CORRUPT;
         }
     }
 

@@ -51,8 +51,7 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return;
         }
-        JsonMap root = result.root();
-        if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+        if (result instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
             Map<String, Integer> loadedHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
             Map<String, Integer> loadedVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (lock) {
@@ -146,8 +145,7 @@ public final class HeatingStatsStore implements FlushableStore {
         if (!result.isSafeToOverwrite()) {
             return false;
         }
-        JsonMap root = result.root();
-        if (result.status() == AtomicJsonFile.ReadStatus.OK && root != null) {
+        if (result instanceof AtomicJsonFile.ReadResult.Ok(JsonMap root)) {
             Map<String, Integer> diskHeating = parseMonthlyIntMap(root.get("heatingMinutesByMonth"));
             Map<String, Integer> diskVallox = parseMonthlyIntMap(root.get("valloxHeatingWattMinutesByMonth"));
             synchronized (lock) {

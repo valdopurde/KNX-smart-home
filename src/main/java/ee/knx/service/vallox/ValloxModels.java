@@ -53,17 +53,31 @@ public final class ValloxModels {
         }
     }
 
-    public record FireplaceApiOutcome(FireplaceStatus status, boolean accepted, @Nullable String reason) {
-        public FireplaceApiOutcome(FireplaceStatus status, boolean accepted) {
-            this(status, accepted, null);
+    public sealed interface FireplaceApiOutcome
+            permits FireplaceApiOutcome.Accepted, FireplaceApiOutcome.Ignored {
+        FireplaceStatus status();
+
+        default boolean isAccepted() {
+            return this instanceof Accepted;
         }
+
+        record Accepted(FireplaceStatus status) implements FireplaceApiOutcome {}
+
+        record Ignored(FireplaceStatus status, String reason) implements FireplaceApiOutcome {}
     }
 
-    public record AutoCo2Outcome(boolean changed, boolean boostStarted, @Nullable String logMessage) {
-        public static final AutoCo2Outcome NO_CHANGE = new AutoCo2Outcome(false, false, null);
+    public sealed interface AutoCo2Outcome
+            permits AutoCo2Outcome.NoChange, AutoCo2Outcome.Changed {
+        AutoCo2Outcome NO_CHANGE = NoChange.INSTANCE;
 
-        public AutoCo2Outcome(boolean changed, @Nullable String logMessage) {
-            this(changed, false, logMessage);
+        enum NoChange implements AutoCo2Outcome {
+            INSTANCE
+        }
+
+        record Changed(boolean boostStarted, String logMessage) implements AutoCo2Outcome {
+            public Changed(String logMessage) {
+                this(false, logMessage);
+            }
         }
     }
 

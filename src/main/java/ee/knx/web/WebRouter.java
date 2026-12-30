@@ -141,7 +141,7 @@ final class WebRouter {
 
             OutputStream out = ex.getResponseBody();
             String clientId = HttpIO.sanitizeClientId(HttpIO.queryParam(ex, "cid"));
-            client = reservation.activate(clientId, out, "state", initialStateJson);
+            client = reservation.activate(clientId, out, new SseHub.InitialEvent("state", initialStateJson));
         }
         if (client == null) {
             ex.close();

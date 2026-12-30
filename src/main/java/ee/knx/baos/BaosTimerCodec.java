@@ -75,6 +75,13 @@ public final class BaosTimerCodec {
         Integer targetDp = jp != null ? safeInt(jp.get("id")) : null;
         Object targetVal = jp != null ? jp.get("value") : null;
 
+        BaosRestClient.CronTime cronTime = (h != null && m != null)
+                ? new BaosRestClient.CronTime(h, m, s != null ? s : 0)
+                : null;
+        BaosRestClient.TimerTarget target = targetDp != null
+                ? new BaosRestClient.TimerTarget(targetDp, targetVal)
+                : null;
+
         return new BaosRestClient.BaosTimer(
                 id != null ? id : 0,
                 desc != null ? desc : "",
@@ -82,13 +89,9 @@ public final class BaosTimerCodec {
                 trigType != null ? trigType : "",
                 schedule,
                 days,
-                h,
-                m,
-                s,
+                cronTime,
                 startDate,
-                targetDp,
-                targetVal,
-                cfg
+                target
         );
     }
 

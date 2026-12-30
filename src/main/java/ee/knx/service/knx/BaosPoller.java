@@ -226,8 +226,10 @@ public final class BaosPoller implements AutoCloseable {
             if (normalized != null) {
                 GaValueState st = states.get(ga);
                 GaValueState.Snapshot expected = prePollSnapshots.get(ga);
+                boolean unchanged = expected instanceof GaValueState.Snapshot.Reading r
+                        && normalized.equals(r.value());
                 if (st != null && expected != null
-                        && (!normalized.equals(expected.value()) || expected.updatedAt() == null)
+                        && !unchanged
                         && st.compareAndUpdate(expected, normalized, pollStartedAt,
                                 "1.1.2 (DP " + dpId + ")", "BAOS_REST")) {
                     changed = true;

@@ -2,7 +2,6 @@ package ee.knx.service.timer;
 
 import ee.knx.baos.BaosRestClient;
 import ee.knx.http.InMemoryHttpClient;
-import ee.knx.json.JsonMap;
 import ee.knx.knx.GroupAddress;
 import ee.knx.model.GroupAddressRegistry;
 import org.junit.jupiter.api.Test;
@@ -64,8 +63,9 @@ class TimerServiceTest {
 
         BaosRestClient.BaosTimer created = svc.timers().get(0);
         assertEquals("Bath Warm", created.description());
-        assertEquals(42, created.targetDpId());
-        assertEquals(24.5, ((Number) created.targetValue()).doubleValue(), 0.001);
+        assertNotNull(created.target());
+        assertEquals(42, created.target().dpId());
+        assertEquals(24.5, ((Number) created.target().value()).doubleValue(), 0.001);
         assertEquals(List.of("mon", "fri"), created.daysOfWeek());
         assertTrue(created.enabled());
 
@@ -75,11 +75,13 @@ class TimerServiceTest {
         svc.updateWeeklyTimer(id, "Bath Cool", 5, 21.0, List.of("sat", "sun"), 22, 30);
         BaosRestClient.BaosTimer updated = svc.timers().get(0);
         assertEquals("Bath Cool", updated.description());
-        assertEquals(42, updated.targetDpId());
-        assertEquals(21.0, ((Number) updated.targetValue()).doubleValue(), 0.001);
+        assertNotNull(updated.target());
+        assertEquals(42, updated.target().dpId());
+        assertEquals(21.0, ((Number) updated.target().value()).doubleValue(), 0.001);
         assertEquals(List.of("sat", "sun"), updated.daysOfWeek());
-        assertEquals(22, updated.hour());
-        assertEquals(30, updated.minute());
+        assertNotNull(updated.cronTime());
+        assertEquals(22, updated.cronTime().hour());
+        assertEquals(30, updated.cronTime().minute());
         assertFalse(updated.enabled(), "Updating weekly timer should preserve enabled flag");
 
         // Missing timer IDs fail cleanly
@@ -101,15 +103,17 @@ class TimerServiceTest {
         for (int i = 0; i < 12; i++) {
             int sec = i * 5;
             crowded.add(new BaosRestClient.BaosTimer(
-                    i, "T" + i, true, "cron", "07:00", List.of("mon"), 7, 0, sec,
-                    "2026-11-22 00:00:00", 5, 22.0, JsonMap.EMPTY));
+                    i, "T" + i, true, "cron", "07:00", List.of("mon"),
+                    new BaosRestClient.CronTime(7, 0, sec),
+                    "2026-11-22 00:00:00",
+                    new BaosRestClient.TimerTarget(5, 22.0)));
         }
 
         // With all 12 five-second slots occupied, fallback picks a second maximizing distance (distance >= 2)
         int picked = TimerService.chooseTimerSecond(ga, 7, 0, null, crowded);
         assertTrue(picked >= 0 && picked < 60);
         int minDistance = crowded.stream()
-                .mapToInt(t -> Math.abs(picked - t.second()))
+                .mapToInt(t -> Math.abs(picked - t.cronTime().second()))
                 .min()
                 .orElse(0);
         assertTrue(minDistance >= 2, "Fallback should pick a second >= 2s away from every 5s slot, got " + minDistance);

@@ -150,7 +150,7 @@ class SseHubTest {
                 public void close() {
                     closeCallerThread.set(Thread.currentThread());
                 }
-            }, "state", "{\"v\":0}");
+            }, new SseHub.InitialEvent("state", "{\"v\":0}"));
             assertNotNull(slow);
             assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
 
@@ -169,9 +169,11 @@ class SseHubTest {
             assertFalse(outStr.contains("{\"v\":5}"), "Intermediate stale state should be coalesced away");
 
             // Max client limit (2): second client succeeds, third returns null
-            SseHub.Client second = hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":10}");
+            SseHub.Client second = hub.tryRegister(
+                    new ByteArrayOutputStream(), new SseHub.InitialEvent("state", "{\"v\":10}"));
             assertNotNull(second);
-            assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":10}"));
+            assertNull(hub.tryRegister(
+                    new ByteArrayOutputStream(), new SseHub.InitialEvent("state", "{\"v\":10}")));
 
             // Unregistering must not invoke OutputStream.close() on the caller thread
             Thread caller = Thread.currentThread();
@@ -181,7 +183,8 @@ class SseHubTest {
         } finally {
             releaseSlowWrite.countDown();
         }
-        assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{\"v\":11}"),
+        assertNull(hub.tryRegister(
+                        new ByteArrayOutputStream(), new SseHub.InitialEvent("state", "{\"v\":11}")),
                 "Closed SseHub must reject new registrations");
     }
 
@@ -212,7 +215,7 @@ class SseHubTest {
                         }
                     }
                 }
-            }, "state", "{\"initial\":true}");
+            }, new SseHub.InitialEvent("state", "{\"initial\":true}"));
             assertNotNull(client);
             assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
 
@@ -243,8 +246,8 @@ class SseHubTest {
         java.util.List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
         try (SseHub hub = new SseHub()) {
             hub.setOnClientsChanged((joined, count) -> events.add((joined ? "+" : "-") + count));
-            SseHub.Client c1 = hub.tryRegister("tab-a", new ByteArrayOutputStream(), null, null);
-            SseHub.Client c2 = hub.tryRegister("tab-b", new ByteArrayOutputStream(), null, null);
+            SseHub.Client c1 = hub.tryRegister("tab-a", new ByteArrayOutputStream(), null);
+            SseHub.Client c2 = hub.tryRegister("tab-b", new ByteArrayOutputStream(), null);
             assertTrue(hub.unregisterById("tab-a"));
             assertFalse(hub.unregisterById("tab-a")); // idempotent
             assertFalse(hub.unregisterById("unknown"));
@@ -305,7 +308,8 @@ class SseHubTest {
             assertNotNull(r1);
             assertFalse(hub.canAcceptClient(), "Reserved slot must count against maxClients");
             assertNull(hub.tryReserve(), "Second concurrent reservation must be rejected");
-            assertNull(hub.tryRegister(new ByteArrayOutputStream(), "state", "{}"),
+            assertNull(hub.tryRegister(
+                            new ByteArrayOutputStream(), new SseHub.InitialEvent("state", "{}")),
                     "Direct tryRegister must also respect reserved slots");
 
             // Closing an unactivated reservation (e.g., error before headers) releases the slot
@@ -316,7 +320,8 @@ class SseHubTest {
             SseHub.Client client;
             try (SseHub.Reservation r2 = hub.tryReserve()) {
                 assertNotNull(r2);
-                client = r2.activate("tab-1", new ByteArrayOutputStream(), "state", "{\"ok\":true}");
+                client = r2.activate("tab-1", new ByteArrayOutputStream(),
+                        new SseHub.InitialEvent("state", "{\"ok\":true}"));
                 assertNotNull(client);
             }
             assertEquals(1, hub.clientCount());
@@ -394,7 +399,7 @@ class SseHubTest {
                         }
                     }
                 }
-            }, "state", "{\"initial\":true}");
+            }, new SseHub.InitialEvent("state", "{\"initial\":true}"));
             assertNotNull(slow);
             assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
 

@@ -4,6 +4,7 @@ import ee.knx.co2.Co2SensorClient;
 import ee.knx.json.Json;
 import ee.knx.json.JsonMap;
 import ee.knx.json.JsonObject;
+import ee.knx.json.JsonProperty;
 import ee.knx.util.RingLog;
 import org.jspecify.annotations.Nullable;
 
@@ -18,24 +19,55 @@ public final class Co2EventLog {
 
     private static final int MAX_EVENTS = 100;
 
-    @JsonObject
-    public record Co2EventRecord(
-            String time,
-            long epochMs,
-            String kind,
-            @Nullable Double co2Ppm,
-            @Nullable Double tempC,
-            @Nullable Double rhPct,
-            String summary,
-            String details
-    ) {}
+    public sealed interface Co2Event permits Co2Event.Reading, Co2Event.Error {
+        String time();
 
-    private final RingLog<Co2EventRecord> ring = new RingLog<>(MAX_EVENTS);
+        long epochMs();
 
-    public Co2EventRecord recordReading(
+        String kind();
+
+        String summary();
+
+        String details();
+
+        @JsonObject
+        record Reading(
+                String time,
+                long epochMs,
+                double co2Ppm,
+                @Nullable Double tempC,
+                @Nullable Double rhPct,
+                String summary,
+                String details
+        ) implements Co2Event {
+            @Override
+            @JsonProperty("kind")
+            public String kind() {
+                return "RX";
+            }
+        }
+
+        @JsonObject
+        record Error(
+                String time,
+                long epochMs,
+                String summary,
+                String details
+        ) implements Co2Event {
+            @Override
+            @JsonProperty("kind")
+            public String kind() {
+                return "ERR";
+            }
+        }
+    }
+
+    private final RingLog<Co2Event> ring = new RingLog<>(MAX_EVENTS);
+
+    public Co2Event.Reading recordReading(
             Co2SensorClient.Co2Reading reading, @Nullable Instant at, @Nullable String source) {
         Instant ts = at != null ? at : Instant.now();
-        Double co2 = round1(reading.co2Ppm());
+        double co2 = round1(reading.co2Ppm());
         Double temp = reading.tempC() != null ? round2(reading.tempC()) : null;
         Double rh = reading.rhPct() != null ? round1(reading.rhPct()) : null;
         String summary = String.format(
@@ -45,10 +77,9 @@ public final class Co2EventLog {
                 temp != null ? String.format(Locale.ROOT, "%.2f °C", temp) : "—",
                 rh != null ? String.format(Locale.ROOT, "%.1f %%", rh) : "—"
         );
-        Co2EventRecord rec = new Co2EventRecord(
+        Co2Event.Reading rec = new Co2Event.Reading(
                 RingLog.formatTime(ts),
                 ts.toEpochMilli(),
-                "RX",
                 co2,
                 temp,
                 rh,
@@ -59,15 +90,11 @@ public final class Co2EventLog {
         return rec;
     }
 
-    public Co2EventRecord recordError(@Nullable String error, @Nullable Instant at, @Nullable String source) {
+    public Co2Event.Error recordError(@Nullable String error, @Nullable Instant at, @Nullable String source) {
         Instant ts = at != null ? at : Instant.now();
-        Co2EventRecord rec = new Co2EventRecord(
+        Co2Event.Error rec = new Co2Event.Error(
                 RingLog.formatTime(ts),
                 ts.toEpochMilli(),
-                "ERR",
-                null,
-                null,
-                null,
                 error != null ? error : "Unknown error",
                 source != null ? source : ""
         );
@@ -79,11 +106,11 @@ public final class Co2EventLog {
         return ring.latestSeq();
     }
 
-    public List<Co2EventRecord> recent() {
+    public List<Co2Event> recent() {
         return ring.recent();
     }
 
-    public List<Co2EventRecord> recentSince(long sinceSeq) {
+    public List<Co2Event> recentSince(long sinceSeq) {
         return ring.recentSince(sinceSeq);
     }
 

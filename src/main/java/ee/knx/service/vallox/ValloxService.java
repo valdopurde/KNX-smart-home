@@ -287,18 +287,18 @@ public final class ValloxService implements AutoCloseable {
             String reason = "Automatic Fireplace mode is disabled";
             LOG.info("Ignored API Fireplace " + cmd + " command because " + reason);
             gateway.eventLog().record("RX", "API_IGNORED", "Fireplace " + cmd, reason);
-            return new FireplaceApiOutcome(evaluateFireplace(), false, reason);
+            return new FireplaceApiOutcome.Ignored(evaluateFireplace(), reason);
         }
         if (enable) {
             FireplaceApiOutcome outcome = fireplaceMonitor.startFireplaceFromApiWithOutdoorGuard();
-            if (outcome.accepted()) {
+            if (outcome.isAccepted()) {
                 notifyImmediate();
             }
             return outcome;
         }
         FireplaceStatus st = stopFireplaceFromApi();
         notifyImmediate();
-        return new FireplaceApiOutcome(st, true, null);
+        return new FireplaceApiOutcome.Accepted(st);
     }
 
     public CoolingStatus startCooling() throws IOException {

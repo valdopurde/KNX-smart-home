@@ -54,23 +54,25 @@ public final class TimerSnapshotBuilder {
             m.put("triggerType", t.triggerType());
             m.put("schedule", t.schedule());
             m.put("daysOfWeek", t.daysOfWeek());
-            m.put("hour", t.hour());
-            m.put("minute", t.minute());
-            m.put("second", t.second());
-            m.put("timeFormatted", (t.hour() != null && t.minute() != null)
-                    ? String.format(Locale.ROOT, "%02d:%02d", t.hour(), t.minute())
+            BaosRestClient.CronTime time = t.cronTime();
+            m.put("hour", time != null ? time.hour() : null);
+            m.put("minute", time != null ? time.minute() : null);
+            m.put("second", time != null ? time.second() : null);
+            m.put("timeFormatted", time != null
+                    ? String.format(Locale.ROOT, "%02d:%02d", time.hour(), time.minute())
                     : "—");
-            m.put("targetDpId", t.targetDpId());
-            m.put("targetValue", t.targetValue());
-            GroupAddressSpec spec = t.targetDpId() != null ? GroupAddressRegistry.byBaosDp(t.targetDpId()) : null;
-            m.put("targetLabel", spec != null ? spec.label() : (t.targetDpId() != null ? "DP " + t.targetDpId() : "-"));
+            BaosRestClient.TimerTarget target = t.target();
+            m.put("targetDpId", target != null ? target.dpId() : null);
+            m.put("targetValue", target != null ? target.value() : null);
+            GroupAddressSpec spec = target != null ? GroupAddressRegistry.byBaosDp(target.dpId()) : null;
+            m.put("targetLabel", spec != null ? spec.label() : (target != null ? "DP " + target.dpId() : "-"));
             m.put("targetGa", spec != null ? spec.ga() : null);
             m.put("roomId", spec != null ? spec.room().id() : null);
             m.put("roomName", spec != null
                     ? discoveredRoomNames.getOrDefault(spec.room().id(), spec.room().displayName())
                     : null);
             m.put("dpt", spec != null ? spec.dpt().code() : null);
-            m.put("formattedValue", formatTimerValue(spec, t.targetValue()));
+            m.put("formattedValue", formatTimerValue(spec, target != null ? target.value() : null));
             list.add(m);
         }
         list.sort(BAOS_TIMER_COMPARATOR);

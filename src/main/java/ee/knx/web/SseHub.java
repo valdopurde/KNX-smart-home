@@ -54,6 +54,8 @@ public final class SseHub implements AutoCloseable {
         void onChange(boolean joined, int activeClients);
     }
 
+    public record InitialEvent(String event, String jsonData) {}
+
     public static final class Client {
         private final @Nullable String clientId;
         private final OutputStream out;
@@ -191,8 +193,7 @@ public final class SseHub implements AutoCloseable {
         public @Nullable Client activate(
                 @Nullable String clientId,
                 OutputStream out,
-                @Nullable String initialEvent,
-                @Nullable String initialJsonData
+                @Nullable InitialEvent initialEvent
         ) {
             Client client;
             Thread writer;
@@ -205,7 +206,7 @@ public final class SseHub implements AutoCloseable {
                 if (closed.get()) {
                     return null;
                 }
-                client = createClientLocked(clientId, out, initialEvent, initialJsonData);
+                client = createClientLocked(clientId, out, initialEvent);
                 writer = client.writerThread;
             }
             writer.start();
@@ -305,7 +306,7 @@ public final class SseHub implements AutoCloseable {
     }
 
     public Client register(OutputStream out) {
-        Client c = tryRegister(out, null, null);
+        Client c = tryRegister(out, null);
         if (c == null) {
             throw new IllegalStateException(closed.get() ? "SseHub is closed" : "SSE client limit reached");
         }
@@ -317,16 +318,14 @@ public final class SseHub implements AutoCloseable {
      * assigns {@code writerThread} before starting it, and enforces {@code maxClients} and shutdown state.
      * Returns {@code null} if the hub is closed or at capacity.
      */
-    public @Nullable Client tryRegister(
-            OutputStream out, @Nullable String initialEvent, @Nullable String initialJsonData) {
-        return tryRegister(null, out, initialEvent, initialJsonData);
+    public @Nullable Client tryRegister(OutputStream out, @Nullable InitialEvent initialEvent) {
+        return tryRegister(null, out, initialEvent);
     }
 
     public @Nullable Client tryRegister(
             @Nullable String clientId,
             OutputStream out,
-            @Nullable String initialEvent,
-            @Nullable String initialJsonData
+            @Nullable InitialEvent initialEvent
     ) {
         Client client;
         Thread writer;
@@ -334,7 +333,7 @@ public final class SseHub implements AutoCloseable {
             if (closed.get() || clients.size() + reservedSlots >= maxClients) {
                 return null;
             }
-            client = createClientLocked(clientId, out, initialEvent, initialJsonData);
+            client = createClientLocked(clientId, out, initialEvent);
             writer = client.writerThread;
         }
         writer.start();
@@ -345,14 +344,13 @@ public final class SseHub implements AutoCloseable {
     private Client createClientLocked(
             @Nullable String clientId,
             OutputStream out,
-            @Nullable String initialEvent,
-            @Nullable String initialJsonData
+            @Nullable InitialEvent initialEvent
     ) {
         Client client = new Client(clientId, out, clientQueueCapacity, this::runWriterLoop);
-        if (initialEvent != null && initialJsonData != null) {
+        if (initialEvent != null) {
             // Enqueue initial snapshot into the FIFO queue so subsequent coalesced broadcasts
             // cannot overwrite the full initial state (which includes logs and roomTempLog).
-            byte[] initialPayload = formatEvent(initialEvent, initialJsonData);
+            byte[] initialPayload = formatEvent(initialEvent.event(), initialEvent.jsonData());
             client.enqueue(initialPayload);
         }
         clients.add(client);

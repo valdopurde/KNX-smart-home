@@ -612,8 +612,7 @@ class RoomTemperatureLogServiceTest {
                 assertEquals(1L, ((Number) logs.get("co2Seq")).longValue());
                 List<Object> co2Events = Json.asList(logs.get("co2Events"));
                 assertEquals(1, co2Events.size());
-                @SuppressWarnings("unchecked")
-                var firstEv = (Co2EventLog.Co2EventRecord) co2Events.get(0);
+                var firstEv = assertInstanceOf(Co2EventLog.Co2Event.Reading.class, co2Events.get(0));
                 assertEquals("RX", firstEv.kind());
                 assertEquals(812.6, firstEv.co2Ppm(), 0.01);
                 assertEquals(22.1, firstEv.tempC(), 0.01);

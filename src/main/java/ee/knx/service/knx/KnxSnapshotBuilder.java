@@ -76,13 +76,24 @@ public final class KnxSnapshotBuilder {
             tunnel.put("tunnelAddress", "1.1.250");
             tunnel.put("error", null);
         } else if (knxTunnel != null) {
-            KnxTunnelClient.TunnelStatus st = knxTunnel.status();
-            tunnel.put("connected", st.connected());
-            tunnel.put("host", st.host());
-            tunnel.put("port", st.port());
-            tunnel.put("channelId", st.channelId());
-            tunnel.put("tunnelAddress", st.tunnelAddress());
-            tunnel.put("error", st.lastError());
+            switch (knxTunnel.status()) {
+                case KnxTunnelClient.TunnelStatus.Connected c -> {
+                    tunnel.put("connected", true);
+                    tunnel.put("host", c.host());
+                    tunnel.put("port", c.port());
+                    tunnel.put("channelId", c.channelId());
+                    tunnel.put("tunnelAddress", c.tunnelAddress());
+                    tunnel.put("error", null);
+                }
+                case KnxTunnelClient.TunnelStatus.Disconnected d -> {
+                    tunnel.put("connected", false);
+                    tunnel.put("host", d.host());
+                    tunnel.put("port", d.port());
+                    tunnel.put("channelId", null);
+                    tunnel.put("tunnelAddress", null);
+                    tunnel.put("error", d.lastError());
+                }
+            }
         } else {
             tunnel.put("connected", false);
             tunnel.put("host", config.knxHost());
@@ -123,11 +134,19 @@ public final class KnxSnapshotBuilder {
             m.put("busReadSafe", KnxWriteRouter.isSafeForManualBusRead(spec));
             m.put("label", spec.label());
             m.put("notes", spec.notes());
-            m.put("value", snap.value());
-            m.put("formattedValue", KnxValueCodec.formatValue(spec.dpt(), snap.value()));
-            m.put("lastSource", snap.lastSource());
-            m.put("channel", snap.channel());
-            m.put("updatedAt", snap.updatedAt() != null ? snap.updatedAt().toString() : null);
+            if (snap instanceof GaValueState.Snapshot.Reading r) {
+                m.put("value", r.value());
+                m.put("formattedValue", KnxValueCodec.formatValue(spec.dpt(), r.value()));
+                m.put("lastSource", r.lastSource());
+                m.put("channel", r.channel());
+                m.put("updatedAt", r.updatedAt().toString());
+            } else {
+                m.put("value", null);
+                m.put("formattedValue", KnxValueCodec.formatValue(spec.dpt(), null));
+                m.put("lastSource", null);
+                m.put("channel", null);
+                m.put("updatedAt", null);
+            }
             list.add(m);
         }
         return list;
@@ -156,19 +175,15 @@ public final class KnxSnapshotBuilder {
         gas.put("home", rd.homeGa());
         gas.put("heating", rd.heatingGa());
 
-        String floorTempGa = rd.floorTempGa();
-        if (floorTempGa != null) {
-            m.put("floorTemp", GaValueState.doubleVal(states, floorTempGa));
-            m.put("floorUpdatedAt", updatedIso(states, floorTempGa));
-            gas.put("floorTemp", floorTempGa);
-            if (rd.setpointMirrorGa() != null) {
-                m.put("setpointMirror", GaValueState.doubleVal(states, rd.setpointMirrorGa()));
-                gas.put("setpointMirror", rd.setpointMirrorGa());
-            }
-            if (rd.statusGa() != null) {
-                m.put("controllerStatus", GaValueState.boolVal(states, rd.statusGa()));
-                gas.put("status", rd.statusGa());
-            }
+        GroupAddressRegistry.SecondaryControllerGAs secondary = rd.secondary();
+        if (secondary != null) {
+            m.put("floorTemp", GaValueState.doubleVal(states, secondary.floorTempGa()));
+            m.put("floorUpdatedAt", updatedIso(states, secondary.floorTempGa()));
+            gas.put("floorTemp", secondary.floorTempGa());
+            m.put("setpointMirror", GaValueState.doubleVal(states, secondary.setpointMirrorGa()));
+            gas.put("setpointMirror", secondary.setpointMirrorGa());
+            m.put("controllerStatus", GaValueState.boolVal(states, secondary.statusGa()));
+            gas.put("status", secondary.statusGa());
         }
         m.put("gas", gas);
         m.put("updatedAt", latestUpdatedIso(states, rd.airTempGa(), rd.setpointGa(), rd.homeGa(), rd.heatingGa()));

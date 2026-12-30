@@ -280,10 +280,10 @@ final class FireplaceMonitorService {
         if (blockReason != null) {
             LOG.info("Ignored API Fireplace ON command: " + blockReason);
             gateway.recordEvent("RX", "API_IGNORED", "Fireplace ON", blockReason);
-            return new ValloxModels.FireplaceApiOutcome(evaluate(), false, blockReason);
+            return new ValloxModels.FireplaceApiOutcome.Ignored(evaluate(), blockReason);
         }
         onStateChanged.run();
-        return new ValloxModels.FireplaceApiOutcome(evaluate(), true, null);
+        return new ValloxModels.FireplaceApiOutcome.Accepted(evaluate());
     }
 
     private void executeStartFireplaceFromApiLocked(ValloxProtocol.ValloxData data) throws IOException {

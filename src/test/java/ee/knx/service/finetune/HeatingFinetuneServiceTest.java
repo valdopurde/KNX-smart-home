@@ -1,7 +1,6 @@
 package ee.knx.service.finetune;
 
 import ee.knx.baos.BaosRestClient;
-import ee.knx.json.JsonMap;
 import ee.knx.knx.GaValueState;
 import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.PeriodicDiskFlusher;
@@ -199,11 +198,14 @@ class HeatingFinetuneServiceTest {
         );
         HeatingFinetuneModels.ActiveDayState active = new HeatingFinetuneModels.ActiveDayState(
                 "2026-12-21",
-                20.81234, 22.22346, 19.55671, 39.12349,
-                142.333333, 40,
-                3.865714285714285, 95.71428571428571, 0.011399999999999999,
-                21.00612, 645, 1.4783333333333268, 35.02966666666669,
-                620, 22.140191428571427, 645
+                new HeatingFinetuneModels.MorningReadings(20.81234, 22.22346, 19.55671, 39.12349),
+                new HeatingFinetuneModels.ValloxOutdoorAccumulator(142.333333, 40),
+                new HeatingFinetuneModels.ForecastSnapshot(
+                        3.865714285714285, 95.71428571428571, 0.011399999999999999),
+                new HeatingFinetuneModels.DayPlan(
+                        620, 22.140191428571427, 645, 1.4783333333333268, 35.02966666666669),
+                new HeatingFinetuneModels.EveningSnapshot(
+                        21.00612, 645, 1.4783333333333268, 35.02966666666669)
         );
         HeatingFinetuneModels.PredictionState pred = new HeatingFinetuneModels.PredictionState(
                 "2026-12-21",
@@ -530,12 +532,13 @@ class HeatingFinetuneServiceTest {
 
         HeatingFinetuneModels.ActiveDayState afterEvening = finetuneStore.activeDay();
         assertNotNull(afterEvening);
-        assertEquals(cutoffMin, afterEvening.elutubaEndMin());
+        assertNotNull(afterEvening.evening());
+        assertEquals(cutoffMin, afterEvening.evening().elutubaEndMin());
         ScheduleAreaCalculator.ElutubaSchedule fullSched =
                 ScheduleAreaCalculator.analyzeElutubaSchedule(timers, d1.getDayOfWeek(), 20.5);
         double truncatedArea = fullSched.scheduledAreaUpTo(20.2, cutoffMin);
-        assertEquals(truncatedArea, afterEvening.elutubaArea(), 0.001);
-        assertTrue(afterEvening.elutubaArea() < fullSched.scheduledArea(20.2),
+        assertEquals(truncatedArea, afterEvening.evening().elutubaArea(), 0.001);
+        assertTrue(afterEvening.evening().elutubaArea() < fullSched.scheduledArea(20.2),
                 "Control mode truncated area must be strictly less than full 15:00 BAOS schedule area");
 
         // Switching Control -> Observe restores Elutuba HOME
@@ -888,21 +891,22 @@ class HeatingFinetuneServiceTest {
             failNextWrite.set(true);
             assertThrows(java.io.IOException.class, () -> service.updateSettings(null, false, null, null));
             assertTrue(service.isControlMode());
-            assertEquals(cutoffMin, finetuneStore.activeDay().controlCutoffMin());
-            assertTrue(finetuneStore.activeDay().controlCutoffTriggered());
+            assertEquals(cutoffMin, finetuneStore.activeDay().control().cutoffMin());
+            assertTrue(finetuneStore.activeDay().control().cutoffTriggered());
 
             // 2. Successful Control -> Observe disarm restores Home, clears pending cutoff,
             //    and retains executed cutoff so 22:59 snapshot logs actual heated end time
             service.updateSettings(null, false, null, null);
             assertFalse(service.isControlMode());
             assertEquals(Boolean.TRUE, GaValueState.boolVal(states, GroupAddressRegistry.GA_ELUTUBA_HOME));
-            assertNull(finetuneStore.activeDay().controlCutoffMin());
-            assertEquals(cutoffMin, finetuneStore.activeDay().controlCutoffExecutedMin());
+            assertNull(finetuneStore.activeDay().control().cutoffMin());
+            assertEquals(cutoffMin, finetuneStore.activeDay().control().cutoffExecutedMin());
 
             clockNow.set(ZonedDateTime.of(d1, LocalTime.of(22, 59), TALLINN).toInstant());
             setGa(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP, 21.0);
             service.onMinuteSample(clockNow.get(), false);
-            assertEquals(cutoffMin, finetuneStore.activeDay().elutubaEndMin(),
+            assertNotNull(finetuneStore.activeDay().evening());
+            assertEquals(cutoffMin, finetuneStore.activeDay().evening().elutubaEndMin(),
                     "Evening snapshot must record actual executed cutoff rather than full 15:00 BAOS schedule");
 
             // 3. Re-arm Control mode (now past cutoff -> Away), then test manual UI disable vs setEnabled(false)
@@ -936,10 +940,13 @@ class HeatingFinetuneServiceTest {
         HeatingFinetuneStore store = new HeatingFinetuneStore(
                 dir.resolve("state.json"), dir.resolve("history.jsonl"), true);
         HeatingFinetuneModels.ActiveDayState initial = new HeatingFinetuneModels.ActiveDayState(
-                "2026-12-26", 20.4, 22.0, 19.5, 40.0,
-                10.0, 2, 2.0, 75.0, 0.5,
-                null, 645, 5.0, 10.0, 600, 20.8, 645,
-                true, 600, false, null
+                "2026-12-26",
+                new HeatingFinetuneModels.MorningReadings(20.4, 22.0, 19.5, 40.0),
+                new HeatingFinetuneModels.ValloxOutdoorAccumulator(10.0, 2),
+                new HeatingFinetuneModels.ForecastSnapshot(2.0, 75.0, 0.5),
+                new HeatingFinetuneModels.DayPlan(600, 20.8, 645, 5.0, 10.0),
+                null,
+                new HeatingFinetuneModels.ControlDayState(true, 600, null)
         );
         HeatingFinetuneModels.PredictionState initialPred = new HeatingFinetuneModels.PredictionState(
                 "2026-12-26", 600, "10:00", 645, "10:45", -45,
@@ -949,7 +956,7 @@ class HeatingFinetuneServiceTest {
 
         // Concurrent mutations happen on the live activeDay: Vallox outdoor temp + Control cutoff + 22:59 snapshot
         store.accumulateValloxOutdoorTemp("2026-12-26", 3.5);
-        store.updateControlState("2026-12-26", true, 600, true, 601);
+        store.updateControlState("2026-12-26", new HeatingFinetuneModels.ControlDayState(true, 600, 601));
         store.recordEveningSnapshot("2026-12-26", 21.1, 601, 4.2, 11.0);
 
         HeatingFinetuneModels.PredictionState recomputedPred = new HeatingFinetuneModels.PredictionState(
@@ -964,15 +971,16 @@ class HeatingFinetuneServiceTest {
         assertTrue(store.updatePredictionForActiveDay("2026-12-26", 630, 645, 11.0, true, recomputedPred));
         HeatingFinetuneModels.ActiveDayState after = store.activeDay();
         assertNotNull(after);
-        assertEquals(630, after.predictedEndMin());
-        assertEquals(13.5, after.valloxOutTempSum(), 1e-6, "Vallox temp sum must be preserved");
-        assertEquals(3, after.valloxOutTempCount(), "Vallox temp count must be preserved");
-        assertEquals(21.1, after.tEndElutuba2300(), 1e-6, "Evening snapshot temp must be preserved");
-        assertEquals(601, after.elutubaEndMin(), "Evening snapshot end min must be preserved");
-        assertEquals(4.2, after.elutubaArea(), 1e-6, "Evening snapshot area must be preserved");
-        assertTrue(after.controlCutoffTriggered(), "Executed cutoff flag must be preserved");
-        assertEquals(600, after.controlCutoffMin(), "Triggered cutoff must not be overwritten");
-        assertEquals(601, after.controlCutoffExecutedMin(), "Executed cutoff minute must be preserved");
+        assertEquals(630, after.plan().predictedEndMin());
+        assertEquals(13.5, after.valloxOutdoor().sum(), 1e-6, "Vallox temp sum must be preserved");
+        assertEquals(3, after.valloxOutdoor().count(), "Vallox temp count must be preserved");
+        assertNotNull(after.evening());
+        assertEquals(21.1, after.evening().tEndElutuba2300(), 1e-6, "Evening snapshot temp must be preserved");
+        assertEquals(601, after.evening().elutubaEndMin(), "Evening snapshot end min must be preserved");
+        assertEquals(4.2, after.evening().elutubaArea(), 1e-6, "Evening snapshot area must be preserved");
+        assertTrue(after.control().cutoffTriggered(), "Executed cutoff flag must be preserved");
+        assertEquals(600, after.control().cutoffMin(), "Triggered cutoff must not be overwritten");
+        assertEquals(601, after.control().cutoffExecutedMin(), "Executed cutoff minute must be preserved");
     }
 
     @Test
@@ -987,9 +995,12 @@ class HeatingFinetuneServiceTest {
                 "2026-12-25", 20.2, 20.9, 20.8, 645, 5.0, 9.0,
                 1.0, 0.5, 1.0, 0.5, 78.0, 39.0, 0.4, 640, 20.8, false);
         HeatingFinetuneModels.ActiveDayState existingActive = new HeatingFinetuneModels.ActiveDayState(
-                "2026-12-26", 20.4, 22.0, 19.5, 40.0,
-                8.0, 4, 2.0, 75.0, 0.5,
-                null, 645, 5.0, 10.0, 615, 20.8, 645);
+                "2026-12-26",
+                new HeatingFinetuneModels.MorningReadings(20.4, 22.0, 19.5, 40.0),
+                new HeatingFinetuneModels.ValloxOutdoorAccumulator(8.0, 4),
+                new HeatingFinetuneModels.ForecastSnapshot(2.0, 75.0, 0.5),
+                new HeatingFinetuneModels.DayPlan(615, 20.8, 645, 5.0, 10.0),
+                null);
         seeder.commitDailyCycle(existingRec, 1.25, 7, "2026-12-26", existingActive, null);
         try (PeriodicDiskFlusher flusher = new PeriodicDiskFlusher()) {
             flusher.register("seeder", seeder);
@@ -1054,7 +1065,7 @@ class HeatingFinetuneServiceTest {
     private static BaosRestClient.BaosTimer timer(int id, int dpId, double temp, int hour, int minute) {
         return new BaosRestClient.BaosTimer(
                 id, "T" + id, true, "cron", "", WeeklySchedule.ORDERED_DAYS,
-                hour, minute, 0, null, dpId, temp, JsonMap.EMPTY);
+                new BaosRestClient.CronTime(hour, minute, 0), null, new BaosRestClient.TimerTarget(dpId, temp));
     }
 
     private static ValloxProtocol.ValloxData valloxData(double outdoorTempC, int rhPct) {
