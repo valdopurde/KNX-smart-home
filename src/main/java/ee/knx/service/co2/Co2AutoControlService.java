@@ -75,7 +75,7 @@ public final class Co2AutoControlService {
     private final ReentrantLock stateLock = new ReentrantLock();
 
     private volatile boolean enabled = false;
-    private volatile @Nullable Instant manualPauseUntil = null;
+    private @Nullable Instant manualPauseUntil = null;
     private boolean manualPauseLogPending = false;
     private volatile Runnable onAutoBoostStarted = () -> {};
 

@@ -24,9 +24,18 @@ final class FireplaceMonitorService {
 
     private static final Logger LOG = Logger.getLogger(FireplaceMonitorService.class.getName());
 
-    private record PlugSnapshot(
-            boolean connected, @Nullable Double watts, @Nullable Instant pollAt, @Nullable String error) {
-        static final PlugSnapshot EMPTY = new PlugSnapshot(false, null, null, null);
+    record PlugReading(double watts, Instant pollAt) {}
+
+    record PlugSnapshot(boolean connected, @Nullable PlugReading lastReading, @Nullable String error) {
+        static final PlugSnapshot EMPTY = new PlugSnapshot(false, null, null);
+
+        @Nullable Double watts() {
+            return lastReading != null ? lastReading.watts() : null;
+        }
+
+        @Nullable String pollAtIso() {
+            return lastReading != null ? lastReading.pollAt().toString() : null;
+        }
     }
 
     private final ValloxGatewayService gateway;
@@ -64,6 +73,10 @@ final class FireplaceMonitorService {
 
     @Nullable SmartPlugClient smartPlugClient() {
         return smartPlugClient;
+    }
+
+    PlugSnapshot plugSnapshot() {
+        return plugSnapshot;
     }
 
     boolean isPlugConnected() {
@@ -117,7 +130,8 @@ final class FireplaceMonitorService {
                 if (closed || (isPlugPollingLocked() && this.plugSnapshot.connected())) {
                     updated = false;
                 } else {
-                    this.plugSnapshot = new PlugSnapshot(true, plug.activePowerWatts(), Instant.now(), null);
+                    this.plugSnapshot = new PlugSnapshot(
+                            true, new PlugReading(plug.activePowerWatts(), Instant.now()), null);
                     updated = true;
                 }
             }
@@ -135,7 +149,7 @@ final class FireplaceMonitorService {
                     updated = false;
                 } else {
                     PlugSnapshot cur = this.plugSnapshot;
-                    this.plugSnapshot = new PlugSnapshot(false, cur.watts(), cur.pollAt(), err);
+                    this.plugSnapshot = new PlugSnapshot(false, cur.lastReading(), err);
                     updated = true;
                 }
             }
@@ -157,13 +171,10 @@ final class FireplaceMonitorService {
     }
 
     ValloxService.FireplaceStatus evaluate() {
-        PlugSnapshot snap = this.plugSnapshot;
         return ValloxEvaluator.evaluateFireplace(
                 gateway.latestData(),
                 gateway.client().isConnected(),
-                snap.watts(),
-                snap.pollAt() != null ? snap.pollAt().toString() : null,
-                snap.error());
+                this.plugSnapshot);
     }
 
     /**
@@ -181,7 +192,7 @@ final class FireplaceMonitorService {
                 synchronized (plugLock) {
                     if (!closed && plugPollFuture == null) {
                         PlugSnapshot cur = this.plugSnapshot;
-                        this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.watts(), cur.pollAt(), null);
+                        this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.lastReading(), null);
                         this.consecutivePlugFailures = 0;
                         startPlugPollingLocked();
                         if (!cur.connected()) {
@@ -231,7 +242,7 @@ final class FireplaceMonitorService {
             if (smartPlugClient != null) {
                 synchronized (plugLock) {
                     PlugSnapshot cur = this.plugSnapshot;
-                    this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.watts(), cur.pollAt(), null);
+                    this.plugSnapshot = new PlugSnapshot(cur.connected(), cur.lastReading(), null);
                     this.consecutivePlugFailures = 0;
                     startPlugPollingLocked();
                     if (!cur.connected()) {
@@ -292,7 +303,7 @@ final class FireplaceMonitorService {
                 data.fireplaceExtractFanPct()));
         synchronized (plugLock) {
             PlugSnapshot cur = this.plugSnapshot;
-            this.plugSnapshot = new PlugSnapshot(smartPlugClient != null, cur.watts(), cur.pollAt(), null);
+            this.plugSnapshot = new PlugSnapshot(smartPlugClient != null, cur.lastReading(), null);
             this.consecutivePlugFailures = 0;
             startPlugPollingLocked();
         }
@@ -330,7 +341,7 @@ final class FireplaceMonitorService {
                     failures = null;
                 } else {
                     PlugSnapshot cur = this.plugSnapshot;
-                    this.plugSnapshot = new PlugSnapshot(false, cur.watts(), cur.pollAt(), ex.getMessage());
+                    this.plugSnapshot = new PlugSnapshot(false, cur.lastReading(), ex.getMessage());
                     failures = ++this.consecutivePlugFailures;
                 }
             }
@@ -361,7 +372,8 @@ final class FireplaceMonitorService {
             if (closed || this.fireplaceMonitorGeneration != monitorGen) {
                 stillActive = false;
             } else {
-                this.plugSnapshot = new PlugSnapshot(true, plug.activePowerWatts(), Instant.now(), null);
+                this.plugSnapshot = new PlugSnapshot(
+                        true, new PlugReading(plug.activePowerWatts(), Instant.now()), null);
                 this.consecutivePlugFailures = 0;
                 if (!gateway.isFireplaceActive()) {
                     stopPlugPollingLocked();

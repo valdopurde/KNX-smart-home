@@ -10,6 +10,15 @@ import java.util.Map;
  */
 public interface ValloxClient extends AutoCloseable {
 
+    record ConnectionState(boolean connected, @Nullable String lastError) {
+        public static final ConnectionState INITIAL = new ConnectionState(false, null);
+        public static final ConnectionState CONNECTED = new ConnectionState(true, null);
+
+        public static ConnectionState disconnected(@Nullable String error) {
+            return new ConnectionState(false, error);
+        }
+    }
+
     ValloxProtocol.ValloxData readTables() throws IOException;
 
     void writeRegisters(Map<Integer, Integer> registerValues) throws IOException;
@@ -24,6 +33,10 @@ public interface ValloxClient extends AutoCloseable {
     String host();
 
     int port();
+
+    default ConnectionState connectionState() {
+        return new ConnectionState(isConnected(), lastError());
+    }
 
     boolean isConnected();
 

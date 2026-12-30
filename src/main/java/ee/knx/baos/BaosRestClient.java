@@ -80,6 +80,15 @@ public final class BaosRestClient implements AutoCloseable {
             Map<String, String> roomDisplayNames
     ) {}
 
+    public record ConnectionState(boolean connected, @Nullable String lastError) {
+        public static final ConnectionState INITIAL = new ConnectionState(false, null);
+        public static final ConnectionState CONNECTED = new ConnectionState(true, null);
+
+        static ConnectionState disconnected(String error) {
+            return new ConnectionState(false, error);
+        }
+    }
+
     private final String baseUrl;
     private final Path secretFile;
     private final HttpClient http;
@@ -88,8 +97,7 @@ public final class BaosRestClient implements AutoCloseable {
     private final AtomicReference<@Nullable String> token = new AtomicReference<>();
 
     private @Nullable CompletableFuture<String> inFlightLogin;
-    private volatile @Nullable String lastError;
-    private volatile boolean connected;
+    private volatile ConnectionState connectionState = ConnectionState.INITIAL;
 
     public BaosRestClient(String baseUrl, Path secretFile, HttpClient http) {
         this.baseUrl = HttpClients.normalizeBaseUrl(baseUrl, null);
@@ -97,12 +105,16 @@ public final class BaosRestClient implements AutoCloseable {
         this.http = http;
     }
 
+    public ConnectionState connectionState() {
+        return connectionState;
+    }
+
     public boolean isConnected() {
-        return connected;
+        return connectionState.connected();
     }
 
     public @Nullable String lastError() {
-        return lastError;
+        return connectionState.lastError();
     }
 
     public String baseUrl() {
@@ -338,8 +350,8 @@ public final class BaosRestClient implements AutoCloseable {
                 Thread.currentThread().interrupt();
                 throw new IOException("BAOS REST request interrupted", ie);
             } catch (IOException ex) {
-                this.connected = false;
-                this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                this.connectionState = ConnectionState.disconnected(
+                        ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
                 throw ex;
             }
 
@@ -354,15 +366,13 @@ public final class BaosRestClient implements AutoCloseable {
                 String err = "BAOS REST " + method + " " + path + " returned HTTP " + code
                         + ": " + truncate(resp.body(), MAX_ERROR_BODY_CHARS);
                 if (code >= 500 || code == 401) {
-                    this.connected = false;
-                    this.lastError = err;
+                    this.connectionState = ConnectionState.disconnected(err);
                 }
                 throw new IOException(err);
             }
             String respBody = resp.body() == null ? "" : resp.body().trim();
             if (respBody.isEmpty()) {
-                this.connected = true;
-                this.lastError = null;
+                this.connectionState = ConnectionState.CONNECTED;
                 return JsonMap.EMPTY;
             }
             Object parsed;
@@ -372,8 +382,7 @@ public final class BaosRestClient implements AutoCloseable {
                 String err = "Invalid JSON from BAOS REST " + path + ": " + parseEx.getMessage();
                 throw new IOException(err, parseEx);
             }
-            this.connected = true;
-            this.lastError = null;
+            this.connectionState = ConnectionState.CONNECTED;
             if (parsed == null) {
                 return JsonMap.EMPTY;
             }
@@ -439,8 +448,7 @@ public final class BaosRestClient implements AutoCloseable {
                     wasClosed = true;
                 } else {
                     token.set(tok);
-                    this.connected = true;
-                    this.lastError = null;
+                    this.connectionState = ConnectionState.CONNECTED;
                 }
             }
             if (wasClosed) {
@@ -475,8 +483,7 @@ public final class BaosRestClient implements AutoCloseable {
     private String performLogin() throws IOException {
         if (!Files.exists(secretFile)) {
             String err = "Credentials file not found: " + secretFile.toAbsolutePath();
-            this.connected = false;
-            this.lastError = err;
+            this.connectionState = ConnectionState.disconnected(err);
             throw new IOException(err);
         }
         String secretJson = Files.readString(secretFile, StandardCharsets.UTF_8).trim();
@@ -485,16 +492,14 @@ public final class BaosRestClient implements AutoCloseable {
             creds = Json.parseObject(secretJson);
         } catch (IllegalArgumentException parseEx) {
             String err = "Invalid JSON in credentials file: " + parseEx.getMessage();
-            this.connected = false;
-            this.lastError = err;
+            this.connectionState = ConnectionState.disconnected(err);
             throw new IOException(err, parseEx);
         }
         String username = creds.getString("username");
         String password = creds.getString("password");
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             String err = "secret.json must contain non-blank username and password";
-            this.connected = false;
-            this.lastError = err;
+            this.connectionState = ConnectionState.disconnected(err);
             throw new IOException(err);
         }
         Map<String, Object> loginPayload = new LinkedHashMap<>();
@@ -511,8 +516,7 @@ public final class BaosRestClient implements AutoCloseable {
                     "BAOS REST POST /rest/login");
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 String err = "BAOS login failed with HTTP " + resp.statusCode();
-                this.connected = false;
-                this.lastError = err;
+                this.connectionState = ConnectionState.disconnected(err);
                 throw new IOException(err);
             }
             String tok = parseLoginToken(resp.body());
@@ -520,8 +524,7 @@ public final class BaosRestClient implements AutoCloseable {
                 String err = tok.isBlank()
                         ? "BAOS login returned an empty token"
                         : "BAOS login returned invalid token characters";
-                this.connected = false;
-                this.lastError = err;
+                this.connectionState = ConnectionState.disconnected(err);
                 throw new IOException(err);
             }
             return tok;
@@ -529,8 +532,8 @@ public final class BaosRestClient implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw new IOException("BAOS login interrupted", ie);
         } catch (IOException ex) {
-            this.connected = false;
-            this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            this.connectionState = ConnectionState.disconnected(
+                    ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
             throw ex;
         }
     }
@@ -588,7 +591,7 @@ public final class BaosRestClient implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        this.connected = false;
+        this.connectionState = ConnectionState.INITIAL;
         String currentToken = token.getAndSet(null);
         CompletableFuture<String> pending;
         synchronized (authLock) {

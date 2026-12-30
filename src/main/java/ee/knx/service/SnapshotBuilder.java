@@ -42,6 +42,15 @@ import java.util.function.Supplier;
  */
 public final class SnapshotBuilder {
 
+    public record HostSnapshot(
+            SystemMetricsReader.SystemMetrics metrics,
+            @Nullable String serverEndpoint
+    ) {
+        public static final HostSnapshot EMPTY = new HostSnapshot(
+                new SystemMetricsReader.SystemMetrics(null, null, null, null),
+                null);
+    }
+
     public record Sources(
             AppConfig config,
             Map<String, GaValueState> states,
@@ -65,8 +74,7 @@ public final class SnapshotBuilder {
             AppLog appLog,
             IntSupplier activeClientCountSupplier,
             String uiHash,
-            Supplier<@Nullable String> serverEndpointSupplier,
-            Supplier<SystemMetricsReader.@Nullable SystemMetrics> systemMetricsSupplier
+            Supplier<HostSnapshot> hostSnapshotSupplier
     ) {}
 
     public record SectionPayloads(
@@ -279,18 +287,19 @@ public final class SnapshotBuilder {
     private JsonMap buildServer(int activeClients) {
         JsonMap server = new JsonMap();
         server.put("bootId", bootId);
-        String endpoint = s.serverEndpointSupplier().get();
+        HostSnapshot host = s.hostSnapshotSupplier().get();
+        String endpoint = host.serverEndpoint();
         server.put("endpoint", endpoint != null && !endpoint.isBlank() ? endpoint : null);
         server.put("clients", Math.max(0, activeClients));
         String hash = s.uiHash();
         if (!hash.isBlank()) {
             server.put("uiHash", hash);
         }
-        SystemMetricsReader.SystemMetrics metrics = s.systemMetricsSupplier().get();
-        server.put("cpuTempC", metrics != null ? metrics.cpuTempC() : null);
-        server.put("uptimeSeconds", metrics != null ? metrics.uptimeSeconds() : null);
-        server.put("freeMemoryMb", metrics != null ? metrics.freeMemoryMb() : null);
-        server.put("totalMemoryMb", metrics != null ? metrics.totalMemoryMb() : null);
+        SystemMetricsReader.SystemMetrics metrics = host.metrics();
+        server.put("cpuTempC", metrics.cpuTempC());
+        server.put("uptimeSeconds", metrics.uptimeSeconds());
+        server.put("freeMemoryMb", metrics.freeMemoryMb());
+        server.put("totalMemoryMb", metrics.totalMemoryMb());
         server.put("timeZone", ZoneId.systemDefault().getId());
         return server;
     }

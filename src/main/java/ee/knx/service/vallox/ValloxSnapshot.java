@@ -27,17 +27,19 @@ final class ValloxSnapshot {
         JsonMap vallox = new JsonMap();
         if (valloxService != null) {
             ValloxClient vc = valloxService.client();
+            ValloxClient.ConnectionState conn = vc.connectionState();
             ValloxProtocol.ValloxData vd = valloxService.latestData();
-            vallox.put("connected", vc.isConnected());
+            FireplaceMonitorService.PlugSnapshot plugSnap = valloxService.plugSnapshot();
+            vallox.put("connected", conn.connected());
             vallox.put("host", demoMode ? vc.host() + " (simulated)" : vc.host());
             vallox.put("port", vc.port());
-            vallox.put("error", vc.lastError());
+            vallox.put("error", conn.lastError());
             var plug = valloxService.smartPlugClient();
             if (plug != null) {
                 vallox.put("smartPlugUrl", plug.baseUrl());
             }
-            vallox.put("smartPlugWatts", valloxService.lastPlugWatts());
-            vallox.put("smartPlugError", valloxService.lastPlugError());
+            vallox.put("smartPlugWatts", plugSnap.watts());
+            vallox.put("smartPlugError", plugSnap.error());
             if (vd != null) {
                 vallox.put("state", vd.state());
                 vallox.put("profile", ValloxEvaluator.formatProfileLabel(vd));
@@ -108,14 +110,14 @@ final class ValloxSnapshot {
         JsonMap shelly = new JsonMap();
         var plug = valloxService != null ? valloxService.smartPlugClient() : null;
         if (valloxService != null && plug != null) {
-            ValloxService.FireplaceStatus fp = valloxService.evaluateFireplace();
-            shelly.put("connected", valloxService.isPlugConnected());
+            FireplaceMonitorService.PlugSnapshot plugSnap = valloxService.plugSnapshot();
+            shelly.put("connected", plugSnap.connected());
             shelly.put("url", plug.baseUrl());
             shelly.put("polling", valloxService.isPlugPollingActive());
-            shelly.put("watts", valloxService.lastPlugWatts());
+            shelly.put("watts", plugSnap.watts());
             shelly.put("thresholdWatts", ValloxService.SMART_PLUG_POWER_THRESHOLD_W);
-            shelly.put("lastPollAt", fp.lastPlugPollAt());
-            shelly.put("error", valloxService.lastPlugError());
+            shelly.put("lastPollAt", plugSnap.pollAtIso());
+            shelly.put("error", plugSnap.error());
         } else {
             shelly.put("connected", false);
             shelly.put("url", defaultShellyUrl);

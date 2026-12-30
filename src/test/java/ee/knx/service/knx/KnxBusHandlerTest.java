@@ -91,7 +91,7 @@ class KnxBusHandlerTest {
                     settingsStore, valloxService, () -> {}, Clock.systemUTC());
             KnxBusHandler busHandler = new KnxBusHandler(
                     states, telegramLog, busStateStore, tempLog, valloxService, co2Auto,
-                    () -> null, () -> null, () -> null,
+                    () -> null,
                     (name, task) -> queuedSideEffects.add(task),
                     () -> {}, () -> {}, () -> {});
             KnxWriteRouter writeRouter = new KnxWriteRouter(
@@ -172,7 +172,7 @@ class KnxBusHandlerTest {
                     settingsStore, valloxService, () -> {}, Clock.systemUTC());
             KnxBusHandler busHandler = new KnxBusHandler(
                     states, telegramLog, busStateStore, tempLog, valloxService, co2Auto,
-                    () -> null, () -> null, () -> null,
+                    () -> null,
                     (name, task) -> {
                         events.add("queue:" + name);
                         queuedSideEffects.add(task);

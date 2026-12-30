@@ -268,11 +268,12 @@ final class ValloxEvaluator {
     static ValloxService.FireplaceStatus evaluateFireplace(
             ValloxProtocol.@Nullable ValloxData vallox,
             boolean valloxConnected,
-            @Nullable Double lastPlugWatts,
-            @Nullable String lastPlugPollAt,
-            @Nullable String lastPlugError
+            FireplaceMonitorService.PlugSnapshot plug
     ) {
         int configured = resolveFireplaceDuration(vallox);
+        Double lastPlugWatts = plug.watts();
+        String lastPlugPollAt = plug.pollAtIso();
+        String lastPlugError = plug.error();
         if (!valloxConnected || vallox == null) {
             return new ValloxService.FireplaceStatus(ValloxService.STATE_DISABLED, 0, false, configured,
                     "Fireplace", "Vallox ventilation data is missing",

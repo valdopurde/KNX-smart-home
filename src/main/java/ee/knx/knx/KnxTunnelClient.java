@@ -67,10 +67,20 @@ public final class KnxTunnelClient implements AutoCloseable {
     private final Object lifecycleLock = new Object();
     private final LinkedBlockingQueue<CemiFrame> frameQueue = new LinkedBlockingQueue<>(MAX_QUEUED_FRAMES);
 
-    private volatile @Nullable SocketBinding pendingSocket;
-    private volatile @Nullable ActiveSession activeSession;
-    private volatile @Nullable String lastError;
-    private volatile @Nullable String forcedDisconnectReason;
+    private sealed interface ConnectionState
+            permits ConnectionState.Idle, ConnectionState.Connecting, ConnectionState.Connected {
+        record Idle(@Nullable String lastError, @Nullable String forcedReason) implements ConnectionState {
+            static final Idle INITIAL = new Idle(null, null);
+        }
+
+        record Connecting(SocketBinding binding, @Nullable String lastError) implements ConnectionState {}
+
+        record Connected(ActiveSession session) implements ConnectionState {}
+    }
+
+    private record RunningThreads(Thread worker, Thread dispatch) {}
+
+    private volatile ConnectionState connectionState = ConnectionState.Idle.INITIAL;
     private volatile long reconnectBackoffMs = 2_000L;
     private volatile long sessionStartNs = 0L;
 
@@ -83,8 +93,8 @@ public final class KnxTunnelClient implements AutoCloseable {
 
     private volatile @Nullable PendingAck pendingAck;
     private volatile long lastHeartbeatOkNs;
-    private volatile @Nullable Thread workerThread;
-    private volatile @Nullable Thread dispatchThread;
+    // Guarded by lifecycleLock
+    private @Nullable RunningThreads threads;
 
     private record SocketBinding(
             DatagramSocket socket,
@@ -126,32 +136,43 @@ public final class KnxTunnelClient implements AutoCloseable {
     }
 
     public void start() {
-        if (!running.compareAndSet(false, true)) {
-            return;
+        synchronized (lifecycleLock) {
+            if (!running.compareAndSet(false, true)) {
+                return;
+            }
+            Thread dispatch = Thread.ofPlatform()
+                    .name("knx-frame-dispatch").daemon(true).unstarted(this::dispatchLoop);
+            Thread worker = Thread.ofPlatform()
+                    .name("knx-tunnel").daemon(true).unstarted(this::runLoop);
+            this.threads = new RunningThreads(worker, dispatch);
+            dispatch.start();
+            worker.start();
         }
-        dispatchThread = Thread.ofPlatform().name("knx-frame-dispatch").daemon(true).start(this::dispatchLoop);
-        workerThread = Thread.ofPlatform().name("knx-tunnel").daemon(true).start(this::runLoop);
     }
 
     public boolean isConnected() {
-        return activeSession != null;
+        return connectionState instanceof ConnectionState.Connected;
     }
 
     public TunnelStatus status() {
-        synchronized (lifecycleLock) {
-            ActiveSession session = this.activeSession;
-            if (session != null) {
-                return new TunnelStatus(
-                        true,
-                        host,
-                        port,
-                        session.channelId(),
-                        session.tunnelAddress(),
-                        lastError
-                );
-            }
-            return new TunnelStatus(false, host, port, null, null, lastError);
-        }
+        return switch (connectionState) {
+            case ConnectionState.Connected(ActiveSession session) -> new TunnelStatus(
+                    true,
+                    host,
+                    port,
+                    session.channelId(),
+                    session.tunnelAddress(),
+                    null
+            );
+            case ConnectionState.Connecting connecting -> new TunnelStatus(
+                    false, host, port, null, null, connecting.lastError());
+            case ConnectionState.Idle idle -> new TunnelStatus(
+                    false, host, port, null, null, idle.lastError());
+        };
+    }
+
+    private @Nullable ActiveSession currentSession() {
+        return connectionState instanceof ConnectionState.Connected c ? c.session() : null;
     }
 
     public void sendGroupRead(GroupAddress ga) throws IOException {
@@ -176,7 +197,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         boolean interruptedFailure = false;
 
         synchronized (sendLock) {
-            ActiveSession session = this.activeSession;
+            ActiveSession session = currentSession();
             if (session == null || session.socket().isClosed()) {
                 throw new IOException("KNXnet/IP tunnel is not connected");
             }
@@ -189,7 +210,7 @@ public final class KnxTunnelClient implements AutoCloseable {
 
             IOException lastEx = null;
             for (int attempt = 0; attempt < 2; attempt++) {
-                if (this.activeSession != session || sock.isClosed()) {
+                if (currentSession() != session || sock.isClosed()) {
                     throw lastEx != null ? lastEx : new IOException("KNXnet/IP tunnel disconnected during send");
                 }
                 PendingAck ack = new PendingAck(chan, seq);
@@ -235,14 +256,17 @@ public final class KnxTunnelClient implements AutoCloseable {
         // Per KNXnet/IP Tunnelling spec (03_08_04 §2.6): if retry also fails/times out,
         // do NOT advance sendSeq on a desynchronized channel — force a clean reconnect outside sendLock.
         if (!interruptedFailure || running.get()) {
-            triggerReconnectAfterSendFailure(failedGen, failureToReport.getMessage());
+            String reason = failureToReport.getMessage() != null
+                    ? failureToReport.getMessage()
+                    : failureToReport.getClass().getSimpleName();
+            triggerReconnectAfterSendFailure(failedGen, reason);
         }
         throw failureToReport;
     }
 
-    private void triggerReconnectAfterSendFailure(long failedGen, @Nullable String reason) {
+    private void triggerReconnectAfterSendFailure(long failedGen, String reason) {
         LOG.warning("KNX outbound ACK failed (" + reason + "); forcing tunnel reconnect to prevent sequence desync");
-        disconnectQuietly(failedGen, reason);
+        disconnectGeneration(failedGen, reason);
     }
 
     private void dispatchLoop() {
@@ -282,30 +306,31 @@ public final class KnxTunnelClient implements AutoCloseable {
         this.reconnectBackoffMs = 2_000L;
         while (running.get()) {
             boolean forced = false;
+            String errorToRecord = null;
             try {
                 connectAndListen();
-                forced = this.forcedDisconnectReason != null;
+                synchronized (lifecycleLock) {
+                    forced = this.connectionState instanceof ConnectionState.Idle idle
+                            && idle.forcedReason() != null;
+                }
             } catch (Exception ex) {
-                String forcedReason = this.forcedDisconnectReason;
-                if (forcedReason != null) {
-                    forced = true;
-                    synchronized (lifecycleLock) {
-                        this.lastError = forcedReason;
+                synchronized (lifecycleLock) {
+                    if (this.connectionState instanceof ConnectionState.Idle idle
+                            && idle.forcedReason() != null) {
+                        forced = true;
+                    } else {
+                        errorToRecord = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
                     }
-                } else {
-                    String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-                    synchronized (lifecycleLock) {
-                        this.lastError = msg;
-                    }
-                    LOG.log(Level.WARNING, "KNX tunnel disconnected/error: " + msg);
+                }
+                if (errorToRecord != null) {
+                    LOG.log(Level.WARNING, "KNX tunnel disconnected/error: " + errorToRecord);
                 }
             } finally {
                 if (shouldResetReconnectBackoff(forced, sessionStartNs, System.nanoTime())) {
                     this.reconnectBackoffMs = 2_000L;
                 }
-                this.forcedDisconnectReason = null;
                 this.sessionStartNs = 0L;
-                disconnectQuietly(null, null);
+                disconnectAndRecordError(errorToRecord);
             }
             if (!running.get()) {
                 break;
@@ -340,7 +365,8 @@ public final class KnxTunnelClient implements AutoCloseable {
                 sock.close();
                 return;
             }
-            this.pendingSocket = new SocketBinding(sock, remote, hpai);
+            String prevErr = currentLastErrorLocked();
+            this.connectionState = new ConnectionState.Connecting(new SocketBinding(sock, remote, hpai), prevErr);
         }
 
         // CONNECT_REQUEST (0x0205): TUNNEL_CONNECTION (0x04), TUNNEL_LINKLAYER (0x02)
@@ -372,19 +398,17 @@ public final class KnxTunnelClient implements AutoCloseable {
         ActiveSession session;
         synchronized (lifecycleLock) {
             synchronized (sendLock) {
-                SocketBinding pending = this.pendingSocket;
-                if (!running.get() || sock.isClosed() || pending == null || pending.socket() != sock) {
+                if (!running.get() || sock.isClosed()
+                        || !(this.connectionState instanceof ConnectionState.Connecting connecting)
+                        || connecting.binding().socket() != sock) {
                     sendDisconnectQuietly(sock, newChan, remote, hpai);
                     sock.close();
                     return;
                 }
                 long nextGen = ++this.sessionGeneration;
                 session = new ActiveSession(sock, remote, resolvedDataAddr, hpai, newChan, newTunnelAddr, nextGen);
-                this.pendingSocket = null;
-                this.activeSession = session;
+                this.connectionState = new ConnectionState.Connected(session);
                 this.sendSeq = 0;
-                this.forcedDisconnectReason = null;
-                this.lastError = null;
             }
         }
         this.expectedRecvSeq = 0;
@@ -398,7 +422,7 @@ public final class KnxTunnelClient implements AutoCloseable {
         notifyStatus();
 
         long lastHeartbeatSentNs = nowNs;
-        while (running.get() && this.activeSession == session) {
+        while (running.get() && currentSession() == session) {
             long currentNs = System.nanoTime();
             if (currentNs - lastHeartbeatOkNs > HEARTBEAT_TIMEOUT_NS) {
                 throw new IOException("KNXnet/IP heartbeat timeout");
@@ -565,43 +589,69 @@ public final class KnxTunnelClient implements AutoCloseable {
         }
     }
 
-    private void disconnectQuietly(@Nullable Long expectedGeneration, @Nullable String forcedReason) {
+    private void disconnectGeneration(long expectedGeneration, String forcedReason) {
         boolean shouldNotify;
         synchronized (lifecycleLock) {
-            if (expectedGeneration != null && this.sessionGeneration != expectedGeneration) {
+            if (this.sessionGeneration != expectedGeneration) {
                 return;
             }
-            if (forcedReason != null) {
-                this.forcedDisconnectReason = forcedReason;
-                this.lastError = forcedReason;
-            }
-            ActiveSession session = this.activeSession;
-            SocketBinding pendingSock = this.pendingSocket;
-            this.activeSession = null;
-            this.pendingSocket = null;
-
-            PendingAck pending = this.pendingAck;
-            this.pendingAck = null;
-            if (pending != null) {
-                pending.status.completeExceptionally(new IOException("KNXnet/IP tunnel disconnected"));
-            }
-
-            if (session != null && !session.socket().isClosed()) {
-                try {
-                    sendDisconnectQuietly(
-                            session.socket(), session.channelId(), session.remoteAddress(), session.localHpai());
-                } finally {
-                    session.socket().close();
-                }
-            }
-            if (pendingSock != null && !pendingSock.socket().isClosed()) {
-                pendingSock.socket().close();
-            }
-            shouldNotify = session != null || pendingSock != null;
+            shouldNotify = closeConnectionLocked(forcedReason, forcedReason);
         }
         if (shouldNotify) {
             notifyStatus();
         }
+    }
+
+    private void disconnectAndRecordError(@Nullable String errorToRecord) {
+        boolean shouldNotify;
+        synchronized (lifecycleLock) {
+            String nextErr = errorToRecord != null ? errorToRecord : currentLastErrorLocked();
+            shouldNotify = closeConnectionLocked(nextErr, null);
+        }
+        if (shouldNotify) {
+            notifyStatus();
+        }
+    }
+
+    private boolean closeConnectionLocked(@Nullable String nextLastError, @Nullable String nextForcedReason) {
+        ConnectionState prev = this.connectionState;
+        this.connectionState = new ConnectionState.Idle(nextLastError, nextForcedReason);
+
+        PendingAck pending = this.pendingAck;
+        this.pendingAck = null;
+        if (pending != null) {
+            pending.status.completeExceptionally(new IOException("KNXnet/IP tunnel disconnected"));
+        }
+
+        return switch (prev) {
+            case ConnectionState.Connected(ActiveSession session) -> {
+                if (!session.socket().isClosed()) {
+                    try {
+                        sendDisconnectQuietly(
+                                session.socket(), session.channelId(), session.remoteAddress(), session.localHpai());
+                    } finally {
+                        session.socket().close();
+                    }
+                }
+                yield true;
+            }
+            case ConnectionState.Connecting connecting -> {
+                DatagramSocket sock = connecting.binding().socket();
+                if (!sock.isClosed()) {
+                    sock.close();
+                }
+                yield true;
+            }
+            case ConnectionState.Idle ignored -> false;
+        };
+    }
+
+    private @Nullable String currentLastErrorLocked() {
+        return switch (this.connectionState) {
+            case ConnectionState.Idle idle -> idle.lastError();
+            case ConnectionState.Connecting connecting -> connecting.lastError();
+            case ConnectionState.Connected ignored -> null;
+        };
     }
 
     private static void sendDisconnectQuietly(DatagramSocket sock, int chan, InetSocketAddress remote, byte[] hpai) {
@@ -683,22 +733,23 @@ public final class KnxTunnelClient implements AutoCloseable {
 
     @Override
     public void close() {
-        running.set(false);
-        disconnectQuietly(null, null);
-        Thread worker = this.workerThread;
-        if (worker != null) {
-            worker.interrupt();
+        RunningThreads toStop;
+        synchronized (lifecycleLock) {
+            running.set(false);
+            toStop = this.threads;
+            this.threads = null;
         }
-        Thread dispatcher = this.dispatchThread;
-        if (dispatcher != null) {
-            dispatcher.interrupt();
+        disconnectAndRecordError(null);
+        if (toStop != null) {
+            toStop.worker().interrupt();
+            toStop.dispatch().interrupt();
+            joinQuietly(toStop.worker());
+            joinQuietly(toStop.dispatch());
         }
-        joinQuietly(worker);
-        joinQuietly(dispatcher);
     }
 
-    private static void joinQuietly(@Nullable Thread t) {
-        if (t == null || t == Thread.currentThread()) {
+    private static void joinQuietly(Thread t) {
+        if (t == Thread.currentThread()) {
             return;
         }
         try {

@@ -38,7 +38,6 @@ import ee.knx.util.LocalAddressResolver;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.vallox.DemoValloxClient;
 import ee.knx.vallox.ValloxClient;
-import ee.knx.vallox.ValloxProtocol;
 import ee.knx.vallox.ValloxWebSocketClient;
 import ee.knx.weather.DemoWeatherClient;
 import ee.knx.weather.OpenMeteoClient;
@@ -274,7 +273,7 @@ public final class ApartmentController implements AutoCloseable {
                 valloxService, this::broadcastStateImmediate);
         this.busHandler = new KnxBusHandler(
                 states, telegramLog, busStateStore, roomTempLogService, valloxService, co2AutoControlService,
-                this::currentCellBypass, this::currentValloxHeating, this::currentFanPct,
+                valloxService::currentLogTelemetry,
                 sideEffects::submit, this::scheduleSafetyStopCheck,
                 this::markStateDirty, this::broadcastStateImmediate);
         if (liveBaosClient != null) {
@@ -324,15 +323,15 @@ public final class ApartmentController implements AutoCloseable {
         this.minuteSampler = new MinuteSampler(
                 states, heatingStatsStore, roomTempLogService, diskFlusher, sseHub, b.clock,
                 metricsReader, serverEndpointReader,
-                this::currentCellBypass, this::currentValloxHeating, this::currentValloxHeaterWatts,
-                this::currentFanPct, heatingFinetuneService, this::markStateDirty);
+                valloxService::currentLogTelemetry, valloxService::valloxHeaterWattsForLog,
+                heatingFinetuneService, this::markStateDirty);
         this.snapshotBuilder = new SnapshotBuilder(new SnapshotBuilder.Sources(
                 config, states, discoveredWriteDp, discoveredRoomNames,
                 baosPoller, () -> this.demoDeviceInfo, knxTunnel, valloxService, co2SensorService, co2AutoControlService,
                 valloxService::isFireplaceAutoEnabled, vacationModeService, heatingFinetuneService, timerService,
                 valloxTempTimerService, roomTempLogService,
                 heatingStatsStore, telegramLog, co2EventLog, AppLog.global(), sseHub::clientCount,
-                b.uiHash, minuteSampler::cachedServerEndpoint, minuteSampler::cachedSystemMetrics));
+                b.uiHash, minuteSampler::cachedHostSnapshot));
         this.broadcaster = new StateBroadcaster(sseHub, snapshotBuilder, roomTempLogService, sideEffects);
         this.sseHub.setOnClientsChanged(broadcaster::onSseClientsChanged);
     }
@@ -505,8 +504,13 @@ public final class ApartmentController implements AutoCloseable {
                 ValloxService.SMART_PLUG_PING_INTERVAL_HOURS,
                 ValloxService.SMART_PLUG_PING_INTERVAL_HOURS,
                 TimeUnit.HOURS);
+        ValloxService.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
         roomTempLogService.recordFromStates(
-                states, currentCellBypass(), currentValloxHeating(), currentFanPct(), Instant.now());
+                states,
+                telemetry != null ? telemetry.cellBypass() : null,
+                telemetry != null ? telemetry.heating() : null,
+                telemetry != null ? telemetry.fanPct() : null,
+                Instant.now());
         broadcaster.syncTempLogRevision();
         pollScheduler.scheduleAtFixedRate(demoSimulator::tick, 10, 10, TimeUnit.SECONDS);
         pollScheduler.scheduleWithFixedDelay(
@@ -585,12 +589,10 @@ public final class ApartmentController implements AutoCloseable {
     }
 
     private void onValloxStateChanged() {
-        Boolean cellBypass = currentCellBypass();
-        Boolean valloxHeating = currentValloxHeating();
-        Integer fanPct = currentFanPct();
-        if (cellBypass != null || valloxHeating != null || fanPct != null) {
+        ValloxService.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
+        if (telemetry != null) {
             roomTempLogService.recordFromStates(
-                    states, cellBypass, valloxHeating, fanPct, Instant.now());
+                    states, telemetry.cellBypass(), telemetry.heating(), telemetry.fanPct(), Instant.now());
         }
         markStateDirty();
     }
@@ -604,30 +606,6 @@ public final class ApartmentController implements AutoCloseable {
             markStateDirty();
         }
         co2AutoControlService.onCo2Reading(reading);
-    }
-
-    private @Nullable Boolean currentCellBypass() {
-        if (valloxService == null || !valloxService.client().isConnected()) {
-            return null;
-        }
-        ValloxProtocol.ValloxData vd = valloxService.latestData();
-        return vd != null ? vd.isBypass() : null;
-    }
-
-    private @Nullable Boolean currentValloxHeating() {
-        return valloxService != null ? valloxService.valloxHeatingForLog() : null;
-    }
-
-    private int currentValloxHeaterWatts() {
-        return valloxService != null ? valloxService.valloxHeaterWattsForLog() : 0;
-    }
-
-    private @Nullable Integer currentFanPct() {
-        if (valloxService == null || !valloxService.client().isConnected()) {
-            return null;
-        }
-        ValloxProtocol.ValloxData vd = valloxService.latestData();
-        return vd != null ? vd.averageFanPct() : null;
     }
 
     private void scheduleSafetyStopCheck() {

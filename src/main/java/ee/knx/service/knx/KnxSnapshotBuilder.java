@@ -36,10 +36,10 @@ public final class KnxSnapshotBuilder {
             baos.put("error", null);
             info = demoDeviceInfo;
         } else if (baosPoller != null) {
-            BaosRestClient baosClient = baosPoller.client();
-            baos.put("connected", baosClient.isConnected());
+            BaosRestClient.ConnectionState conn = baosPoller.client().connectionState();
+            baos.put("connected", conn.connected());
             baos.put("host", config.baosBaseUrl());
-            baos.put("error", baosClient.lastError());
+            baos.put("error", conn.lastError());
             info = baosPoller.deviceInfo();
         } else {
             baos.put("connected", false);

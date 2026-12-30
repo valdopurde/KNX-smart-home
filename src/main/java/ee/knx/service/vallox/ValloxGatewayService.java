@@ -37,6 +37,16 @@ final class ValloxGatewayService {
             @Nullable Instant heatingLogSuppressedUntil
     ) {}
 
+    private enum BaseProfile {
+        UNKNOWN,
+        HOME,
+        AWAY;
+
+        static BaseProfile fromHome(boolean home) {
+            return home ? HOME : AWAY;
+        }
+    }
+
     private final ValloxClient valloxClient;
     private final Map<String, GaValueState> states;
     private final ValloxEventLog eventLog;
@@ -44,7 +54,7 @@ final class ValloxGatewayService {
     private final ReentrantLock lock = new ReentrantLock();
 
     private volatile @Nullable ObservedData observed;
-    private volatile @Nullable Boolean previousProfileHome = null;
+    private volatile BaseProfile previousProfile = BaseProfile.UNKNOWN;
 
     ValloxGatewayService(
             ValloxClient valloxClient,
@@ -140,26 +150,33 @@ final class ValloxGatewayService {
     }
 
     /**
+     * Atomically captures Vallox cell bypass, post-heater state (with post-cooling suppression),
+     * and effective fan percentage from a single {@link ObservedData} snapshot for 10-minute logging.
+     */
+    ValloxService.@Nullable ValloxLogTelemetry currentLogTelemetry() {
+        if (!valloxClient.isConnected()) {
+            return null;
+        }
+        ObservedData obs = this.observed;
+        if (obs == null) {
+            return null;
+        }
+        ValloxProtocol.ValloxData data = obs.data();
+        Boolean heating = !data.isHeaterOn()
+                ? Boolean.FALSE
+                : (isHeatingSuppressed(obs) ? null : Boolean.TRUE);
+        return new ValloxService.ValloxLogTelemetry(data.isBypass(), heating, data.averageFanPct());
+    }
+
+    /**
      * Returns the Vallox post-heater state suitable for recording into the 10-minute log.
      * For {@link ValloxService#COOLING_EXIT_HEATING_LOG_SUPPRESS_SECONDS} after exiting Cooling mode,
      * heating events (including cached readings captured during that window) are suppressed
      * (returns {@code null}) so brief mode-switch heater spikes are not recorded.
      */
     @Nullable Boolean valloxHeatingForLog() {
-        if (!valloxClient.isConnected()) {
-            return null;
-        }
-        ObservedData obs = this.observed;
-        if (obs == null || obs.data() == null) {
-            return null;
-        }
-        if (!obs.data().isHeaterOn()) {
-            return Boolean.FALSE;
-        }
-        if (isHeatingSuppressed(obs)) {
-            return null;
-        }
-        return Boolean.TRUE;
+        ValloxService.ValloxLogTelemetry telemetry = currentLogTelemetry();
+        return telemetry != null ? telemetry.heating() : null;
     }
 
     /**
@@ -288,35 +305,36 @@ final class ValloxGatewayService {
     }
 
     void setPreviousProfileHomeLocked(boolean home) {
-        this.previousProfileHome = home;
+        this.previousProfile = BaseProfile.fromHome(home);
     }
 
     void updatePreviousProfileIfIdleLocked(ValloxProtocol.@Nullable ValloxData data) {
         if (data != null && data.extraTimerMinutes() == 0 && !data.isBoostActive() && !data.isFireplaceActive()) {
-            this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+            this.previousProfile = BaseProfile.fromHome(data.state() == ValloxProtocol.STATE_HOME);
         }
     }
 
     void capturePreviousProfileIfIdleLocked(ValloxProtocol.@Nullable ValloxData data) {
         if (data != null && data.extraTimerMinutes() == 0 && !data.isBoostActive() && !data.isFireplaceActive()) {
-            this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+            this.previousProfile = BaseProfile.fromHome(data.state() == ValloxProtocol.STATE_HOME);
             return;
         }
-        if (this.previousProfileHome == null) {
+        if (this.previousProfile == BaseProfile.UNKNOWN) {
             Boolean knxVentHome = GaValueState.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
             if (knxVentHome != null) {
-                this.previousProfileHome = knxVentHome;
+                this.previousProfile = BaseProfile.fromHome(knxVentHome);
             } else if (data != null) {
-                this.previousProfileHome = data.state() == ValloxProtocol.STATE_HOME;
+                this.previousProfile = BaseProfile.fromHome(data.state() == ValloxProtocol.STATE_HOME);
             } else {
-                this.previousProfileHome = Boolean.TRUE;
+                this.previousProfile = BaseProfile.HOME;
             }
         }
     }
 
     boolean resolvePreviousProfileHome(ValloxProtocol.ValloxData data) {
-        if (this.previousProfileHome != null) {
-            return this.previousProfileHome;
+        BaseProfile prev = this.previousProfile;
+        if (prev != BaseProfile.UNKNOWN) {
+            return prev == BaseProfile.HOME;
         }
         Boolean knxVent = GaValueState.boolVal(states, GroupAddressRegistry.GA_VENTILATION);
         if (knxVent != null) {

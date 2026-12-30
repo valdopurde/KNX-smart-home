@@ -2,10 +2,10 @@
 <ruleset name="KNX Control PMD Rules"
          xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset/2.0.0.xsd">
 
     <description>
-        Pre-build unused variable, field, parameter, assignment, and private method checks.
+        Pre-build unused variable, field, parameter, assignment, private method, and concurrency-nullability checks.
     </description>
 
     <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
@@ -13,4 +13,84 @@
     <rule ref="category/java/bestpractices.xml/UnusedFormalParameter"/>
     <rule ref="category/java/bestpractices.xml/UnusedPrivateMethod"/>
     <rule ref="category/java/bestpractices.xml/UnusedAssignment"/>
+
+    <rule name="AvoidVolatileNullableBoolean"
+          language="java"
+          message="Avoid volatile @Nullable Boolean fields (tri-state sentinel smell); use a 3-value enum or sealed state instead"
+          class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>
+            A volatile @Nullable Boolean typically encodes a hidden tri-state (unknown/true/false).
+            Model it explicitly with an enum or sealed state record.
+        </description>
+        <priority>2</priority>
+        <properties>
+            <property name="xpath">
+                <value><![CDATA[
+//FieldDeclaration[
+    pmd-java:modifiers() = 'volatile'
+    and ClassType[@SimpleName = 'Boolean']
+    and (
+        ModifierList/Annotation[@SimpleName = 'Nullable']
+        or ClassType/Annotation[@SimpleName = 'Nullable']
+    )
+]
+                ]]></value>
+            </property>
+        </properties>
+    </rule>
+
+    <rule name="AvoidVolatileNullableThread"
+          language="java"
+          message="Avoid volatile @Nullable Thread fields; construct threads before publishing or guard thread lifecycle under a lock"
+          class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>
+            Storing a Thread in a volatile @Nullable field invites two-phase start()/close() races.
+            Construct the Thread inside the owner's constructor or synchronize start/close under a single lock.
+        </description>
+        <priority>2</priority>
+        <properties>
+            <property name="xpath">
+                <value><![CDATA[
+//FieldDeclaration[
+    pmd-java:modifiers() = 'volatile'
+    and ClassType[@SimpleName = 'Thread']
+    and (
+        ModifierList/Annotation[@SimpleName = 'Nullable']
+        or ClassType/Annotation[@SimpleName = 'Nullable']
+    )
+]
+                ]]></value>
+            </property>
+        </properties>
+    </rule>
+
+    <rule name="TooManyVolatileNullableFields"
+          language="java"
+          message="Class declares more than one volatile @Nullable field; group correlated fields into a single immutable snapshot record or guard them under a lock"
+          class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>
+            A single volatile @Nullable snapshot or in-flight handle is idiomatic, but multiple volatile @Nullable
+            fields in the same class usually indicate split state (torn reads) or redundant volatile on lock-guarded fields.
+        </description>
+        <priority>3</priority>
+        <properties>
+            <property name="xpath">
+                <value><![CDATA[
+//ClassBody[
+    count(
+        FieldDeclaration[
+            pmd-java:modifiers() = 'volatile'
+            and (
+                ModifierList/Annotation[@SimpleName = 'Nullable']
+                or ClassType/Annotation[@SimpleName = 'Nullable']
+                or ClassType//ClassType[not(ancestor::TypeArguments)]/Annotation[@SimpleName = 'Nullable']
+                or ArrayType/ArrayDimensions/ArrayTypeDim[1]/Annotation[@SimpleName = 'Nullable']
+            )
+        ]
+    ) > 1
+]
+                ]]></value>
+            </property>
+        </properties>
+    </rule>
 </ruleset>

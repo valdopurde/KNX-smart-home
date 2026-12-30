@@ -123,9 +123,11 @@ public final class HeatingFinetuneService implements AutoCloseable {
     private volatile HeatingFinetuneModel.FittedModel fittedModel = HeatingFinetuneModel.FittedModel.priorOnly();
     private volatile int excludedDaysCount = 0;
     private volatile @Nullable String lastError = null;
-    private volatile @Nullable Instant nextRetryAfter = null;
-    private volatile @Nullable Instant nextControlRetryAfter = null;
-    private volatile @Nullable PendingStartReadings pendingStartReadings = null;
+    // Guarded by modelLock
+    private @Nullable Instant nextRetryAfter = null;
+    private @Nullable PendingStartReadings pendingStartReadings = null;
+    // Guarded by controlLock
+    private @Nullable Instant nextControlRetryAfter = null;
 
     public HeatingFinetuneService(
             SettingsStore settingsStore,
@@ -326,11 +328,14 @@ public final class HeatingFinetuneService implements AutoCloseable {
             if (!resolvedEnabled) {
                 // Ensure any in-flight Control mode KNX write completes before returning
                 controlLock.lock();
-                controlLock.unlock();
+                try {
+                    this.nextControlRetryAfter = null;
+                } finally {
+                    controlLock.unlock();
+                }
                 synchronized (modelLock) {
                     this.lastError = null;
                     this.nextRetryAfter = null;
-                    this.nextControlRetryAfter = null;
                     this.pendingStartReadings = null;
                     store.onDisabled();
                 }
@@ -457,11 +462,15 @@ public final class HeatingFinetuneService implements AutoCloseable {
 
         // 3. Morning 05:30 cycle: start fresh only within 05:30–05:45, or retry until 11:00 if 05:30 already started
         boolean inFreshStartWindow = !time.isBefore(CYCLE_TIME) && time.isBefore(CYCLE_START_WINDOW_END);
-        PendingStartReadings pendingStart = this.pendingStartReadings;
+        PendingStartReadings pendingStart;
+        Instant retryAfter;
+        synchronized (modelLock) {
+            pendingStart = this.pendingStartReadings;
+            retryAfter = this.nextRetryAfter;
+        }
         boolean hasPendingRetry = pendingStart != null && todayStr.equals(pendingStart.date());
         boolean inRetryWindow = hasPendingRetry && !time.isBefore(CYCLE_TIME) && time.isBefore(CYCLE_RETRY_DEADLINE);
         if ((inFreshStartWindow || inRetryWindow) && !todayStr.equals(store.lastCycleDate())) {
-            Instant retryAfter = this.nextRetryAfter;
             if (retryAfter != null && now.isBefore(retryAfter)) {
                 return;
             }
@@ -514,9 +523,11 @@ public final class HeatingFinetuneService implements AutoCloseable {
     }
 
     private void capturePendingStartReadingsIfNeeded(String todayStr) {
-        PendingStartReadings cur = this.pendingStartReadings;
-        if (cur != null && todayStr.equals(cur.date()) && cur.tStartElutuba() != null) {
-            return;
+        synchronized (modelLock) {
+            PendingStartReadings cur = this.pendingStartReadings;
+            if (cur != null && todayStr.equals(cur.date()) && cur.tStartElutuba() != null) {
+                return;
+            }
         }
         Double tEl = GaValueState.doubleVal(states, GroupAddressRegistry.GA_ELUTUBA_AIR_TEMP);
         Double tVan = GaValueState.doubleVal(states, GroupAddressRegistry.GA_VANNITUBA_AIR_TEMP);
@@ -526,7 +537,13 @@ public final class HeatingFinetuneService implements AutoCloseable {
         Double tMag = GaValueState.doubleVal(states, GroupAddressRegistry.GA_MAGAMISTUBA_AIR_TEMP);
         ValloxProtocol.ValloxData vd = valloxDataSupplier.get();
         Double inRh = vd != null ? (double) vd.rhPct() : null;
-        this.pendingStartReadings = new PendingStartReadings(todayStr, tEl, tVan, tMag, inRh);
+        PendingStartReadings captured = new PendingStartReadings(todayStr, tEl, tVan, tMag, inRh);
+        synchronized (modelLock) {
+            PendingStartReadings cur = this.pendingStartReadings;
+            if (cur == null || !todayStr.equals(cur.date()) || cur.tStartElutuba() == null) {
+                this.pendingStartReadings = captured;
+            }
+        }
     }
 
     private void captureEveningSnapshot(LocalDate today) {
@@ -675,7 +692,10 @@ public final class HeatingFinetuneService implements AutoCloseable {
         HeatingFinetuneModel.FittedModel nextModel = fitModel(store.historySnapshot(), finalizedYesterday);
 
         // Step 3: Capture today's 05:30 readings (or reuse already-captured 05:30 readings if retrying)
-        PendingStartReadings pendingStart = this.pendingStartReadings;
+        PendingStartReadings pendingStart;
+        synchronized (modelLock) {
+            pendingStart = this.pendingStartReadings;
+        }
         Double tStartEl;
         Double tStartVan;
         Double tStartMag;

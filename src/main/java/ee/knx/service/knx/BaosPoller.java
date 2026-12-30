@@ -30,6 +30,14 @@ public final class BaosPoller implements AutoCloseable {
 
     public static final String DEFAULT_APARTMENT_TITLE = "KNX Apartment";
 
+    private sealed interface PollHealth permits PollHealth.Unknown, PollHealth.Connected, PollHealth.Failed {
+        enum Unknown implements PollHealth { INSTANCE }
+
+        enum Connected implements PollHealth { INSTANCE }
+
+        record Failed(String error) implements PollHealth {}
+    }
+
     private final BaosRestClient baosClient;
     private final Map<String, GaValueState> states;
     private final Map<String, Integer> discoveredWriteDp;
@@ -44,8 +52,8 @@ public final class BaosPoller implements AutoCloseable {
     private volatile String apartmentTitle = DEFAULT_APARTMENT_TITLE;
     private volatile boolean baosDiscovered = false;
     private volatile boolean structuredViewDiscovered = false;
-    private volatile @Nullable Boolean lastBaosConnected;
-    private volatile @Nullable String lastBaosError;
+    // Guarded by pollLock
+    private PollHealth pollHealth = PollHealth.Unknown.INSTANCE;
 
     public BaosPoller(
             BaosRestClient baosClient,
@@ -88,10 +96,9 @@ public final class BaosPoller implements AutoCloseable {
             boolean errorChanged;
             pollLock.lock();
             try {
-                errorChanged = !Objects.equals(Boolean.FALSE, lastBaosConnected)
-                        || !Objects.equals(err, lastBaosError);
-                this.lastBaosConnected = Boolean.FALSE;
-                this.lastBaosError = err;
+                PollHealth next = new PollHealth.Failed(err);
+                errorChanged = !pollHealth.equals(next);
+                this.pollHealth = next;
             } finally {
                 pollLock.unlock();
             }
@@ -148,22 +155,15 @@ public final class BaosPoller implements AutoCloseable {
             } catch (IOException ex) {
                 LOG.log(Level.FINE, "Optional BAOS timers fetch failed: " + ex.getMessage());
             }
-            connChanged = !Objects.equals(Boolean.TRUE, lastBaosConnected) || lastBaosError != null;
-            this.lastBaosConnected = Boolean.TRUE;
-            this.lastBaosError = null;
-            Boolean cellBypass = null;
-            Boolean valloxHeating = null;
-            Integer fanPct = null;
-            if (valloxService.client().isConnected()) {
-                var vd = valloxService.latestData();
-                if (vd != null) {
-                    cellBypass = vd.isBypass();
-                    fanPct = vd.averageFanPct();
-                }
-                valloxHeating = valloxService.valloxHeatingForLog();
-            }
+            connChanged = pollHealth != PollHealth.Connected.INSTANCE;
+            this.pollHealth = PollHealth.Connected.INSTANCE;
+            ValloxService.ValloxLogTelemetry telemetry = valloxService.currentLogTelemetry();
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                    states, cellBypass, valloxHeating, fanPct, Instant.now());
+                    states,
+                    telemetry != null ? telemetry.cellBypass() : null,
+                    telemetry != null ? telemetry.heating() : null,
+                    telemetry != null ? telemetry.fanPct() : null,
+                    Instant.now());
             tempLogged = res.changed();
         } finally {
             pollLock.unlock();

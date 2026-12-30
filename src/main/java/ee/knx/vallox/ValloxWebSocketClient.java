@@ -60,8 +60,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private volatile @Nullable Transport activeTransport = null;
-    private volatile boolean connected = false;
-    private volatile @Nullable String lastError = null;
+    private volatile ConnectionState connectionState = ConnectionState.INITIAL;
 
     public ValloxWebSocketClient(String host, int port) {
         this(host, port, SocketTransport::new);
@@ -84,13 +83,18 @@ public final class ValloxWebSocketClient implements ValloxClient {
     }
 
     @Override
+    public ConnectionState connectionState() {
+        return connectionState;
+    }
+
+    @Override
     public boolean isConnected() {
-        return connected;
+        return connectionState.connected();
     }
 
     @Override
     public @Nullable String lastError() {
-        return lastError;
+        return connectionState.lastError();
     }
 
     @Override
@@ -100,13 +104,12 @@ public final class ValloxWebSocketClient implements ValloxClient {
                 byte[] reply = exchangeLocked(ValloxProtocol.encodeReadTablesRequest());
                 ValloxProtocol.ValloxData data = ValloxProtocol.decodeReadTablesResponse(reply);
                 if (!closed.get()) {
-                    this.connected = true;
-                    this.lastError = null;
+                    this.connectionState = ConnectionState.CONNECTED;
                 }
                 return data;
             } catch (IOException ex) {
-                this.connected = false;
-                this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                this.connectionState = ConnectionState.disconnected(err);
                 throw ex;
             }
         }
@@ -119,12 +122,11 @@ public final class ValloxWebSocketClient implements ValloxClient {
                 byte[] reply = exchangeLocked(ValloxProtocol.encodeWriteRequest(registerValues));
                 ValloxProtocol.verifyWriteReply(reply);
                 if (!closed.get()) {
-                    this.connected = true;
-                    this.lastError = null;
+                    this.connectionState = ConnectionState.CONNECTED;
                 }
             } catch (IOException ex) {
-                this.connected = false;
-                this.lastError = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+                this.connectionState = ConnectionState.disconnected(err);
                 throw ex;
             }
         }
@@ -133,7 +135,7 @@ public final class ValloxWebSocketClient implements ValloxClient {
     @Override
     public void close() {
         closed.set(true);
-        connected = false;
+        this.connectionState = ConnectionState.INITIAL;
         Transport transport = this.activeTransport;
         if (transport != null) {
             try {

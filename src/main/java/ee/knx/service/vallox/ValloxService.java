@@ -115,6 +115,8 @@ public final class ValloxService implements AutoCloseable {
 
     public record VentilationProfileResult(boolean valloxUpdated, boolean hookTriggered) {}
 
+    public record ValloxLogTelemetry(boolean cellBypass, @Nullable Boolean heating, int fanPct) {}
+
     private final ValloxGatewayService gateway;
     private final CoolingControlService coolingControl;
     private final BoostControlService boostControl;
@@ -210,8 +212,10 @@ public final class ValloxService implements AutoCloseable {
     public ValloxEventLog eventLog() { return gateway.eventLog(); }
     public ValloxClient client() { return gateway.client(); }
     public ValloxProtocol.@Nullable ValloxData latestData() { return gateway.latestData(); }
+    public @Nullable ValloxLogTelemetry currentLogTelemetry() { return gateway.currentLogTelemetry(); }
     public @Nullable Boolean valloxHeatingForLog() { return gateway.valloxHeatingForLog(); }
     public int valloxHeaterWattsForLog() { return gateway.valloxHeaterWattsForLog(); }
+    FireplaceMonitorService.PlugSnapshot plugSnapshot() { return fireplaceMonitor.plugSnapshot(); }
     public boolean isPlugConnected() { return fireplaceMonitor.isPlugConnected(); }
     public @Nullable Double lastPlugWatts() { return fireplaceMonitor.lastPlugWatts(); }
     public @Nullable String lastPlugError() { return fireplaceMonitor.lastPlugError(); }

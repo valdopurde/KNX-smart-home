@@ -16,8 +16,7 @@ public final class DemoValloxClient implements ValloxClient {
     private final String host;
     private final int port;
 
-    private volatile boolean connected = true;
-    private volatile @Nullable String lastError = null;
+    private volatile ConnectionState connectionState = ConnectionState.CONNECTED;
     private volatile int state = ValloxProtocol.STATE_HOME;
     private volatile int extraTimerMinutes = 0;
     private volatile int boostTimerMinutes = 0;
@@ -37,15 +36,15 @@ public final class DemoValloxClient implements ValloxClient {
     private volatile int fireplaceSupplyFanPct = 70;
     private volatile int fireplaceTimeMinutes = 15;
     private volatile double outdoorAirTempC = 11.5;
-    private volatile @Nullable Double supplyCellAirTempOverrideC = null;
-    private volatile @Nullable Double supplyAirTempOverrideC = null;
+    private @Nullable Double supplyCellAirTempOverrideC = null;
+    private @Nullable Double supplyAirTempOverrideC = null;
     private volatile int ioHeater = 0;
     private volatile int supplyHeatingAdjustMode = ValloxProtocol.SUPPLY_HEATING_ADJUST_SUPPLY;
     private volatile int filterChangeIntervalDays = 180;
     private volatile int filterReminderDisabled = ValloxProtocol.FILTER_REMINDER_ENABLED;
-    private volatile @Nullable LocalDate filterChangedDate = LocalDate.now().minusDays(195);
+    private @Nullable LocalDate filterChangedDate = LocalDate.now().minusDays(195);
     private volatile int remainingFilterDays = 0;
-    private volatile @Nullable LocalDate deviceDate = LocalDate.now();
+    private @Nullable LocalDate deviceDate = LocalDate.now();
     private volatile boolean limpMode = false;
     private volatile List<ValloxProtocol.ValloxFault> faults = List.of();
     private boolean fireplaceDemoHeaterActive = false;
@@ -304,8 +303,7 @@ public final class DemoValloxClient implements ValloxClient {
     }
 
     public synchronized void setConnected(boolean connected, @Nullable String error) {
-        this.connected = connected;
-        this.lastError = error;
+        this.connectionState = new ConnectionState(connected, error);
     }
 
     @Override
@@ -319,12 +317,17 @@ public final class DemoValloxClient implements ValloxClient {
     }
 
     @Override
+    public ConnectionState connectionState() {
+        return connectionState;
+    }
+
+    @Override
     public boolean isConnected() {
-        return connected;
+        return connectionState.connected();
     }
 
     @Override
     public @Nullable String lastError() {
-        return lastError;
+        return connectionState.lastError();
     }
 }

@@ -20,16 +20,32 @@ public final class Co2SensorService implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(Co2SensorService.class.getName());
 
+    private record TimedReading(Co2SensorClient.Co2Reading reading, Instant readAt) {}
+
+    private sealed interface SensorState
+            permits SensorState.Initial, SensorState.Connected, SensorState.Disconnected {
+        record Initial() implements SensorState {}
+
+        record Connected(TimedReading timedReading) implements SensorState {}
+
+        record Disconnected(@Nullable TimedReading lastReading, String error) implements SensorState {}
+
+        default @Nullable TimedReading latestTimedReading() {
+            return switch (this) {
+                case Initial ignored -> null;
+                case Connected c -> c.timedReading();
+                case Disconnected d -> d.lastReading();
+            };
+        }
+    }
+
     private final Co2SensorClient client;
     private final Co2EventLog eventLog;
     private final BiConsumer<Co2SensorClient.Co2Reading, Instant> onReading;
     private final Runnable onStateChanged;
     private final ReentrantLock pollLock = new ReentrantLock();
 
-    private volatile Co2SensorClient.@Nullable Co2Reading latestReading;
-    private volatile @Nullable Instant lastReadingAt;
-    private volatile @Nullable Boolean connected;
-    private volatile @Nullable String lastError;
+    private volatile SensorState state = new SensorState.Initial();
 
     public Co2SensorService(
             Co2SensorClient client,
@@ -60,36 +76,39 @@ public final class Co2SensorService implements AutoCloseable {
     }
 
     public Co2SensorClient.@Nullable Co2Reading latestReading() {
-        return latestReading;
+        TimedReading tr = state.latestTimedReading();
+        return tr != null ? tr.reading() : null;
     }
 
     public @Nullable Instant lastReadingAt() {
-        return lastReadingAt;
+        TimedReading tr = state.latestTimedReading();
+        return tr != null ? tr.readAt() : null;
     }
 
     public boolean isConnected() {
-        return Boolean.TRUE.equals(connected);
+        return state instanceof SensorState.Connected;
     }
 
     public @Nullable String lastError() {
-        return lastError;
+        return state instanceof SensorState.Disconnected d ? d.error() : null;
     }
 
     public static JsonMap toConnectionSnapshot(
             @Nullable Co2SensorService service, int defaultI2cBus) {
         JsonMap co2 = new JsonMap();
         if (service != null) {
-            Co2SensorClient.Co2Reading reading = service.latestReading();
-            Instant lastReadingAt = service.lastReadingAt();
-            co2.put("connected", service.isConnected());
+            SensorState snap = service.state;
+            TimedReading tr = snap.latestTimedReading();
+            Co2SensorClient.Co2Reading reading = tr != null ? tr.reading() : null;
+            co2.put("connected", snap instanceof SensorState.Connected);
             co2.put("source", service.client().sourceDescription());
             co2.put("co2Ppm", reading != null ? Math.round(reading.co2Ppm() * 10.0) / 10.0 : null);
             co2.put("tempC", reading != null && reading.tempC() != null
                     ? Math.round(reading.tempC() * 100.0) / 100.0 : null);
             co2.put("rhPct", reading != null && reading.rhPct() != null
                     ? Math.round(reading.rhPct() * 10.0) / 10.0 : null);
-            co2.put("lastReadAt", lastReadingAt != null ? lastReadingAt.toString() : null);
-            co2.put("error", service.lastError());
+            co2.put("lastReadAt", tr != null ? tr.readAt().toString() : null);
+            co2.put("error", snap instanceof SensorState.Disconnected d ? d.error() : null);
         } else {
             co2.put("connected", false);
             co2.put("source", "SCD30 /dev/i2c-" + defaultI2cBus);
@@ -113,11 +132,8 @@ public final class Co2SensorService implements AutoCloseable {
         try {
             Co2SensorClient.Co2Reading reading = client.readMeasurement();
             Instant now = Instant.now();
-            boolean recovered = !Boolean.TRUE.equals(connected);
-            this.latestReading = reading;
-            this.lastReadingAt = now;
-            this.connected = Boolean.TRUE;
-            this.lastError = null;
+            boolean recovered = !(this.state instanceof SensorState.Connected);
+            this.state = new SensorState.Connected(new TimedReading(reading, now));
             eventLog.recordReading(reading, now, client.sourceDescription());
             if (recovered) {
                 LOG.info("CO2 sensor connected (" + client.sourceDescription() + "): "
@@ -128,9 +144,9 @@ public final class Co2SensorService implements AutoCloseable {
             return true;
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            boolean errorChanged = !Objects.equals(Boolean.FALSE, connected) || !Objects.equals(err, lastError);
-            this.connected = Boolean.FALSE;
-            this.lastError = err;
+            SensorState prev = this.state;
+            boolean errorChanged = !(prev instanceof SensorState.Disconnected d) || !Objects.equals(err, d.error());
+            this.state = new SensorState.Disconnected(prev.latestTimedReading(), err);
             eventLog.recordError(err, Instant.now(), client.sourceDescription());
             if (errorChanged) {
                 LOG.log(Level.WARNING, "CO2 sensor poll failed (" + client.sourceDescription() + "): " + err);

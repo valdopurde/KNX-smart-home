@@ -5,6 +5,7 @@ import ee.knx.model.GroupAddressRegistry;
 import ee.knx.service.finetune.HeatingFinetuneService;
 import ee.knx.service.history.HeatingStatsStore;
 import ee.knx.service.history.RoomTemperatureLogService;
+import ee.knx.service.vallox.ValloxService;
 import ee.knx.util.SystemMetricsReader;
 import ee.knx.web.SseHub;
 import org.jspecify.annotations.Nullable;
@@ -29,6 +30,10 @@ final class MinuteSampler {
 
     private static final Logger LOG = Logger.getLogger(MinuteSampler.class.getName());
 
+    private record CachedHost(long bucket, SnapshotBuilder.HostSnapshot snapshot) {
+        static final CachedHost EMPTY = new CachedHost(Long.MIN_VALUE, SnapshotBuilder.HostSnapshot.EMPTY);
+    }
+
     private final Map<String, GaValueState> states;
     private final HeatingStatsStore heatingStatsStore;
     private final RoomTemperatureLogService roomTempLogService;
@@ -37,16 +42,12 @@ final class MinuteSampler {
     private final Clock clock;
     private final Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader;
     private final Supplier<@Nullable String> serverEndpointReader;
-    private final Supplier<@Nullable Boolean> currentCellBypass;
-    private final Supplier<@Nullable Boolean> currentValloxHeating;
+    private final Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier;
     private final IntSupplier currentValloxHeaterWatts;
-    private final Supplier<@Nullable Integer> currentFanPct;
     private final HeatingFinetuneService heatingFinetuneService;
     private final Runnable markStateDirty;
 
-    private volatile long lastSystemMetricsBucket = Long.MIN_VALUE;
-    private volatile SystemMetricsReader.@Nullable SystemMetrics cachedSystemMetrics;
-    private volatile @Nullable String cachedServerEndpoint;
+    private volatile CachedHost cachedHost = CachedHost.EMPTY;
 
     MinuteSampler(
             Map<String, GaValueState> states,
@@ -57,10 +58,8 @@ final class MinuteSampler {
             Clock clock,
             Supplier<SystemMetricsReader.SystemMetrics> systemMetricsReader,
             Supplier<@Nullable String> serverEndpointReader,
-            Supplier<@Nullable Boolean> currentCellBypass,
-            Supplier<@Nullable Boolean> currentValloxHeating,
+            Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier,
             IntSupplier currentValloxHeaterWatts,
-            Supplier<@Nullable Integer> currentFanPct,
             HeatingFinetuneService heatingFinetuneService,
             Runnable markStateDirty
     ) {
@@ -72,20 +71,14 @@ final class MinuteSampler {
         this.clock = clock;
         this.systemMetricsReader = systemMetricsReader;
         this.serverEndpointReader = serverEndpointReader;
-        this.currentCellBypass = currentCellBypass;
-        this.currentValloxHeating = currentValloxHeating;
+        this.valloxTelemetrySupplier = valloxTelemetrySupplier;
         this.currentValloxHeaterWatts = currentValloxHeaterWatts;
-        this.currentFanPct = currentFanPct;
         this.heatingFinetuneService = heatingFinetuneService;
         this.markStateDirty = markStateDirty;
     }
 
-    SystemMetricsReader.@Nullable SystemMetrics cachedSystemMetrics() {
-        return cachedSystemMetrics;
-    }
-
-    @Nullable String cachedServerEndpoint() {
-        return cachedServerEndpoint;
+    SnapshotBuilder.HostSnapshot cachedHostSnapshot() {
+        return cachedHost.snapshot();
     }
 
     void refreshSystemMetricsNow() {
@@ -94,7 +87,7 @@ final class MinuteSampler {
 
     void refreshSystemMetricsIfStale() {
         long bucket = currentMetricsBucket();
-        if (cachedSystemMetrics == null || lastSystemMetricsBucket != bucket) {
+        if (cachedHost.bucket() != bucket) {
             refreshSystemMetrics(bucket);
         }
     }
@@ -121,8 +114,13 @@ final class MinuteSampler {
             heatingUpdated = true;
         }
 
+        ValloxService.ValloxLogTelemetry telemetry = valloxTelemetrySupplier.get();
         RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(), now);
+                states,
+                telemetry != null ? telemetry.cellBypass() : null,
+                telemetry != null ? telemetry.heating() : null,
+                telemetry != null ? telemetry.fanPct() : null,
+                now);
 
         heatingFinetuneService.onMinuteSample(now, asyncFlush);
 
@@ -143,13 +141,11 @@ final class MinuteSampler {
     }
 
     private boolean refreshSystemMetrics(long bucket) {
-        SystemMetricsReader.SystemMetrics next = systemMetricsReader.get();
-        String nextEndpoint = serverEndpointReader.get();
-        boolean changed = !Objects.equals(cachedSystemMetrics, next)
-                || !Objects.equals(cachedServerEndpoint, nextEndpoint);
-        cachedSystemMetrics = next;
-        cachedServerEndpoint = nextEndpoint;
-        lastSystemMetricsBucket = bucket;
+        SnapshotBuilder.HostSnapshot nextSnapshot = new SnapshotBuilder.HostSnapshot(
+                systemMetricsReader.get(), serverEndpointReader.get());
+        CachedHost prev = this.cachedHost;
+        boolean changed = !Objects.equals(prev.snapshot(), nextSnapshot);
+        this.cachedHost = new CachedHost(bucket, nextSnapshot);
         return changed;
     }
 

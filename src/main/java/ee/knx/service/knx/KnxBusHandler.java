@@ -9,6 +9,7 @@ import ee.knx.model.GroupAddressSpec;
 import ee.knx.service.co2.Co2AutoControlService;
 import ee.knx.service.history.RoomTemperatureLogService;
 import ee.knx.service.vallox.ValloxService;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -40,9 +41,7 @@ public final class KnxBusHandler {
     private final RoomTemperatureLogService roomTempLogService;
     private final ValloxService valloxService;
     private final Co2AutoControlService co2AutoControlService;
-    private final Supplier<Boolean> currentCellBypass;
-    private final Supplier<Boolean> currentValloxHeating;
-    private final Supplier<Integer> currentFanPct;
+    private final Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier;
     private final BiConsumer<String, Runnable> submitSideEffect;
     private final Runnable scheduleSafetyStopCheck;
     private final Runnable markStateDirty;
@@ -57,9 +56,7 @@ public final class KnxBusHandler {
             RoomTemperatureLogService roomTempLogService,
             ValloxService valloxService,
             Co2AutoControlService co2AutoControlService,
-            Supplier<Boolean> currentCellBypass,
-            Supplier<Boolean> currentValloxHeating,
-            Supplier<Integer> currentFanPct,
+            Supplier<ValloxService.@Nullable ValloxLogTelemetry> valloxTelemetrySupplier,
             BiConsumer<String, Runnable> submitSideEffect,
             Runnable scheduleSafetyStopCheck,
             Runnable markStateDirty,
@@ -71,9 +68,7 @@ public final class KnxBusHandler {
         this.roomTempLogService = roomTempLogService;
         this.valloxService = valloxService;
         this.co2AutoControlService = co2AutoControlService;
-        this.currentCellBypass = currentCellBypass;
-        this.currentValloxHeating = currentValloxHeating;
-        this.currentFanPct = currentFanPct;
+        this.valloxTelemetrySupplier = valloxTelemetrySupplier;
         this.submitSideEffect = submitSideEffect;
         this.scheduleSafetyStopCheck = scheduleSafetyStopCheck;
         this.markStateDirty = markStateDirty;
@@ -127,8 +122,12 @@ public final class KnxBusHandler {
 
         boolean tempLogged = false;
         if (GroupAddressRegistry.isRoomTempSensorGa(gaStr)) {
+            ValloxService.ValloxLogTelemetry telemetry = valloxTelemetrySupplier.get();
             RoomTemperatureLogService.RecordResult res = roomTempLogService.recordFromStates(
-                    states, currentCellBypass.get(), currentValloxHeating.get(), currentFanPct.get(),
+                    states,
+                    telemetry != null ? telemetry.cellBypass() : null,
+                    telemetry != null ? telemetry.heating() : null,
+                    telemetry != null ? telemetry.fanPct() : null,
                     Instant.now());
             tempLogged = res.changed();
         }
