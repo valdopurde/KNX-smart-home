@@ -125,6 +125,13 @@
   --boost-glow: rgba(194, 142, 240, 0.48);
   --cool-glow: rgba(79, 195, 217, 0.48);
   --fireplace-glow: rgba(242, 107, 58, 0.48);
+  --vent-led-wash-mix: 11%;
+  --vent-active-bg-top: var(--mech-cap-dn);
+  --vent-active-bg-bot: var(--mech-cap-dn);
+  --vent-active-border: var(--border);
+  --vent-active-shadow:
+    inset 0 2px 6px var(--mech-shadow),
+    0 1px 0 var(--card-hi-edge);
   --lcd-bg-top: #0b1110;
   --lcd-bg-bot: #070b0a;
   --lcd-border: #2a3835;
@@ -292,6 +299,15 @@
   --boost-glow: rgba(107, 63, 160, 0.32);
   --cool-glow: rgba(12, 116, 137, 0.32);
   --fireplace-glow: rgba(194, 65, 18, 0.32);
+  --vent-led-wash-mix: 12%;
+  --vent-active-bg-top: #e6e9e3;
+  --vent-active-bg-bot: #d5dad2;
+  --vent-active-border: var(--border-strong);
+  --vent-active-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(23, 26, 24, 0.15),
+    inset 0 2px 5px rgba(23, 26, 24, 0.12),
+    0 0 0 1px rgba(23, 26, 24, 0.07);
   --lcd-bg-top: #c8d2cc;
   --lcd-bg-bot: #bac6bf;
   --lcd-border: #808d86;
