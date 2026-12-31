@@ -12,6 +12,7 @@
   font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.55;
+  box-shadow: var(--inner-recess-shadow);
 }
 
 .tg-line {
@@ -324,6 +325,7 @@
   border: 1px solid var(--border);
   border-radius: 0;
   padding: 10px 12px;
+  box-shadow: var(--inner-recess-shadow);
 }
 
 .settings-control-head {

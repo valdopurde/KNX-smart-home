@@ -15,6 +15,9 @@
   border: 1px solid var(--border);
   border-left: 3px solid var(--border-strong);
   background: var(--bg-elev);
+  box-shadow:
+    inset 0 1px 0 var(--card-hi-edge),
+    0 4px 12px -2px var(--card-shadow-mid);
 }
 
 .alert-banner-warn {
@@ -207,6 +210,7 @@
   padding: 5px;
   background: var(--bg-subtle);
   border: 1px solid var(--border);
+  box-shadow: var(--inner-well-shadow);
 }
 
 #btn-vent-home {
@@ -390,8 +394,10 @@
   border: 1px solid var(--lcd-border);
   border-radius: 0;
   box-shadow:
-    inset 0 2px 6px var(--mech-shadow),
-    inset 0 -1px 0 var(--lcd-sheen-bot);
+    inset 0 4px 10px var(--card-shadow-deep),
+    inset 0 1px 2px var(--card-shadow-deep),
+    inset 0 -1px 0 var(--lcd-sheen-bot),
+    0 1px 0 var(--card-hi-edge);
   overflow: hidden;
 }
 
@@ -580,7 +586,7 @@
 /* 16-segment interactive BMS LED temperature bar */
 .seg-meter-wrap {
   position: relative;
-  height: 12px;
+  height: 14px;
   display: flex;
   align-items: center;
 }
@@ -595,7 +601,11 @@
   grid-template-columns: repeat(16, 1fr);
   gap: 2px;
   width: 100%;
-  height: 9px;
+  height: 13px;
+  padding: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 2px 4px var(--card-shadow-mid);
 }
 
 .seg-meter-cell {
@@ -664,6 +674,8 @@
   flex-shrink: 0;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  filter: drop-shadow(0 3px 3px var(--card-shadow-mid));
+  transition: filter 0.07s;
 }
 
 .jog-tri-svg,
@@ -724,6 +736,12 @@
   .room-mode-btn:hover .room-mode-face {
     stroke: var(--accent);
   }
+}
+
+.room-jog-btn:active,
+.room-mode-btn:active {
+  filter: drop-shadow(0 1px 1px var(--card-shadow-mid));
+  transition-duration: 0s;
 }
 
 .room-jog-btn:active .jog-tri-face,
@@ -815,6 +833,7 @@
     padding: 0;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
+    box-shadow: var(--inner-recess-shadow);
   }
 
   .room-climate .temps-row {
@@ -860,11 +879,12 @@
   }
 
   .room-climate .seg-meter-wrap {
-    height: 10px;
+    height: 12px;
   }
 
   .room-climate .seg-meter {
-    height: 7px;
+    height: 11px;
+    padding: 1.5px;
   }
 
   .room-actions-row {

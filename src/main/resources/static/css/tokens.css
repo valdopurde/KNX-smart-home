@@ -135,6 +135,29 @@
   --lcd-sheen-bot: rgba(255, 255, 255, 0.06);
   --mech-title: #b5b9b0;
   --mech-title-cut: #c78323;
+  --accent-glow: rgba(240, 154, 30, 0.45);
+  --card-bg-top: #1c201d;
+  --card-bg-bot: #151816;
+  --card-hi-edge: rgba(255, 255, 255, 0.07);
+  --card-hi-strong: rgba(255, 255, 255, 0.10);
+  --card-shadow-mid: rgba(0, 0, 0, 0.68);
+  --card-shadow-deep: rgba(0, 0, 0, 0.84);
+  --card-shadow-ring: rgba(0, 0, 0, 0.65);
+  --card-shadow:
+    inset 0 1px 0 var(--card-hi-strong),
+    0 0 0 1px var(--card-shadow-ring),
+    0 3px 6px var(--card-shadow-mid),
+    0 12px 24px -4px var(--card-shadow-deep),
+    0 24px 42px -12px var(--card-shadow-mid);
+  --inner-well-shadow:
+    inset 0 2px 7px var(--card-shadow-mid),
+    inset 0 -1px 0 var(--card-hi-edge);
+  --inner-recess-shadow:
+    inset 0 2px 5px var(--card-shadow-mid),
+    inset 0 -1px 0 var(--card-hi-edge);
+  --tab-ink: #aeb4ac;
+  --tab-active-bg: var(--mech-cap-dn);
+  --tab-active-ink: var(--accent);
   --radius: 0px;
 }
 
@@ -266,4 +289,27 @@
   --lcd-sheen-bot: rgba(255, 255, 255, 0.45);
   --mech-title: #363b37;
   --mech-title-cut: #9c560a;
+  --accent-glow: rgba(184, 98, 0, 0.32);
+  --card-bg-top: #f2f4ef;
+  --card-bg-bot: #e6e9e3;
+  --card-hi-edge: rgba(255, 255, 255, 0.75);
+  --card-hi-strong: rgba(255, 255, 255, 0.92);
+  --card-shadow-mid: rgba(20, 26, 22, 0.17);
+  --card-shadow-deep: rgba(20, 26, 22, 0.24);
+  --card-shadow-ring: rgba(20, 26, 22, 0.10);
+  --card-shadow:
+    inset 0 1px 0 var(--card-hi-strong),
+    0 0 0 1px var(--card-shadow-ring),
+    0 3px 6px var(--card-shadow-mid),
+    0 12px 24px -4px var(--card-shadow-deep),
+    0 24px 42px -12px var(--card-shadow-mid);
+  --inner-well-shadow:
+    inset 0 2px 7px var(--card-shadow-mid),
+    inset 0 -1px 0 var(--card-hi-edge);
+  --inner-recess-shadow:
+    inset 0 2px 5px var(--card-shadow-mid),
+    inset 0 -1px 0 var(--card-hi-edge);
+  --tab-ink: #434a44;
+  --tab-active-bg: #dfe3dc;
+  --tab-active-ink: #8f4a00;
 }

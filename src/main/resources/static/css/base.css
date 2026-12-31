@@ -105,29 +105,38 @@ body::before {
 
 /* Console navigation tabs */
 .tabs {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 0;
+  gap: 5px;
+  padding: 4px;
   border-radius: 0;
-  background: transparent;
-  border: none;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  box-shadow:
+    var(--inner-well-shadow),
+    0 6px 16px -4px var(--card-shadow-mid);
   width: fit-content;
   margin-bottom: 18px;
 }
 
 .tab {
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text-muted);
-  padding: 7px 14px;
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-bottom: 2px solid var(--mech-cap-skirt);
+  background: linear-gradient(180deg, var(--mech-cap-top) 0%, var(--mech-cap-bot) 100%);
+  color: var(--tab-ink);
+  padding: 7px 14px 6px;
   border-radius: 0;
   font-size: 0.78rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  box-shadow:
+    inset 0 1px 0 var(--mech-cap-hi),
+    0 2px 3px var(--card-shadow-mid);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s, box-shadow 0.08s, background 0.12s, color 0.12s, border-color 0.12s;
 }
 
 .tab::before {
@@ -142,22 +151,45 @@ body::before {
   margin-left: 4px;
 }
 
-.tab:hover {
-  border-color: var(--border-strong);
-  color: var(--text);
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .tab:not(.active):hover {
+    border-color: var(--border-strong);
+    border-bottom-color: var(--mech-cap-skirt);
+    color: var(--text);
+    background: linear-gradient(180deg, var(--mech-cap-hover-top) 0%, var(--mech-cap-hover-bot) 100%);
+  }
+}
+
+.tab:not(.active):active {
+  transform: translateY(1px);
+  border-bottom-width: 1px;
+  padding-bottom: 7px;
+  box-shadow: inset 0 2px 4px var(--mech-shadow);
+  transition-duration: 0s;
 }
 
 .tab.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  transform: translateY(1px);
+  background: var(--tab-active-bg);
+  color: var(--tab-active-ink);
   border-color: var(--accent-border);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  border-bottom: 2px solid var(--accent);
+  box-shadow:
+    inset 0 2px 5px var(--mech-shadow),
+    inset 0 -3px 8px -3px var(--accent-glow),
+    0 0 10px -3px var(--accent-glow);
+  cursor: default;
 }
 
 .tab.active::before,
 .tab.active::after {
   opacity: 0.9;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  z-index: 2;
 }
 
 .tab-panel {
@@ -169,10 +201,11 @@ body::before {
 }
 
 .card {
-  background: var(--bg-elev);
+  background: linear-gradient(180deg, var(--card-bg-top) 0%, var(--card-bg-bot) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
+  box-shadow: var(--card-shadow);
 }
 
 .card-head {
@@ -286,16 +319,18 @@ body::before {
   }
 
   .tabs {
+    display: flex;
     width: 100%;
     flex-wrap: nowrap;
     gap: 4px;
+    padding: 3px;
     margin-bottom: 14px;
   }
 
   .tab {
     flex: 1 1 auto;
     min-width: 0;
-    padding: 7px 4px;
+    padding: 7px 4px 6px;
     font-size: 0.68rem;
     letter-spacing: 0.02em;
     text-align: center;
