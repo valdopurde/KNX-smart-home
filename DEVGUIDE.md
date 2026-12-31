@@ -38,7 +38,7 @@ All tests run **in-memory with no real sockets or bound ports**, so `mvn test` /
 
 - **HTTP clients:** inject `ee.knx.http.InMemoryHttpClient` instead of starting an `HttpServer`.
 - **WebSocket / TCP clients:** inject a piped `TransportFactory` (`PipedInputStream` / `PipedOutputStream`) instead of loopback sockets.
-- **Web routes & SSE:** use `WebServer.createInMemory(...)`, `WebServer.dispatch(...)`, and `ee.knx.web.InMemoryHttpExchange`.
+- **Web routes & SSE:** use `WebRouter.dispatch(...)` with `ee.knx.web.InMemoryHttpExchange`.
 - **Maven locks:** [`.mvn/maven.config`](.mvn/maven.config) sets `-Daether.syncContext.named.factory=noop` to avoid writing `~/.m2/repository/.locks`.
 
 ---

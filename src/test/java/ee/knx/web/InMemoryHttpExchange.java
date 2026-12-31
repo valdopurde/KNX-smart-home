@@ -19,7 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * In-memory {@link HttpExchange} implementation for driving {@link WebServer#dispatch(HttpExchange)}
+ * In-memory {@link HttpExchange} implementation for driving {@link WebRouter#dispatch(HttpExchange)}
  * directly in unit/integration tests without binding any TCP sockets.
  */
 final class InMemoryHttpExchange extends HttpExchange {
