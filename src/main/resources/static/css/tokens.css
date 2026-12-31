@@ -158,6 +158,19 @@
   --tab-ink: #aeb4ac;
   --tab-active-bg: var(--mech-cap-dn);
   --tab-active-ink: var(--accent);
+  --casio-led-bg:
+    radial-gradient(ellipse 26% 38% at 0% 96%, rgba(255, 202, 74, 0.30) 0%, rgba(240, 154, 30, 0.10) 45%, transparent 100%),
+    radial-gradient(ellipse 26% 38% at 100% 96%, rgba(255, 202, 74, 0.26) 0%, rgba(240, 154, 30, 0.08) 45%, transparent 100%),
+    var(--bg-subtle);
+  --casio-led-shadow:
+    inset 0 3px 6px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1px rgba(240, 154, 30, 0.30),
+    inset 0 0 11px -1px rgba(240, 154, 30, 0.36),
+    inset 0 -3px 12px -4px rgba(255, 196, 68, 0.42),
+    0 1px 0 var(--card-hi-edge);
+  --casio-led-title: #f5b647;
+  --casio-led-title-glow: 0 0 8px rgba(240, 154, 30, 0.32);
+  --casio-led-divider: rgba(240, 154, 30, 0.22);
   --radius: 0px;
 }
 
@@ -312,4 +325,17 @@
   --tab-ink: #434a44;
   --tab-active-bg: #dfe3dc;
   --tab-active-ink: #8f4a00;
+  --casio-led-bg:
+    radial-gradient(ellipse 26% 38% at 0% 96%, rgba(235, 156, 24, 0.32) 0%, rgba(214, 134, 16, 0.10) 45%, transparent 100%),
+    radial-gradient(ellipse 26% 38% at 100% 96%, rgba(235, 156, 24, 0.26) 0%, rgba(214, 134, 16, 0.08) 45%, transparent 100%),
+    var(--bg-subtle);
+  --casio-led-shadow:
+    inset 0 2px 5px rgba(20, 26, 22, 0.22),
+    inset 0 0 0 1px rgba(184, 98, 0, 0.30),
+    inset 0 0 10px -1px rgba(214, 134, 16, 0.34),
+    inset 0 -3px 10px -3px rgba(235, 156, 24, 0.38),
+    0 1px 0 var(--card-hi-edge);
+  --casio-led-title: #8f4a00;
+  --casio-led-title-glow: none;
+  --casio-led-divider: rgba(184, 98, 0, 0.22);
 }

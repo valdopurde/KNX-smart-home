@@ -170,12 +170,21 @@
   border-radius: 0;
   padding: 11px 13px;
   box-shadow: var(--inner-recess-shadow);
-  transition: border-color 0.12s;
+  transition: background 0.18s, box-shadow 0.18s;
 }
 
 .vallox-mode-card.is-active {
-  border-color: var(--accent);
-  box-shadow: inset 0 2px 0 var(--accent), var(--inner-recess-shadow);
+  background: var(--casio-led-bg);
+  box-shadow: var(--casio-led-shadow);
+}
+
+.vallox-mode-card.is-active .vallox-mode-head {
+  border-bottom-color: var(--casio-led-divider);
+}
+
+.vallox-mode-card.is-active .vallox-mode-title {
+  color: var(--casio-led-title);
+  text-shadow: var(--casio-led-title-glow);
 }
 
 .vallox-mode-head {
