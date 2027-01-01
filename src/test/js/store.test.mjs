@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createStore } from "../../main/ts/core/store.ts";
+import { createStore, createTabRenderGate } from "../../main/ts/core/store.ts";
 
 describe("createStore pub/sub store", () => {
   it("notifies all subscribers on setState and tracks version", () => {
@@ -145,5 +145,66 @@ describe("createStore pub/sub store", () => {
     // Empty patch with no changed keys must not schedule an unnecessary flush
     assert.equal(store.patchState({ timestamp: "2026-12-26T12:05:00Z" }), true);
     assert.equal(scheduled.length, 0);
+  });
+});
+
+describe("createTabRenderGate hidden-tab rendering gate", () => {
+  it("skips hidden tab renders, tracks dirty state, and flushes lazily on tab activation", () => {
+    let activeTab = "dashboard";
+    const gate = createTabRenderGate(() => activeTab);
+    const calls = [];
+
+    const dashView = gate.register("dashboard", (s) => calls.push(`dash:${s.v}`));
+    const timersView = gate.register("timers", (s) => calls.push(`timers:${s.v}`), { alwaysRefreshOnActivate: true });
+    const infoView = gate.register("baos", (s) => calls.push(`info:${s.v}`));
+
+    // On Home tab: only dashboard view renders; hidden tabs are marked dirty without rendering
+    const s1 = { v: 1 };
+    dashView.schedule(s1);
+    timersView.schedule(s1);
+    infoView.schedule(s1);
+    assert.deepEqual(calls, ["dash:1"]);
+    assert.equal(dashView.isDirty(), false);
+    assert.equal(timersView.isDirty(), true);
+    assert.equal(infoView.isDirty(), true);
+
+    // Additional SSE ticks while hidden keep skipping hidden views
+    const s2 = { v: 2 };
+    timersView.schedule(s2);
+    infoView.schedule(s2);
+    assert.deepEqual(calls, ["dash:1"]);
+
+    // Switching to Info tab renders infoView once with latest state and clears dirty
+    activeTab = "baos";
+    gate.activate("baos", s2);
+    assert.deepEqual(calls, ["dash:1", "info:2"]);
+    assert.equal(infoView.isDirty(), false);
+
+    // Re-activating Info tab when clean (and not alwaysRefreshOnActivate) does no redundant work
+    gate.activate("baos", s2);
+    assert.deepEqual(calls, ["dash:1", "info:2"]);
+
+    // Switching to Timers tab renders timersView, and re-activating always refreshes time-dependent UI
+    activeTab = "timers";
+    gate.activate("timers", s2);
+    assert.deepEqual(calls, ["dash:1", "info:2", "timers:2"]);
+    assert.equal(timersView.isDirty(), false);
+    gate.activate("timers", s2);
+    assert.deepEqual(calls, ["dash:1", "info:2", "timers:2", "timers:2"]);
+
+    // Dashboard update while on Timers marks dashView dirty and renders upon returning to Home
+    const s3 = { v: 3 };
+    dashView.schedule(s3);
+    assert.equal(dashView.isDirty(), true);
+    assert.equal(calls.length, 4);
+    activeTab = "dashboard";
+    gate.activate("dashboard", s3);
+    assert.deepEqual(calls, ["dash:1", "info:2", "timers:2", "timers:2", "dash:3"]);
+    assert.equal(dashView.isDirty(), false);
+
+    // Activating with null state (before initial SSE snapshot) is a safe no-op
+    infoView.markDirty();
+    gate.activate("baos", null);
+    assert.equal(infoView.isDirty(), true);
   });
 });

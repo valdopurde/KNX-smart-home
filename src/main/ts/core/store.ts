@@ -9,6 +9,69 @@ export interface CreateStoreOptions {
   scheduleFlush?: (flush: () => void) => void;
 }
 
+export interface TabViewHandle {
+  schedule(state: AppState): void;
+  markDirty(): void;
+  isDirty(): boolean;
+}
+
+export interface TabRenderGate {
+  register(
+    tabName: string,
+    render: (state: AppState) => void,
+    options?: { alwaysRefreshOnActivate?: boolean }
+  ): TabViewHandle;
+  activate(tabName: string, state: AppState | null): void;
+}
+
+interface RegisteredTabView {
+  tabName: string;
+  render: (state: AppState) => void;
+  alwaysRefreshOnActivate: boolean;
+  dirty: boolean;
+}
+
+export function createTabRenderGate(getActiveTab: () => string): TabRenderGate {
+  const views: RegisteredTabView[] = [];
+
+  return {
+    register(tabName, render, { alwaysRefreshOnActivate = false } = {}) {
+      const entry: RegisteredTabView = {
+        tabName,
+        render,
+        alwaysRefreshOnActivate,
+        dirty: false
+      };
+      views.push(entry);
+      return {
+        schedule(state) {
+          if (getActiveTab() === entry.tabName) {
+            entry.dirty = false;
+            entry.render(state);
+          } else {
+            entry.dirty = true;
+          }
+        },
+        markDirty() {
+          entry.dirty = true;
+        },
+        isDirty: () => entry.dirty
+      };
+    },
+
+    activate(tabName, state) {
+      if (!state) return;
+      for (const entry of views) {
+        if (entry.tabName !== tabName) continue;
+        if (entry.dirty || entry.alwaysRefreshOnActivate) {
+          entry.dirty = false;
+          entry.render(state);
+        }
+      }
+    }
+  };
+}
+
 export function createStore(
   initialState: AppState | null = null,
   { scheduleFlush }: CreateStoreOptions = {}

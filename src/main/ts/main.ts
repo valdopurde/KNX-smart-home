@@ -1,8 +1,8 @@
 import { apiPost } from "./core/api.ts";
-import { $, errorMessage, initThemeAndTabs, setPill, toast } from "./core/dom.ts";
+import { $, errorMessage, getActiveTab, initThemeAndTabs, setPill, toast } from "./core/dom.ts";
 import { initMechTitles } from "./core/mech-font.ts";
 import { createSseLifecycle } from "./core/sse-lifecycle.ts";
-import { createStore } from "./core/store.ts";
+import { createStore, createTabRenderGate } from "./core/store.ts";
 import { setApartmentTimeZone } from "./core/time.ts";
 import { initFloatingTooltips } from "./core/tooltips.ts";
 import { initTouchScrollGuard } from "./core/touch-guard.ts";
@@ -25,6 +25,45 @@ const scheduleRenderFlush = typeof requestAnimationFrame === "function"
   };
 
 const store = createStore(null, { scheduleFlush: scheduleRenderFlush });
+const tabGate = createTabRenderGate(getActiveTab);
+
+const apartmentView = tabGate.register("dashboard", (state) => {
+  renderApartment(
+    state.apartment || {},
+    state.connections?.vallox || {},
+    state.mode,
+    state.connections?.co2 || {}
+  );
+});
+const roomsView = tabGate.register("dashboard", (state) => {
+  renderRooms(state.rooms || []);
+});
+const scheduleView = tabGate.register("dashboard", (state) => {
+  renderScheduleChartFromState(state);
+}, { alwaysRefreshOnActivate: true });
+const timersView = tabGate.register("timers", (state) => {
+  renderTimersFromState(state);
+}, { alwaysRefreshOnActivate: true });
+const settingsView = tabGate.register("settings", (state) => {
+  renderSettings(
+    state.connections?.vallox || {},
+    state.apartment?.co2Auto || {},
+    state.apartment?.fireplaceAuto || {},
+    state.apartment?.vacationMode || {},
+    state.apartment?.heatingFinetune || {}
+  );
+}, { alwaysRefreshOnActivate: true });
+const gatewayInfoView = tabGate.register("baos", (state) => {
+  const conn = state.connections || {};
+  renderGatewayInfo(
+    conn.baosRest || {},
+    conn.knxTunnel || {},
+    conn.vallox || {},
+    conn.shelly || {},
+    state.server || {},
+    conn.co2 || {}
+  );
+});
 let roomTempLogCursor: RoomTempLogCursor | null = null;
 let pendingRoomTempLogUpdates: RoomTempLogEvent[] = [];
 
@@ -113,10 +152,11 @@ const sse = createSseLifecycle({
   },
   onWake({ beforeRender = false } = {}) {
     invalidateScheduleChart();
+    scheduleView.markDirty();
     const current = store.getState();
     if (!beforeRender && current) {
-      renderScheduleChartFromState(current);
-      renderTimersFromState(current);
+      scheduleView.schedule(current);
+      timersView.schedule(current);
     }
   },
   onVisibilityChange: setPageVisible
@@ -129,10 +169,8 @@ const uiUpdate = initUiUpdateModal({
 initThemeAndTabs({
   onTabChange(tabName) {
     setLogsTabActive(tabName === "bus");
-    const current = store.getState();
-    if (tabName === "timers" && current) {
-      renderTimersFromState(current);
-    }
+    store.flush();
+    tabGate.activate(tabName, store.getState());
   }
 });
 initFloatingTooltips();
@@ -150,40 +188,28 @@ store.subscribe(["mode"], (state) => {
   $("badge-demo")?.classList.toggle("hidden", state.mode !== "demo");
 });
 store.subscribe(["connKnx", "connVallox"], () => updateConnectionBadges());
-store.subscribe(["apartment", "connVallox", "connCo2"], (state) => {
-  renderApartment(
-    state.apartment || {},
-    state.connections?.vallox || {},
-    state.mode,
-    state.connections?.co2 || {}
-  );
+store.subscribe(["apartment"], (state) => {
+  if (state.apartment?.title) {
+    document.title = state.apartment.title;
+  }
 });
-store.subscribe(["rooms"], (state) => renderRooms(state.rooms || []));
+store.subscribe(["apartment", "connVallox", "connCo2"], (state) => {
+  apartmentView.schedule(state);
+});
+store.subscribe(["rooms"], (state) => {
+  roomsView.schedule(state);
+});
 store.subscribe(["rooms", "timers", "apartment", "connVallox", "roomTempLog", "tz"], (state) => {
-  renderScheduleChartFromState(state);
+  scheduleView.schedule(state);
 });
 store.subscribe(["timers", "rooms", "apartment", "tz"], (state) => {
-  renderTimersFromState(state);
+  timersView.schedule(state);
 });
 store.subscribe(["apartment", "connVallox"], (state) => {
-  renderSettings(
-    state.connections?.vallox || {},
-    state.apartment?.co2Auto || {},
-    state.apartment?.fireplaceAuto || {},
-    state.apartment?.vacationMode || {},
-    state.apartment?.heatingFinetune || {}
-  );
+  settingsView.schedule(state);
 });
 store.subscribe(["connections", "server"], (state) => {
-  const conn = state.connections || {};
-  renderGatewayInfo(
-    conn.baosRest || {},
-    conn.knxTunnel || {},
-    conn.vallox || {},
-    conn.shelly || {},
-    state.server || {},
-    conn.co2 || {}
-  );
+  gatewayInfoView.schedule(state);
 });
 
 initVentilation(store.getState);
@@ -212,8 +238,8 @@ refreshBtn?.addEventListener("click", async () => {
 setInterval(() => {
   const current = store.getState();
   if (current && document.visibilityState !== "hidden") {
-    renderScheduleChartFromState(current);
-    renderTimersFromState(current);
+    scheduleView.schedule(current);
+    timersView.schedule(current);
   }
 }, 60000);
 
