@@ -1,12 +1,8 @@
-import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, resolveRoomColor } from "../core/dom.ts";
-import { resolveTimeZone, zonedDayKey, zonedMinutesOfDay } from "../core/time.ts";
+import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, resolveRoomColor } from "../core/dom.ts";
+import { getZonedParts, resolveTimeZone, zonedDayKey } from "../core/time.ts";
 import {
-  buildCellStateSeries,
-  buildCo2Series,
-  buildFanPctSeries,
   buildRoomSchedule,
-  buildRoomTempSeries,
-  buildValloxHeatingSeries,
+  buildScheduleDayLogData,
   buildValloxTempSchedule,
   CO2_PPM_ID,
   co2PpmToY,
@@ -25,6 +21,7 @@ import {
   type CellBypassPoint,
   type Co2Point,
   type FanPctPoint,
+  type ScheduleDayLogData,
   type ValloxHeatingPoint
 } from "./schedule-data.ts";
 import {
@@ -51,7 +48,9 @@ const legendHiddenOverrides = new Map<string, boolean>();
 let lastBaseSig: string | null = null;
 let lastNowSig: string | null = null;
 let lastLegendSig: string | null = null;
+let lastDayLogSig: string | null = null;
 let lastRenderedCurMin: number | null = null;
+let dayLogDataCache: ScheduleDayLogData | null = null;
 let scheduleSeriesCache: ScheduleSeriesItem[] = [];
 let scheduleActualCoolingCache: BooleanLogWindow[] = [];
 let scheduleCellPointsCache: CellBypassPoint[] = [];
@@ -63,19 +62,13 @@ let scheduleScaleCache: ScheduleScale | null = null;
 let hoverController: ScheduleHoverController | null = null;
 let getStateRef: () => AppState | null = () => null;
 
-function todayDayKey(nowMs: number, timeZone: string | null): DayKey {
-  return zonedDayKey(nowMs, timeZone);
-}
-
 export function invalidateScheduleChart(): void {
   lastBaseSig = null;
   lastNowSig = null;
   lastLegendSig = null;
+  lastDayLogSig = null;
   lastRenderedCurMin = null;
-}
-
-function nowMinutes(nowMs: number, timeZone: string | null): number {
-  return zonedMinutesOfDay(nowMs, timeZone);
+  dayLogDataCache = null;
 }
 
 export function renderScheduleChartFromState(st: AppState | null | undefined): void {
@@ -297,12 +290,13 @@ export function renderScheduleChart(
   const H = Math.max(200, Math.round(wrap.clientHeight || 260));
   const nowMs = Date.now();
   const tz = resolveTimeZone(timeZone);
-  const today = todayDayKey(nowMs, tz);
+  const nowParts = getZonedParts(nowMs, tz);
+  const today = JS_DAY_TO_KEY[nowParts.dayOfWeek];
   const dayState = resolveScheduleDay(selectedScheduleDay, lastObservedTodayKey, today);
   selectedScheduleDay = dayState.selectedDay;
   lastObservedTodayKey = dayState.lastTodayKey;
   const isToday = selectedScheduleDay === today;
-  const curMin = nowMinutes(nowMs, tz);
+  const curMin = nowParts.hour * 60 + nowParts.minute;
   const cutoffBucket = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 600000);
 
   const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
@@ -353,11 +347,30 @@ export function renderScheduleChart(
 
   renderDayPills(today);
 
+  const roomList = rooms || [];
+  const roomIds = roomList.map((r) => r.id);
+  const dayLogSig = JSON.stringify([
+    tz || "local",
+    selectedScheduleDay,
+    today,
+    cutoffBucket,
+    roomIds,
+    roomTempLog?.length || 0,
+    firstLogEntry?.ts ?? null,
+    lastLogEntry
+  ]);
+  let dayLogData = dayLogDataCache;
+  if (!dayLogData || dayLogSig !== lastDayLogSig) {
+    dayLogData = buildScheduleDayLogData(roomTempLog, roomIds, selectedScheduleDay, nowMs, tz);
+    dayLogDataCache = dayLogData;
+    lastDayLogSig = dayLogSig;
+  }
+
   const roomColorMap = buildRoomColorMap(rooms);
-  const series: ScheduleSeriesItem[] = (rooms || []).map((room, idx) => {
+  const series: ScheduleSeriesItem[] = roomList.map((room, idx) => {
     const color = resolveRoomColor(room.id, roomColorMap, idx).color;
     const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
-    const tempSeries = buildRoomTempSeries(roomTempLog, room.id, selectedScheduleDay, nowMs, tz);
+    const tempSeries = dayLogData.roomTempSeries.get(room.id) || { roomId: room.id, points: [], runs: [] };
     return {
       ...built,
       tempSeries,
@@ -378,32 +391,25 @@ export function renderScheduleChart(
   }
   scheduleSeriesCache = series;
 
-  const cellSeries = buildCellStateSeries(roomTempLog, selectedScheduleDay, nowMs, tz);
+  const { cellSeries, valloxHeatingSeries, fanPctSeries, co2Series } = dayLogData;
   const actualBypassWindows = cellSeries.bypassWindows;
   const actualCoolingHidden = resolveLegendHidden(ACTUAL_COOLING_ID, rooms, legendHiddenOverrides);
-  const hasCellLog = cellSeries.points.length > 0
-    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.cellBypass === "boolean"));
+  const hasCellLog = dayLogData.hasCellLog;
   scheduleActualCoolingCache = actualCoolingHidden ? [] : actualBypassWindows;
   scheduleCellPointsCache = actualCoolingHidden ? [] : cellSeries.points;
 
-  const valloxHeatingSeries = buildValloxHeatingSeries(roomTempLog, selectedScheduleDay, nowMs, tz);
   const valloxHeatingWindows = valloxHeatingSeries.heatingWindows;
   const valloxHeatingHidden = resolveLegendHidden(VALLOX_HEATING_ID, rooms, legendHiddenOverrides);
-  const hasValloxHeatingLog = valloxHeatingSeries.points.length > 0
-    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.valloxHeating === "boolean"));
+  const hasValloxHeatingLog = dayLogData.hasValloxHeatingLog;
   scheduleValloxHeatingCache = valloxHeatingHidden ? [] : valloxHeatingWindows;
   scheduleValloxHeatingPointsCache = valloxHeatingHidden ? [] : valloxHeatingSeries.points;
 
-  const fanPctSeries = buildFanPctSeries(roomTempLog, selectedScheduleDay, nowMs, tz);
   const fanPctHidden = resolveLegendHidden(FAN_PCT_ID, rooms, legendHiddenOverrides);
-  const hasFanPctLog = fanPctSeries.points.length > 0
-    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.fanPct === "number"));
+  const hasFanPctLog = dayLogData.hasFanPctLog;
   scheduleFanPctPointsCache = fanPctHidden ? [] : fanPctSeries.points;
 
-  const co2Series = buildCo2Series(roomTempLog, selectedScheduleDay, nowMs, tz);
   const co2Hidden = resolveLegendHidden(CO2_PPM_ID, rooms, legendHiddenOverrides);
-  const hasCo2Log = co2Series.points.length > 0
-    || (Array.isArray(roomTempLog) && roomTempLog.some((e) => typeof e?.co2Ppm === "number"));
+  const hasCo2Log = dayLogData.hasCo2Log;
   scheduleCo2PointsCache = co2Hidden ? [] : co2Series.points;
 
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);

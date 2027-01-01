@@ -9,6 +9,7 @@ import {
   buildFanPctSeries,
   buildRoomSchedule,
   buildRoomTempSeries,
+  buildScheduleDayLogData,
   buildValloxHeatingSeries,
   buildValloxTempSchedule,
   cellBypassWindowAtMinute,
@@ -345,7 +346,106 @@ describe("schedule-chart pure scheduling logic", () => {
       ]
     }];
     assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, true, 720, 721), true);
+    assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, true, 720, 720), false);
     assert.equal(shouldRecomputeScheduleForTimeChange(overrideSeries, false, 720, 721), false);
+  });
+
+  it("extracts all day log series in one pass identically across normal days, DST transitions, and fractional timezones", () => {
+    const rooms = ["vannituba", "elutuba", "magamistuba"];
+    const scenarios = [
+      {
+        label: "normal winter day in Europe/Tallinn",
+        tz: "Europe/Tallinn",
+        nowMs: Date.parse("2026-12-21T16:00:00Z"),
+        dayKey: "mon",
+        startSec: Math.floor(Date.parse("2026-12-20T21:00:00Z") / 1000),
+        count: 160
+      },
+      {
+        label: "DST spring-forward day in Europe/Tallinn (23h)",
+        tz: "Europe/Tallinn",
+        nowMs: Date.parse("2026-03-29T16:00:00Z"),
+        dayKey: "sun",
+        startSec: Math.floor(Date.parse("2026-03-28T20:00:00Z") / 1000),
+        count: 168
+      },
+      {
+        label: "DST fall-back day in Europe/Tallinn (25h repeated hour)",
+        tz: "Europe/Tallinn",
+        nowMs: Date.parse("2026-10-25T18:00:00Z"),
+        dayKey: "sun",
+        startSec: Math.floor(Date.parse("2026-10-24T20:00:00Z") / 1000),
+        count: 174
+      },
+      {
+        label: "half-hour offset timezone (Asia/Kolkata UTC+5:30)",
+        tz: "Asia/Kolkata",
+        nowMs: Date.parse("2026-07-15T14:00:00Z"),
+        dayKey: "wed",
+        startSec: Math.floor(Date.parse("2026-07-14T17:00:00Z") / 1000),
+        count: 168
+      }
+    ];
+
+    for (const sc of scenarios) {
+      const log = [];
+      for (let i = 0; i < sc.count; i++) {
+        log.push({
+          ts: sc.startSec + i * 600,
+          vannituba: 22 + (i % 5) * 0.2,
+          elutuba: 20.5 + (i % 4) * 0.1,
+          magamistuba: 19.5 + (i % 3) * 0.1,
+          cellBypass: i % 12 === 0 || i % 12 === 1,
+          valloxHeating: i % 18 === 0,
+          fanPct: 30 + (i % 40),
+          co2Ppm: 450 + (i % 30) * 10
+        });
+      }
+      // Include a sparse same-ts pair and an out-of-order earlier entry to exercise sorting & per-series dedup
+      const sampleTs = sc.startSec + 40 * 600;
+      log.push({ ts: sampleTs, elutuba: 25.5 });
+      log.push({ ts: sc.startSec - 86_400, cellBypass: true });
+
+      const combined = buildScheduleDayLogData(log, rooms, sc.dayKey, sc.nowMs, sc.tz);
+      for (const roomId of rooms) {
+        assert.deepEqual(
+          combined.roomTempSeries.get(roomId),
+          buildRoomTempSeries(log, roomId, sc.dayKey, sc.nowMs, sc.tz),
+          `${sc.label}: room ${roomId}`
+        );
+      }
+      assert.deepEqual(
+        combined.cellSeries,
+        buildCellStateSeries(log, sc.dayKey, sc.nowMs, sc.tz),
+        `${sc.label}: cellSeries`
+      );
+      assert.deepEqual(
+        combined.valloxHeatingSeries,
+        buildValloxHeatingSeries(log, sc.dayKey, sc.nowMs, sc.tz),
+        `${sc.label}: valloxHeatingSeries`
+      );
+      assert.deepEqual(
+        combined.fanPctSeries,
+        buildFanPctSeries(log, sc.dayKey, sc.nowMs, sc.tz),
+        `${sc.label}: fanPctSeries`
+      );
+      assert.deepEqual(
+        combined.co2Series,
+        buildCo2Series(log, sc.dayKey, sc.nowMs, sc.tz),
+        `${sc.label}: co2Series`
+      );
+      assert.equal(combined.hasCellLog, true, `${sc.label}: hasCellLog`);
+      assert.equal(combined.hasValloxHeatingLog, true, `${sc.label}: hasValloxHeatingLog`);
+      assert.equal(combined.hasFanPctLog, true, `${sc.label}: hasFanPctLog`);
+      assert.equal(combined.hasCo2Log, true, `${sc.label}: hasCo2Log`);
+
+      // Verify DST fall-back never slashes backward within any contiguous run
+      for (const run of combined.roomTempSeries.get("vannituba").runs) {
+        for (let i = 1; i < run.length; i++) {
+          assert.ok(run[i].min >= run[i - 1].min, `${sc.label}: monotonic run x-axis`);
+        }
+      }
+    }
   });
 
   it("merges single-bucket and multi-bucket roomTempLog deltas and prunes expired samples", () => {
@@ -1052,6 +1152,73 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
       renderScheduleChartFromState(state);
       assert.doesNotMatch(svg.innerHTML, /chart-finetune-ghost/);
       assert.doesNotMatch(svg.innerHTML, /chart-finetune-cutoff/);
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+
+  it("does not rebuild SVG on same-minute re-renders when a room has an active manual override", async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevResizeObserver = globalThis.ResizeObserver;
+
+    let svgWrites = 0;
+    const baseSvg = createChartFakeEl("svg");
+    let rawSvgHtml = "";
+    Object.defineProperty(baseSvg, "innerHTML", {
+      get() { return rawSvgHtml; },
+      set(v) {
+        svgWrites++;
+        rawSvgHtml = String(v);
+      }
+    });
+    baseSvg.getBoundingClientRect = () => ({ left: 0, width: 820, top: 0, height: 260 });
+    const wrap = createChartFakeEl("div");
+    const legendEl = createChartFakeEl("div");
+    const tooltipEl = createChartFakeEl("div");
+    const byId = {
+      "schedule-chart": baseSvg,
+      "schedule-chart-wrap": wrap,
+      "schedule-legend": legendEl,
+      "schedule-tooltip": tooltipEl
+    };
+    globalThis.document = {
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => createChartFakeEl(tag),
+      addEventListener() {}
+    };
+    globalThis.window = { addEventListener() {} };
+    globalThis.ResizeObserver = undefined;
+
+    try {
+      const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
+        await import(`../../main/ts/schedule/schedule-chart.ts?override-cache-test=${Date.now()}`);
+
+      const state = {
+        server: { timeZone: "Europe/Tallinn" },
+        rooms: [
+          // Setpoint 24.5 differs from scheduled 20.0 -> creates an active manual override segment
+          { id: "elutuba", name: "Elutuba", home: true, setpoint: 24.5 }
+        ],
+        timers: [
+          { id: 1, enabled: true, roomId: "elutuba", dpt: "9.001", targetValue: 20.0, hour: 0, minute: 0, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Base" }
+        ],
+        valloxTempTimers: [],
+        connections: { vallox: null },
+        roomTempLog: []
+      };
+
+      initScheduleChart(() => state);
+      invalidateScheduleChart();
+      renderScheduleChartFromState(state);
+      assert.equal(svgWrites, 1);
+
+      // Re-rendering with unchanged state within the same minute must hit the cache
+      renderScheduleChartFromState(state);
+      renderScheduleChartFromState(state);
+      assert.equal(svgWrites, 1, "Same-minute re-renders with manual override must not rebuild SVG");
     } finally {
       globalThis.document = prevDocument;
       globalThis.window = prevWindow;
