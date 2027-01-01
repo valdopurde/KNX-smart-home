@@ -5,12 +5,21 @@ interface StoreSubscription {
   fn: (state: AppState, changed: StateChangedFlags) => void;
 }
 
-export function createStore(initialState: AppState | null = null): Store {
+export interface CreateStoreOptions {
+  scheduleFlush?: (flush: () => void) => void;
+}
+
+export function createStore(
+  initialState: AppState | null = null,
+  { scheduleFlush }: CreateStoreOptions = {}
+): Store {
   let state: AppState | null = initialState;
   let version = 0;
   const listeners = new Set<StoreSubscription>();
+  let pendingChanged: StateChangedFlags | null = null;
+  let flushScheduled = false;
 
-  function notify(changed: StateChangedFlags): void {
+  function dispatch(changed: StateChangedFlags): void {
     if (!state) return;
     for (const sub of listeners) {
       if (changed.all || sub.keys === "*" || sub.keys.some((k) => changed[k])) {
@@ -19,9 +28,40 @@ export function createStore(initialState: AppState | null = null): Store {
     }
   }
 
+  function flush(): void {
+    flushScheduled = false;
+    const changed = pendingChanged;
+    pendingChanged = null;
+    if (!changed || !state) return;
+    dispatch(changed);
+  }
+
+  function notify(changed: StateChangedFlags): void {
+    if (!state) return;
+    if (!scheduleFlush) {
+      dispatch(changed);
+      return;
+    }
+    let hasChanges = false;
+    for (const key of Object.keys(changed) as (keyof StateChangedFlags)[]) {
+      if (changed[key]) {
+        if (!pendingChanged) {
+          pendingChanged = {};
+        }
+        pendingChanged[key] = true;
+        hasChanges = true;
+      }
+    }
+    if (hasChanges && !flushScheduled) {
+      flushScheduled = true;
+      scheduleFlush(flush);
+    }
+  }
+
   return {
     getState: () => state,
     getVersion: () => version,
+    flush,
 
     subscribe(keys, fn) {
       const sub: StoreSubscription = { keys: keys === "*" ? "*" : [...keys], fn };
@@ -33,7 +73,10 @@ export function createStore(initialState: AppState | null = null): Store {
       const prevTz = state?.server?.timeZone;
       state = nextState;
       version++;
-      if (!nextState) return;
+      if (!nextState) {
+        pendingChanged = null;
+        return;
+      }
       const tz = Boolean(nextState.server?.timeZone && nextState.server.timeZone !== prevTz);
       notify({ all: true, tz });
     },

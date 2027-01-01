@@ -56,12 +56,90 @@ public final class SseHub implements AutoCloseable {
 
     public record InitialEvent(String event, String jsonData) {}
 
+    /**
+     * Section-level state patch payload carrying only the sections that changed since the previous
+     * broadcast. Multiple batches queued for a slow client merge per section so the client receives
+     * a single combined {@code statePatch} frame without losing any changed section.
+     */
+    public record StatePatchBatch(
+            String timestamp,
+            @Nullable String roomsJson,
+            @Nullable String apartmentJson,
+            @Nullable String connKnxJson,
+            @Nullable String connValloxJson,
+            @Nullable String connCo2Json,
+            @Nullable String serverJson,
+            @Nullable String timersBundleJson
+    ) {
+        public boolean isEmpty() {
+            return roomsJson == null && apartmentJson == null
+                    && connKnxJson == null && connValloxJson == null && connCo2Json == null
+                    && serverJson == null && timersBundleJson == null;
+        }
+
+        StatePatchBatch mergeWith(StatePatchBatch newer) {
+            return new StatePatchBatch(
+                    newer.timestamp,
+                    newer.roomsJson != null ? newer.roomsJson : this.roomsJson,
+                    newer.apartmentJson != null ? newer.apartmentJson : this.apartmentJson,
+                    newer.connKnxJson != null ? newer.connKnxJson : this.connKnxJson,
+                    newer.connValloxJson != null ? newer.connValloxJson : this.connValloxJson,
+                    newer.connCo2Json != null ? newer.connCo2Json : this.connCo2Json,
+                    newer.serverJson != null ? newer.serverJson : this.serverJson,
+                    newer.timersBundleJson != null ? newer.timersBundleJson : this.timersBundleJson
+            );
+        }
+
+        String toJson() {
+            StringBuilder sb = new StringBuilder(256);
+            sb.append("{\"timestamp\":\"").append(timestamp).append('"');
+            if (roomsJson != null) {
+                sb.append(",\"rooms\":").append(roomsJson);
+            }
+            if (apartmentJson != null) {
+                sb.append(",\"apartment\":").append(apartmentJson);
+            }
+            boolean hasConn = connKnxJson != null || connValloxJson != null || connCo2Json != null;
+            if (hasConn) {
+                sb.append(",\"connections\":{");
+                boolean firstConn = true;
+                firstConn = appendObjectEntries(sb, connKnxJson, firstConn);
+                firstConn = appendObjectEntries(sb, connValloxJson, firstConn);
+                appendObjectEntries(sb, connCo2Json, firstConn);
+                sb.append('}');
+            }
+            if (serverJson != null) {
+                sb.append(",\"server\":").append(serverJson);
+            }
+            if (timersBundleJson != null) {
+                appendObjectEntries(sb, timersBundleJson, false);
+            }
+            sb.append('}');
+            return sb.toString();
+        }
+
+        private static boolean appendObjectEntries(StringBuilder sb, @Nullable String objJson, boolean isFirst) {
+            if (objJson == null || objJson.length() <= 2
+                    || objJson.charAt(0) != '{' || objJson.charAt(objJson.length() - 1) != '}') {
+                return isFirst;
+            }
+            if (!isFirst) {
+                sb.append(',');
+            }
+            sb.append(objJson, 1, objJson.length() - 1);
+            return false;
+        }
+    }
+
     public static final class Client {
         private final @Nullable String clientId;
         private final OutputStream out;
         private final ArrayBlockingQueue<byte[]> queue;
         private final AtomicReferenceArray<byte @Nullable []> coalescedSlots =
                 new AtomicReferenceArray<>(CoalescedSlot.COUNT);
+        private final Object patchLock = new Object();
+        private @Nullable StatePatchBatch pendingPatch;
+        private byte @Nullable [] pendingPatchPayload;
         private final AtomicBoolean coalescedScheduled = new AtomicBoolean(false);
         private final AtomicBoolean open = new AtomicBoolean(true);
         private final AtomicBoolean streamClosed = new AtomicBoolean(false);
@@ -123,6 +201,59 @@ public final class SseHub implements AutoCloseable {
             return true;
         }
 
+        boolean enqueueStatePatch(StatePatchBatch batch, byte[] preformattedPayload) {
+            if (!open.get()) {
+                return false;
+            }
+            if (batch.isEmpty()) {
+                return true;
+            }
+            synchronized (patchLock) {
+                if (!open.get()) {
+                    return false;
+                }
+                if (pendingPatch == null) {
+                    pendingPatch = batch;
+                    pendingPatchPayload = preformattedPayload;
+                } else {
+                    pendingPatch = pendingPatch.mergeWith(batch);
+                    pendingPatchPayload = null;
+                }
+            }
+            if (coalescedScheduled.compareAndSet(false, true)) {
+                if (!queue.offer(COALESCED_SIGNAL)) {
+                    clearPendingPatch();
+                    coalescedScheduled.set(false);
+                    closeQuietly();
+                    return false;
+                }
+            }
+            this.lastActivityNs = System.nanoTime();
+            return true;
+        }
+
+        private byte @Nullable [] drainPendingPatchPayload() {
+            StatePatchBatch batch;
+            byte[] preformatted;
+            synchronized (patchLock) {
+                batch = pendingPatch;
+                preformatted = pendingPatchPayload;
+                pendingPatch = null;
+                pendingPatchPayload = null;
+            }
+            if (batch == null) {
+                return null;
+            }
+            return preformatted != null ? preformatted : formatEvent("statePatch", batch.toJson());
+        }
+
+        private void clearPendingPatch() {
+            synchronized (patchLock) {
+                pendingPatch = null;
+                pendingPatchPayload = null;
+            }
+        }
+
         boolean needsPing(long nowNs, long quietWindowNs) {
             return nowNs - this.lastActivityNs >= quietWindowNs;
         }
@@ -147,6 +278,7 @@ public final class SseHub implements AutoCloseable {
             for (int i = 0; i < CoalescedSlot.COUNT; i++) {
                 coalescedSlots.set(i, null);
             }
+            clearPendingPatch();
             coalescedScheduled.set(false);
             queue.clear();
             queue.offer(CLOSE_SENTINEL);
@@ -366,7 +498,18 @@ public final class SseHub implements AutoCloseable {
                 }
                 if (payload == COALESCED_SIGNAL) {
                     client.coalescedScheduled.set(false);
+                    byte[] stateItem = client.coalescedSlots.getAndSet(CoalescedSlot.STATE.ordinal(), null);
+                    if (stateItem != null && client.isOpen()) {
+                        writePayload(client, stateItem);
+                    }
+                    byte[] patchItem = client.drainPendingPatchPayload();
+                    if (patchItem != null && client.isOpen()) {
+                        writePayload(client, patchItem);
+                    }
                     for (int i = 0; i < CoalescedSlot.COUNT && client.isOpen(); i++) {
+                        if (i == CoalescedSlot.STATE.ordinal()) {
+                            continue;
+                        }
                         byte[] item = client.coalescedSlots.getAndSet(i, null);
                         if (item != null) {
                             writePayload(client, item);
@@ -440,6 +583,16 @@ public final class SseHub implements AutoCloseable {
         }
     }
 
+    public void sendStatePatch(@Nullable Client client, StatePatchBatch batch) {
+        if (client == null || !client.isOpen() || batch.isEmpty()) {
+            return;
+        }
+        byte[] payload = formatEvent("statePatch", batch.toJson());
+        if (!client.enqueueStatePatch(batch, payload)) {
+            unregister(client);
+        }
+    }
+
     public void broadcast(String eventName, String jsonData) {
         if (clients.isEmpty() || closed.get()) {
             return;
@@ -459,6 +612,18 @@ public final class SseHub implements AutoCloseable {
         byte[] payload = formatEvent(eventName, jsonData);
         for (Client c : clients) {
             if (!c.enqueueCoalesced(slot, payload)) {
+                unregister(c);
+            }
+        }
+    }
+
+    public void broadcastStatePatch(StatePatchBatch batch) {
+        if (clients.isEmpty() || closed.get() || batch.isEmpty()) {
+            return;
+        }
+        byte[] payload = formatEvent("statePatch", batch.toJson());
+        for (Client c : clients) {
+            if (!c.enqueueStatePatch(batch, payload)) {
                 unregister(c);
             }
         }

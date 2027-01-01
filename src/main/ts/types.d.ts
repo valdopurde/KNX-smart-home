@@ -61,6 +61,7 @@ interface Store {
     updater: (prev: AppState) => AppState | null | undefined,
     keys?: readonly StoreKey[]
   ): boolean;
+  flush(): void;
 }
 
 interface RoomColorInfo {

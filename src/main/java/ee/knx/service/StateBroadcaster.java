@@ -180,35 +180,10 @@ final class StateBroadcaster {
             SnapshotBuilder.SectionPayloads next = snapshotBuilder.buildSectionPayloads();
             SnapshotBuilder.SectionPayloads prev = this.lastBroadcastSections;
             this.lastBroadcastSections = next;
-            String ts = Instant.now().toString();
 
-            if (prev == null || !Objects.equals(prev.roomsJson(), next.roomsJson())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.ROOMS, "statePatch",
-                        wrapSection(ts, "rooms", next.roomsJson()));
-            }
-            if (prev == null || !Objects.equals(prev.apartmentJson(), next.apartmentJson())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.APARTMENT, "statePatch",
-                        wrapSection(ts, "apartment", next.apartmentJson()));
-            }
-            if (prev == null || !Objects.equals(prev.connKnxJson(), next.connKnxJson())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.CONN_KNX, "statePatch",
-                        wrapSection(ts, "connections", next.connKnxJson()));
-            }
-            if (prev == null || !Objects.equals(prev.connValloxJson(), next.connValloxJson())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.CONN_VALLOX, "statePatch",
-                        wrapSection(ts, "connections", next.connValloxJson()));
-            }
-            if (prev == null || !Objects.equals(prev.connCo2Json(), next.connCo2Json())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.CONN_CO2, "statePatch",
-                        wrapSection(ts, "connections", next.connCo2Json()));
-            }
-            if (prev == null || !Objects.equals(prev.serverJson(), next.serverJson())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.SERVER, "statePatch",
-                        wrapSection(ts, "server", next.serverJson()));
-            }
-            if (prev == null || !Objects.equals(prev.timersJson(), next.timersJson())) {
-                sseHub.broadcastCoalesced(SseHub.CoalescedSlot.TIMERS, "statePatch",
-                        wrapTimersBundle(ts, next.timersJson()));
+            SseHub.StatePatchBatch batch = buildPatchBatch(prev, next, true);
+            if (!batch.isEmpty()) {
+                sseHub.broadcastStatePatch(batch);
             }
         }
     }
@@ -219,52 +194,33 @@ final class StateBroadcaster {
             SnapshotBuilder.SectionPayloads baseline,
             boolean includeServer
     ) {
-        String ts = Instant.now().toString();
-        if (!Objects.equals(initial.roomsJson(), baseline.roomsJson())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.ROOMS, "statePatch",
-                    wrapSection(ts, "rooms", baseline.roomsJson()));
-        }
-        if (!Objects.equals(initial.apartmentJson(), baseline.apartmentJson())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.APARTMENT, "statePatch",
-                    wrapSection(ts, "apartment", baseline.apartmentJson()));
-        }
-        if (!Objects.equals(initial.connKnxJson(), baseline.connKnxJson())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.CONN_KNX, "statePatch",
-                    wrapSection(ts, "connections", baseline.connKnxJson()));
-        }
-        if (!Objects.equals(initial.connValloxJson(), baseline.connValloxJson())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.CONN_VALLOX, "statePatch",
-                    wrapSection(ts, "connections", baseline.connValloxJson()));
-        }
-        if (!Objects.equals(initial.connCo2Json(), baseline.connCo2Json())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.CONN_CO2, "statePatch",
-                    wrapSection(ts, "connections", baseline.connCo2Json()));
-        }
-        if (includeServer && !Objects.equals(initial.serverJson(), baseline.serverJson())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.SERVER, "statePatch",
-                    wrapSection(ts, "server", baseline.serverJson()));
-        }
-        if (!Objects.equals(initial.timersJson(), baseline.timersJson())) {
-            sseHub.sendCoalesced(client, SseHub.CoalescedSlot.TIMERS, "statePatch",
-                    wrapTimersBundle(ts, baseline.timersJson()));
+        SseHub.StatePatchBatch batch = buildPatchBatch(initial, baseline, includeServer);
+        if (!batch.isEmpty()) {
+            sseHub.sendStatePatch(client, batch);
         }
     }
 
-    private static String wrapSection(String timestamp, String key, String sectionJson) {
-        StringBuilder sb = new StringBuilder(timestamp.length() + key.length() + sectionJson.length() + 24);
-        sb.append("{\"timestamp\":\"").append(timestamp)
-                .append("\",\"").append(key).append("\":").append(sectionJson).append('}');
-        return sb.toString();
-    }
-
-    private static String wrapTimersBundle(String timestamp, String timersBundleJson) {
-        if (timersBundleJson.length() >= 2 && timersBundleJson.charAt(0) == '{') {
-            StringBuilder sb = new StringBuilder(timestamp.length() + timersBundleJson.length() + 18);
-            sb.append("{\"timestamp\":\"").append(timestamp).append("\",")
-                    .append(timersBundleJson, 1, timersBundleJson.length());
-            return sb.toString();
-        }
-        return timersBundleJson;
+    private static SseHub.StatePatchBatch buildPatchBatch(
+            SnapshotBuilder.@Nullable SectionPayloads prev,
+            SnapshotBuilder.SectionPayloads next,
+            boolean includeServer
+    ) {
+        return new SseHub.StatePatchBatch(
+                Instant.now().toString(),
+                (prev == null || !Objects.equals(prev.roomsJson(), next.roomsJson())) ? next.roomsJson() : null,
+                (prev == null || !Objects.equals(prev.apartmentJson(), next.apartmentJson()))
+                        ? next.apartmentJson() : null,
+                (prev == null || !Objects.equals(prev.connKnxJson(), next.connKnxJson()))
+                        ? next.connKnxJson() : null,
+                (prev == null || !Objects.equals(prev.connValloxJson(), next.connValloxJson()))
+                        ? next.connValloxJson() : null,
+                (prev == null || !Objects.equals(prev.connCo2Json(), next.connCo2Json()))
+                        ? next.connCo2Json() : null,
+                (includeServer && (prev == null || !Objects.equals(prev.serverJson(), next.serverJson())))
+                        ? next.serverJson() : null,
+                (prev == null || !Objects.equals(prev.timersJson(), next.timersJson()))
+                        ? next.timersJson() : null
+        );
     }
 
     private void maybeBroadcastTempLog() {

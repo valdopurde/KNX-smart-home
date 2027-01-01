@@ -88,4 +88,62 @@ describe("createStore pub/sub store", () => {
     assert.deepEqual(hits, []);
     assert.equal(store.getState().connections.vallox.homeSpeedPct, 55);
   });
+
+  it("coalesces burst updates into a single scheduled flush with merged changed flags", () => {
+    const scheduled = [];
+    const store = createStore(null, {
+      scheduleFlush: (fn) => scheduled.push(fn)
+    });
+
+    const events = [];
+    store.subscribe(["server"], (s) => events.push(`server:${s.server.timeZone}`));
+    store.subscribe(["rooms", "apartment", "roomTempLog", "tz"], (s, changed) => {
+      events.push(`chart:${Object.keys(changed).filter((k) => changed[k]).sort().join(",")}:${s.rooms[0].airTemp}:${s.roomTempLog.length}`);
+    });
+    store.subscribe(["connections"], (s) => events.push(`conn:${s.connections.co2.co2Ppm}`));
+
+    store.setState({
+      rooms: [{ id: "elutuba", airTemp: 21.0 }],
+      apartment: { boost: { state: "ENABLED" } },
+      connections: { vallox: { connected: true }, co2: { co2Ppm: 500 } },
+      server: { timeZone: "Europe/Tallinn" },
+      roomTempLog: [{ ts: 1000, elutuba: 21.0 }]
+    });
+    assert.equal(scheduled.length, 1);
+    assert.deepEqual(events, []);
+    scheduled.shift()();
+    assert.equal(events.length, 3);
+    events.length = 0;
+
+    // Simulate a burst: combined statePatch + immediate roomTempLogDelta before next frame
+    store.patchState({
+      rooms: [{ id: "elutuba", airTemp: 21.6 }],
+      apartment: { boost: { state: "RUNNING" } },
+      connections: { co2: { co2Ppm: 720 } },
+      server: { timeZone: "UTC" }
+    });
+    store.update(
+      (prev) => ({ ...prev, roomTempLog: [...prev.roomTempLog, { ts: 1600, elutuba: 21.6 }] }),
+      ["roomTempLog"]
+    );
+
+    // State and version are immediately readable synchronously before the frame flushes
+    assert.equal(store.getState().rooms[0].airTemp, 21.6);
+    assert.equal(store.getState().roomTempLog.length, 2);
+    assert.equal(store.getVersion(), 3);
+    assert.equal(scheduled.length, 1, "Multiple burst mutations must schedule only one flush");
+    assert.deepEqual(events, [], "Subscribers must not fire until the scheduled flush runs");
+
+    // Single flush delivers server subscriber first, then chart once with merged flags, then connections
+    scheduled.shift()();
+    assert.deepEqual(events, [
+      "server:UTC",
+      "chart:apartment,connCo2,connections,roomTempLog,rooms,server,tz:21.6:2",
+      "conn:720"
+    ]);
+
+    // Empty patch with no changed keys must not schedule an unnecessary flush
+    assert.equal(store.patchState({ timestamp: "2026-12-26T12:05:00Z" }), true);
+    assert.equal(scheduled.length, 0);
+  });
 });

@@ -16,7 +16,15 @@ import { initTimers, renderTimersFromState } from "./timers/timers.ts";
 import { renderGatewayInfo } from "./views/gateway-info.ts";
 import { initBusMonitor, refreshLogsIfActive, setLogsTabActive, setPageVisible } from "./views/bus-monitor.ts";
 
-const store = createStore();
+const scheduleRenderFlush = typeof requestAnimationFrame === "function"
+  ? (flush: () => void) => {
+    requestAnimationFrame(flush);
+  }
+  : (flush: () => void) => {
+    queueMicrotask(flush);
+  };
+
+const store = createStore(null, { scheduleFlush: scheduleRenderFlush });
 let roomTempLogCursor: RoomTempLogCursor | null = null;
 let pendingRoomTempLogUpdates: RoomTempLogEvent[] = [];
 

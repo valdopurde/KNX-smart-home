@@ -1,11 +1,13 @@
 package ee.knx.web;
 
+import ee.knx.json.Json;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -433,6 +435,100 @@ class SseHubTest {
             assertFalse(outStr.contains("\"timers\":[1]"), "Superseded timers patch must be coalesced");
             assertFalse(outStr.contains("\"c\":1"), "Superseded server patch must be coalesced");
             assertFalse(outStr.contains("\"co2\":500"), "Superseded co2 patch must be coalesced");
+        } finally {
+            releaseSlowWrite.countDown();
+        }
+    }
+
+    @Test
+    void combinesMultiSectionStatePatchBatchIntoSingleEventAndMergesForSlowClients() throws Exception {
+        CountDownLatch slowWriteEntered = new CountDownLatch(1);
+        CountDownLatch releaseSlowWrite = new CountDownLatch(1);
+        ByteArrayOutputStream delivered = new ByteArrayOutputStream();
+        ByteArrayOutputStream healthyOut = new ByteArrayOutputStream();
+
+        try (SseHub hub = new SseHub(2, 4)) {
+            SseHub.Client healthy = hub.register(healthyOut);
+            SseHub.Client slow = hub.tryRegister(new OutputStream() {
+                private int writes = 0;
+
+                @Override
+                public void write(int b) {
+                    delivered.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    delivered.write(b, off, len);
+                    if (++writes == 1) {
+                        slowWriteEntered.countDown();
+                        try {
+                            releaseSlowWrite.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ie) {
+                            throw new IOException("interrupted", ie);
+                        }
+                    }
+                }
+            }, new SseHub.InitialEvent("state", "{\"initial\":true}"));
+            assertNotNull(slow);
+            assertTrue(slowWriteEntered.await(2, TimeUnit.SECONDS));
+
+            // First batch: rooms + vallox + co2
+            hub.broadcastStatePatch(new SseHub.StatePatchBatch(
+                    "2026-12-26T12:00:00Z",
+                    "[{\"id\":\"elutuba\",\"airTemp\":21.1}]",
+                    null,
+                    null,
+                    "{\"vallox\":{\"connected\":true},\"shelly\":{\"connected\":true}}",
+                    "{\"co2\":{\"co2Ppm\":520}}",
+                    null,
+                    null
+            ));
+            awaitCondition(() -> healthyOut.toString(StandardCharsets.UTF_8).contains("\"co2Ppm\":520"), 2000);
+
+            String healthyFirst = healthyOut.toString(StandardCharsets.UTF_8);
+            int firstEventCount = healthyFirst.split("event: statePatch\\n", -1).length - 1;
+            assertEquals(1, firstEventCount, "Multi-section batch must emit exactly one statePatch event");
+            String firstJson = healthyFirst.substring(healthyFirst.indexOf("data: ") + 6).trim();
+            Map<String, Object> parsedFirst = Json.parseObject(firstJson);
+            assertTrue(parsedFirst.containsKey("rooms"));
+            Map<String, Object> connFirst = Json.asObject(parsedFirst.get("connections"));
+            assertTrue(connFirst.containsKey("vallox"));
+            assertTrue(connFirst.containsKey("shelly"));
+            assertTrue(connFirst.containsKey("co2"));
+            assertFalse(parsedFirst.containsKey("server"));
+
+            // Second batch while slow client is still blocked: supersedes rooms & co2, adds server & timers
+            hub.broadcastStatePatch(new SseHub.StatePatchBatch(
+                    "2026-12-26T12:01:00Z",
+                    "[{\"id\":\"elutuba\",\"airTemp\":22.5}]",
+                    null,
+                    null,
+                    null,
+                    "{\"co2\":{\"co2Ppm\":690}}",
+                    "{\"clients\":2}",
+                    "{\"timers\":[{\"id\":1}],\"valloxTempTimers\":[],\"timerTargets\":[]}"
+            ));
+            assertTrue(slow.isOpen());
+
+            releaseSlowWrite.countDown();
+            awaitCondition(() -> delivered.toString(StandardCharsets.UTF_8).contains("\"clients\":2"), 2000);
+
+            String slowStr = delivered.toString(StandardCharsets.UTF_8);
+            int slowPatchCount = slowStr.split("event: statePatch\\n", -1).length - 1;
+            assertEquals(1, slowPatchCount, "Merged batches for slow client must emit a single statePatch event");
+            String slowPatchJson = slowStr.substring(slowStr.indexOf("event: statePatch\ndata: ") + 24).trim();
+            Map<String, Object> parsedSlow = Json.parseObject(slowPatchJson);
+            assertEquals("2026-12-26T12:01:00Z", parsedSlow.get("timestamp"));
+            assertTrue(slowPatchJson.contains("\"airTemp\":22.5"), "Newer rooms section must win");
+            assertFalse(slowPatchJson.contains("\"airTemp\":21.1"), "Superseded rooms section must be replaced");
+            Map<String, Object> connSlow = Json.asObject(parsedSlow.get("connections"));
+            assertTrue(connSlow.containsKey("vallox"), "Unchanged vallox section from earlier batch must be preserved");
+            assertEquals(690, Json.asInt(Json.asObject(connSlow.get("co2")).get("co2Ppm")));
+            assertEquals(2, Json.asInt(Json.asObject(parsedSlow.get("server")).get("clients")));
+            assertTrue(parsedSlow.containsKey("timers"));
+
+            hub.unregister(healthy);
         } finally {
             releaseSlowWrite.countDown();
         }
