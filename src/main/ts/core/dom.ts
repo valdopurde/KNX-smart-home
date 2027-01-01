@@ -128,6 +128,67 @@ export function setPill(
   }
 }
 
+export interface ConnectionStatuses {
+  baosOk: boolean;
+  knxOk: boolean;
+  valloxOk: boolean;
+  shellyOk: boolean;
+}
+
+function setConnBadge(el: HTMLElement | null, label: string, ok: boolean): void {
+  if (!el) return;
+  const okKey = ok ? "1" : "0";
+  if (el.dataset.connOk === okKey) return;
+  el.dataset.connOk = okKey;
+  el.className = `pill ${ok ? "pill-ok" : "pill-err"} conn-pill-desktop`;
+  const valEl = el.querySelector<HTMLElement>(".conn-val");
+  if (valEl) {
+    valEl.textContent = ok ? "OK" : "ERR";
+    return;
+  }
+  el.textContent = "";
+  const name = document.createElement("span");
+  name.className = "conn-name";
+  name.textContent = `${label}:`;
+  const val = document.createElement("span");
+  val.className = "conn-val";
+  val.textContent = ok ? "OK" : "ERR";
+  el.appendChild(name);
+  el.appendChild(val);
+}
+
+export function renderConnectionBadges({ baosOk, knxOk, valloxOk, shellyOk }: ConnectionStatuses): void {
+  const allOk = baosOk && knxOk && valloxOk && shellyOk;
+  setConnBadge($("badge-baos"), "BAOS", baosOk);
+  setConnBadge($("badge-knx"), "KNX", knxOk);
+  setConnBadge($("badge-vallox"), "VALLOX", valloxOk);
+  if ($("badge-shelly")) {
+    setConnBadge($("badge-shelly"), "SHELLY", shellyOk);
+  }
+  const summary = `BAOS: ${baosOk ? "OK" : "Offline"} · KNX: ${knxOk ? "OK" : "Offline"} · Vallox: ${valloxOk ? "OK" : "Offline"} · Shelly: ${shellyOk ? "OK" : "Offline"}`;
+  const group = $("conn-status-group");
+  if (group) {
+    group.classList.toggle("conn-all-ok", allOk);
+    if (allOk) {
+      group.setAttribute("tabindex", "0");
+      group.setAttribute("aria-label", summary);
+    } else {
+      group.removeAttribute("tabindex");
+      group.removeAttribute("aria-label");
+    }
+  }
+  const mobileBadge = $("badge-conn-mobile");
+  if (mobileBadge) {
+    if (mobileBadge.querySelector(".dot")) {
+      mobileBadge.className = `pill ${allOk ? "pill-ok" : "pill-err"} conn-dot-mobile`;
+    } else {
+      setPill(mobileBadge, (allOk ? "pill-ok" : "pill-err") + " conn-dot-mobile", "", { withDot: true });
+    }
+    mobileBadge.title = summary;
+    mobileBadge.setAttribute("aria-label", summary);
+  }
+}
+
 export function fmtTemp(v: unknown): string {
   return typeof v === "number" ? v.toFixed(1) : "—";
 }

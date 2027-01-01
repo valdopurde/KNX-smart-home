@@ -1,5 +1,5 @@
 import { apiPost } from "./core/api.ts";
-import { $, errorMessage, getActiveTab, initThemeAndTabs, setPill, toast } from "./core/dom.ts";
+import { $, errorMessage, getActiveTab, initThemeAndTabs, renderConnectionBadges, toast } from "./core/dom.ts";
 import { initMechTitles } from "./core/mech-font.ts";
 import { createSseLifecycle } from "./core/sse-lifecycle.ts";
 import { createStore, createTabRenderGate } from "./core/store.ts";
@@ -68,28 +68,6 @@ let roomTempLogCursor: RoomTempLogCursor | null = null;
 let pendingRoomTempLogUpdates: RoomTempLogEvent[] = [];
 let lastConnBadgesSig: string | null = null;
 
-function setConnBadge(el: HTMLElement | null, label: string, ok: boolean): void {
-  if (!el) return;
-  const okKey = ok ? "1" : "0";
-  if (el.dataset.connOk === okKey) return;
-  el.dataset.connOk = okKey;
-  el.className = `pill ${ok ? "pill-ok" : "pill-err"} conn-pill-desktop`;
-  const valEl = el.querySelector<HTMLElement>(".conn-val");
-  if (valEl) {
-    valEl.textContent = ok ? "OK" : "ERR";
-    return;
-  }
-  el.textContent = "";
-  const name = document.createElement("span");
-  name.className = "conn-name";
-  name.textContent = `${label}:`;
-  const val = document.createElement("span");
-  val.className = "conn-val";
-  val.textContent = ok ? "OK" : "ERR";
-  el.appendChild(name);
-  el.appendChild(val);
-}
-
 function updateConnectionBadges(): void {
   const state = store.getState();
   const lost = sse.isLost();
@@ -105,24 +83,7 @@ function updateConnectionBadges(): void {
   if (sig === lastConnBadgesSig) return;
   lastConnBadgesSig = sig;
 
-  const allOk = baosOk && knxOk && valloxOk && shellyOk;
-  setConnBadge($("badge-baos"), "BAOS", baosOk);
-  setConnBadge($("badge-knx"), "KNX", knxOk);
-  setConnBadge($("badge-vallox"), "VALLOX", valloxOk);
-  if ($("badge-shelly")) {
-    setConnBadge($("badge-shelly"), "SHELLY", shellyOk);
-  }
-  const mobileBadge = $("badge-conn-mobile");
-  if (mobileBadge) {
-    if (mobileBadge.querySelector(".dot")) {
-      mobileBadge.className = `pill ${allOk ? "pill-ok" : "pill-err"} conn-dot-mobile`;
-    } else {
-      setPill(mobileBadge, (allOk ? "pill-ok" : "pill-err") + " conn-dot-mobile", "", { withDot: true });
-    }
-    const summary = `BAOS: ${baosOk ? "OK" : "Offline"} · KNX: ${knxOk ? "OK" : "Offline"} · Vallox: ${valloxOk ? "OK" : "Offline"} · Shelly: ${shellyOk ? "OK" : "Offline"}`;
-    mobileBadge.title = summary;
-    mobileBadge.setAttribute("aria-label", summary);
-  }
+  renderConnectionBadges({ baosOk, knxOk, valloxOk, shellyOk });
 }
 
 function handleFullState(nextState: AppState): void {

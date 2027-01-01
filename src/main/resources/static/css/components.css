@@ -78,6 +78,42 @@
   border: 1px solid var(--boost-border);
 }
 
+.conn-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  min-height: 30px;
+}
+
+.conn-status-group:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.conn-pills-track {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  max-width: 24rem;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    max-width 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s ease 0.04s,
+    visibility 0s linear 0s;
+}
+
+.conn-pills-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transform: translateX(0);
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .pill.conn-pill-desktop {
   padding: 2px 0;
   font-size: 0.74rem;
@@ -96,7 +132,116 @@
 }
 
 .pill.conn-dot-mobile {
-  display: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0 solid transparent;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width 0.32s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.22s ease,
+    border-width 0s linear 0.22s,
+    border-color 0s linear 0.22s;
+}
+
+.pill.conn-dot-mobile .dot {
+  width: 8px;
+  height: 8px;
+  transform: scale(0.4);
+  opacity: 0;
+  transition:
+    transform 0.22s ease,
+    opacity 0.2s ease;
+}
+
+.conn-status-group.conn-all-ok .conn-pills-track {
+  max-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    max-width 0.45s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.22s ease 0.23s,
+    visibility 0s linear 0.45s;
+}
+
+.conn-status-group.conn-all-ok .conn-pills-list {
+  transform: translateX(14px);
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.conn-status-group.conn-all-ok .pill.conn-dot-mobile {
+  width: 30px;
+  border: 1px solid var(--border);
+  opacity: 1;
+  pointer-events: auto;
+  transition:
+    width 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.1s,
+    opacity 0.28s ease 0.17s,
+    border-width 0s linear 0.1s,
+    border-color 0s linear 0.1s;
+}
+
+.conn-status-group.conn-all-ok .pill.conn-dot-mobile .dot {
+  transform: scale(1);
+  opacity: 1;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.17s,
+    opacity 0.26s ease 0.17s;
+}
+
+.conn-status-group.conn-all-ok:hover .conn-pills-track,
+.conn-status-group.conn-all-ok:focus-visible .conn-pills-track {
+  max-width: 19rem;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    max-width 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s ease 0.04s,
+    visibility 0s linear 0s;
+}
+
+.conn-status-group.conn-all-ok:hover .conn-pills-list,
+.conn-status-group.conn-all-ok:focus-visible .conn-pills-list {
+  transform: translateX(0);
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.conn-status-group.conn-all-ok:hover .pill.conn-dot-mobile,
+.conn-status-group.conn-all-ok:focus-visible .pill.conn-dot-mobile {
+  width: 0;
+  border: 0 solid transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width 0.32s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.22s ease,
+    border-width 0s linear 0.22s,
+    border-color 0s linear 0.22s;
+}
+
+.conn-status-group.conn-all-ok:hover .pill.conn-dot-mobile .dot,
+.conn-status-group.conn-all-ok:focus-visible .pill.conn-dot-mobile .dot {
+  transform: scale(0.4);
+  opacity: 0;
+  transition:
+    transform 0.22s ease,
+    opacity 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conn-pills-track,
+  .conn-pills-list,
+  .pill.conn-dot-mobile,
+  .pill.conn-dot-mobile .dot {
+    transition: none !important;
+  }
 }
 
 #badge-demo {
@@ -122,23 +267,29 @@
 }
 
 @media (max-width: 640px) {
-  .pill.conn-pill-desktop {
+  .conn-pills-track,
+  .conn-status-group.conn-all-ok:hover .conn-pills-track,
+  .conn-status-group.conn-all-ok:focus-visible .conn-pills-track {
     display: none;
   }
 
-  .pill.conn-dot-mobile {
+  .pill.conn-dot-mobile,
+  .conn-status-group.conn-all-ok:hover .pill.conn-dot-mobile,
+  .conn-status-group.conn-all-ok:focus-visible .pill.conn-dot-mobile {
     display: inline-flex;
-    justify-content: center;
     width: 30px;
-    height: 30px;
-    padding: 0;
     border: 1px solid var(--border);
-    background: var(--bg-subtle);
+    opacity: 1;
+    pointer-events: auto;
+    transition: none;
   }
 
-  .pill.conn-dot-mobile .dot {
-    width: 8px;
-    height: 8px;
+  .pill.conn-dot-mobile .dot,
+  .conn-status-group.conn-all-ok:hover .pill.conn-dot-mobile .dot,
+  .conn-status-group.conn-all-ok:focus-visible .pill.conn-dot-mobile .dot {
+    transform: none;
+    opacity: 1;
+    transition: none;
   }
 
   #badge-demo {

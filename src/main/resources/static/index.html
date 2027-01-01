@@ -37,16 +37,22 @@
 
       <div class="status-strip">
         <span id="badge-demo" class="pill pill-demo hidden">DEMO</span>
-        <span id="badge-baos" class="pill pill-muted conn-pill-desktop"><span class="conn-name">BAOS:</span><span
-            class="conn-val">—</span></span>
-        <span id="badge-knx" class="pill pill-muted conn-pill-desktop"><span class="conn-name">KNX:</span><span
-            class="conn-val">—</span></span>
-        <span id="badge-vallox" class="pill pill-muted conn-pill-desktop"><span class="conn-name">VALLOX:</span><span
-            class="conn-val">—</span></span>
-        <span id="badge-shelly" class="pill pill-muted conn-pill-desktop"><span class="conn-name">SHELLY:</span><span
-            class="conn-val">—</span></span>
-        <span id="badge-conn-mobile" class="pill pill-muted conn-dot-mobile" aria-label="Connection status"><span
-            class="dot"></span></span>
+        <div id="conn-status-group" class="conn-status-group conn-all-ok">
+          <span class="conn-pills-track">
+            <span class="conn-pills-list">
+              <span id="badge-baos" class="pill pill-muted conn-pill-desktop"><span class="conn-name">BAOS:</span><span
+                  class="conn-val">—</span></span>
+              <span id="badge-knx" class="pill pill-muted conn-pill-desktop"><span class="conn-name">KNX:</span><span
+                  class="conn-val">—</span></span>
+              <span id="badge-vallox" class="pill pill-muted conn-pill-desktop"><span class="conn-name">VALLOX:</span><span
+                  class="conn-val">—</span></span>
+              <span id="badge-shelly" class="pill pill-muted conn-pill-desktop"><span class="conn-name">SHELLY:</span><span
+                  class="conn-val">—</span></span>
+            </span>
+          </span>
+          <span id="badge-conn-mobile" class="pill pill-muted conn-dot-mobile" aria-label="Connection status"><span
+              class="dot"></span></span>
+        </div>
         <button id="btn-refresh" class="icon-btn icon-only-btn"
           title="Refresh BAOS, Vallox, Shelly, CO2 &amp; system metrics" aria-label="Refresh">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
