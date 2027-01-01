@@ -57,13 +57,7 @@ export interface ScheduleScale {
   yOfCo2?: (ppm: number) => number;
 }
 
-export function renderGridSvg(scale: ScheduleScale, series: readonly ScheduleSeriesItem[]): string[] {
-  const {
-    W, H, padL, padR, padT, plotH,
-    showTempAxis, yMin, yMax, xOf, yOf,
-    showFanAxis, fanAxisX, pctMin, pctMax, pctStep, yOfPct,
-    showCo2Axis, co2AxisX, co2Min, co2Max, co2Step, yOfCo2
-  } = scale;
+export function renderDefsSvg(series: readonly ScheduleSeriesItem[]): string {
   const parts: string[] = ["<defs>"];
   parts.push(`
     <pattern id="pat-actual-cooling" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -84,6 +78,17 @@ export function renderGridSvg(scale: ScheduleScale, series: readonly ScheduleSer
     `);
   }
   parts.push("</defs>");
+  return parts.join("");
+}
+
+export function renderGridLinesSvg(scale: ScheduleScale): string {
+  const {
+    W, H, padL, padR, padT, plotH,
+    showTempAxis, yMin, yMax, xOf, yOf,
+    showFanAxis, fanAxisX, pctMin, pctMax, pctStep, yOfPct,
+    showCo2Axis, co2AxisX, co2Min, co2Max, co2Step, yOfCo2
+  } = scale;
+  const parts: string[] = [];
 
   if (showTempAxis) {
     const ySpan = yMax - yMin;
@@ -139,7 +144,11 @@ export function renderGridSvg(scale: ScheduleScale, series: readonly ScheduleSer
     const anchor = h === 0 ? "start" : (h === 24 ? "end" : "middle");
     parts.push(`<text class="chart-axis-text" x="${x}" y="${H - 7}" text-anchor="${anchor}">${String(h).padStart(2, "0")}:00</text>`);
   }
-  return parts;
+  return parts.join("");
+}
+
+export function renderGridSvg(scale: ScheduleScale, series: readonly ScheduleSeriesItem[]): string[] {
+  return [renderDefsSvg(series), renderGridLinesSvg(scale)];
 }
 
 function renderStripedBandsSvg(
@@ -178,41 +187,44 @@ export interface RenderSeriesOptions {
   co2Hidden: boolean;
 }
 
-export function renderSeriesSvg({
+export function renderBandsLayerSvg({
   scale,
-  visibleSeries,
   actualBypassWindows,
   actualCoolingHidden,
   valloxHeatingWindows,
-  valloxHeatingHidden,
-  actualHidden,
-  fanPctSeries,
-  fanPctHidden,
-  co2Series,
-  co2Hidden
-}: RenderSeriesOptions): string[] {
-  const { W, H, padL, padR, padT, plotH, xOf, yOf, yOfPct, yOfCo2 } = scale;
+  valloxHeatingHidden
+}: {
+  scale: ScheduleScale;
+  actualBypassWindows: readonly BooleanLogWindow[];
+  actualCoolingHidden: boolean;
+  valloxHeatingWindows: readonly BooleanLogWindow[];
+  valloxHeatingHidden: boolean;
+}): string {
+  const { padT, plotH, xOf } = scale;
   const parts: string[] = [];
-  const cutoffOverlays: string[] = [];
-
   if (!actualCoolingHidden && actualBypassWindows.length > 0) {
     renderStripedBandsSvg(parts, actualBypassWindows, "pat-actual-cooling", ACTUAL_COOLING_COLOR, padT, plotH, xOf, 4);
   }
-
   if (!valloxHeatingHidden && valloxHeatingWindows.length > 0) {
     renderStripedBandsSvg(parts, valloxHeatingWindows, "pat-vallox-heating", VALLOX_HEATING_COLOR, padT, plotH, xOf, 8);
   }
+  return parts.join("");
+}
 
-  const hasVisibleFan = !fanPctHidden && (fanPctSeries?.runs?.length || 0) > 0;
-  const hasVisibleCo2 = !co2Hidden && (co2Series?.runs?.length || 0) > 0;
-  const hasVisibleOverlays = (!actualCoolingHidden && actualBypassWindows.length > 0)
-    || (!valloxHeatingHidden && valloxHeatingWindows.length > 0)
-    || hasVisibleFan
-    || hasVisibleCo2;
-  if (!visibleSeries.length && !hasVisibleOverlays) {
-    parts.push(`<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`);
-    return parts;
+export function renderSchedulesAndCutoffsSvg(
+  scale: ScheduleScale,
+  visibleSeries: readonly ScheduleSeriesItem[],
+  isEmpty = false
+): { schedulesHtml: string; cutoffsHtml: string } {
+  const { W, H, padL, padR, padT, plotH, xOf, yOf } = scale;
+  if (isEmpty) {
+    return {
+      schedulesHtml: `<text class="chart-axis-text" x="${W / 2}" y="${H / 2}" text-anchor="middle">No schedule data visible</text>`,
+      cutoffsHtml: ""
+    };
   }
+  const parts: string[] = [];
+  const cutoffOverlays: string[] = [];
 
   for (const s of visibleSeries) {
     const cutoff = s.finetuneCutoff || null;
@@ -286,54 +298,112 @@ export function renderSeriesSvg({
         }
       }
     }
-    if (!actualHidden && s.tempSeries?.runs?.length) {
-      for (const run of s.tempSeries.runs) {
-        if (run.length === 1) {
-          parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOf(run[0].temp).toFixed(1)}" r="3" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
-        } else {
-          parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-dasharray="2 4.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>`);
-        }
-      }
-      const lastPt = s.tempSeries.points[s.tempSeries.points.length - 1];
-      if (lastPt) {
-        parts.push(`<circle cx="${xOf(lastPt.min).toFixed(1)}" cy="${yOf(lastPt.temp).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2"/>`);
-      }
-    }
   }
 
-  if (hasVisibleFan && yOfPct) {
-    for (const run of fanPctSeries.runs) {
+  return {
+    schedulesHtml: parts.join(""),
+    cutoffsHtml: cutoffOverlays.join("")
+  };
+}
+
+export function renderReadingsLayerSvg(
+  scale: ScheduleScale,
+  visibleSeries: readonly ScheduleSeriesItem[],
+  actualHidden: boolean
+): string {
+  if (actualHidden) return "";
+  const { xOf, yOf } = scale;
+  const parts: string[] = [];
+  for (const s of visibleSeries) {
+    if (!s.tempSeries?.runs?.length) continue;
+    for (const run of s.tempSeries.runs) {
       if (run.length === 1) {
-        parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOfPct(run[0].pct).toFixed(1)}" r="3" fill="${FAN_PCT_COLOR}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
+        parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOf(run[0].temp).toFixed(1)}" r="3" fill="${s.color}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
       } else {
-        parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOfPct, "pct")}" fill="none" stroke="${FAN_PCT_COLOR}" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>`);
+        parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOf)}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-dasharray="2 4.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>`);
       }
     }
-    const lastFanPt = fanPctSeries.points[fanPctSeries.points.length - 1];
-    if (lastFanPt) {
-      parts.push(`<circle cx="${xOf(lastFanPt.min).toFixed(1)}" cy="${yOfPct(lastFanPt.pct).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${FAN_PCT_COLOR}" stroke-width="2"/>`);
+    const lastPt = s.tempSeries.points[s.tempSeries.points.length - 1];
+    if (lastPt) {
+      parts.push(`<circle cx="${xOf(lastPt.min).toFixed(1)}" cy="${yOf(lastPt.temp).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${s.color}" stroke-width="2"/>`);
     }
   }
+  return parts.join("");
+}
 
-  if (hasVisibleCo2 && yOfCo2) {
-    for (const run of co2Series.runs) {
-      if (run.length === 1) {
-        parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOfCo2(run[0].ppm).toFixed(1)}" r="3" fill="${CO2_PPM_COLOR}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
-      } else {
-        parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOfCo2, "ppm")}" fill="none" stroke="${CO2_PPM_COLOR}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>`);
-      }
-    }
-    const lastCo2Pt = co2Series.points[co2Series.points.length - 1];
-    if (lastCo2Pt) {
-      parts.push(`<circle cx="${xOf(lastCo2Pt.min).toFixed(1)}" cy="${yOfCo2(lastCo2Pt.ppm).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${CO2_PPM_COLOR}" stroke-width="2"/>`);
+export function renderFanLayerSvg(
+  scale: ScheduleScale,
+  fanPctSeries: FanPctSeries,
+  fanPctHidden: boolean
+): string {
+  const { xOf, yOfPct } = scale;
+  if (fanPctHidden || !yOfPct || !(fanPctSeries?.runs?.length)) return "";
+  const parts: string[] = [];
+  for (const run of fanPctSeries.runs) {
+    if (run.length === 1) {
+      parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOfPct(run[0].pct).toFixed(1)}" r="3" fill="${FAN_PCT_COLOR}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
+    } else {
+      parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOfPct, "pct")}" fill="none" stroke="${FAN_PCT_COLOR}" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>`);
     }
   }
-
-  if (cutoffOverlays.length > 0) {
-    parts.push(...cutoffOverlays);
+  const lastFanPt = fanPctSeries.points[fanPctSeries.points.length - 1];
+  if (lastFanPt) {
+    parts.push(`<circle cx="${xOf(lastFanPt.min).toFixed(1)}" cy="${yOfPct(lastFanPt.pct).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${FAN_PCT_COLOR}" stroke-width="2"/>`);
   }
+  return parts.join("");
+}
 
-  return parts;
+export function renderCo2LayerSvg(
+  scale: ScheduleScale,
+  co2Series: Co2Series,
+  co2Hidden: boolean
+): string {
+  const { xOf, yOfCo2 } = scale;
+  if (co2Hidden || !yOfCo2 || !(co2Series?.runs?.length)) return "";
+  const parts: string[] = [];
+  for (const run of co2Series.runs) {
+    if (run.length === 1) {
+      parts.push(`<circle cx="${xOf(run[0].min).toFixed(1)}" cy="${yOfCo2(run[0].ppm).toFixed(1)}" r="3" fill="${CO2_PPM_COLOR}" stroke="var(--bg-elev)" stroke-width="1.2"/>`);
+    } else {
+      parts.push(`<path d="${polylinePathFromPoints(run, xOf, yOfCo2, "ppm")}" fill="none" stroke="${CO2_PPM_COLOR}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>`);
+    }
+  }
+  const lastCo2Pt = co2Series.points[co2Series.points.length - 1];
+  if (lastCo2Pt) {
+    parts.push(`<circle cx="${xOf(lastCo2Pt.min).toFixed(1)}" cy="${yOfCo2(lastCo2Pt.ppm).toFixed(1)}" r="3.4" fill="var(--bg-elev)" stroke="${CO2_PPM_COLOR}" stroke-width="2"/>`);
+  }
+  return parts.join("");
+}
+
+export function renderSeriesSvg({
+  scale,
+  visibleSeries,
+  actualBypassWindows,
+  actualCoolingHidden,
+  valloxHeatingWindows,
+  valloxHeatingHidden,
+  actualHidden,
+  fanPctSeries,
+  fanPctHidden,
+  co2Series,
+  co2Hidden
+}: RenderSeriesOptions): string[] {
+  const hasVisibleFan = !fanPctHidden && (fanPctSeries?.runs?.length || 0) > 0;
+  const hasVisibleCo2 = !co2Hidden && (co2Series?.runs?.length || 0) > 0;
+  const hasVisibleOverlays = (!actualCoolingHidden && actualBypassWindows.length > 0)
+    || (!valloxHeatingHidden && valloxHeatingWindows.length > 0)
+    || hasVisibleFan
+    || hasVisibleCo2;
+  const isEmpty = !visibleSeries.length && !hasVisibleOverlays;
+  const { schedulesHtml, cutoffsHtml } = renderSchedulesAndCutoffsSvg(scale, visibleSeries, isEmpty);
+  return [
+    renderBandsLayerSvg({ scale, actualBypassWindows, actualCoolingHidden, valloxHeatingWindows, valloxHeatingHidden }),
+    schedulesHtml,
+    renderReadingsLayerSvg(scale, visibleSeries, actualHidden),
+    renderFanLayerSvg(scale, fanPctSeries, fanPctHidden),
+    renderCo2LayerSvg(scale, co2Series, co2Hidden),
+    cutoffsHtml
+  ].filter(Boolean);
 }
 
 export function renderNowMarkerSvg(

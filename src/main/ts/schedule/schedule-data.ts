@@ -100,6 +100,34 @@ export interface ScheduleDayLogData {
   hasCo2Log: boolean;
 }
 
+export interface ScheduleDayLogCache {
+  tz: string | null;
+  dayKey: DayKey;
+  todayKey: DayKey;
+  roomIdsKey: string;
+  win: DayEpochWindow | null;
+  logRef: readonly RoomTempLogEntry[];
+  buckets: DayLogBucket[];
+  hasAnyCellLog: boolean;
+  hasAnyValloxHeatingLog: boolean;
+  hasAnyFanPctLog: boolean;
+  hasAnyCo2Log: boolean;
+  data: ScheduleDayLogData;
+}
+
+export interface ScheduleDayLogUpdateResult {
+  cache: ScheduleDayLogCache;
+  changed: boolean;
+  fullRebuild: boolean;
+  changedRooms: ReadonlySet<string>;
+  tempChanged: boolean;
+  cellChanged: boolean;
+  valloxHeatingChanged: boolean;
+  fanChanged: boolean;
+  co2Changed: boolean;
+  presenceChanged: boolean;
+}
+
 export function fanPctToY(pct: number, padT: number, plotH: number, pctMin = 0, pctMax = 100): number {
   const span = Math.max(1, pctMax - pctMin);
   const clamped = Math.max(pctMin, Math.min(pctMax, pct));
@@ -478,6 +506,7 @@ interface DayLogBucket {
 }
 
 interface DayLogScanResult {
+  win: DayEpochWindow | null;
   buckets: DayLogBucket[];
   hasAnyCellLog: boolean;
   hasAnyValloxHeatingLog: boolean;
@@ -562,6 +591,23 @@ function resolveDayEpochWindow(
   };
 }
 
+function mapEntryToDayBucket(
+  entry: RoomTempLogEntry | null | undefined,
+  win: DayEpochWindow,
+  cutoffSec: number
+): DayLogBucket | null {
+  if (!entry || typeof entry.ts !== "number" || entry.ts < cutoffSec) return null;
+  const entryMs = entry.ts * 1000;
+  if (win.constantOffset) {
+    if (entryMs < win.dayStartMs || entryMs >= win.dayEndMs) return null;
+    return { entry, ts: entry.ts, min: Math.floor((entryMs - win.dayStartMs) / 60_000) };
+  }
+  if (entryMs < win.scanMinMs || entryMs >= win.scanMaxMs) return null;
+  const p = getZonedParts(entryMs, win.tz);
+  if (p.year !== win.target.year || p.month !== win.target.month || p.day !== win.target.day) return null;
+  return { entry, ts: entry.ts, min: p.hour * 60 + p.minute };
+}
+
 function scanDayLogBuckets(
   roomTempLog: readonly RoomTempLogEntry[] | null | undefined,
   dayKey: DayKey,
@@ -574,8 +620,11 @@ function scanDayLogBuckets(
   let hasAnyFanPctLog = false;
   let hasAnyCo2Log = false;
 
+  const win = resolveDayEpochWindow(dayKey, nowMs, timeZone);
+
   if (!Array.isArray(roomTempLog) || !roomTempLog.length) {
     return {
+      win,
       buckets: [],
       hasAnyCellLog,
       hasAnyValloxHeatingLog,
@@ -584,7 +633,6 @@ function scanDayLogBuckets(
     };
   }
 
-  const win = resolveDayEpochWindow(dayKey, nowMs, timeZone);
   if (!win) {
     if (trackPresenceFlags) {
       for (const entry of roomTempLog) {
@@ -596,6 +644,7 @@ function scanDayLogBuckets(
       }
     }
     return {
+      win,
       buckets: [],
       hasAnyCellLog,
       hasAnyValloxHeatingLog,
@@ -615,23 +664,13 @@ function scanDayLogBuckets(
       if (!hasAnyFanPctLog && typeof entry?.fanPct === "number") hasAnyFanPctLog = true;
       if (!hasAnyCo2Log && typeof entry?.co2Ppm === "number") hasAnyCo2Log = true;
     }
-    if (!entry || typeof entry.ts !== "number" || entry.ts < win.cutoffSec) continue;
-    const entryMs = entry.ts * 1000;
-    let min: number;
-    if (win.constantOffset) {
-      if (entryMs < win.dayStartMs || entryMs >= win.dayEndMs) continue;
-      min = Math.floor((entryMs - win.dayStartMs) / 60_000);
-    } else {
-      if (entryMs < win.scanMinMs || entryMs >= win.scanMaxMs) continue;
-      const p = getZonedParts(entryMs, win.tz);
-      if (p.year !== win.target.year || p.month !== win.target.month || p.day !== win.target.day) continue;
-      min = p.hour * 60 + p.minute;
-    }
-    if (entry.ts < prevTs) {
+    const bucket = mapEntryToDayBucket(entry, win, win.cutoffSec);
+    if (!bucket) continue;
+    if (bucket.ts < prevTs) {
       sorted = false;
     }
-    prevTs = entry.ts;
-    buckets.push({ entry, ts: entry.ts, min });
+    prevTs = bucket.ts;
+    buckets.push(bucket);
   }
 
   // Sort chronologically so repeated local hours during DST fall-back remain distinct
@@ -641,6 +680,7 @@ function scanDayLogBuckets(
   }
 
   return {
+    win,
     buckets,
     hasAnyCellLog,
     hasAnyValloxHeatingLog,
@@ -919,25 +959,163 @@ export function buildCo2Series(
   return buildCo2SeriesFromBuckets(buckets);
 }
 
-/**
- * Extracts all room temperature, Vallox cell bypass, Vallox heating, fan %, and CO2 series
- * for the selected day in a single pass over `roomTempLog`, avoiding redundant full-log scans
- * and timezone formatting per series.
- */
-export function buildScheduleDayLogData(
-  roomTempLog: readonly RoomTempLogEntry[] | null | undefined,
+interface RoomTempLogDeltaLink {
+  base: readonly RoomTempLogEntry[];
+  samples: readonly RoomTempLogEntry[];
+  droppedCount: number;
+  droppedHadCell: boolean;
+  droppedHadValloxHeating: boolean;
+  droppedHadFan: boolean;
+  droppedHadCo2: boolean;
+}
+
+const roomTempLogDeltaLinks = new WeakMap<readonly RoomTempLogEntry[], RoomTempLogDeltaLink>();
+const MAX_DELTA_CHAIN_HOPS = 32;
+
+function linkRoomTempLogDelta(
+  result: readonly RoomTempLogEntry[],
+  link: RoomTempLogDeltaLink
+): void {
+  roomTempLogDeltaLinks.set(result, link);
+}
+
+interface CollectedDeltaChain {
+  samples: RoomTempLogEntry[];
+  droppedCount: number;
+  droppedHadCell: boolean;
+  droppedHadValloxHeating: boolean;
+  droppedHadFan: boolean;
+  droppedHadCo2: boolean;
+}
+
+function collectRoomTempLogDeltaChain(
+  baseLog: readonly RoomTempLogEntry[],
+  targetLog: readonly RoomTempLogEntry[]
+): CollectedDeltaChain | null {
+  if (targetLog === baseLog) {
+    return {
+      samples: [],
+      droppedCount: 0,
+      droppedHadCell: false,
+      droppedHadValloxHeating: false,
+      droppedHadFan: false,
+      droppedHadCo2: false
+    };
+  }
+  const links: RoomTempLogDeltaLink[] = [];
+  let cur: readonly RoomTempLogEntry[] | undefined = targetLog;
+  for (let hop = 0; hop < MAX_DELTA_CHAIN_HOPS; hop++) {
+    const link = roomTempLogDeltaLinks.get(cur);
+    if (!link) return null;
+    links.push(link);
+    cur = link.base;
+    if (cur === baseLog) {
+      const samples: RoomTempLogEntry[] = [];
+      let droppedCount = 0;
+      let droppedHadCell = false;
+      let droppedHadValloxHeating = false;
+      let droppedHadFan = false;
+      let droppedHadCo2 = false;
+      for (let i = links.length - 1; i >= 0; i--) {
+        const l = links[i];
+        for (const s of l.samples) samples.push(s);
+        droppedCount += l.droppedCount;
+        if (l.droppedHadCell) droppedHadCell = true;
+        if (l.droppedHadValloxHeating) droppedHadValloxHeating = true;
+        if (l.droppedHadFan) droppedHadFan = true;
+        if (l.droppedHadCo2) droppedHadCo2 = true;
+      }
+      return {
+        samples,
+        droppedCount,
+        droppedHadCell,
+        droppedHadValloxHeating,
+        droppedHadFan,
+        droppedHadCo2
+      };
+    }
+  }
+  return null;
+}
+
+function validTempValue(entry: RoomTempLogEntry | null | undefined, roomId: RoomTempLogRoomKey): number | undefined {
+  const val = entry?.[roomId];
+  return typeof val === "number" && !Number.isNaN(val) ? val : undefined;
+}
+
+function validFanPctValue(entry: RoomTempLogEntry | null | undefined): number | undefined {
+  const val = entry?.fanPct;
+  return typeof val === "number" && !Number.isNaN(val) && val >= 0 && val <= 100 ? val : undefined;
+}
+
+function validCo2Value(entry: RoomTempLogEntry | null | undefined): number | undefined {
+  const val = entry?.co2Ppm;
+  return typeof val === "number" && !Number.isNaN(val) && val >= 250 && val <= 10000 ? val : undefined;
+}
+
+function validBoolValue(
+  entry: RoomTempLogEntry | null | undefined,
+  field: "cellBypass" | "valloxHeating"
+): boolean | undefined {
+  const val = entry?.[field];
+  return typeof val === "boolean" ? val : undefined;
+}
+
+function upsertTailNumericSeries<T extends TimedPoint>(
+  prevPoints: readonly T[],
+  prevRuns: readonly T[][],
+  pt: T | null
+): { points: T[]; runs: T[][] } | null {
+  if (!pt) return null;
+  const prev = prevPoints.length ? prevPoints[prevPoints.length - 1] : null;
+  if (prev && prev.ts === pt.ts && prev.min === pt.min) {
+    const nextPoints = prevPoints.slice();
+    nextPoints[nextPoints.length - 1] = pt;
+    const nextRuns = prevRuns.slice();
+    if (nextRuns.length > 0) {
+      const lastRun = nextRuns[nextRuns.length - 1].slice();
+      lastRun[lastRun.length - 1] = pt;
+      nextRuns[nextRuns.length - 1] = lastRun;
+    } else {
+      nextRuns.push([pt]);
+    }
+    return { points: nextPoints, runs: nextRuns };
+  }
+  if (prev && (pt.ts <= prev.ts || (prev.min === pt.min && Math.abs(pt.ts - prev.ts) < 1800))) {
+    return null;
+  }
+  const nextPoints = [...prevPoints, pt];
+  const nextRuns = prevRuns.slice();
+  if (!nextRuns.length) {
+    nextRuns.push([pt]);
+  } else {
+    const lastRun = nextRuns[nextRuns.length - 1];
+    const last = lastRun[lastRun.length - 1];
+    if (Math.abs(pt.ts - last.ts) > MAX_TEMP_LOG_GAP_SEC || pt.min < last.min || pt.min - last.min > 20) {
+      nextRuns.push([pt]);
+    } else {
+      nextRuns[nextRuns.length - 1] = [...lastRun, pt];
+    }
+  }
+  return { points: nextPoints, runs: nextRuns };
+}
+
+function buildScheduleDayLogCache(
+  roomTempLog: readonly RoomTempLogEntry[],
   roomIds: readonly string[],
   dayKey: DayKey,
-  nowMs = Date.now(),
-  timeZone?: unknown
-): ScheduleDayLogData {
+  todayKey: DayKey,
+  nowMs: number,
+  tz: string | null
+): ScheduleDayLogCache {
   const {
+    win,
     buckets,
     hasAnyCellLog,
     hasAnyValloxHeatingLog,
     hasAnyFanPctLog,
     hasAnyCo2Log
-  } = scanDayLogBuckets(roomTempLog, dayKey, nowMs, timeZone, true);
+  } = scanDayLogBuckets(roomTempLog, dayKey, nowMs, tz, true);
 
   const roomTempSeries = new Map<string, RoomTempSeries>();
   for (const roomId of roomIds) {
@@ -951,7 +1129,7 @@ export function buildScheduleDayLogData(
   const fanPctSeries = buildFanPctSeriesFromBuckets(buckets);
   const co2Series = buildCo2SeriesFromBuckets(buckets);
 
-  return {
+  const data: ScheduleDayLogData = {
     roomTempSeries,
     cellSeries: { points: cellRaw.points, bypassWindows: cellRaw.windows },
     valloxHeatingSeries: { points: valloxHeatingRaw.points, heatingWindows: valloxHeatingRaw.windows },
@@ -961,6 +1139,361 @@ export function buildScheduleDayLogData(
     hasValloxHeatingLog: valloxHeatingRaw.points.length > 0 || hasAnyValloxHeatingLog,
     hasFanPctLog: fanPctSeries.points.length > 0 || hasAnyFanPctLog,
     hasCo2Log: co2Series.points.length > 0 || hasAnyCo2Log
+  };
+
+  return {
+    tz,
+    dayKey,
+    todayKey,
+    roomIdsKey: roomIds.join("\u0000"),
+    win,
+    logRef: roomTempLog,
+    buckets,
+    hasAnyCellLog,
+    hasAnyValloxHeatingLog,
+    hasAnyFanPctLog,
+    hasAnyCo2Log,
+    data
+  };
+}
+
+/**
+ * Extracts all room temperature, Vallox cell bypass, Vallox heating, fan %, and CO2 series
+ * for the selected day in a single pass over `roomTempLog`, avoiding redundant full-log scans
+ * and timezone formatting per series.
+ */
+export function buildScheduleDayLogData(
+  roomTempLog: readonly RoomTempLogEntry[] | null | undefined,
+  roomIds: readonly string[],
+  dayKey: DayKey,
+  nowMs = Date.now(),
+  timeZone?: unknown
+): ScheduleDayLogData {
+  const safeLog = Array.isArray(roomTempLog) ? roomTempLog : [];
+  const tz = resolveTimeZone(timeZone);
+  const todayKey = JS_DAY_TO_KEY[getZonedParts(nowMs, tz).dayOfWeek];
+  return buildScheduleDayLogCache(safeLog, roomIds, dayKey, todayKey, nowMs, tz).data;
+}
+
+const EMPTY_CHANGED_ROOMS: ReadonlySet<string> = new Set();
+
+/**
+ * Updates a cached {@link ScheduleDayLogCache} incrementally when `roomTempLog` was produced by
+ * one or more {@link applyRoomTempLogUpdate} deltas, avoiding full 7-day scans and untouched series
+ * rebuilds. Falls back cleanly to a full single-pass scan whenever day, timezone, room list,
+ * retention window, or snapshot identity changes.
+ */
+export function updateScheduleDayLogCache(
+  prevCache: ScheduleDayLogCache | null,
+  roomTempLog: readonly RoomTempLogEntry[] | null | undefined,
+  roomIds: readonly string[],
+  dayKey: DayKey,
+  todayKey: DayKey,
+  nowMs = Date.now(),
+  timeZone?: unknown
+): ScheduleDayLogUpdateResult {
+  const safeLog = Array.isArray(roomTempLog) ? roomTempLog : [];
+  const tz = resolveTimeZone(timeZone);
+  const roomIdsKey = roomIds.join("\u0000");
+
+  const fullRebuildResult = (): ScheduleDayLogUpdateResult => {
+    const cache = buildScheduleDayLogCache(safeLog, roomIds, dayKey, todayKey, nowMs, tz);
+    const changedRooms = new Set<string>(roomIds);
+    return {
+      cache,
+      changed: true,
+      fullRebuild: true,
+      changedRooms,
+      tempChanged: true,
+      cellChanged: true,
+      valloxHeatingChanged: true,
+      fanChanged: true,
+      co2Changed: true,
+      presenceChanged: true
+    };
+  };
+
+  if (
+    !prevCache
+    || prevCache.tz !== tz
+    || prevCache.dayKey !== dayKey
+    || prevCache.todayKey !== todayKey
+    || prevCache.roomIdsKey !== roomIdsKey
+    || !prevCache.win
+  ) {
+    return fullRebuildResult();
+  }
+
+  const nextCutoffSec = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 1000);
+  if (prevCache.buckets.length > 0 && prevCache.buckets[0].ts < nextCutoffSec) {
+    return fullRebuildResult();
+  }
+
+  const chain = collectRoomTempLogDeltaChain(prevCache.logRef, safeLog);
+  if (!chain) {
+    return fullRebuildResult();
+  }
+
+  if (chain.droppedCount > 0) {
+    const earliestRemainingTs = safeLog.length > 0 ? safeLog[0].ts : Infinity;
+    if (prevCache.buckets.length > 0 && prevCache.buckets[0].ts < earliestRemainingTs) {
+      return fullRebuildResult();
+    }
+    const prevData = prevCache.data;
+    if (
+      (chain.droppedHadCell && prevData.cellSeries.points.length === 0)
+      || (chain.droppedHadValloxHeating && prevData.valloxHeatingSeries.points.length === 0)
+      || (chain.droppedHadFan && prevData.fanPctSeries.points.length === 0)
+      || (chain.droppedHadCo2 && prevData.co2Series.points.length === 0)
+    ) {
+      return fullRebuildResult();
+    }
+  }
+
+  if (chain.samples.length === 0) {
+    const cache = prevCache.logRef === safeLog ? prevCache : { ...prevCache, logRef: safeLog };
+    return {
+      cache,
+      changed: false,
+      fullRebuild: false,
+      changedRooms: EMPTY_CHANGED_ROOMS,
+      tempChanged: false,
+      cellChanged: false,
+      valloxHeatingChanged: false,
+      fanChanged: false,
+      co2Changed: false,
+      presenceChanged: false
+    };
+  }
+
+  let hasAnyCellLog = prevCache.hasAnyCellLog;
+  let hasAnyValloxHeatingLog = prevCache.hasAnyValloxHeatingLog;
+  let hasAnyFanPctLog = prevCache.hasAnyFanPctLog;
+  let hasAnyCo2Log = prevCache.hasAnyCo2Log;
+  const mappedUpdates: DayLogBucket[] = [];
+
+  for (const sample of chain.samples) {
+    if (!hasAnyCellLog && typeof sample?.cellBypass === "boolean") hasAnyCellLog = true;
+    if (!hasAnyValloxHeatingLog && typeof sample?.valloxHeating === "boolean") hasAnyValloxHeatingLog = true;
+    if (!hasAnyFanPctLog && typeof sample?.fanPct === "number") hasAnyFanPctLog = true;
+    if (!hasAnyCo2Log && typeof sample?.co2Ppm === "number") hasAnyCo2Log = true;
+    const bucket = mapEntryToDayBucket(sample, prevCache.win, nextCutoffSec);
+    if (bucket) {
+      mappedUpdates.push(bucket);
+    }
+  }
+
+  const prevData = prevCache.data;
+  if (mappedUpdates.length === 0) {
+    const nextHasCell = prevData.cellSeries.points.length > 0 || hasAnyCellLog;
+    const nextHasValloxHeating = prevData.valloxHeatingSeries.points.length > 0 || hasAnyValloxHeatingLog;
+    const nextHasFan = prevData.fanPctSeries.points.length > 0 || hasAnyFanPctLog;
+    const nextHasCo2 = prevData.co2Series.points.length > 0 || hasAnyCo2Log;
+    const presenceChanged =
+      nextHasCell !== prevData.hasCellLog
+      || nextHasValloxHeating !== prevData.hasValloxHeatingLog
+      || nextHasFan !== prevData.hasFanPctLog
+      || nextHasCo2 !== prevData.hasCo2Log;
+    const nextData = presenceChanged
+      ? {
+        ...prevData,
+        hasCellLog: nextHasCell,
+        hasValloxHeatingLog: nextHasValloxHeating,
+        hasFanPctLog: nextHasFan,
+        hasCo2Log: nextHasCo2
+      }
+      : prevData;
+    const cache: ScheduleDayLogCache = {
+      ...prevCache,
+      logRef: safeLog,
+      hasAnyCellLog,
+      hasAnyValloxHeatingLog,
+      hasAnyFanPctLog,
+      hasAnyCo2Log,
+      data: nextData
+    };
+    return {
+      cache,
+      changed: presenceChanged,
+      fullRebuild: false,
+      changedRooms: EMPTY_CHANGED_ROOMS,
+      tempChanged: false,
+      cellChanged: false,
+      valloxHeatingChanged: false,
+      fanChanged: false,
+      co2Changed: false,
+      presenceChanged
+    };
+  }
+
+  const buckets = prevCache.buckets.slice();
+  const dirtyRooms = new Set<string>();
+  let cellDirty = false;
+  let valloxHeatingDirty = false;
+  let fanDirty = false;
+  let co2Dirty = false;
+  let isTailOnly = true;
+
+  for (const b of mappedUpdates) {
+    let prevEntry: RoomTempLogEntry | null = null;
+    const lastIdx = buckets.length - 1;
+    if (lastIdx < 0 || b.ts > buckets[lastIdx].ts) {
+      buckets.push(b);
+    } else if (b.ts === buckets[lastIdx].ts) {
+      prevEntry = buckets[lastIdx].entry;
+      buckets[lastIdx] = b;
+      if (lastIdx > 0 && buckets[lastIdx - 1].ts === b.ts) {
+        isTailOnly = false;
+      }
+    } else {
+      isTailOnly = false;
+      const idx = buckets.findIndex((e) => e.ts >= b.ts);
+      if (idx < 0) {
+        buckets.push(b);
+      } else if (buckets[idx].ts === b.ts) {
+        prevEntry = buckets[idx].entry;
+        buckets[idx] = b;
+      } else {
+        buckets.splice(idx, 0, b);
+      }
+    }
+
+    for (const roomId of roomIds) {
+      if (!isRoomTempLogRoomKey(roomId)) continue;
+      if (validTempValue(prevEntry, roomId) !== validTempValue(b.entry, roomId)) {
+        dirtyRooms.add(roomId);
+      }
+    }
+    if (validBoolValue(prevEntry, "cellBypass") !== validBoolValue(b.entry, "cellBypass")) {
+      cellDirty = true;
+    }
+    if (validBoolValue(prevEntry, "valloxHeating") !== validBoolValue(b.entry, "valloxHeating")) {
+      valloxHeatingDirty = true;
+    }
+    if (validFanPctValue(prevEntry) !== validFanPctValue(b.entry)) {
+      fanDirty = true;
+    }
+    if (validCo2Value(prevEntry) !== validCo2Value(b.entry)) {
+      co2Dirty = true;
+    }
+  }
+
+  const singleTailBucket = isTailOnly && mappedUpdates.length === 1 ? mappedUpdates[0] : null;
+
+  let roomTempSeries = prevData.roomTempSeries;
+  if (dirtyRooms.size > 0) {
+    roomTempSeries = new Map(prevData.roomTempSeries);
+    for (const roomId of dirtyRooms) {
+      if (!isRoomTempLogRoomKey(roomId)) continue;
+      const prevSeries = prevData.roomTempSeries.get(roomId);
+      let updated: RoomTempSeries | null = null;
+      if (singleTailBucket && prevSeries) {
+        const val = validTempValue(singleTailBucket.entry, roomId);
+        const fast = upsertTailNumericSeries(
+          prevSeries.points,
+          prevSeries.runs,
+          val !== undefined ? { ts: singleTailBucket.ts, min: singleTailBucket.min, temp: val } : null
+        );
+        if (fast) {
+          updated = { roomId, points: fast.points, runs: fast.runs };
+        }
+      }
+      roomTempSeries.set(roomId, updated ?? buildRoomTempSeriesFromBuckets(buckets, roomId));
+    }
+  }
+
+  let cellSeries = prevData.cellSeries;
+  if (cellDirty) {
+    const cellRaw = buildBooleanSeriesFromBuckets(buckets, "cellBypass", "bypass");
+    cellSeries = { points: cellRaw.points, bypassWindows: cellRaw.windows };
+  }
+
+  let valloxHeatingSeries = prevData.valloxHeatingSeries;
+  if (valloxHeatingDirty) {
+    const heatingRaw = buildBooleanSeriesFromBuckets(buckets, "valloxHeating", "heating");
+    valloxHeatingSeries = { points: heatingRaw.points, heatingWindows: heatingRaw.windows };
+  }
+
+  let fanPctSeries = prevData.fanPctSeries;
+  if (fanDirty) {
+    let updated: FanPctSeries | null = null;
+    if (singleTailBucket) {
+      const val = validFanPctValue(singleTailBucket.entry);
+      const fast = upsertTailNumericSeries(
+        prevData.fanPctSeries.points,
+        prevData.fanPctSeries.runs,
+        val !== undefined ? { ts: singleTailBucket.ts, min: singleTailBucket.min, pct: val } : null
+      );
+      if (fast) updated = fast;
+    }
+    fanPctSeries = updated ?? buildFanPctSeriesFromBuckets(buckets);
+  }
+
+  let co2Series = prevData.co2Series;
+  if (co2Dirty) {
+    let updated: Co2Series | null = null;
+    if (singleTailBucket) {
+      const val = validCo2Value(singleTailBucket.entry);
+      const fast = upsertTailNumericSeries(
+        prevData.co2Series.points,
+        prevData.co2Series.runs,
+        val !== undefined ? { ts: singleTailBucket.ts, min: singleTailBucket.min, ppm: val } : null
+      );
+      if (fast) updated = fast;
+    }
+    co2Series = updated ?? buildCo2SeriesFromBuckets(buckets);
+  }
+
+  const nextHasCell = cellSeries.points.length > 0 || hasAnyCellLog;
+  const nextHasValloxHeating = valloxHeatingSeries.points.length > 0 || hasAnyValloxHeatingLog;
+  const nextHasFan = fanPctSeries.points.length > 0 || hasAnyFanPctLog;
+  const nextHasCo2 = co2Series.points.length > 0 || hasAnyCo2Log;
+  const presenceChanged =
+    nextHasCell !== prevData.hasCellLog
+    || nextHasValloxHeating !== prevData.hasValloxHeatingLog
+    || nextHasFan !== prevData.hasFanPctLog
+    || nextHasCo2 !== prevData.hasCo2Log;
+
+  const tempChanged = dirtyRooms.size > 0;
+  const anyChanged =
+    tempChanged || cellDirty || valloxHeatingDirty || fanDirty || co2Dirty || presenceChanged;
+
+  const nextData: ScheduleDayLogData = anyChanged
+    ? {
+      roomTempSeries,
+      cellSeries,
+      valloxHeatingSeries,
+      fanPctSeries,
+      co2Series,
+      hasCellLog: nextHasCell,
+      hasValloxHeatingLog: nextHasValloxHeating,
+      hasFanPctLog: nextHasFan,
+      hasCo2Log: nextHasCo2
+    }
+    : prevData;
+
+  const cache: ScheduleDayLogCache = {
+    ...prevCache,
+    logRef: safeLog,
+    buckets,
+    hasAnyCellLog,
+    hasAnyValloxHeatingLog,
+    hasAnyFanPctLog,
+    hasAnyCo2Log,
+    data: nextData
+  };
+
+  return {
+    cache,
+    changed: anyChanged,
+    fullRebuild: false,
+    changedRooms: dirtyRooms,
+    tempChanged,
+    cellChanged: cellDirty,
+    valloxHeatingChanged: valloxHeatingDirty,
+    fanChanged: fanDirty,
+    co2Changed: co2Dirty,
+    presenceChanged
   };
 }
 
@@ -1066,8 +1599,23 @@ export function applyRoomTempLogUpdate(
   payload: RoomTempLogEvent | null | undefined,
   nowMs = Date.now()
 ): RoomTempLogEntry[] {
+  const emptyCopy = (): RoomTempLogEntry[] => {
+    const out = Array.isArray(existingLog) ? [...existingLog] : [];
+    if (Array.isArray(existingLog)) {
+      linkRoomTempLogDelta(out, {
+        base: existingLog,
+        samples: [],
+        droppedCount: 0,
+        droppedHadCell: false,
+        droppedHadValloxHeating: false,
+        droppedHadFan: false,
+        droppedHadCo2: false
+      });
+    }
+    return out;
+  };
   if (!payload || typeof payload !== "object") {
-    return Array.isArray(existingLog) ? [...existingLog] : [];
+    return emptyCopy();
   }
   if ("roomTempLog" in payload && Array.isArray(payload.roomTempLog)) {
     return payload.roomTempLog;
@@ -1078,7 +1626,7 @@ export function applyRoomTempLogUpdate(
       ? payload.samples.filter((s) => s && typeof s.ts === "number")
       : []);
   if (!incoming.length) {
-    return Array.isArray(existingLog) ? [...existingLog] : [];
+    return emptyCopy();
   }
 
   const next = Array.isArray(existingLog) ? existingLog.slice() : [];
@@ -1103,10 +1651,31 @@ export function applyRoomTempLogUpdate(
 
   const cutoffSec = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 1000) - 600;
   let dropCount = 0;
+  let droppedHadCell = false;
+  let droppedHadValloxHeating = false;
+  let droppedHadFan = false;
+  let droppedHadCo2 = false;
   while (dropCount < next.length && next[dropCount].ts < cutoffSec) {
+    const d = next[dropCount];
+    if (!droppedHadCell && typeof d?.cellBypass === "boolean") droppedHadCell = true;
+    if (!droppedHadValloxHeating && typeof d?.valloxHeating === "boolean") droppedHadValloxHeating = true;
+    if (!droppedHadFan && typeof d?.fanPct === "number") droppedHadFan = true;
+    if (!droppedHadCo2 && typeof d?.co2Ppm === "number") droppedHadCo2 = true;
     dropCount++;
   }
-  return dropCount > 0 ? next.slice(dropCount) : next;
+  const result = dropCount > 0 ? next.slice(dropCount) : next;
+  if (Array.isArray(existingLog)) {
+    linkRoomTempLogDelta(result, {
+      base: existingLog,
+      samples: incoming,
+      droppedCount: dropCount,
+      droppedHadCell,
+      droppedHadValloxHeating,
+      droppedHadFan,
+      droppedHadCo2
+    });
+  }
+  return result;
 }
 
 /**
@@ -1140,6 +1709,17 @@ export function mergeStateRoomTempLog(
     }
   } else {
     log = Array.isArray(prevLog) ? [...prevLog] : [];
+    if (Array.isArray(prevLog)) {
+      linkRoomTempLogDelta(log, {
+        base: prevLog,
+        samples: [],
+        droppedCount: 0,
+        droppedHadCell: false,
+        droppedHadValloxHeating: false,
+        droppedHadFan: false,
+        droppedHadCo2: false
+      });
+    }
     if (nextBootId && cursor?.bootId && nextBootId !== cursor.bootId) {
       cursor = null;
     }

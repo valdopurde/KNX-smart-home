@@ -2,7 +2,6 @@ import { $, ALL_DAYS, buildRoomColorMap, DAY_LABELS, escapeHtml, JS_DAY_TO_KEY, 
 import { getZonedParts, resolveTimeZone, zonedDayKey } from "../core/time.ts";
 import {
   buildRoomSchedule,
-  buildScheduleDayLogData,
   buildValloxTempSchedule,
   CO2_PPM_ID,
   co2PpmToY,
@@ -15,22 +14,28 @@ import {
   resolveLegendHidden,
   resolveScheduleDay,
   shouldRecomputeScheduleForTimeChange,
-  TEMP_LOG_RETENTION_MS,
+  updateScheduleDayLogCache,
   VALLOX_TARGET_ID,
   type BooleanLogWindow,
   type CellBypassPoint,
   type Co2Point,
   type FanPctPoint,
-  type ScheduleDayLogData,
+  type FinetuneControlCutoff,
+  type ScheduleDayLogCache,
   type ValloxHeatingPoint
 } from "./schedule-data.ts";
 import {
   ACTUAL_COOLING_COLOR,
   CO2_PPM_COLOR,
   FAN_PCT_COLOR,
-  renderGridSvg,
+  renderBandsLayerSvg,
+  renderCo2LayerSvg,
+  renderDefsSvg,
+  renderFanLayerSvg,
+  renderGridLinesSvg,
   renderNowMarkerSvg,
-  renderSeriesSvg,
+  renderReadingsLayerSvg,
+  renderSchedulesAndCutoffsSvg,
   VALLOX_HEATING_COLOR,
   VALLOX_TARGET_COLOR,
   type ScheduleScale,
@@ -45,12 +50,23 @@ const VALLOX_HEATING_ID = "vallox-heating";
 let lastObservedTodayKey: DayKey = zonedDayKey();
 let selectedScheduleDay: DayKey = lastObservedTodayKey;
 const legendHiddenOverrides = new Map<string, boolean>();
-let lastBaseSig: string | null = null;
+let lastFrameSig: string | null = null;
+let lastScheduleSig: string | null = null;
 let lastNowSig: string | null = null;
 let lastLegendSig: string | null = null;
-let lastDayLogSig: string | null = null;
+let lastDefsRoomIdsSig: string | null = null;
+let lastIsEmpty: boolean | null = null;
+let lastHasDayTempPoints: boolean | null = null;
+let lastHasAnyLogEntries: boolean | null = null;
 let lastRenderedCurMin: number | null = null;
-let dayLogDataCache: ScheduleDayLogData | null = null;
+let lastRoomsRef: readonly RoomState[] | null = null;
+let lastRoomsSig = "";
+let lastRoomIds: string[] = [];
+let lastTimersRef: readonly WeeklyTimer[] | null = null;
+let lastTimersSig = "";
+let lastValloxTimersRef: readonly WeeklyTimer[] | null = null;
+let lastValloxTimersSig = "";
+let dayLogCache: ScheduleDayLogCache | null = null;
 let scheduleSeriesCache: ScheduleSeriesItem[] = [];
 let scheduleActualCoolingCache: BooleanLogWindow[] = [];
 let scheduleCellPointsCache: CellBypassPoint[] = [];
@@ -63,12 +79,84 @@ let hoverController: ScheduleHoverController | null = null;
 let getStateRef: () => AppState | null = () => null;
 
 export function invalidateScheduleChart(): void {
-  lastBaseSig = null;
+  lastFrameSig = null;
+  lastScheduleSig = null;
   lastNowSig = null;
   lastLegendSig = null;
-  lastDayLogSig = null;
+  lastDefsRoomIdsSig = null;
+  lastIsEmpty = null;
+  lastHasDayTempPoints = null;
+  lastHasAnyLogEntries = null;
   lastRenderedCurMin = null;
-  dayLogDataCache = null;
+  lastRoomsRef = null;
+  lastTimersRef = null;
+  lastValloxTimersRef = null;
+  dayLogCache = null;
+  scheduleScaleCache = null;
+}
+
+function getMemoizedRoomsSig(rooms: readonly RoomState[]): { sig: string; roomIds: string[] } {
+  if (rooms === lastRoomsRef) {
+    return { sig: lastRoomsSig, roomIds: lastRoomIds };
+  }
+  lastRoomsRef = rooms;
+  lastRoomIds = rooms.map((r) => r.id);
+  lastRoomsSig = JSON.stringify(rooms.map((r) => [r.id, r.name, r.setpoint]));
+  return { sig: lastRoomsSig, roomIds: lastRoomIds };
+}
+
+function getMemoizedTimersSig(timers: readonly WeeklyTimer[]): string {
+  if (timers === lastTimersRef) {
+    return lastTimersSig;
+  }
+  lastTimersRef = timers;
+  lastTimersSig = JSON.stringify(
+    timers
+      .filter((t) => t.dpt === "9.001")
+      .map((t) => [t.id, t.enabled, t.roomId, t.targetValue, t.hour, t.minute, t.second, t.daysOfWeek, t.description])
+  );
+  return lastTimersSig;
+}
+
+function getMemoizedValloxTimersSig(valloxTempTimers: readonly WeeklyTimer[]): string {
+  if (valloxTempTimers === lastValloxTimersRef) {
+    return lastValloxTimersSig;
+  }
+  lastValloxTimersRef = valloxTempTimers;
+  lastValloxTimersSig = JSON.stringify(
+    valloxTempTimers.map((t) => [t.id, t.enabled, t.targetTempC, t.hour, t.minute, t.daysOfWeek, t.description])
+  );
+  return lastValloxTimersSig;
+}
+
+function serializeFinetuneCutoff(cutoff: FinetuneControlCutoff | null): string {
+  if (!cutoff) return "";
+  return `${cutoff.min}|${cutoff.scheduledMin}|${cutoff.triggered ? 1 : 0}|${cutoff.isSkip ? 1 : 0}|${cutoff.scheduledEndMin ?? ""}|${cutoff.savedMinutes ?? ""}`;
+}
+
+function isScaleEquivalent(prev: ScheduleScale | null, next: ScheduleScale): boolean {
+  if (!prev) return false;
+  if (
+    prev.W !== next.W
+    || prev.H !== next.H
+    || prev.padL !== next.padL
+    || prev.padR !== next.padR
+    || prev.showTempAxis !== next.showTempAxis
+    || prev.showFanAxis !== next.showFanAxis
+    || prev.showCo2Axis !== next.showCo2Axis
+  ) {
+    return false;
+  }
+  if (next.showTempAxis && (prev.yMin !== next.yMin || prev.yMax !== next.yMax)) {
+    return false;
+  }
+  if (next.showFanAxis && (prev.pctMin !== next.pctMin || prev.pctMax !== next.pctMax || prev.pctStep !== next.pctStep)) {
+    return false;
+  }
+  if (next.showCo2Axis && (prev.co2Min !== next.co2Min || prev.co2Max !== next.co2Max || prev.co2Step !== next.co2Step)) {
+    return false;
+  }
+  return true;
 }
 
 export function renderScheduleChartFromState(st: AppState | null | undefined): void {
@@ -133,7 +221,7 @@ function renderDayPills(today: DayKey): void {
       btn.textContent = DAY_LABELS[day];
       btn.addEventListener("click", () => {
         selectedScheduleDay = day;
-        lastBaseSig = null;
+        lastFrameSig = null;
         lastNowSig = null;
         rerenderFromState();
       });
@@ -194,7 +282,7 @@ function createLegendChip({
   btn.addEventListener("click", () => {
     const currentlyHidden = btn.classList.contains("off");
     legendHiddenOverrides.set(toggleId, !currentlyHidden);
-    lastBaseSig = null;
+    lastFrameSig = null;
     lastNowSig = null;
     rerenderFromState();
   });
@@ -297,38 +385,38 @@ export function renderScheduleChart(
   lastObservedTodayKey = dayState.lastTodayKey;
   const isToday = selectedScheduleDay === today;
   const curMin = nowParts.hour * 60 + nowParts.minute;
-  const cutoffBucket = Math.floor((nowMs - TEMP_LOG_RETENTION_MS) / 600000);
 
-  const firstLogEntry = roomTempLog?.length ? roomTempLog[0] : null;
-  const lastLogEntry = roomTempLog?.length ? roomTempLog[roomTempLog.length - 1] : null;
-  const resolvedHidden = collectHiddenLegendIds(rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune);
+  const roomList = rooms || [];
+  const timerList = timers || [];
+  const valloxTimerList = valloxTempTimers || [];
+  const { sig: roomsSig, roomIds } = getMemoizedRoomsSig(roomList);
+  const timersSig = getMemoizedTimersSig(timerList);
+  const valloxTimersSig = getMemoizedValloxTimersSig(valloxTimerList);
+  const resolvedHidden = collectHiddenLegendIds(roomList, legendHiddenOverrides, valloxTimerList, heatingFinetune);
   const finetuneCutoff = resolveFinetuneControlCutoff(heatingFinetune, isToday, nowMs, tz);
-  const baseSig = JSON.stringify({
-    W,
-    H,
-    tz: tz || "local",
-    day: selectedScheduleDay,
-    today,
-    cutoffBucket,
-    hidden: resolvedHidden,
-    finetuneCutoff,
-    rooms: (rooms || []).map((r) => [r.id, r.name, r.setpoint]),
-    timers: (timers || [])
-      .filter((t) => t.dpt === "9.001")
-      .map((t) => [t.id, t.enabled, t.roomId, t.targetValue, t.hour, t.minute, t.second, t.daysOfWeek, t.description]),
-    valloxTempTimers: (valloxTempTimers || [])
-      .map((t) => [t.id, t.enabled, t.targetTempC, t.hour, t.minute, t.daysOfWeek, t.description]),
-    valloxTarget: [valloxInfo?.homeTargetTempC ?? null, valloxInfo?.awayTargetTempC ?? null],
-    tempLogMeta: [roomTempLog?.length || 0, firstLogEntry?.ts ?? null, lastLogEntry]
-  });
+
+  const frameSig = `${W}|${H}|${tz || "local"}|${selectedScheduleDay}|${today}|${resolvedHidden.join(",")}`;
+  const scheduleSig = `${roomsSig}|${timersSig}|${valloxTimersSig}|${valloxInfo?.homeTargetTempC ?? ""}|${valloxInfo?.awayTargetTempC ?? ""}|${valloxInfo?.targetTempC ?? ""}|${serializeFinetuneCutoff(finetuneCutoff)}`;
   const nowSig = isToday ? `${selectedScheduleDay}:${curMin}` : "not-today";
-  const actualHidden = resolveLegendHidden(ACTUAL_TEMPS_ID, rooms, legendHiddenOverrides);
-  const needsTimeRecompute = shouldRecomputeScheduleForTimeChange(
+
+  const logUpdate = updateScheduleDayLogCache(
+    dayLogCache, roomTempLog, roomIds, selectedScheduleDay, today, nowMs, tz
+  );
+  dayLogCache = logUpdate.cache;
+  const dayLogData = dayLogCache.data;
+
+  const frameChanged = frameSig !== lastFrameSig;
+  const scheduleChanged = scheduleSig !== lastScheduleSig;
+  const nowChanged = nowSig !== lastNowSig;
+  const hasAnyLogEntries = (roomTempLog?.length || 0) > 0;
+  const anyLogPresenceChanged = hasAnyLogEntries !== lastHasAnyLogEntries;
+  const actualHidden = resolveLegendHidden(ACTUAL_TEMPS_ID, roomList, legendHiddenOverrides);
+  const scheduleTimeChanged = shouldRecomputeScheduleForTimeChange(
     scheduleSeriesCache, isToday, lastRenderedCurMin, curMin
   );
 
-  if (baseSig === lastBaseSig && !needsTimeRecompute) {
-    if (nowSig === lastNowSig) return;
+  if (!frameChanged && !scheduleChanged && !logUpdate.changed && !anyLogPresenceChanged && !scheduleTimeChanged) {
+    if (!nowChanged) return;
     lastNowSig = nowSig;
     lastRenderedCurMin = curMin;
     const nowLayer = svg.querySelector("#chart-now-layer");
@@ -340,94 +428,100 @@ export function renderScheduleChart(
     }
   }
 
-  lastBaseSig = baseSig;
-  lastNowSig = nowSig;
-  lastRenderedCurMin = curMin;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-
-  renderDayPills(today);
-
-  const roomList = rooms || [];
-  const roomIds = roomList.map((r) => r.id);
-  const dayLogSig = JSON.stringify([
-    tz || "local",
-    selectedScheduleDay,
-    today,
-    cutoffBucket,
-    roomIds,
-    roomTempLog?.length || 0,
-    firstLogEntry?.ts ?? null,
-    lastLogEntry
-  ]);
-  let dayLogData = dayLogDataCache;
-  if (!dayLogData || dayLogSig !== lastDayLogSig) {
-    dayLogData = buildScheduleDayLogData(roomTempLog, roomIds, selectedScheduleDay, nowMs, tz);
-    dayLogDataCache = dayLogData;
-    lastDayLogSig = dayLogSig;
+  const prevScale = scheduleScaleCache;
+  if (frameChanged) {
+    renderDayPills(today);
   }
 
-  const roomColorMap = buildRoomColorMap(rooms);
-  const series: ScheduleSeriesItem[] = roomList.map((room, idx) => {
-    const color = resolveRoomColor(room.id, roomColorMap, idx).color;
-    const built = buildRoomSchedule(room, timers, selectedScheduleDay, isToday, curMin);
-    const tempSeries = dayLogData.roomTempSeries.get(room.id) || { roomId: room.id, points: [], runs: [] };
-    return {
-      ...built,
-      tempSeries,
-      color,
-      hidden: resolveLegendHidden(room.id, rooms, legendHiddenOverrides, valloxTempTimers, heatingFinetune),
-      finetuneCutoff: room.id === "elutuba" ? finetuneCutoff : null
-    };
-  });
+  const needsSeriesRebuild =
+    frameChanged || scheduleChanged || scheduleTimeChanged || logUpdate.fullRebuild || !scheduleSeriesCache.length;
 
-  const valloxBuilt = buildValloxTempSchedule(valloxInfo, valloxTempTimers, selectedScheduleDay, isToday, curMin);
-  if (valloxBuilt.effectiveSegments.length > 0 || valloxBuilt.timerCount > 0) {
-    series.push({
-      ...valloxBuilt,
-      tempSeries: { roomId: VALLOX_TARGET_ID, points: [], runs: [] },
-      color: VALLOX_TARGET_COLOR,
-      hidden: resolveLegendHidden(VALLOX_TARGET_ID, rooms, legendHiddenOverrides, valloxTempTimers)
+  let series: ScheduleSeriesItem[];
+  if (needsSeriesRebuild) {
+    const roomColorMap = buildRoomColorMap(roomList);
+    series = roomList.map((room, idx) => {
+      const color = resolveRoomColor(room.id, roomColorMap, idx).color;
+      const built = buildRoomSchedule(room, timerList, selectedScheduleDay, isToday, curMin);
+      const tempSeries = dayLogData.roomTempSeries.get(room.id) || { roomId: room.id, points: [], runs: [] };
+      return {
+        ...built,
+        tempSeries,
+        color,
+        hidden: resolveLegendHidden(room.id, roomList, legendHiddenOverrides, valloxTimerList, heatingFinetune),
+        finetuneCutoff: room.id === "elutuba" ? finetuneCutoff : null
+      };
     });
+
+    const valloxBuilt = buildValloxTempSchedule(valloxInfo, valloxTimerList, selectedScheduleDay, isToday, curMin);
+    if (valloxBuilt.effectiveSegments.length > 0 || valloxBuilt.timerCount > 0) {
+      series.push({
+        ...valloxBuilt,
+        tempSeries: { roomId: VALLOX_TARGET_ID, points: [], runs: [] },
+        color: VALLOX_TARGET_COLOR,
+        hidden: resolveLegendHidden(VALLOX_TARGET_ID, roomList, legendHiddenOverrides, valloxTimerList)
+      });
+    }
+    scheduleSeriesCache = series;
+  } else {
+    series = scheduleSeriesCache;
+    if (logUpdate.tempChanged) {
+      for (const s of series) {
+        if (logUpdate.changedRooms.has(s.room.id)) {
+          s.tempSeries = dayLogData.roomTempSeries.get(s.room.id) || { roomId: s.room.id, points: [], runs: [] };
+        }
+      }
+    }
   }
-  scheduleSeriesCache = series;
 
   const { cellSeries, valloxHeatingSeries, fanPctSeries, co2Series } = dayLogData;
   const actualBypassWindows = cellSeries.bypassWindows;
-  const actualCoolingHidden = resolveLegendHidden(ACTUAL_COOLING_ID, rooms, legendHiddenOverrides);
+  const actualCoolingHidden = resolveLegendHidden(ACTUAL_COOLING_ID, roomList, legendHiddenOverrides);
   const hasCellLog = dayLogData.hasCellLog;
   scheduleActualCoolingCache = actualCoolingHidden ? [] : actualBypassWindows;
   scheduleCellPointsCache = actualCoolingHidden ? [] : cellSeries.points;
 
   const valloxHeatingWindows = valloxHeatingSeries.heatingWindows;
-  const valloxHeatingHidden = resolveLegendHidden(VALLOX_HEATING_ID, rooms, legendHiddenOverrides);
+  const valloxHeatingHidden = resolveLegendHidden(VALLOX_HEATING_ID, roomList, legendHiddenOverrides);
   const hasValloxHeatingLog = dayLogData.hasValloxHeatingLog;
   scheduleValloxHeatingCache = valloxHeatingHidden ? [] : valloxHeatingWindows;
   scheduleValloxHeatingPointsCache = valloxHeatingHidden ? [] : valloxHeatingSeries.points;
 
-  const fanPctHidden = resolveLegendHidden(FAN_PCT_ID, rooms, legendHiddenOverrides);
+  const fanPctHidden = resolveLegendHidden(FAN_PCT_ID, roomList, legendHiddenOverrides);
   const hasFanPctLog = dayLogData.hasFanPctLog;
   scheduleFanPctPointsCache = fanPctHidden ? [] : fanPctSeries.points;
 
-  const co2Hidden = resolveLegendHidden(CO2_PPM_ID, rooms, legendHiddenOverrides);
+  const co2Hidden = resolveLegendHidden(CO2_PPM_ID, roomList, legendHiddenOverrides);
   const hasCo2Log = dayLogData.hasCo2Log;
   scheduleCo2PointsCache = co2Hidden ? [] : co2Series.points;
 
   const totalDayTempPoints = series.reduce((sum, s) => sum + (s.tempSeries?.points?.length || 0), 0);
-  renderLegend({
-    legendEl,
-    series,
-    actualHidden,
-    roomTempLog,
-    totalDayTempPoints,
-    hasCellLog,
-    actualCoolingHidden,
-    hasValloxHeatingLog,
-    valloxHeatingHidden,
-    hasFanPctLog,
-    fanPctHidden,
-    hasCo2Log,
-    co2Hidden
-  });
+  const hasDayTempPoints = totalDayTempPoints > 0;
+  if (
+    frameChanged
+    || scheduleChanged
+    || logUpdate.presenceChanged
+    || anyLogPresenceChanged
+    || logUpdate.fullRebuild
+    || hasDayTempPoints !== lastHasDayTempPoints
+  ) {
+    renderLegend({
+      legendEl,
+      series,
+      actualHidden,
+      roomTempLog,
+      totalDayTempPoints,
+      hasCellLog,
+      actualCoolingHidden,
+      hasValloxHeatingLog,
+      valloxHeatingHidden,
+      hasFanPctLog,
+      fanPctHidden,
+      hasCo2Log,
+      co2Hidden
+    });
+    lastHasDayTempPoints = hasDayTempPoints;
+    lastHasAnyLogEntries = hasAnyLogEntries;
+  }
 
   const visibleSeries = getVisibleSeries(series, actualHidden);
   const showTempAxis = series.some((s) => !s.hidden);
@@ -452,29 +546,108 @@ export function renderScheduleChart(
   const yOf = (temp: number) => padT + ((yMax - temp) / (yMax - yMin)) * plotH;
   const yOfPct = (pct: number) => fanPctToY(pct, padT, plotH, pctMin, pctMax);
   const yOfCo2 = (ppm: number) => co2PpmToY(ppm, padT, plotH, co2Min, co2Max);
-  scheduleScaleCache = {
+  const nextScale: ScheduleScale = {
     W, H, padL, padR, padT, padB, plotW, plotH,
     showTempAxis, yMin, yMax, xOf, yOf,
     showFanAxis, fanAxisX, pctMin, pctMax, pctStep, yOfPct,
     showCo2Axis, co2AxisX, co2Min, co2Max, co2Step, yOfCo2
   };
+  scheduleScaleCache = nextScale;
 
+  const hasVisibleFan = !fanPctHidden && (fanPctSeries?.runs?.length || 0) > 0;
+  const hasVisibleCo2 = !co2Hidden && (co2Series?.runs?.length || 0) > 0;
+  const hasVisibleOverlays = (!actualCoolingHidden && actualBypassWindows.length > 0)
+    || (!valloxHeatingHidden && valloxHeatingWindows.length > 0)
+    || hasVisibleFan
+    || hasVisibleCo2;
+  const isEmpty = !visibleSeries.length && !hasVisibleOverlays;
+  const defsRoomIdsSig = series.map((s) => `${s.room.id}:${s.color}`).join("|");
+
+  const canPatchLayers =
+    !frameChanged
+    && !logUpdate.fullRebuild
+    && !logUpdate.presenceChanged
+    && isScaleEquivalent(prevScale, nextScale)
+    && isEmpty === lastIsEmpty
+    && defsRoomIdsSig === lastDefsRoomIdsSig;
+
+  lastFrameSig = frameSig;
+  lastScheduleSig = scheduleSig;
+  lastNowSig = nowSig;
+  lastRenderedCurMin = curMin;
+  lastIsEmpty = isEmpty;
+  lastDefsRoomIdsSig = defsRoomIdsSig;
+
+  if (canPatchLayers) {
+    const bandsLayer = svg.querySelector("#chart-bands-layer");
+    const schedulesLayer = svg.querySelector("#chart-schedules-layer");
+    const readingsLayer = svg.querySelector("#chart-readings-layer");
+    const fanLayer = svg.querySelector("#chart-fan-layer");
+    const co2Layer = svg.querySelector("#chart-co2-layer");
+    const cutoffLayer = svg.querySelector("#chart-cutoff-layer");
+    const nowLayer = svg.querySelector("#chart-now-layer");
+
+    if (bandsLayer && schedulesLayer && readingsLayer && fanLayer && co2Layer && cutoffLayer && nowLayer) {
+      let anyVisibleLayerChanged = false;
+      if ((logUpdate.cellChanged && !actualCoolingHidden) || (logUpdate.valloxHeatingChanged && !valloxHeatingHidden)) {
+        bandsLayer.innerHTML = renderBandsLayerSvg({
+          scale: nextScale,
+          actualBypassWindows,
+          actualCoolingHidden,
+          valloxHeatingWindows,
+          valloxHeatingHidden
+        });
+        anyVisibleLayerChanged = true;
+      }
+      if (scheduleChanged || scheduleTimeChanged) {
+        const { schedulesHtml, cutoffsHtml } = renderSchedulesAndCutoffsSvg(nextScale, visibleSeries, isEmpty);
+        schedulesLayer.innerHTML = schedulesHtml;
+        cutoffLayer.innerHTML = cutoffsHtml;
+        anyVisibleLayerChanged = true;
+      }
+      const visibleRoomTempChanged =
+        logUpdate.tempChanged && visibleSeries.some((s) => logUpdate.changedRooms.has(s.room.id));
+      if (!actualHidden && (scheduleChanged || visibleRoomTempChanged)) {
+        readingsLayer.innerHTML = renderReadingsLayerSvg(nextScale, visibleSeries, actualHidden);
+        anyVisibleLayerChanged = true;
+      }
+      if (!fanPctHidden && logUpdate.fanChanged) {
+        fanLayer.innerHTML = renderFanLayerSvg(nextScale, fanPctSeries, fanPctHidden);
+        anyVisibleLayerChanged = true;
+      }
+      if (!co2Hidden && logUpdate.co2Changed) {
+        co2Layer.innerHTML = renderCo2LayerSvg(nextScale, co2Series, co2Hidden);
+        anyVisibleLayerChanged = true;
+      }
+      if (nowChanged || scheduleChanged || scheduleTimeChanged) {
+        nowLayer.innerHTML = renderNowMarkerSvg(nextScale, visibleSeries, isToday, curMin);
+        anyVisibleLayerChanged = true;
+      }
+      if (anyVisibleLayerChanged && !hoverController?.refreshHover()) {
+        $("schedule-tooltip")?.classList.add("hidden");
+      }
+      return;
+    }
+  }
+
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const { schedulesHtml, cutoffsHtml } = renderSchedulesAndCutoffsSvg(nextScale, visibleSeries, isEmpty);
   const parts = [
-    ...renderGridSvg(scheduleScaleCache, series),
-    ...renderSeriesSvg({
-      scale: scheduleScaleCache,
-      visibleSeries,
+    renderDefsSvg(series),
+    `<g id="chart-grid-layer">${renderGridLinesSvg(nextScale)}</g>`,
+    `<g id="chart-bands-layer">${renderBandsLayerSvg({
+      scale: nextScale,
       actualBypassWindows,
       actualCoolingHidden,
       valloxHeatingWindows,
-      valloxHeatingHidden,
-      actualHidden,
-      fanPctSeries,
-      fanPctHidden,
-      co2Series,
-      co2Hidden
-    }),
-    `<g id="chart-now-layer">${renderNowMarkerSvg(scheduleScaleCache, visibleSeries, isToday, curMin)}</g>`,
+      valloxHeatingHidden
+    })}</g>`,
+    `<g id="chart-schedules-layer">${schedulesHtml}</g>`,
+    `<g id="chart-readings-layer">${renderReadingsLayerSvg(nextScale, visibleSeries, actualHidden)}</g>`,
+    `<g id="chart-fan-layer">${renderFanLayerSvg(nextScale, fanPctSeries, fanPctHidden)}</g>`,
+    `<g id="chart-co2-layer">${renderCo2LayerSvg(nextScale, co2Series, co2Hidden)}</g>`,
+    `<g id="chart-cutoff-layer">${cutoffsHtml}</g>`,
+    `<g id="chart-now-layer">${renderNowMarkerSvg(nextScale, visibleSeries, isToday, curMin)}</g>`,
     `<g id="chart-hover-layer" style="display:none"></g>`
   ];
   svg.innerHTML = parts.join("");

@@ -35,6 +35,7 @@ import {
   shouldRecomputeScheduleForTimeChange,
   splitSegmentsAtMinute,
   stepPathFromSegments,
+  updateScheduleDayLogCache,
   valueAtMinute
 } from "../../main/ts/schedule/schedule-data.ts";
 import { getZonedParts } from "../../main/ts/core/time.ts";
@@ -1411,6 +1412,432 @@ describe("schedule-tooltip hover throttling and layout-thrash prevention", () =>
       globalThis.window = prevWindow;
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCaf;
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+});
+
+describe("schedule-data incremental day-log cache merging", () => {
+  it("merges live single-bucket, multi-bucket, gap, interior, field-removal, and DST deltas identically to full scans", () => {
+    const rooms = ["vannituba", "elutuba", "magamistuba"];
+    const tz = "Europe/Tallinn";
+    // 2026-10-25 (DST fall-back Sunday in Europe/Tallinn) at 16:00 UTC (18:00 EET)
+    const nowMs = Date.parse("2026-10-25T16:00:00Z");
+    const t0 = Math.floor(Date.parse("2026-10-25T00:00:00Z") / 1000); // 03:00 EEST -> crosses 04:00->03:00 fall-back
+    const satNoon = Math.floor(Date.parse("2026-10-24T10:00:00Z") / 1000);
+
+    let log = [
+      { ts: satNoon, vannituba: 22.0, elutuba: 20.5, magamistuba: 19.5, cellBypass: false, valloxHeating: false, fanPct: 40, co2Ppm: 500 },
+      { ts: t0, vannituba: 22.1, elutuba: 20.6, magamistuba: 19.6, cellBypass: false, valloxHeating: false, fanPct: 42, co2Ppm: 520 },
+      { ts: t0 + 600, vannituba: 22.2, elutuba: 20.6, magamistuba: 19.6, cellBypass: false, valloxHeating: false, fanPct: 42, co2Ppm: 530 }
+    ];
+
+    // 1. Initial cache build
+    let res = updateScheduleDayLogCache(null, log, rooms, "sun", "sun", nowMs, tz);
+    assert.equal(res.fullRebuild, true);
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.cache.data, buildScheduleDayLogData(log, rooms, "sun", nowMs, tz));
+
+    // 2. Same log reference -> pure no-op
+    const prevDataRef = res.cache.data;
+    res = updateScheduleDayLogCache(res.cache, log, rooms, "sun", "sun", nowMs, tz);
+    assert.equal(res.fullRebuild, false);
+    assert.equal(res.changed, false);
+    assert.equal(res.cache.data, prevDataRef);
+
+    // 3. In-place tail update where ONLY co2Ppm changed -> preserves untouched series refs
+    const prevRoomsMap = res.cache.data.roomTempSeries;
+    const prevFanSeries = res.cache.data.fanPctSeries;
+    const prevCellSeries = res.cache.data.cellSeries;
+    const prevHeatingSeries = res.cache.data.valloxHeatingSeries;
+    log = applyRoomTempLogUpdate(
+      log,
+      { sample: { ts: t0 + 600, vannituba: 22.2, elutuba: 20.6, magamistuba: 19.6, cellBypass: false, valloxHeating: false, fanPct: 42, co2Ppm: 545 } },
+      nowMs
+    );
+    res = updateScheduleDayLogCache(res.cache, log, rooms, "sun", "sun", nowMs, tz);
+    assert.equal(res.fullRebuild, false);
+    assert.equal(res.changed, true);
+    assert.equal(res.co2Changed, true);
+    assert.equal(res.tempChanged, false);
+    assert.equal(res.fanChanged, false);
+    assert.equal(res.cellChanged, false);
+    assert.equal(res.valloxHeatingChanged, false);
+    assert.equal(res.cache.data.roomTempSeries, prevRoomsMap);
+    assert.equal(res.cache.data.fanPctSeries, prevFanSeries);
+    assert.equal(res.cache.data.cellSeries, prevCellSeries);
+    assert.equal(res.cache.data.valloxHeatingSeries, prevHeatingSeries);
+    assert.deepEqual(res.cache.data, buildScheduleDayLogData(log, rooms, "sun", nowMs, tz));
+
+    // 4. Multiple chained deltas (spanning DST fall-back + >20m gap + cellBypass & valloxHeating flip) before cache sync
+    for (let i = 2; i <= 8; i++) {
+      log = applyRoomTempLogUpdate(
+        log,
+        {
+          sample: {
+            ts: t0 + i * 600,
+            vannituba: 22.2 + i * 0.1,
+            elutuba: 20.7,
+            magamistuba: 19.6,
+            cellBypass: i === 4 || i === 5,
+            valloxHeating: i === 6,
+            fanPct: 45 + i,
+            co2Ppm: 550 + i * 10
+          }
+        },
+        nowMs
+      );
+    }
+    // Add a >20m outage gap sample
+    log = applyRoomTempLogUpdate(
+      log,
+      { sample: { ts: t0 + 14 * 600, vannituba: 23.0, elutuba: 21.0, fanPct: 60, co2Ppm: 680 } },
+      nowMs
+    );
+    res = updateScheduleDayLogCache(res.cache, log, rooms, "sun", "sun", nowMs, tz);
+    assert.equal(res.fullRebuild, false);
+    assert.equal(res.changed, true);
+    assert.equal(res.tempChanged, true);
+    assert.equal(res.cellChanged, true);
+    assert.equal(res.valloxHeatingChanged, true);
+    assert.equal(res.fanChanged, true);
+    assert.equal(res.co2Changed, true);
+    assert.deepEqual(res.cache.data, buildScheduleDayLogData(log, rooms, "sun", nowMs, tz));
+
+    // 5. Out-of-order interior insert + tail field removal (fanPct becomes invalid 0 -> still valid 0, co2Ppm removed)
+    log = applyRoomTempLogUpdate(
+      log,
+      {
+        samples: [
+          { ts: t0 + 10 * 600, vannituba: 22.8, elutuba: 20.9, fanPct: 55, co2Ppm: 640 },
+          { ts: t0 + 14 * 600, vannituba: 23.0, elutuba: 21.0, fanPct: 60 } // co2Ppm removed on tail
+        ]
+      },
+      nowMs
+    );
+    res = updateScheduleDayLogCache(res.cache, log, rooms, "sun", "sun", nowMs, tz);
+    assert.equal(res.fullRebuild, false);
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.cache.data, buildScheduleDayLogData(log, rooms, "sun", nowMs, tz));
+
+    // 6. Full snapshot replacement (unlinked array) cleanly falls back to full rebuild
+    const snapshot = [{ ts: t0 + 15 * 600, vannituba: 23.5, co2Ppm: 700 }];
+    res = updateScheduleDayLogCache(res.cache, snapshot, rooms, "sun", "sun", nowMs, tz);
+    assert.equal(res.fullRebuild, true);
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.cache.data, buildScheduleDayLogData(snapshot, rooms, "sun", nowMs, tz));
+  });
+
+  it("skips series work when viewing a past day while today receives live deltas, unless a new global presence flag appears", () => {
+    const rooms = ["vannituba", "elutuba", "magamistuba"];
+    const tz = "Europe/Tallinn";
+    const nowMs = Date.parse("2026-12-22T14:00:00Z"); // Tue
+    const monNoon = Math.floor(Date.parse("2026-12-21T10:00:00Z") / 1000);
+    const tueNoon = Math.floor(Date.parse("2026-12-22T10:00:00Z") / 1000);
+
+    let log = [
+      { ts: monNoon, vannituba: 23.0, elutuba: 21.0, fanPct: 45 },
+      { ts: tueNoon, vannituba: 23.1, elutuba: 21.1, fanPct: 46 }
+    ];
+
+    // Viewing Monday (past day) while today is Tuesday
+    let res = updateScheduleDayLogCache(null, log, rooms, "mon", "tue", nowMs, tz);
+    assert.equal(res.fullRebuild, true);
+    assert.equal(res.cache.data.hasCo2Log, false);
+    const monDataBefore = res.cache.data;
+
+    // Live delta arrives for Tuesday (Today) without any new presence flags -> zero change for Monday
+    log = applyRoomTempLogUpdate(
+      log,
+      { sample: { ts: tueNoon + 600, vannituba: 23.2, elutuba: 21.2, fanPct: 48 } },
+      nowMs
+    );
+    res = updateScheduleDayLogCache(res.cache, log, rooms, "mon", "tue", nowMs, tz);
+    assert.equal(res.fullRebuild, false);
+    assert.equal(res.changed, false);
+    assert.equal(res.cache.data, monDataBefore);
+
+    // Live delta arrives for Tuesday introducing CO2 for the first time -> presenceChanged flips hasCo2Log
+    log = applyRoomTempLogUpdate(
+      log,
+      { sample: { ts: tueNoon + 600, vannituba: 23.2, elutuba: 21.2, fanPct: 48, co2Ppm: 580 } },
+      nowMs
+    );
+    res = updateScheduleDayLogCache(res.cache, log, rooms, "mon", "tue", nowMs, tz);
+    assert.equal(res.fullRebuild, false);
+    assert.equal(res.changed, true);
+    assert.equal(res.presenceChanged, true);
+    assert.equal(res.cache.data.hasCo2Log, true);
+    assert.deepEqual(res.cache.data, buildScheduleDayLogData(log, rooms, "mon", nowMs, tz));
+  });
+});
+
+describe("schedule-chart layered SVG patching and cache reuse", () => {
+  function createLayeredFakeSvg() {
+    const svg = createChartFakeEl("svg");
+    svg.getBoundingClientRect = () => ({ left: 0, width: 820, top: 0, height: 260 });
+    let fullWrites = 0;
+    let rawHtml = "";
+    const layerIds = [
+      "chart-grid-layer",
+      "chart-bands-layer",
+      "chart-schedules-layer",
+      "chart-readings-layer",
+      "chart-fan-layer",
+      "chart-co2-layer",
+      "chart-cutoff-layer",
+      "chart-now-layer",
+      "chart-hover-layer"
+    ];
+    const layers = new Map();
+    const layerWriteCounts = new Map();
+
+    const extractLayerInner = (html, id) => {
+      const m = html.match(new RegExp(`<g id="${id}"[^>]*>([\\s\\S]*?)</g>`));
+      return m ? m[1] : "";
+    };
+
+    for (const id of layerIds) {
+      const g = createChartFakeEl("g");
+      let gHtml = "";
+      layerWriteCounts.set(id, 0);
+      Object.defineProperty(g, "innerHTML", {
+        get() { return gHtml; },
+        set(v) {
+          layerWriteCounts.set(id, (layerWriteCounts.get(id) || 0) + 1);
+          gHtml = String(v);
+        }
+      });
+      layers.set(id, g);
+    }
+
+    Object.defineProperty(svg, "innerHTML", {
+      get() { return rawHtml; },
+      set(v) {
+        fullWrites++;
+        rawHtml = String(v);
+        for (const id of layerIds) {
+          const g = layers.get(id);
+          // Sync initial layer contents without counting as incremental patch writes
+          const prevCount = layerWriteCounts.get(id);
+          g.innerHTML = extractLayerInner(rawHtml, id);
+          layerWriteCounts.set(id, prevCount);
+        }
+      }
+    });
+    svg.querySelector = (sel) => {
+      if (typeof sel === "string" && sel.startsWith("#")) {
+        return layers.get(sel.slice(1)) || null;
+      }
+      return null;
+    };
+
+    return {
+      svg,
+      layers,
+      getFullWrites: () => fullWrites,
+      getLayerWrites: (id) => layerWriteCounts.get(id) || 0
+    };
+  }
+
+  it("patches only the affected SVG layer on incremental deltas, skips hidden/past-day updates, and rebuilds only when axis domain changes", async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevResizeObserver = globalThis.ResizeObserver;
+
+    const layered = createLayeredFakeSvg();
+    const wrap = createChartFakeEl("div");
+    const legendEl = createChartFakeEl("div");
+    const dayPillsEl = createChartFakeEl("div");
+    const tooltipEl = createChartFakeEl("div");
+    const byId = {
+      "schedule-chart": layered.svg,
+      "schedule-chart-wrap": wrap,
+      "schedule-legend": legendEl,
+      "schedule-day-pills": dayPillsEl,
+      "schedule-tooltip": tooltipEl
+    };
+    globalThis.document = {
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => createChartFakeEl(tag),
+      addEventListener() {}
+    };
+    globalThis.window = { addEventListener() {} };
+    globalThis.ResizeObserver = undefined;
+
+    try {
+      const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
+        await import(`../../main/ts/schedule/schedule-chart.ts?layered-patch-test=${Date.now()}`);
+
+      const nowMs = Date.now();
+      const nowSec = Math.floor(nowMs / 600_000) * 600;
+      let log = [
+        { ts: nowSec - 600, vannituba: 24.0, elutuba: 21.4, magamistuba: 20.0, fanPct: 48, co2Ppm: 500 },
+        { ts: nowSec, vannituba: 24.1, elutuba: 21.5, magamistuba: 20.1, fanPct: 50, co2Ppm: 620 }
+      ];
+      let state = {
+        rooms: [
+          { id: "vannituba", name: "Vannituba", home: true, setpoint: 24.0, airTemp: 24.1 },
+          { id: "elutuba", name: "Elutuba", home: true, setpoint: 21.5, airTemp: 21.5 },
+          { id: "magamistuba", name: "Magamistuba", home: false, setpoint: 20.0, airTemp: 20.1 }
+        ],
+        timers: [],
+        valloxTempTimers: [],
+        connections: { vallox: { homeTargetTempC: 18.0, outdoorAirTempC: 5.0, rhPct: 42 } },
+        roomTempLog: log
+      };
+
+      initScheduleChart(() => state);
+      invalidateScheduleChart();
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1);
+
+      // 1. Unrelated vallox & room airTemp update -> 0 full writes and 0 layer writes
+      state = {
+        ...state,
+        rooms: state.rooms.map((r) => ({ ...r, airTemp: (r.airTemp || 20) + 0.1 })),
+        connections: { vallox: { ...state.connections.vallox, outdoorAirTempC: 4.5, rhPct: 44 } }
+      };
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1);
+      assert.equal(layered.getLayerWrites("chart-co2-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-readings-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-schedules-layer"), 0);
+
+      // 2. CO2-only delta within existing axis domain -> patches ONLY #chart-co2-layer
+      log = applyRoomTempLogUpdate(
+        log,
+        { sample: { ts: nowSec, vannituba: 24.1, elutuba: 21.5, magamistuba: 20.1, fanPct: 50, co2Ppm: 645 } },
+        nowMs
+      );
+      state = { ...state, roomTempLog: log };
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1, "CO2 delta within domain must not rebuild full SVG");
+      assert.equal(layered.getLayerWrites("chart-co2-layer"), 1, "Only CO2 layer must update");
+      assert.equal(layered.getLayerWrites("chart-fan-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-readings-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-schedules-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-bands-layer"), 0);
+
+      // 3. Delta updating ONLY hidden Away room (magamistuba) -> 0 layer writes
+      log = applyRoomTempLogUpdate(
+        log,
+        { sample: { ts: nowSec, vannituba: 24.1, elutuba: 21.5, magamistuba: 20.4, fanPct: 50, co2Ppm: 645 } },
+        nowMs
+      );
+      state = { ...state, roomTempLog: log };
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1);
+      assert.equal(layered.getLayerWrites("chart-readings-layer"), 0, "Hidden room temp change must not redraw readings");
+
+      // 4. Delta updating visible room (elutuba) within Y domain -> patches ONLY #chart-readings-layer
+      log = applyRoomTempLogUpdate(
+        log,
+        { sample: { ts: nowSec, vannituba: 24.1, elutuba: 21.8, magamistuba: 20.4, fanPct: 50, co2Ppm: 645 } },
+        nowMs
+      );
+      state = { ...state, roomTempLog: log };
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1);
+      assert.equal(layered.getLayerWrites("chart-readings-layer"), 1);
+      assert.equal(layered.getLayerWrites("chart-co2-layer"), 1);
+
+      // 5. CO2 spike expanding Y-axis domain (645 -> 1600 ppm) -> triggers full SVG rebuild so axis ticks update
+      log = applyRoomTempLogUpdate(
+        log,
+        { sample: { ts: nowSec, vannituba: 24.1, elutuba: 21.8, magamistuba: 20.4, fanPct: 50, co2Ppm: 1600 } },
+        nowMs
+      );
+      state = { ...state, roomTempLog: log };
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 2, "Axis domain expansion must trigger full SVG rebuild");
+
+      // 6. Hide CO2 chip, then receive CO2 delta -> 0 SVG writes while hidden
+      const co2Chip = legendEl.children.find((el) => el.dataset.legendId === "co2-ppm");
+      assert.ok(co2Chip);
+      co2Chip.click();
+      const writesAfterHide = layered.getFullWrites();
+      const co2LayerWritesAfterHide = layered.getLayerWrites("chart-co2-layer");
+      log = applyRoomTempLogUpdate(
+        log,
+        { sample: { ts: nowSec, vannituba: 24.1, elutuba: 21.8, magamistuba: 20.4, fanPct: 50, co2Ppm: 2200 } },
+        nowMs
+      );
+      state = { ...state, roomTempLog: log };
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), writesAfterHide, "Hidden CO2 spike must not rebuild SVG");
+      assert.equal(layered.getLayerWrites("chart-co2-layer"), co2LayerWritesAfterHide, "Hidden CO2 layer must not update");
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+
+  it("patches only schedules, cutoffs, and now layers when minute advances during a manual setpoint override", async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevResizeObserver = globalThis.ResizeObserver;
+    const prevDateNow = Date.now;
+
+    const layered = createLayeredFakeSvg();
+    const wrap = createChartFakeEl("div");
+    const legendEl = createChartFakeEl("div");
+    const tooltipEl = createChartFakeEl("div");
+    const byId = {
+      "schedule-chart": layered.svg,
+      "schedule-chart-wrap": wrap,
+      "schedule-legend": legendEl,
+      "schedule-tooltip": tooltipEl
+    };
+    globalThis.document = {
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => createChartFakeEl(tag),
+      addEventListener() {}
+    };
+    globalThis.window = { addEventListener() {} };
+    globalThis.ResizeObserver = undefined;
+
+    let fakeNowMs = Date.parse("2026-12-22T10:00:00Z"); // 12:00 Europe/Tallinn
+    Date.now = () => fakeNowMs;
+
+    try {
+      const { initScheduleChart, renderScheduleChartFromState, invalidateScheduleChart } =
+        await import(`../../main/ts/schedule/schedule-chart.ts?manual-override-layer-test=${fakeNowMs}`);
+
+      const state = {
+        server: { timeZone: "Europe/Tallinn" },
+        rooms: [{ id: "elutuba", name: "Elutuba", home: true, setpoint: 23.0 }],
+        timers: [
+          { id: 1, enabled: true, roomId: "elutuba", dpt: "9.001", targetValue: 20.0, hour: 0, minute: 0, second: 0, daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], description: "Base" }
+        ],
+        valloxTempTimers: [],
+        connections: { vallox: null },
+        roomTempLog: [
+          { ts: Math.floor(fakeNowMs / 1000) - 600, elutuba: 21.0, fanPct: 45, co2Ppm: 550 }
+        ]
+      };
+
+      initScheduleChart(() => state);
+      invalidateScheduleChart();
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1);
+
+      // Advance clock by 1 minute -> manual override split moves 12:00 -> 12:01 without full SVG rebuild
+      fakeNowMs += 60_000;
+      renderScheduleChartFromState(state);
+      assert.equal(layered.getFullWrites(), 1, "Minute tick with manual override must patch layers instead of full SVG rebuild");
+      assert.equal(layered.getLayerWrites("chart-schedules-layer"), 1);
+      assert.equal(layered.getLayerWrites("chart-cutoff-layer"), 1);
+      assert.equal(layered.getLayerWrites("chart-now-layer"), 1);
+      assert.equal(layered.getLayerWrites("chart-readings-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-fan-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-co2-layer"), 0);
+      assert.equal(layered.getLayerWrites("chart-bands-layer"), 0);
+    } finally {
+      Date.now = prevDateNow;
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
       globalThis.ResizeObserver = prevResizeObserver;
     }
   });
