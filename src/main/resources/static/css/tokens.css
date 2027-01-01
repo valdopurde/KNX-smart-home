@@ -107,6 +107,7 @@
   --log-empty: #6e756e;
   --tooltip-bg: #0b0d0c;
   --tooltip-text: #e5e3da;
+  --tooltip-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   --mech-well: #090b0a;
   --mech-cap-top: #343b36;
   --mech-cap-bot: #212623;
@@ -279,8 +280,9 @@
   --log-bg: #171a18;
   --log-text: #dce0da;
   --log-row-border: rgba(220, 224, 218, 0.1);
-  --tooltip-bg: #171a18;
-  --tooltip-text: #eceee9;
+  --tooltip-bg: #f7f8f5;
+  --tooltip-text: #171a18;
+  --tooltip-shadow: 0 8px 20px rgba(20, 26, 22, 0.18);
   --mech-well: #c1c6be;
   --mech-cap-top: #f7f8f5;
   --mech-cap-bot: #d5d9d1;

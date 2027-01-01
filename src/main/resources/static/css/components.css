@@ -1071,7 +1071,7 @@
   font-weight: 600;
   line-height: 1.45;
   pointer-events: none;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--tooltip-shadow);
   white-space: pre-line;
   max-width: min(340px, calc(100vw - 16px));
 }

@@ -237,7 +237,7 @@
   border-left: 2px solid var(--accent);
   border-radius: 0;
   padding: 8px 10px;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--tooltip-shadow);
   font-size: 0.74rem;
 }
 
