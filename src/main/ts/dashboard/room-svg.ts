@@ -145,6 +145,7 @@ export function updateLcdTemp(el: Element | null, val: number | null | undefined
 
 export function renderJogTriangleSvg(direction: "up" | "down", gradId: string): string {
   const isDown = direction === "down";
+  const shadow = isDown ? "2,7 28,7 15,29" : "15,6.5 28,28.5 2,28.5";
   const skirt = isDown ? "2,5 28,5 15,27" : "15,4.5 28,26.5 2,26.5";
   const face = isDown ? "2,2 28,2 15,23.5" : "15,2 28,23.5 2,23.5";
   const bevel = isDown
@@ -155,6 +156,7 @@ export function renderJogTriangleSvg(direction: "up" | "down", gradId: string): 
     + `<stop class="jog-stop-top" offset="0%"/>`
     + `<stop class="jog-stop-bot" offset="100%"/>`
     + `</linearGradient></defs>`
+    + `<polygon class="jog-tri-shadow" points="${shadow}"/>`
     + `<polygon class="jog-tri-skirt" points="${skirt}"/>`
     + `<polygon class="jog-tri-face" fill="url(#${gradId})" points="${face}"/>`
     + bevel
@@ -167,6 +169,7 @@ export function renderRoundModeSvg(gradId: string): string {
     + `<stop class="jog-stop-top" offset="0%"/>`
     + `<stop class="jog-stop-bot" offset="100%"/>`
     + `</linearGradient></defs>`
+    + `<circle class="room-mode-shadow" cx="15" cy="17.5" r="11.5"/>`
     + `<circle class="room-mode-skirt" cx="15" cy="15.5" r="11.5"/>`
     + `<g class="room-mode-cap">`
     + `<circle class="room-mode-face" fill="url(#${gradId})" cx="15" cy="13" r="11.5"/>`

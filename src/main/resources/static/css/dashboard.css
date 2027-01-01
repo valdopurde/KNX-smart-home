@@ -431,6 +431,11 @@
   align-items: flex-end;
   gap: 3px;
   line-height: 1;
+  filter: drop-shadow(0 0 3px var(--lcd-glow));
+}
+
+[data-theme="light"] .lcd-digits {
+  filter: none;
 }
 
 .lcd-digits.is-slanted {
@@ -459,7 +464,6 @@
 
 .lcd-digits .seg-lit {
   fill: var(--lcd-digit);
-  filter: drop-shadow(0 0 3px var(--lcd-glow));
 }
 
 /* Desktop right-side LCD indicators: heating waves + Home/Away (upright, baseline-aligned with digits) */
@@ -679,8 +683,6 @@
   flex-shrink: 0;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  filter: drop-shadow(0 3px 3px var(--card-shadow-mid));
-  transition: filter 0.07s;
 }
 
 .jog-tri-svg,
@@ -689,6 +691,14 @@
   width: 100%;
   height: 100%;
   overflow: visible;
+}
+
+.jog-tri-shadow,
+.room-mode-shadow {
+  fill: var(--card-shadow-mid);
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.07s, transform 0.07s;
 }
 
 .jog-stop-top {
@@ -743,9 +753,10 @@
   }
 }
 
-.room-jog-btn:active,
-.room-mode-btn:active {
-  filter: drop-shadow(0 1px 1px var(--card-shadow-mid));
+.room-jog-btn:active .jog-tri-shadow,
+.room-mode-btn:active .room-mode-shadow {
+  opacity: 0.25;
+  transform: translateY(-1.5px);
   transition-duration: 0s;
 }
 
