@@ -227,6 +227,7 @@
 .schedule-tooltip {
   position: absolute;
   top: 8px;
+  left: 0;
   pointer-events: none;
   z-index: 20;
   min-width: 185px;

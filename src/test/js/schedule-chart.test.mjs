@@ -1226,3 +1226,192 @@ describe("Heating Finetune Control mode Ghost Curve cutoff", () => {
     }
   });
 });
+
+describe("schedule-tooltip hover throttling and layout-thrash prevention", () => {
+  it("throttles pointermove via rAF, skips DOM rebuilds within the same snapped minute, avoids offsetWidth with ResizeObserver, and cancels on pointerleave", async () => {
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+    const prevResizeObserver = globalThis.ResizeObserver;
+
+    const rafQueue = new Map();
+    let nextRafId = 1;
+    let cancelledRafs = 0;
+    let resizeObserverCb = null;
+
+    globalThis.requestAnimationFrame = (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      if (rafQueue.delete(id)) cancelledRafs++;
+    };
+    globalThis.ResizeObserver = class FakeResizeObserver {
+      constructor(cb) {
+        resizeObserverCb = cb;
+      }
+      observe() {}
+      disconnect() {}
+    };
+
+    const wrap = createChartFakeEl("div");
+    const svg = createChartFakeEl("svg");
+    const hoverLayer = createChartFakeEl("g");
+    const tooltip = createChartFakeEl("div");
+    tooltip.classList.add("hidden");
+
+    let rectReads = 0;
+    let hoverHtmlWrites = 0;
+    let tooltipHtmlWrites = 0;
+    let offsetWidthReads = 0;
+
+    svg.getBoundingClientRect = () => {
+      rectReads++;
+      return { left: 0, width: 820, top: 0, height: 260 };
+    };
+    svg.querySelector = (sel) => (sel === "#chart-hover-layer" ? hoverLayer : null);
+
+    let rawHoverHtml = "";
+    Object.defineProperty(hoverLayer, "innerHTML", {
+      get() { return rawHoverHtml; },
+      set(v) {
+        hoverHtmlWrites++;
+        rawHoverHtml = String(v);
+      }
+    });
+    let rawTooltipHtml = "";
+    Object.defineProperty(tooltip, "innerHTML", {
+      get() { return rawTooltipHtml; },
+      set(v) {
+        tooltipHtmlWrites++;
+        rawTooltipHtml = String(v);
+      }
+    });
+    Object.defineProperty(tooltip, "offsetWidth", {
+      get() {
+        offsetWidthReads++;
+        return 220;
+      }
+    });
+
+    globalThis.document = { addEventListener() {} };
+    globalThis.window = { addEventListener() {} };
+
+    try {
+      const { createScheduleHoverController } = await import("../../main/ts/schedule/schedule-tooltip.ts");
+      const scale = {
+        W: 820,
+        H: 260,
+        padL: 26,
+        padR: 6,
+        padT: 20,
+        padB: 26,
+        plotW: 788,
+        plotH: 214,
+        showTempAxis: true,
+        yMin: 18,
+        yMax: 25,
+        xOf: (min) => 26 + (min / 1440) * 788,
+        yOf: (temp) => 20 + ((25 - temp) / 7) * 214,
+        showFanAxis: false,
+        fanAxisX: 814,
+        pctMin: 0,
+        pctMax: 100,
+        pctStep: 20,
+        showCo2Axis: false,
+        co2AxisX: 814,
+        co2Min: 400,
+        co2Max: 1000,
+        co2Step: 200
+      };
+      const ctx = {
+        scale,
+        selectedDay: "mon",
+        actualHidden: true,
+        visible: [{
+          room: { id: "elutuba", name: "Elutuba" },
+          timerCount: 1,
+          scheduledSegments: [{ start: 0, end: 1440, temp: 21.5, label: "All day", isManual: false }],
+          effectiveSegments: [{ start: 0, end: 1440, temp: 21.5, label: "All day", isManual: false }],
+          transitions: [],
+          tempSeries: { roomId: "elutuba", points: [], runs: [] },
+          color: "#f09a1e",
+          hidden: false
+        }],
+        actualCoolingWindows: [],
+        cellPoints: [],
+        valloxHeatingWindows: [],
+        valloxHeatingPoints: [],
+        fanPctPoints: [],
+        co2Points: []
+      };
+
+      const controller = createScheduleHoverController({ wrap, svg, tooltip, getContext: () => ctx });
+
+      // 1. Burst of rapid pointermove events schedules only 1 rAF
+      wrap.dispatch("pointermove", { pointerType: "mouse", clientX: 200 });
+      wrap.dispatch("pointermove", { pointerType: "mouse", clientX: 200.5 });
+      wrap.dispatch("pointermove", { pointerType: "mouse", clientX: 201 });
+      assert.equal(rafQueue.size, 1, "Rapid pointermove burst must coalesce into one rAF");
+      assert.equal(tooltipHtmlWrites, 0, "Hover DOM must not mutate synchronously on pointermove");
+
+      // Run frame -> renders once using translate3d and zero forced offsetWidth reads
+      for (const [id, cb] of [...rafQueue.entries()]) {
+        rafQueue.delete(id);
+        cb();
+      }
+      assert.equal(rectReads, 1);
+      assert.equal(hoverHtmlWrites, 1);
+      assert.equal(tooltipHtmlWrites, 1);
+      assert.equal(offsetWidthReads, 0, "Must never read offsetWidth when ResizeObserver is available");
+      assert.match(tooltip.style.transform, /^translate3d\(\d+px, 0, 0\)$/);
+      assert.equal(tooltip.classList.contains("hidden"), false);
+
+      // 2. Tiny move staying within the same snapped 5-minute bucket (201 -> 202 both snap to 320m) skips innerHTML & rect read
+      const transformBefore = tooltip.style.transform;
+      wrap.dispatch("pointermove", { pointerType: "mouse", clientX: 202 });
+      for (const [id, cb] of [...rafQueue.entries()]) {
+        rafQueue.delete(id);
+        cb();
+      }
+      assert.equal(rectReads, 1, "Cached SVG rect must be reused during continuous hover");
+      assert.equal(hoverHtmlWrites, 1, "Same snapped minute must skip hoverLayer.innerHTML");
+      assert.equal(tooltipHtmlWrites, 1, "Same snapped minute must skip tooltip.innerHTML");
+      assert.notEqual(tooltip.style.transform, transformBefore, "Tooltip transform still tracks cursor smoothly");
+
+      // 3. ResizeObserver width measurement repositions tooltip when on right side without forced layout
+      wrap.dispatch("pointermove", { pointerType: "mouse", clientX: 600 });
+      for (const [id, cb] of [...rafQueue.entries()]) {
+        rafQueue.delete(id);
+        cb();
+      }
+      assert.equal(hoverHtmlWrites, 2);
+      assert.equal(tooltipHtmlWrites, 2);
+      const transformBeforeResize = tooltip.style.transform;
+      resizeObserverCb([{ borderBoxSize: [{ inlineSize: 260 }], contentRect: { width: 260 } }]);
+      assert.notEqual(tooltip.style.transform, transformBeforeResize, "ResizeObserver width updates left placement");
+      assert.equal(offsetWidthReads, 0);
+
+      // 4. refreshHover forces SVG + tooltip rebuild cleanly
+      assert.equal(controller.refreshHover(), true);
+      assert.equal(hoverHtmlWrites, 3);
+      assert.equal(tooltipHtmlWrites, 3);
+
+      // 5. pointerleave cancels pending rAF and hides tooltip permanently
+      wrap.dispatch("pointermove", { pointerType: "mouse", clientX: 300 });
+      assert.equal(rafQueue.size, 1);
+      wrap.dispatch("pointerleave", { pointerType: "mouse" });
+      assert.equal(rafQueue.size, 0, "pointerleave must cancel pending rAF");
+      assert.equal(cancelledRafs, 1);
+      assert.equal(tooltip.classList.contains("hidden"), true);
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+});
