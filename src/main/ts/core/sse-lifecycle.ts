@@ -14,6 +14,7 @@ export const SSE_RECONNECT_MAX_MS = 15_000;
 const SSE_WAKE_STALE_MS = 135_000;
 const SSE_WATCHDOG_CHECK_MS = 30_000;
 const SSE_WATCHDOG_STALE_MS = 150_000;
+export const SSE_HEALTH_PROBE_QUIET_MS = 65_000;
 
 interface NetworkInformationLike {
   type?: string;
@@ -65,6 +66,7 @@ export interface SseLifecycleOptions {
   onVisibilityChange?: (visible: boolean) => void;
   connectTimeoutMs?: number;
   watchdogCheckMs?: number;
+  healthProbeQuietMs?: number;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   connectSseFn?: typeof connectSse;
@@ -84,6 +86,7 @@ export function createSseLifecycle({
   onVisibilityChange,
   connectTimeoutMs = SSE_CONNECT_TIMEOUT_MS,
   watchdogCheckMs = SSE_WATCHDOG_CHECK_MS,
+  healthProbeQuietMs = SSE_HEALTH_PROBE_QUIET_MS,
   reconnectBaseDelayMs = SSE_RECONNECT_BASE_MS,
   reconnectMaxDelayMs = SSE_RECONNECT_MAX_MS,
   connectSseFn = connectSse,
@@ -309,6 +312,10 @@ export function createSseLifecycle({
       return;
     }
     if (!sseOpened) {
+      return;
+    }
+    // Skip redundant /api/health HTTP probes when SSE delivered an event or ping recently.
+    if (lastSseActivityAtMs > 0 && (Date.now() - lastSseActivityAtMs) < healthProbeQuietMs) {
       return;
     }
     const reachable = await verifyServerReachable();

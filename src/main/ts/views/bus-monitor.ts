@@ -25,6 +25,7 @@ function createLogStream<T>({
 }: LogStreamOptions<T>) {
   let items: T[] = [];
   let paused = false;
+  let renderedCount = 0;
 
   function getVisible(): T[] {
     return filter ? items.filter(filter) : items;
@@ -32,6 +33,7 @@ function createLogStream<T>({
 
   function renderEmpty(el: HTMLElement): void {
     el.innerHTML = `<div class="log-empty">${escapeHtml(typeof emptyText === "function" ? emptyText() : emptyText)}</div>`;
+    renderedCount = 0;
   }
 
   function renderAll(): void {
@@ -43,6 +45,7 @@ function createLogStream<T>({
       return;
     }
     el.innerHTML = visible.map(renderRowHtml).join("");
+    renderedCount = visible.length;
   }
 
   function set(list: readonly T[] | undefined, onlyIfEmpty = false): void {
@@ -55,10 +58,46 @@ function createLogStream<T>({
 
   function prependBatch(list: readonly T[] | undefined): void {
     if (!Array.isArray(list) || !list.length) return;
-    items = [...list, ...items].slice(0, maxItems);
-    if (!paused) {
-      renderAll();
+    const combined = [...list, ...items];
+    const evicted = combined.length > maxItems ? combined.slice(maxItems) : [];
+    items = combined.slice(0, maxItems);
+    if (paused) return;
+
+    const el = $(elId);
+    if (!el) return;
+
+    const newVisible = filter ? list.filter(filter) : list;
+    const evictedVisibleCount = filter
+      ? evicted.reduce((n, item) => n + (filter(item) ? 1 : 0), 0)
+      : evicted.length;
+
+    if (!newVisible.length && evictedVisibleCount === 0) {
+      return;
     }
+
+    if (
+      renderedCount > 0
+      && typeof el.insertAdjacentHTML === "function"
+      && el.children
+      && el.children.length === renderedCount
+      && newVisible.length < maxItems
+    ) {
+      if (newVisible.length > 0) {
+        el.insertAdjacentHTML("afterbegin", newVisible.map(renderRowHtml).join(""));
+        renderedCount += newVisible.length;
+      }
+      const targetCount = Math.max(0, renderedCount - evictedVisibleCount);
+      while (el.children.length > targetCount) {
+        el.lastElementChild?.remove();
+      }
+      renderedCount = el.children.length;
+      if (renderedCount === 0) {
+        renderEmpty(el);
+      }
+      return;
+    }
+
+    renderAll();
   }
 
   function bindControls(): void {

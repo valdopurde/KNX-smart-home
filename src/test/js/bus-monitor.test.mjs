@@ -339,4 +339,86 @@ describe("Bus monitor incremental polling and restart recovery", () => {
     assert.match(els.get("co2-log").innerHTML, /650\.0 ppm/);
     assert.match(els.get("app-log").innerHTML, /RECOVERED-APP/);
   });
+
+  it("prepends incremental log entries via insertAdjacentHTML and trims tail without rewriting innerHTML", async () => {
+    function createIncrementalEl() {
+      let innerHtmlWrites = 0;
+      let insertCalls = 0;
+      let removedCount = 0;
+      const rows = [];
+      const makeChild = (html) => ({
+        html,
+        remove() {
+          const idx = rows.indexOf(this);
+          if (idx >= 0) {
+            rows.splice(idx, 1);
+            removedCount++;
+          }
+        }
+      });
+      return {
+        addEventListener() {},
+        get innerHtmlWrites() { return innerHtmlWrites; },
+        get insertCalls() { return insertCalls; },
+        get removedCount() { return removedCount; },
+        get children() { return rows; },
+        get lastElementChild() { return rows.length ? rows[rows.length - 1] : null; },
+        get innerHTML() { return rows.map((r) => r.html).join(""); },
+        set innerHTML(html) {
+          innerHtmlWrites++;
+          rows.length = 0;
+          const matches = String(html).match(/<div class="[^"]+">[\s\S]*?<\/div>/g) || [];
+          for (const m of matches) rows.push(makeChild(m));
+        },
+        insertAdjacentHTML(pos, html) {
+          assert.equal(pos, "afterbegin");
+          insertCalls++;
+          const matches = String(html).match(/<div class="[^"]+">[\s\S]*?<\/div>/g) || [];
+          for (let i = matches.length - 1; i >= 0; i--) {
+            rows.unshift(makeChild(matches[i]));
+          }
+        }
+      };
+    }
+
+    const tgEl = createIncrementalEl();
+    els.set("telegram-log", tgEl);
+
+    const mon = await loadFreshBusMonitor();
+    const initial100 = Array.from({ length: 100 }, (_, i) => mkTg(`TG-${100 - i}`));
+    responseQueue.push({
+      bootId: "boot-1",
+      tgSeq: 100,
+      vxSeq: 0,
+      co2Seq: 0,
+      appSeq: 0,
+      telegrams: initial100,
+      valloxEvents: [],
+      co2Events: [],
+      appLogs: []
+    });
+
+    await mon.setLogsTabActive(true);
+    assert.equal(tgEl.innerHtmlWrites, 1);
+    assert.equal(tgEl.children.length, 100);
+
+    // Incremental poll adds 2 new telegrams: must use insertAdjacentHTML + trim 2 tail nodes, 0 extra innerHTML writes
+    responseQueue.push({
+      bootId: "boot-1",
+      tgSeq: 102,
+      vxSeq: 0,
+      co2Seq: 0,
+      appSeq: 0,
+      telegrams: [mkTg("TG-102"), mkTg("TG-101")]
+    });
+
+    await mon.refreshLogsIfActive();
+    assert.equal(tgEl.innerHtmlWrites, 1, "Incremental prepend must not rewrite innerHTML");
+    assert.equal(tgEl.insertCalls, 1);
+    assert.equal(tgEl.removedCount, 2, "Overflowing rows beyond maxItems must be trimmed from the tail");
+    assert.equal(tgEl.children.length, 100);
+    assert.match(tgEl.children[0].html, /TG-102/);
+    assert.match(tgEl.children[1].html, /TG-101/);
+    assert.match(tgEl.children[99].html, /TG-3/);
+  });
 });

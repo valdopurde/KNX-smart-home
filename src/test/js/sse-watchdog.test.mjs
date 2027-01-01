@@ -8,7 +8,11 @@ import {
   mergeStatePatch,
   pingServer
 } from "../../main/ts/core/api.ts";
-import { createSseLifecycle, SSE_CONNECT_TIMEOUT_MS } from "../../main/ts/core/sse-lifecycle.ts";
+import {
+  createSseLifecycle,
+  SSE_CONNECT_TIMEOUT_MS,
+  SSE_HEALTH_PROBE_QUIET_MS
+} from "../../main/ts/core/sse-lifecycle.ts";
 import { applyRoomTempLogEvent, mergeStateRoomTempLog } from "../../main/ts/schedule/schedule-data.ts";
 
 describe("SSE visible-tab watchdog staleness check", () => {
@@ -448,6 +452,7 @@ describe("SSE outside-network connect timeout and reachability lifecycle", () =>
         getState: () => state,
         connectTimeoutMs: 35,
         watchdogCheckMs: 55,
+        healthProbeQuietMs: 30,
         pingServerFn: async (timeoutMs) => {
           pingTimeouts.push(timeoutMs);
           return pingResult;
@@ -479,6 +484,50 @@ describe("SSE outside-network connect timeout and reachability lifecycle", () =>
         const countAfterDrop = connections.length;
         await sleep(80);
         assert.ok(connections.length > countAfterDrop);
+      } finally {
+        sse.destroy();
+      }
+    });
+  });
+
+  it("skips watchdog /api/health probe while SSE activity is recent and probes once quiet window elapses", async () => {
+    assert.equal(SSE_HEALTH_PROBE_QUIET_MS, 65_000);
+    await withMockBrowserEnv({}, async () => {
+      const connections = [];
+      let pingCalls = 0;
+      const state = { connections: { baosRest: { connected: true } } };
+
+      const sse = createSseLifecycle({
+        getState: () => state,
+        connectTimeoutMs: 40,
+        watchdogCheckMs: 35,
+        healthProbeQuietMs: 90,
+        pingServerFn: async () => {
+          pingCalls++;
+          return true;
+        },
+        connectSseFn: (opts) => {
+          const es = { readyState: 0, closed: false, close() { this.closed = true; this.readyState = 2; } };
+          connections.push({ opts, es });
+          return es;
+        }
+      });
+
+      try {
+        sse.start();
+        connections[0].es.readyState = 1;
+        connections[0].opts.onOpen();
+        connections[0].opts.onState(state);
+
+        // Keep SSE active with a ping before healthProbeQuietMs -> watchdog must NOT call /api/health
+        await sleep(50);
+        connections[0].opts.onPing();
+        await sleep(50);
+        assert.equal(pingCalls, 0, "Watchdog must skip /api/health while SSE received recent events/pings");
+
+        // Once quiet past healthProbeQuietMs (90ms), watchdog runs the reachability probe
+        await sleep(110);
+        assert.ok(pingCalls >= 1, "Watchdog must probe /api/health after SSE stays quiet past quiet window");
       } finally {
         sse.destroy();
       }
