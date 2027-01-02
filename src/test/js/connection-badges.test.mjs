@@ -146,10 +146,12 @@ describe("Top-level connection status badges", () => {
     assert.match(css, /\.conn-status-group\.conn-all-ok\s+\.pill\.conn-dot-mobile\s*\{[\s\S]*?width:\s*30px;[\s\S]*?opacity:\s*1;/);
     assert.match(css, /\.conn-status-group\.conn-all-ok:hover\s+\.conn-pills-track[\s\S]*?max-width:\s*19rem;[\s\S]*?opacity:\s*1;/);
     assert.match(css, /\.conn-status-group\.conn-all-ok:hover\s+\.pill\.conn-dot-mobile[\s\S]*?width:\s*0;[\s\S]*?opacity:\s*0;/);
+    assert.doesNotMatch(css, /@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)/);
     assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 
     const mobileBlock = css.slice(css.indexOf("@media (max-width: 640px)"));
+    assert.match(mobileBlock, /\.conn-status-group\s*\{[\s\S]*?pointer-events:\s*none;/);
     assert.match(mobileBlock, /\.conn-status-group\.conn-all-ok:hover\s+\.conn-pills-track[\s\S]*?display:\s*none;/);
-    assert.match(mobileBlock, /\.conn-status-group\.conn-all-ok:hover\s+\.pill\.conn-dot-mobile[\s\S]*?display:\s*inline-flex;[\s\S]*?width:\s*30px;/);
+    assert.match(mobileBlock, /\.conn-status-group\.conn-all-ok\s+\.pill\.conn-dot-mobile[\s\S]*?display:\s*inline-flex;[\s\S]*?width:\s*30px;[\s\S]*?pointer-events:\s*none;/);
   });
 });
