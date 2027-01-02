@@ -264,8 +264,7 @@ export function renderSchedulesAndCutoffsSvg(
           const cy = cyNum.toFixed(1);
           const barY1 = Math.max(padT, cyNum - 10).toFixed(1);
           const barY2 = Math.min(padT + plotH, cyNum + 10).toFixed(1);
-          const tagPrefix = cutoff.isSkip ? "SKIP" : "STOP";
-          const tagText = `${tagPrefix} ${cutoff.timeLabel}`;
+          const tagText = cutoff.isSkip ? `SKIP ${cutoff.timeLabel}` : cutoff.timeLabel;
           const pillW = Math.round(tagText.length * 6.4 + 12);
           const pillH = 16;
           const minPillX = padL + 2;
